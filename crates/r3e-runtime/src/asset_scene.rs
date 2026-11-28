@@ -478,6 +478,9 @@ pub(crate) fn spawn_asset_anim(
     inst.looping = decl.looping.unwrap_or(true);
     inst.time = decl.time.unwrap_or(0.0);
     inst.playing = decl.play.unwrap_or(true);
+    // M2 F02：事件声明与帧率随实例走（运行期缓存，不进场景文件——真源仍是 `assets[].anim`）
+    inst.events = decl.events.clone();
+    inst.event_fps = decl.fps;
     let tracks = inst.track_count();
     let duration = inst.clip.duration;
     scene.add_anim_instance(inst);

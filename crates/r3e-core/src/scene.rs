@@ -275,6 +275,13 @@ pub struct Scene {
     pub prefabs: PrefabTable,
     /// 场景内的动画实例（P3 起）。每个资产实例（或脚本手动挂载的播放器）一条。
     pub animations: Vec<AnimInstance>,
+    /// 帧内动画事件快照（M2 F02，D21 FP3=A）。
+    ///
+    /// `update_animations` 每帧开头清空、帧内逐实例判定填充，对外只经
+    /// [`Scene::anim_events`] / [`Scene::anim_event_overflow`] 两个只读访问器暴露。
+    /// **不进序列化、不进 `state_hash`**：它是每帧求值产物（与 `animations` 的播放进度
+    /// 同性质），落盘或进哈希等于把「这一帧跑没跑事件」写进文档状态，回放与 undo 都会漂。
+    pub(crate) anim_event_queue: crate::anim_event_fire::AnimEventQueue,
     /// 可切换的片段目录（P3 起）：键为 `"<资产名>/<片段名>"`，值与其他实例共享同一份
     /// `Arc<AnimClip>`。应用层导入资产后登记，脚本用 `set_anim_clip` 按名字切片段。
     pub anim_clips: HashMap<String, std::sync::Arc<AnimClip>>,
@@ -366,6 +373,7 @@ impl Scene {
             prefab_handles: HashMap::new(),
             prefabs: PrefabTable::new(),
             animations: Vec::new(),
+            anim_event_queue: crate::anim_event_fire::AnimEventQueue::new(),
             anim_clips: HashMap::new(),
             skins: Vec::new(),
             morphs: Vec::new(),

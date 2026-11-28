@@ -8,15 +8,27 @@ impl Scene {
     /// 必须在 `update_world_transforms` 之前调用：动画改的是局部 TRS，世界矩阵由
     /// 场景图统一合成。已销毁节点的绑定会被就地剔除，避免每帧都做无效查找。
     pub fn update_animations(&mut self, dt: f32) {
-        if self.animations.is_empty() {
+        // M2 F02：帧内只读快照。**帧首先清空**，且必须在下面两个提前返回之前——
+        // 实例全删掉之后，上一帧的快照不能继续对外可见（判据⑦）。
+        // 拆字段借用以便在 `iter_mut` 期间同时写队列（`Scene` 与 `AnimEventQueue` 无别名）。
+        let Scene {
+            animations,
+            anim_event_queue,
+            ..
+        } = self;
+        anim_event_queue.clear();
+        if animations.is_empty() {
             return;
         }
 
         // 先算出所有待写回项，再统一落到节点上，避免同时可变借用 animations 与 nodes
         let mut writes: Vec<(NodeId, Transform)> = Vec::new();
-        for inst in self.animations.iter_mut() {
+        for inst in animations.iter_mut() {
+            // 事件判定要「推进前 → 推进后」两端时刻，故先取 `sample_time()` 再 advance
+            let prev_time = inst.sample_time();
             inst.advance(dt);
             let time = inst.sample_time();
+            crate::anim_event_fire::collect_fired(inst, prev_time, time, anim_event_queue);
             let weight = inst.fade_weight();
             let fade_time = inst.fade_sample_time();
 

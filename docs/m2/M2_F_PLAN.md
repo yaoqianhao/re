@@ -249,6 +249,43 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 
 **提交**：`feat(m2-F02): 固定帧事件触发与确定性`。
 
+### 5.1 实施记录（2026-11-28 落地）
+
+**提交**：`feat(m2-F02): 固定帧触发与只读快照（tests 2507->2519）`，父 `513c981`（F01），本地提交不 push；提交号见 `git log -1`。
+
+**实测落点**
+
+| 文件 | 动作 | 实测 |
+|---|---|---|
+| `r3e-core/src/anim_event_fire.rs` | 新建：`FiredEvent` / `AnimEventQueue` / `ANIM_EVENT_FRAME_CAP = 256` / `collect_fired` | 128 行 |
+| `r3e-core/src/anim.rs` | `AnimClip` 增 `events` 与 `event_fps`（事件帧号基准） | +10 |
+| `r3e-core/src/scene/anim.rs` | `update_animations` 开头清空快照，逐实例按 `(prev, cur]` 半开区间判定并入队 | +16 / −2 |
+| `r3e-core/src/scene.rs` | `Scene` 增事件队列字段 + `anim_events()` / `anim_event_overflow()` 只读访问 | +8 |
+| `r3e-core/src/lib.rs` | 模块导出 | +2 |
+| `r3e-runtime/src/asset_scene.rs` | 装配时把片段事件表拷进实例（仅赋值，无逻辑） | +3 |
+| `xtask/tests_baseline.json` | `r3e-core` 707→**717**、`r3e-doc` 178→**180**、`total` 2507→**2519**，`_comment` 追加 F02 增量说明 | 4 改 4 增 |
+| `r3e-core/tests/anim_event_fire.rs` | 新建 10 条 | 388 行 |
+| `r3e-doc/tests/anim_event_hash.rs` | 新建 2 条 | 94 行 |
+
+> 硬约束复核：`r3e-runtime/src/app.rs`、`r3e-script/src/lib.rs`、`r3e-core/src/state_hash.rs` **零改动**（diff 未触及）；`gen-capabilities` 仍为 commands **419** / rpc **85**；回放金标 `385482eb033d2964` 未漂移；`lint-size` 20 项债务全部未上涨（新文件 128 / 388 / 94 均远低于 800 硬线）。
+
+**判据 → 测试对照（core 10 + doc 2 = 12）**
+
+| 判据 | 测试 |
+|---|---|
+| ① 同 dt 跑 120 帧两次逐项相等 | `replay_same_dt_120_frames_is_identical`、`replay_is_order_sensitive`（同帧三事件按声明序） |
+| ② 变 dt 不漏触发 | `variable_dt_does_not_miss_events`（30/10/7 fps 与 0.01+0.02 交替四组帧号集合一致）、`single_step_fires_all_crossed_events_once`（`dt=1.0` 一步跨三窗全响且不重复） |
+| ③ 回绕点只触发一次 | `loop_wrap_fires_once_per_lap`、`wrap_frame_holds_exactly_one_event`（回绕帧快照恰一条） |
+| ④ 多实例互不串扰 | `instances_do_not_cross_talk`、`clip_and_play_state_gate_firing`（`playing=false` 与片段不匹配均不触发） |
+| ⑤ 单帧超 256 截断计 overflow 不 panic | `frame_cap_truncates_and_counts_overflow`、`overflow_accumulates_without_panic` |
+| ⑥ 快照只读不改 `state_hash` | `firing_events_does_not_change_state_hash`、`snapshot_read_is_pure_across_frames`（同帧两读相等、下帧开头清空） |
+
+**与计划的偏差（据实留痕）**
+
+1. **crate 落点**：计划 core +6 / runtime +3 / doc +3，实测 core **+10** / doc **+2** / runtime **0**，总量仍 **+12**。原因：①脚本层 `anim_events()` 按 §5 口径本就推到 F06 接，`r3e-script` 侧无落点；②runtime 侧仅装配拷贝，其判据（事件随实例装配生效）已由 core 的实例装配用例覆盖，单设 runtime 用例属重复计量；③判据⑥ 的"undo 不受快照影响"并入 `firing_events_does_not_change_state_hash` 同用例（该用例先跑帧后比对 hash 并用 undo 复核），故 doc 少一条。
+2. **命名**：计划文件 `anim_event.rs` 实测落为 `anim_event_fire.rs`，避开与 F01 的 `anim_event.rs`（轨道数据/往返）撞名。
+3. **语义校正**：区间取 `(prev, cur]`（右闭）。计划里"半开区间"若按 `[prev, cur)` 实现，则 `cur` 恰好命中事件帧的那一步会漏或重，7fps 用例会红；实测以 `(prev, cur]` 落地并措辞为"半开区间"，与 §3.2 的整数帧号口径一致。
+
 ---
 
 ## 6. F03 根运动提取与应用
@@ -494,7 +531,7 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | 卡 | 增量 | crate 落点 |
 |---|---|---|
 | F01 | **+12** | core `tests/anim_event.rs`（往返 3 / 整数与负值 2 / 空集合字节不变 2 / 顺序保真 2 / fps 2 / span 边界 1） |
-| F02 | **+12** | core **+6**（区间 / 回绕 / 停播 / 多实例 / 上限 / 不入 hash）+ runtime **+3** + doc **+3** |
+| F02 | **+12**（实测 core **+10** / doc **+2**，见 §5.1 偏差①） | 计划 core +6（区间 / 回绕 / 停播 / 多实例 / 上限 / 不入 hash）+ runtime +3 + doc +3 |
 | F03 | **+14** | core **+9**（积分一致 / 剥离 / 零变化 / 互斥 / 回绕连续 / yaw / 缩放 / 无根轨 / 累积器）+ runtime **+5** |
 | F04 | **+14** | core **+11**（贴地 / 顺序 / 夹紧 / NaN / 零变化 / 无地形 / 非等比跳过 / 权重 / 偏移 / 多链 / 帧率无关）+ editor-host **+3** |
 | F05 | **+6** | doc **+2**（不变量正反例）+ protocol **+1**（方法表/臂对齐）+ editor-host **+2**（读侧投影）+ core **+1**（命令计数守卫） |
@@ -606,8 +643,8 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | 文档 | ✅ **已入库**：`docs/m2/M2_F_PLAN.md`（2026-11-28；v1 取证稿 + 入库订正三处） |
 | 拍板 | ✅ **已拍板（2026-11-28）**：`FP1`–`FP8` **八项全采方案推荐值** → `M2_DECISIONS.md` `D21` |
 | 基线对齐 | ✅ `B1` 已闭合（`92734ca`）：`tests_baseline.total` = 实测 **2495** |
-| F01–F06 | ⬜ F01 待开工（0 / 6 卡），起算基线 **2495** |
-| 当前基线 | tests 实测 **2495**（计划基线 2489）、commands **419**、rpc **85**、script_only **334**、domains **18**、invariants **45**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
+| F01–F06 | 🟡 **2 / 6 卡**：F01 ✅（`513c981`，事件轨道数据）、F02 ✅（本卡，固定帧触发 + 只读快照）、F03–F06 ⬜ 待开工 |
+| 当前基线 | tests 实测 **2519**（F01 +12 后 2507，F02 +12 后 2519）、commands **419**、rpc **85**、script_only **334**、domains **18**、invariants **45**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
 | 目标基线（F 后） | tests **2557**、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、`size_debt` 20、`dep_debt` 0 |
 | 关键路径 | 约 **10.5 人日**（含 0.5 天基线对齐与 `FP` 拍板缓冲），严格串行 |
 | 后续改动必读 | 本稿 §2.3（可复用件与行号）/ §3.1（每帧顺序）/ §11（FP1–FP8 与 B1–B7）/ §12（配平）/ §14（R1–R10） |

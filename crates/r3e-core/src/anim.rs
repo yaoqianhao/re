@@ -248,6 +248,14 @@ pub struct AnimInstance {
     /// 而层是同时进行的分层动作（上半身攻击、呼吸叠加），合成由
     /// [`crate::Scene::update_animations`] 统一完成。
     pub layers: Vec<crate::anim_blend::AnimLayer>,
+    /// 事件轨道（M2 F02）：从场景 `assets[].anim.events` 拷来的运行期缓存。
+    ///
+    /// 存在**实例**上而不是「按片段查」：同一片段可被多个实例复用，而事件是场景级的
+    /// （D21 FP1=B），不同实例的事件表本来就可以不一样；实例换成另一段片段后，
+    /// 声明里带 `clip` 的事件按名字过滤（见 [`crate::anim_event_fire`]）。
+    pub events: Vec<crate::anim_event::AnimEventDecl>,
+    /// 事件帧率（同 `AnimDecl.fps`）：`None` 按 [`crate::anim_event::DEFAULT_EVENT_FPS`] 折算。
+    pub event_fps: Option<u32>,
 }
 
 impl AnimInstance {
@@ -262,6 +270,8 @@ impl AnimInstance {
             playing: true,
             fade: None,
             layers: Vec::new(),
+            events: Vec::new(),
+            event_fps: None,
         }
     }
 
