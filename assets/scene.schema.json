@@ -60,6 +60,22 @@
             "null"
           ]
         },
+        "events": {
+          "description": "场景级事件声明（整数帧号，**保声明序**，不按帧号排序）。\n\n空时不输出该键：既有场景重存后逐字节不变（判据③）。",
+          "items": {
+            "$ref": "#/$defs/AnimEventDecl"
+          },
+          "type": "array"
+        },
+        "fps": {
+          "description": "事件轨道的帧率，缺省 30（D21 FP2=A）。显式写 0 被拒。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "looping": {
           "description": "是否循环，缺省 true。",
           "type": [
@@ -91,6 +107,40 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "AnimEventDecl": {
+      "description": "一条场景级动画事件声明（落盘结构）。\n\n字段顺序即落盘顺序，**保持声明序**：数组不按帧号排序（判据⑥），这样 undo /\n重存不会因为「顺序被引擎改过」而对不上字节。排序是采样侧的事，不是落盘侧的事。",
+      "properties": {
+        "clip": {
+          "description": "事件所属片段名（大小写不敏感）；省略表示取所在 `AnimDecl` 的 `clip`。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame": {
+          "description": "触发帧号（整数、非负）。`12` 合法；`12.0` 与 `-1` 一律反序列化失败。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "事件名（消费方按它区分事件类型，F06 接音效）。",
+          "type": "string"
+        },
+        "payload": {
+          "description": "可选字符串载荷（音效名 / 参数等），不参与状态哈希。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "frame",
+        "name"
+      ],
       "type": "object"
     },
     "AssetDecl": {

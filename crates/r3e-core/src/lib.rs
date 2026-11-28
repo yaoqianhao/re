@@ -6,6 +6,7 @@ pub mod aabb;
 pub mod air;
 pub mod anim;
 pub mod anim_blend;
+pub mod anim_event;
 pub mod blend_space;
 pub mod camera;
 pub mod character;
@@ -55,6 +56,7 @@ pub use anim_blend::{
     sample_layer_pose_synced, sync_probe, AnimLayer, BoneMask, ClipPlayback, LayerClip, LayerFade,
     LayerMode, LayerSample, LayerSync, MAX_ANIM_LAYERS, MAX_LAYER_CLIPS,
 };
+pub use anim_event::{event_fps, events_in_span, AnimEventDecl, EventSpan, DEFAULT_EVENT_FPS};
 pub use blend_space::{BlendDim, BlendSample, BlendSpace, MAX_BLEND_SAMPLES};
 pub use camera::Camera;
 pub use character::{

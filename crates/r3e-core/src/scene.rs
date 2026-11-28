@@ -18,6 +18,7 @@ use crate::prefab::{PrefabInstance, PrefabTable, PrefabTemplate};
 use crate::text::ScreenText;
 use crate::ui::UiElement;
 
+use crate::anim_event::AnimEventDecl;
 use crate::scene_material::{self, SceneMaterialDecl};
 use crate::skin::SkinInstance;
 use crate::spawn::{self, SpawnDecl};
@@ -133,6 +134,18 @@ pub struct AnimDecl {
     /// 是否立即播放，缺省 true。false 时实例存在但处于暂停状态。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play: Option<bool>,
+    /// 事件轨道的帧率，缺省 30（D21 FP2=A）。显式写 0 被拒。
+    #[serde(
+        default,
+        deserialize_with = "crate::anim_event::deserialize_fps",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fps: Option<u32>,
+    /// 场景级事件声明（整数帧号，**保声明序**，不按帧号排序）。
+    ///
+    /// 空时不输出该键：既有场景重存后逐字节不变（判据③）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<AnimEventDecl>,
 }
 
 /// 场景文件里声明的外部资产（P2 起）。路径相对场景文件所在目录解析。

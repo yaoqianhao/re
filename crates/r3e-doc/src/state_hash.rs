@@ -495,6 +495,17 @@ fn mix_anim_decl(h: &mut u64, a: &AnimDecl) {
     mix_opt_bool(h, a.looping);
     mix_opt_f32(h, a.time);
     mix_opt_bool(h, a.play);
+    if let Some(fps) = a.fps {
+        mix_u64(h, 1);
+        mix_u64(h, u64::from(fps));
+    }
+    // 事件按声明序混入 frame / name / clip 三字段；空集合不混任何字节，
+    // 既有场景 hash 逐位不漂（判据④）。条数由 mix_str 的长度前缀自描述。
+    for e in &a.events {
+        mix_u64(h, u64::from(e.frame));
+        mix_str(h, &e.name);
+        mix_opt_str(h, e.clip.as_deref());
+    }
 }
 
 fn mix_asset(h: &mut u64, a: &AssetDecl) {

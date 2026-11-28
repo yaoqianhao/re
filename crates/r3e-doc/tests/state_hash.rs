@@ -7,7 +7,7 @@ use r3e_core::{
     AssetDecl, EnvironmentMapSettings, EnvironmentSettings, ObjectDesc, PostFxSettings, Scene,
     SceneMaterialDecl, SpawnDecl, Vec4,
 };
-use r3e_doc::Document;
+use r3e_doc::{scene_hash, Document};
 
 /// 一组「扰动」：标签 + 对场景做一处改动，用于验证该字段确实进了哈希。
 type Mutation = (&'static str, Box<dyn Fn(&mut Scene)>);
@@ -304,4 +304,85 @@ fn state_hash_cache_follows_version() {
     doc.write(|s| s.camera.fov_deg += 2.0);
     assert!(doc.version() > before_version);
     assert_ne!(first, doc.state_hash());
+}
+
+/// M2-F01 判据④：事件轨道在场 / 缺席时 `state_hash` 的行为必须严格分开。
+///
+/// 两段断言：
+/// 1. **既有 6 个场景的哈希逐位不动** —— 金标取自 F01 落地前（同一份文件、同一个
+///    `scene_hash`），空 `events` 与缺省 `fps` 必须零混入，否则所有回放金标与
+///    场景缓存都会连带失真。
+/// 2. **真有事件时必须进哈希** —— 只混「有事件轨」而不混内容，会让「改了触发帧
+///    却判定同状态」；同时 `payload` 明文不进哈希（它不改变可观测状态）。
+#[test]
+fn legacy_scene_state_hash_unchanged_by_event_tracks() {
+    const GOLDEN: [(&str, &str); 6] = [
+        ("assets/scene.json", "b75907ff51486044"),
+        ("assets/scene_anim.json", "95a3aa2b5bbea837"),
+        (
+            "assets/labs/character_stairs/stairs_lab.r3e.json",
+            "4c7636218209ae86",
+        ),
+        ("assets/labs/nav_demo/nav_demo.r3e.json", "cb12d5417cd5eed6"),
+        (
+            "assets/labs/terrain_roam/terrain_roam.r3e.json",
+            "a06075b42fbce89b",
+        ),
+        ("assets/verify/character_ramp.r3e.json", "93813c0be7a3985c"),
+    ];
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("crates/r3e-doc 之上应有两层目录")
+        .to_path_buf();
+
+    for (rel, want) in GOLDEN {
+        let src = std::fs::read_to_string(root.join(rel))
+            .unwrap_or_else(|e| panic!("读取 {rel} 失败: {e}"));
+        let scene = Scene::from_json_str(&src).unwrap_or_else(|e| panic!("解析 {rel} 失败: {e}"));
+        assert_eq!(
+            want,
+            scene_hash(&scene).to_hex(),
+            "{rel} 的 state_hash 相对 F01 之前发生了漂移"
+        );
+    }
+
+    // 第二段：事件与 fps 确实进了内容哈希，payload 不进。
+    //
+    // 全程走 JSON 落盘路径（`Scene::from_json_str` + `scene_hash`），不新建
+    // `Document`：本卡没有新增写点，也就不必动 doc-gate 的写点台账。
+    fn event_scene(events: &str, fps: &str) -> Scene {
+        let json = format!(
+            r#"{{"name":"f01","objects":[],"assets":[{{"path":"models/x.fbx","anim":{{"clip":"idle"{fps},"events":{events}}}}}]}}"#
+        );
+        Scene::from_json_str(&json).expect("事件场景应可解析")
+    }
+    fn hash_of(events: &str, fps: &str) -> String {
+        scene_hash(&event_scene(events, fps)).to_hex()
+    }
+
+    let base = hash_of(r#"[{"frame":12,"name":"footstep"}]"#, r#","fps":30"#);
+    assert_eq!(
+        base,
+        hash_of(
+            r#"[{"frame":12,"name":"footstep","payload":"sfx/x.wav"}]"#,
+            r#","fps":30"#
+        ),
+        "payload 明文不该进内容哈希"
+    );
+    assert_ne!(
+        base,
+        hash_of(r#"[{"frame":13,"name":"footstep"}]"#, r#","fps":30"#),
+        "改触发帧必须改哈希"
+    );
+    assert_ne!(
+        base,
+        hash_of(r#"[{"frame":12,"name":"footstep"}]"#, r#","fps":60"#),
+        "改 fps 必须改哈希"
+    );
+    assert_ne!(
+        base,
+        hash_of(r#"[{"frame":12,"name":"hit"}]"#, r#","fps":30"#),
+        "改事件名必须改哈希"
+    );
 }
