@@ -79,6 +79,7 @@ fn roundtrip_fields_equal_and_order_preserved() {
             },
             ev(10, "start"),
         ],
+        root_motion: None,
     };
     let mut scene = Scene::from_json_str(&scene_json(r#"{"clip":"idle"}"#)).unwrap();
     scene.assets[0].anim = Some(decl.clone());

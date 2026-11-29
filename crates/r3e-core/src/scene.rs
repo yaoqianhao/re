@@ -146,6 +146,13 @@ pub struct AnimDecl {
     /// 空时不输出该键：既有场景重存后逐字节不变（判据③）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<AnimEventDecl>,
+    /// 根运动声明（M2 F03，D21 FP4=来源 B）。
+    ///
+    /// 显式点名「哪条轨道算根、位移缩放多少、是否只取偏航」。省略即不启用根运动，
+    /// 该实例逐帧姿态与 F02 完全一致（判据③）。空时不输出该键，既有场景重存后
+    /// 逐字节不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_motion: Option<crate::anim_root_motion::RootMotionDecl>,
 }
 
 /// 场景文件里声明的外部资产（P2 起）。路径相对场景文件所在目录解析。

@@ -90,6 +90,17 @@
             "null"
           ]
         },
+        "root_motion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RootMotionDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "根运动声明（M2 F03，D21 FP4=来源 B）。\n\n显式点名「哪条轨道算根、位移缩放多少、是否只取偏航」。省略即不启用根运动，\n该实例逐帧姿态与 F02 完全一致（判据③）。空时不输出该键，既有场景重存后\n逐字节不变。"
+        },
         "speed": {
           "description": "播放速度，缺省 1.0；负值为倒放。",
           "format": "float",
@@ -1134,6 +1145,28 @@
       "required": [
         "name",
         "template"
+      ],
+      "type": "object"
+    },
+    "RootMotionDecl": {
+      "description": "场景侧声明的根运动（`assets[].anim.root_motion`）。\n\n字段顺序即落盘顺序：`path` 必填，`scale` / `yaw_only` 取缺省时不输出，\n因此既有场景重存后逐字节不变。",
+      "properties": {
+        "path": {
+          "description": "根轨道的节点路径（大小写不敏感，与 [`AnimClip::track_index`] 同口径）。\n\n必须是**轨道路径**而不是场景节点名：绑定发生在导入期，轨道是资产的原始视图。",
+          "type": "string"
+        },
+        "scale": {
+          "description": "位移缩放，缺省 1.0。FBX 以厘米建模时填 0.01 即可换回米。",
+          "format": "float",
+          "type": "number"
+        },
+        "yaw_only": {
+          "description": "是否只取绕 Y 的偏航（丢弃俯仰 / 滚转），缺省 false。",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
       ],
       "type": "object"
     },

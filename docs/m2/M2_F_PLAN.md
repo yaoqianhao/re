@@ -314,6 +314,55 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 
 **提交**：`feat(m2-F03): 根运动提取与应用`。
 
+### 6.1 实施记录（2026-11-28 落地）
+
+**提交**：`feat(m2-F03): 根运动提取与不滑步驱动（tests 2519->2533）`，父 `d0f85fb`（F02），本地提交不 push；提交号见 `git log -1`。
+
+**实测落点**
+
+| 文件 | 动作 | 实测 |
+|---|---|---|
+| `r3e-core/src/anim_root_motion.rs` | 新建：`RootMotionDecl{path,scale,yaw_only}` / `RootMotionState`（声明 + `f64` 累积器 + 上一帧采样点 + 诊断计数）/ `RootMotionFrame{delta,delta_yaw,delta_rotation,wrapped,stripped}` / `strip_target` | 368 行 |
+| `r3e-core/src/scene/anim.rs` | `update_animations` 接根运动：每实例 `step(prev,cur)` 求帧增量，写回改为 `(NodeId, Transform, bool stripped)` 三元组，被消费的绑定只写旋转 / 缩放 | +24 / −4 |
+| `r3e-core/src/scene.rs` | `AnimDecl` 增 `root_motion: Option<RootMotionDecl>`（`skip_serializing_if` 缺省不落键） | +7 |
+| `r3e-core/src/anim.rs` | `AnimInstance` 增 `root_motion: RootMotionState` | +6 |
+| `r3e-core/src/lib.rs` | 模块注册与四个公开类型导出 | +4 |
+| `r3e-runtime/src/anim_root_motion.rs` | 新建：`RootMotionDriver`（实体级累积器与基准位）、`RootMotionSource` / `RootMotionStep` / `RootMotionStats`、`drift` 滑步对账 | 204 行 |
+| `r3e-runtime/src/asset_scene.rs` | 装配时把声明塞进实例（仅赋值，无逻辑） | +3 |
+| `r3e-runtime/src/lib.rs` | 模块注册 | +1 |
+| `r3e-core/tests/anim_event.rs` | F01 既有 `AnimDecl` 字面量补 `root_motion: None`（编译适配，不改断言） | +1 |
+| `r3e-core/tests/anim_root_motion.rs` | 新建 9 条 | 530 行 |
+| `r3e-runtime/tests/anim_root_motion_drv.rs` | 新建 5 条 | 246 行 |
+| `xtask/tests_baseline.json` | `r3e-core` 717→**726**、`r3e-runtime` 73→**78**、`total` 2519→**2533**，`_comment` 追加 F03 增量说明 | 3 改 |
+
+> 硬约束复核：`r3e-runtime/src/app.rs`、`r3e-script/src/lib.rs`、`r3e-core/src/state_hash.rs` **零改动**（diff 未触及）；`gen-capabilities` 仍为 commands **419** / rpc **85**（未加新 RPC / 命令）；回放金标 `385482eb033d2964` 未漂移；`lint-size` 20 项债务全部未上涨（新文件 368 / 204 / 530 / 246 均低于 800 硬线）。
+
+**判据 → 测试对照（core 9 + runtime 5 = 14）**
+
+| 判据 | 测试 |
+|---|---|
+| ① `accum` 与理论 `v·t` 差 < 1e-4 | `accum_matches_theory_within_1e_4`（1 m/s 跑 120 帧，y/z 零渗漏，首帧只立基准不产位移）；闭环版 `extracted_root_motion_drives_entity_without_slide`（120 帧后实体位移 == core `accum`，差 < 1e-4） |
+| ② 被消费的根轨道剥离、不重复驱动 | `consumed_root_track_strips_translation_only`（根节点平移停在基准位；同实例 `Body` 轨道照常到 y=0.5，证明剥离只命中被消费的那一条） |
+| ③ 未声明时逐帧姿态逐位不变 | `undeclared_root_track_writes_bits_identically`（30 帧 × 位置/旋转/缩放三段 `to_bits` 全等；对照组「声明后 `accum > 0.4`」提供判别力） |
+| ④ 与脚本运动学同开时声明优先、不叠加 | `declared_beats_script_without_stacking`（声明 `(1,0,0)` vs 脚本 `(0,0,5)`，脚本被顶掉并计 `script_suppressed`，z 轴零值即不叠加）、`undeclared_keeps_script_and_kills_nonfinite`（反向：无声明时脚本为真源） |
+| ⑤ 回绕处位移连续不跳变 | `wrap_keeps_delta_continuous`（1.0 s 片段跑 3 圈，59 帧含回绕帧位移恒为 `v·dt`，绕 2 圈且累积不被回绕吃掉） |
+| ⑥ `yaw_only` 只取绕 Y | `yaw_only_drops_pitch_and_roll`（输出 `x==z==0`、偏航 90°、`yaw_discarded==1`；全旋转组 x/z 非零作判别力对照） |
+| 声明的 `scale` 只缩放位移 | `scale_applies_to_extracted_delta`（0.01 组恰为 1.0 组的 1%） |
+| 累积器长跑不漂 | `long_run_accumulator_keeps_precision`（2400 帧 1/240 步长，`f64` 内部累积折回 `f32` 只余末位差） |
+| 落盘契约不变 | `decl_serde_omits_defaults_and_roundtrips`（缺省 `scale`/`yaw_only`/`root_motion` 均不输出键，`AnimDecl` 既有形态不变，往返逐字段相等） |
+| 无根轨退化 | `missing_root_path_degrades_to_f02_behavior`（逐帧 `None`，场景侧不剥、姿态退回 F02，`skipped` 计数） |
+| 传送 / 实体销毁（runtime 侧硬化） | `rebase_after_teleport_clears_accum`、`destroyed_entity_is_counted_not_panicked` |
+
+**与计划的偏差（据实留痕）**
+
+1. **文件规模**：计划 core ≈160 / runtime ≈120，实测 **368 / 204**。原因：两侧都为「可诊断」多写了成体系字段与文档注释（core 侧 `RootMotionFrame` 五字段 + `f64` 三分量累积器 + `frames/wraps/yaw_discarded/skipped` 四计数；runtime 侧 `RootMotionSource` / `RootMotionStep` / `RootMotionStats` 与 `drift` 对账），无额外分支逻辑；仍远低于 800 硬线，`size_debt` 未动。
+2. **判据③ 的「逐位不变」口径**：仓库没有「F02 时刻的姿态快照金标」，故落地为「与 `track.sample(time)` 直采样逐位相等」——那正是 F02 的写回原式，等价且不必新增第二份基准文件。
+3. **`Option<RootMotionFrame>` 取代「`delta` 恒 0」**：计划写「未声明或无根轨 → `delta` 恒 `0`」，实测用 `None` 表达「本帧没有根位移」。语义等价，但能零成本区分两种成因：没声明时 `frames`/`skipped` 都不增；声明了却查不到时 `skipped` 增 1（拼错路径的第一现场）。场景侧两者行为一致：不剥、姿态退回 F02。
+4. **判据④ 落在 runtime**：core 侧没有「脚本运动学」这个概念（`r3e-script` 本卡零改动），互斥决策只能落在实体侧的 `RootMotionDriver::resolve`；两条互斥用例因此都进 `r3e-runtime/tests/anim_root_motion_drv.rs`，core 9 / runtime 5 的分配与判据编号不完全一一对齐，总量仍 **+14**。
+5. **判据⑤ 收紧**：计划写「相邻帧差 ≤ 1e-3」，实测断言「每帧 `delta` 与 `v·dt` 差 < 1e-4」——比「相邻帧差」更严（前者允许整体漂移，后者钉住每帧绝对值），也更能抓「回绕帧只算一段」的缺陷（漏一段会差 −0.95，量级差四个数量级）。
+6. **剥离的职责分界**：计划写「采样后接根运动应用（剥离根轨道 + 写节点平移 + 累加）」，实测把「哪条绑定该被剥」放进 core 的 `RootMotionFrame.stripped`（`Option<u32>`，指向 `AnimInstance::bindings` 下标），真正「跳过平移」由 `scene::anim` 写回处按三元组第三位执行。core 不需认识「实体」，runtime 不需认识「绑定表」。
+7. **`state_hash` 不入哈希并说明**：累积器与上一帧采样点是**运行期求值产物**，与 `animations` 播放进度、F02 事件快照同性质。`state_hash.rs` 在 F01/F02 后只剩 1 行额度，装不下 `path + scale + yaw_only` 三字段混合；硬塞一行会让哈希覆盖变成半截口径（只哈希 `path` 而不哈希 `scale`，改 `scale` 检测不到），比不入哈希更危险。故按 F02 先例**不入哈希**，`state_hash.rs` 保持零改动。
+
 ---
 
 ## 7. F04 两骨骼 IK（脚部贴地）
@@ -643,8 +692,8 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | 文档 | ✅ **已入库**：`docs/m2/M2_F_PLAN.md`（2026-11-28；v1 取证稿 + 入库订正三处） |
 | 拍板 | ✅ **已拍板（2026-11-28）**：`FP1`–`FP8` **八项全采方案推荐值** → `M2_DECISIONS.md` `D21` |
 | 基线对齐 | ✅ `B1` 已闭合（`92734ca`）：`tests_baseline.total` = 实测 **2495** |
-| F01–F06 | 🟡 **2 / 6 卡**：F01 ✅（`513c981`，事件轨道数据）、F02 ✅（本卡，固定帧触发 + 只读快照）、F03–F06 ⬜ 待开工 |
-| 当前基线 | tests 实测 **2519**（F01 +12 后 2507，F02 +12 后 2519）、commands **419**、rpc **85**、script_only **334**、domains **18**、invariants **45**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
+| F01–F06 | 🟡 **3 / 6 卡**：F01 ✅（`513c981`，事件轨道数据）、F02 ✅（`d0f85fb`，固定帧触发 + 只读快照）、F03 ✅（本卡，根运动提取与不滑步驱动）、F04–F06 ⬜ 待开工 |
+| 当前基线 | tests 实测 **2533**（F01 +12 后 2507，F02 +12 后 2519，F03 +14 后 2533）、commands **419**、rpc **85**、script_only **334**、domains **18**、invariants **45**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
 | 目标基线（F 后） | tests **2557**、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、`size_debt` 20、`dep_debt` 0 |
 | 关键路径 | 约 **10.5 人日**（含 0.5 天基线对齐与 `FP` 拍板缓冲），严格串行 |
 | 后续改动必读 | 本稿 §2.3（可复用件与行号）/ §3.1（每帧顺序）/ §11（FP1–FP8 与 B1–B7）/ §12（配平）/ §14（R1–R10） |

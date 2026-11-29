@@ -8,6 +8,7 @@ pub mod anim;
 pub mod anim_blend;
 pub mod anim_event;
 pub mod anim_event_fire;
+pub mod anim_root_motion;
 pub mod blend_space;
 pub mod camera;
 pub mod character;
@@ -59,6 +60,7 @@ pub use anim_blend::{
 };
 pub use anim_event::{event_fps, events_in_span, AnimEventDecl, EventSpan, DEFAULT_EVENT_FPS};
 pub use anim_event_fire::{AnimEventQueue, FiredEvent, ANIM_EVENT_FRAME_CAP};
+pub use anim_root_motion::{RootMotionDecl, RootMotionFrame, RootMotionState, DEFAULT_ROOT_SCALE};
 pub use blend_space::{BlendDim, BlendSample, BlendSpace, MAX_BLEND_SAMPLES};
 pub use camera::Camera;
 pub use character::{

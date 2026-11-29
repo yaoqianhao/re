@@ -22,13 +22,24 @@ impl Scene {
         }
 
         // 先算出所有待写回项，再统一落到节点上，避免同时可变借用 animations 与 nodes
-        let mut writes: Vec<(NodeId, Transform)> = Vec::new();
+        let mut writes: Vec<(NodeId, Transform, bool)> = Vec::new();
         for inst in animations.iter_mut() {
             // 事件判定要「推进前 → 推进后」两端时刻，故先取 `sample_time()` 再 advance
             let prev_time = inst.sample_time();
             inst.advance(dt);
             let time = inst.sample_time();
             crate::anim_event_fire::collect_fired(inst, prev_time, time, anim_event_queue);
+            // M2 F03：根运动提取。拆字段借用（`root_motion` 可变 + `clip` / `bindings` 只读），
+            // 语义见 `crate::anim_root_motion`：未声明时这里只是 `Option` 判空。
+            let root = {
+                let crate::AnimInstance {
+                    root_motion,
+                    clip,
+                    bindings,
+                    ..
+                } = &mut *inst;
+                root_motion.step(prev_time, time, clip, bindings.as_slice())
+            };
             let weight = inst.fade_weight();
             let fade_time = inst.fade_sample_time();
 
@@ -130,9 +141,12 @@ impl Scene {
                 }
             }
 
+            // M2 F03 判据②：被消费的根轨道**不写平移**（旋转 / 缩放照写）。
+            // 不剥就是「姿态里走一遍 + 实体再走一遍」，双倍位移即滑步。
+            let stripped = root.as_ref().and_then(|r| r.stripped);
             for (i, b) in inst.bindings.iter().enumerate() {
                 if let Some(transform) = poses[i] {
-                    writes.push((b.node, transform));
+                    writes.push((b.node, transform, stripped == Some(i as u32)));
                 }
             }
         }
@@ -140,9 +154,15 @@ impl Scene {
         if writes.is_empty() {
             return;
         }
-        for (id, transform) in writes {
+        for (id, transform, strip_position) in writes {
             if let Some(node) = self.nodes.get_mut(&id) {
-                node.transform = transform;
+                if strip_position {
+                    // 位置保持静态基准位，交给运行时累积器驱动
+                    node.transform.rotation = transform.rotation;
+                    node.transform.scale = transform.scale;
+                } else {
+                    node.transform = transform;
+                }
             }
         }
     }

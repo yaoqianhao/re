@@ -481,6 +481,9 @@ pub(crate) fn spawn_asset_anim(
     // M2 F02：事件声明与帧率随实例走（运行期缓存，不进场景文件——真源仍是 `assets[].anim`）
     inst.events = decl.events.clone();
     inst.event_fps = decl.fps;
+    // M2 F03：根运动声明随实例走（真源仍是 `assets[].anim.root_motion`）。
+    // 未声明时这里置 `None`，实例的逐帧姿态与 F02 逐位一致。
+    inst.root_motion.set_decl(decl.root_motion.clone());
     let tracks = inst.track_count();
     let duration = inst.clip.duration;
     scene.add_anim_instance(inst);

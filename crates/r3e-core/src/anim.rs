@@ -256,6 +256,11 @@ pub struct AnimInstance {
     pub events: Vec<crate::anim_event::AnimEventDecl>,
     /// 事件帧率（同 `AnimDecl.fps`）：`None` 按 [`crate::anim_event::DEFAULT_EVENT_FPS`] 折算。
     pub event_fps: Option<u32>,
+    /// 根运动运行期状态（M2 F03）：声明 + 累积器 + 上一帧采样点。
+    ///
+    /// 未声明时 `update_animations` 对它的唯一动作是一次 `Option` 判空，姿态写回与
+    /// F02 逐位一致。
+    pub root_motion: crate::anim_root_motion::RootMotionState,
 }
 
 impl AnimInstance {
@@ -272,6 +277,7 @@ impl AnimInstance {
             layers: Vec::new(),
             events: Vec::new(),
             event_fps: None,
+            root_motion: Default::default(),
         }
     }
 
