@@ -261,6 +261,11 @@ pub struct AnimInstance {
     /// 未声明时 `update_animations` 对它的唯一动作是一次 `Option` 判空，姿态写回与
     /// F02 逐位一致。
     pub root_motion: crate::anim_root_motion::RootMotionState,
+    /// 两骨骼 IK 运行期状态（M2 F04）：声明 + 每帧计数。
+    ///
+    /// 未声明 `ik` 时 `update_animations` 尾部那次 `apply_foot_ik` 在首次扫描后就返回，
+    /// 逐帧姿态与 F02 / F03 一致（判据④）。
+    pub ik: crate::anim_ik::IkState,
 }
 
 impl AnimInstance {
@@ -278,6 +283,7 @@ impl AnimInstance {
             events: Vec::new(),
             event_fps: None,
             root_motion: Default::default(),
+            ik: Default::default(),
         }
     }
 

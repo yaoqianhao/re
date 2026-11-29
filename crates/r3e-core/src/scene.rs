@@ -153,6 +153,13 @@ pub struct AnimDecl {
     /// 逐字节不变。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_motion: Option<crate::anim_root_motion::RootMotionDecl>,
+    /// 两骨骼 IK 声明（M2 F04，D21 FP5=链 B：显式声明腿链）。
+    ///
+    /// 每条链点名「髋 / 膝 / 脚踝」三节骨骼路径 + 地面偏移 + 权重，语义见
+    /// [`crate::anim_ik`]。省略即不启用 IK，该实例逐帧姿态与 F02 / F03 完全一致（判据④）。
+    /// 空时不输出该键，既有场景重存后逐字节不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ik: Option<crate::anim_ik::IkDecl>,
 }
 
 /// 场景文件里声明的外部资产（P2 起）。路径相对场景文件所在目录解析。
@@ -642,6 +649,7 @@ impl Scene {
 // ── 域子模块：impl Scene 按职责拆分（M2-A04），字段仍归本文件 ──
 mod anim;
 mod anim_blendspace;
+mod anim_ik;
 mod anim_layer;
 mod hierarchy;
 mod io;

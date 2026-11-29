@@ -391,6 +391,56 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 
 **提交**：`feat(m2-F04): 两骨骼脚部 IK 贴地`。
 
+### 7.1 实施记录（2026-11-29 落地）
+
+**提交**：`feat(m2-F04): 两骨 IK 脚部贴地（tests 2533->2547）`，父 `1867476`（F03），本地提交不 push；提交号见 `git log -1`。
+
+**实测落点**（12 文件，+1801 / −6）
+
+| 文件 | 动作 | 实测 |
+|---|---|---|
+| `r3e-core/src/anim_ik.rs` | 新建：`IkDecl` / `IkChainDecl{hip,knee,foot,ground_offset,weight}` / `IkState`（八计数：`frames/solved/clamped/skipped_no_terrain/skipped_nonuniform_scale/skipped_missing_node/skipped_degenerate/rejected_nonfinite`）/ `solve_two_bone`（夹紧到 `L1+L2−IK_REACH_EPS`，`acos` 入参 `clamp(-1,1)`）/ `ground_height` / `is_uniform_scale` | 539 行 |
+| `r3e-core/src/scene/anim_ik.rs` | 新建：`Scene::apply_foot_ik`——链定位、父链世界矩阵**现算**（不读上一帧 `node.world`，带帧内缓存）、`world_now` 就地求值、`blend_rotation` 按 `weight` 混合、判据④⑤⑥的跳过与计数 | 249 行 |
+| `r3e-core/src/scene.rs` | `AnimDecl` 增 `ik: Option<IkDecl>`（`skip_serializing_if`，缺省不落键） | +8 |
+| `r3e-core/src/scene/anim.rs` | `update_animations` 尾部接 `apply_foot_ik()`（D21 FP6=A：③采样 ④写回 ⑤IK 闭环）；同时去掉 `writes.is_empty()` 早退 | +4 / −3 |
+| `r3e-core/src/anim.rs` | `AnimInstance` 增 `pub ik: IkState` | +6 |
+| `r3e-core/src/lib.rs` | `pub mod anim_ik;` 模块注册 | +1 |
+| `r3e-runtime/src/asset_scene.rs` | 装配时 `inst.ik.set_decl(decl.ik.clone())`（仅赋值，无逻辑） | +2 |
+| `r3e-core/tests/anim_event.rs` | F01 既有 `AnimDecl` 字面量补 `ik: None`（编译适配，不改断言） | +1 |
+| `r3e-core/tests/anim_ik.rs` | 新建 14 条 | 583 行 |
+| `r3e-core/tests/anim_ik_rig/mod.rs` | 新建：夹具（spawn 双链髋-膝-脚、`flat`/`wide_flat`/`step_terrain`/`slope_terrain`/`far_terrain`、位模式采样与误差探针） | 349 行 |
+| `assets/scene.schema.json` | `scene_schema_dump` 重生成：仅新增 `IkDecl` / `IkChainDecl` 定义与 `anim.ik` 属性 | +57 |
+| `xtask/tests_baseline.json` | `r3e-core` 726→**740**、`total` 2533→**2547**，`_comment` 追加 F04 增量与「不入 `state_hash`」理由 | 3 改 |
+
+> 硬约束复核：`r3e-runtime/src/app.rs`、`r3e-script/src/lib.rs`、`r3e-core/src/state_hash.rs` **零改动**（diff 未触及）；`gen-capabilities` 仍为 commands **419** / rpc **85** / script_only **334** / domains **18** / invariants **45**（未加 RPC / 命令 / 不变量）；回放金标 `385482eb033d2964` 未漂移（verify 第 4 步 `[replay] 600 帧 / 10 个采样点 / 两次运行哈希完全一致`）；`lint-size` 扫描 490 个 `.rs`，`size_debt` **20 项全部未上涨**；`dep-check` 违规 **0**。`cargo xtask verify` **11 步全绿**。
+
+**判据 → 测试对照（core 14）**
+
+| 判据 | 测试 |
+|---|---|
+| ① 0.15 m 台阶 600 帧双脚误差 < 2 cm | `step_terrain_keeps_both_feet_on_ground_for_600_frames`（实测最大 **0.0008 m**） |
+| ① 25° 坡 600 帧双脚误差 < 2 cm | `slope_terrain_keeps_both_feet_on_ground_for_600_frames`（实测最大 **0.0011 m**） |
+| ② 开根运动时目标随实体平移 | `ik_target_follows_root_motion_instead_of_standing_still`（1 m/s 跑 600 帧：实体 9.85 m、脚踝同量级同步、相对实体偏移恒定，容差 `3·dt·v`；「原地不动」的实现会让脚踝位移掉到 0） |
+| ③ 超伸夹紧、无 NaN/Inf | `overreach_clamps_to_max_reach_without_nan`（地面压到 −1 m，60 帧 ×2 链全被夹紧，`last_reach ≤ L1+L2`，逐帧 `all_finite`）、`solve_two_bone_puts_foot_exactly_on_reachable_target`（可达目标回代 FK 落点等于目标） |
+| ④ 未声明 `ik` 逐帧逐位不变 | `undeclared_ik_leaves_pose_bit_identical`（300 帧位置/旋转/缩放三段 `to_bits` 全等） |
+| ⑤ 无地形 / 点落块外跳过并计数 | `missing_terrain_and_outside_patch_are_counted_as_skips`（两种成因都计 `skipped_no_terrain`，不 panic） |
+| ⑥ 非等比缩放放弃并计数 | `nonuniform_scale_leg_is_skipped_not_approximated`（计 `skipped_nonuniform_scale`，姿态保持不复算） |
+| `ground_offset` 抬升目标 | `ground_offset_lifts_target_above_terrain` |
+| `weight` 语义（补） | `zero_weight_chain_keeps_pose_but_still_solves`、`half_weight_blends_pose_between_rest_and_ground` |
+| 缺关节路径不 panic | `missing_joint_path_counts_and_never_panics`（计 `skipped_missing_node`） |
+| 跨帧幂等（写回不得成为下一帧输入） | `ik_is_idempotent_across_frames_without_anim_tracks`（无轨道输入时第 2 帧起姿态逐位不动） |
+| 落盘契约不变 | `ik_decl_serializes_without_default_keys_and_roundtrips`（缺省 `chains`/`weight`/`ground_offset`/`ik` 均不输出键，往返逐字段相等） |
+
+**与计划的偏差（据实留痕）**
+
+1. **测试分配**：计划 core **+11** / editor-host **+3**，实测 core **+14** / editor-host **+0**。原因：`app.rs` 硬约束零改动后，editor-host 没有新的 IK 入口可断言；IK 阶段挂在 core 的 `update_animations` 尾部（FP6=A），六条判据全部可在 core 侧用 `Scene` + `TerrainPatch` 直接构造，比跨 crate 绕一圈更贴判据本身。`r3e-editor-host` 计数 151→151，总量仍 **+14**。
+2. **文件规模**：计划 core ≈150 / `scene/anim_ik.rs` ≈180，实测 **539 / 249**。原因同 F03——为「可诊断」写足了八类计数与模块级文档（含「为什么不进 `state_hash`」整节），以及父链世界矩阵现算 + 帧内缓存、`blend_rotation` 与旋转混合的边界处理。
+3. **测试文件触发 `lint-size`**：`tests/anim_ik.rs` 一度到 890 行（阈值 800），故把夹具与探针整体抽到 `tests/anim_ik_rig/mod.rs`（349 行，主文件 583 行）；`size_debt` 未新增条目。
+4. **`update_animations` 去掉 `writes.is_empty()` 早退**：IK 挂在写回之后，若沿用早退，「本帧没有轨道写回」的实例（例如只绑了 IK 的静态角色）就永远不跑 IK。实测改为始终进入尾部阶段——无实例声明 `ik` 时 `apply_foot_ik` 首次扫描即返回、零写入，判据④ 的逐位测试兜住这条路径。这是本卡唯一触及既有时序的地方。
+5. **判据② 的一帧先后**：根运动在采样阶段提取、由实体在 `update_animations` 之后写平移，IK 读到的位置比「本帧位移已落地」早一步（D9 的形状）。故断言取「脚踝与实体位移之差 < `3·dt·v`」，而不是严格相等；同时用「相对实体偏移恒定」把「目标留在出生点」的实现钉死。
+6. **schema 由工具重生成**：`AnimDecl.ik` 是落盘字段，`assets/scene.schema.json` 用 `scene_schema_dump` 重生成，手改被禁（+57 全为新增定义与 `anim.ik` 属性）。
+7. **verify 两次红于链接器**：`cargo test --workspace` 报 `undefined reference to core::ptr::drop_glue::<[String]>`（增量缓存损坏，F03 同症）。`cargo clean -p r3e-core` + `CARGO_INCREMENTAL=0` 后 11 步全绿；这是环境问题，与代码无关，留痕备查。
+
 ---
 
 ## 8. F05 判据测试与能力登记
@@ -692,8 +742,8 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | 文档 | ✅ **已入库**：`docs/m2/M2_F_PLAN.md`（2026-11-28；v1 取证稿 + 入库订正三处） |
 | 拍板 | ✅ **已拍板（2026-11-28）**：`FP1`–`FP8` **八项全采方案推荐值** → `M2_DECISIONS.md` `D21` |
 | 基线对齐 | ✅ `B1` 已闭合（`92734ca`）：`tests_baseline.total` = 实测 **2495** |
-| F01–F06 | 🟡 **3 / 6 卡**：F01 ✅（`513c981`，事件轨道数据）、F02 ✅（`d0f85fb`，固定帧触发 + 只读快照）、F03 ✅（本卡，根运动提取与不滑步驱动）、F04–F06 ⬜ 待开工 |
-| 当前基线 | tests 实测 **2533**（F01 +12 后 2507，F02 +12 后 2519，F03 +14 后 2533）、commands **419**、rpc **85**、script_only **334**、domains **18**、invariants **45**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
+| F01–F06 | 🟡 **4 / 6 卡**：F01 ✅（`513c981`，事件轨道数据）、F02 ✅（`d0f85fb`，固定帧触发 + 只读快照）、F03 ✅（`1867476`，根运动提取与不滑步驱动）、F04 ✅（本卡，两骨 IK 脚部贴地）、F05–F06 ⬜ 待开工 |
+| 当前基线 | tests 实测 **2547**（F01 +12 后 2507，F02 +12 后 2519，F03 +14 后 2533，F04 +14 后 2547）、commands **419**、rpc **85**、script_only **334**、domains **18**、invariants **45**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
 | 目标基线（F 后） | tests **2557**、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、`size_debt` 20、`dep_debt` 0 |
 | 关键路径 | 约 **10.5 人日**（含 0.5 天基线对齐与 `FP` 拍板缓冲），严格串行 |
 | 后续改动必读 | 本稿 §2.3（可复用件与行号）/ §3.1（每帧顺序）/ §11（FP1–FP8 与 B1–B7）/ §12（配平）/ §14（R1–R10） |

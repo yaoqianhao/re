@@ -70,6 +70,7 @@ fn roundtrip_fields_equal_and_order_preserved() {
         time: None,
         play: None,
         fps: Some(24),
+        ik: None,
         events: vec![
             AnimEventDecl {
                 clip: Some("idle".into()),

@@ -8,6 +8,7 @@ pub mod anim;
 pub mod anim_blend;
 pub mod anim_event;
 pub mod anim_event_fire;
+pub mod anim_ik;
 pub mod anim_root_motion;
 pub mod blend_space;
 pub mod camera;

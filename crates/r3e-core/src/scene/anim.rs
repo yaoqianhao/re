@@ -151,9 +151,6 @@ impl Scene {
             }
         }
 
-        if writes.is_empty() {
-            return;
-        }
         for (id, transform, strip_position) in writes {
             if let Some(node) = self.nodes.get_mut(&id) {
                 if strip_position {
@@ -165,6 +162,10 @@ impl Scene {
                 }
             }
         }
+
+        // M2 F04（D21 FP6=A）：先根运动后 IK（D9）。挂在写回之后闭环，`app.rs` 零改动；
+        // 没有实例声明 `ik` 时这里在首次扫描后就返回，逐帧姿态与 F02 逐位一致（判据④）。
+        self.apply_foot_ik();
     }
 
     /// 移除绑定了已销毁节点的死绑定（销毁节点后调用，保持实例表干净）。

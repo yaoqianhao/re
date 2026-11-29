@@ -76,6 +76,17 @@
             "null"
           ]
         },
+        "ik": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IkDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "两骨骼 IK 声明（M2 F04，D21 FP5=链 B：显式声明腿链）。\n\n每条链点名「髋 / 膝 / 脚踝」三节骨骼路径 + 地面偏移 + 权重，语义见\n[`crate::anim_ik`]。省略即不启用 IK，该实例逐帧姿态与 F02 / F03 完全一致（判据④）。\n空时不输出该键，既有场景重存后逐字节不变。"
+        },
         "looping": {
           "description": "是否循环，缺省 true。",
           "type": [
@@ -500,6 +511,52 @@
         "string",
         "null"
       ]
+    },
+    "IkChainDecl": {
+      "description": "一条腿链：大腿（髋）→ 小腿（膝）→ 脚踝（脚）。\n\n三个字段都是**节点路径**（大小写不敏感），与 [`crate::AnimBinding::path`] 同口径：\n绑定发生在导入期，路径是资产的原始视图；解析不到时退回场景节点名。",
+      "properties": {
+        "foot": {
+          "description": "脚踝节点路径——它的世界 `x` / `z` 就是目标点的水平位置。",
+          "type": "string"
+        },
+        "ground_offset": {
+          "description": "目标点相对地表的偏移（米），缺省 0（脚底与地表齐平）。",
+          "format": "float",
+          "type": "number"
+        },
+        "hip": {
+          "description": "大腿根（髋）节点路径。",
+          "type": "string"
+        },
+        "knee": {
+          "description": "膝盖节点路径。",
+          "type": "string"
+        },
+        "weight": {
+          "description": "权重（0 到 1），缺省 1（全量应用）。取 0 时姿态逐位不变，可用于斜坡过渡。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "hip",
+        "knee",
+        "foot"
+      ],
+      "type": "object"
+    },
+    "IkDecl": {
+      "description": "场景侧声明的两骨骼 IK（`assets[].anim.ik`）。\n\n字段顺序即落盘顺序：`chains` 为空时不输出该键，故既有场景重存后逐字节不变（判据④）。",
+      "properties": {
+        "chains": {
+          "description": "腿链声明，**保声明序**（同一条腿重复声明按出现顺序各解一次）。",
+          "items": {
+            "$ref": "#/$defs/IkChainDecl"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
     },
     "LightDesc": {
       "properties": {

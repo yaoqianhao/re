@@ -484,6 +484,8 @@ pub(crate) fn spawn_asset_anim(
     // M2 F03：根运动声明随实例走（真源仍是 `assets[].anim.root_motion`）。
     // 未声明时这里置 `None`，实例的逐帧姿态与 F02 逐位一致。
     inst.root_motion.set_decl(decl.root_motion.clone());
+    // M2 F04：脚部 IK 声明随实例走（真源仍是 `assets[].anim.ik`）。
+    inst.ik.set_decl(decl.ik.clone());
     let tracks = inst.track_count();
     let duration = inst.clip.duration;
     scene.add_anim_instance(inst);
