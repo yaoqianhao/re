@@ -4,11 +4,11 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 419,
-    "rpc": 85,
-    "script_only": 334,
+    "commands": 425,
+    "rpc": 87,
+    "script_only": 338,
     "domains": 18,
-    "invariants": 45
+    "invariants": 46
   },
   "domains": [
     "scene",
@@ -144,6 +144,29 @@
       "since": "M0-backfill"
     },
     {
+      "name": "anim_event_overflow",
+      "domain": "anim",
+      "rpc": null,
+      "params": [],
+      "returns": "i64",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "M2-F05"
+    },
+    {
+      "name": "anim_events",
+      "domain": "anim",
+      "rpc": "anim.events",
+      "params": [
+        "|",
+        "&str"
+      ],
+      "returns": "Array/Array",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "M2-F05"
+    },
+    {
       "name": "anim_fade",
       "domain": "anim",
       "rpc": null,
@@ -166,6 +189,59 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "anim_ik_chains",
+      "domain": "anim",
+      "rpc": "anim.ik",
+      "params": [
+        "&str"
+      ],
+      "returns": "Array",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "M2-F05"
+    },
+    {
+      "name": "anim_ik_clear",
+      "domain": "anim",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "M2-F05"
+    },
+    {
+      "name": "anim_ik_set_chain",
+      "domain": "anim",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str",
+        "&str",
+        "&str",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "M2-F05"
+    },
+    {
+      "name": "anim_ik_stats",
+      "domain": "anim",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "M2-F05"
     },
     {
       "name": "anim_info",
@@ -5181,6 +5257,11 @@
     }
   ],
   "invariants": [
+    {
+      "code": "anim.event_frame_out_of_range",
+      "layer": "refs",
+      "severity": "error"
+    },
     {
       "code": "anim.name.empty",
       "layer": "refs",

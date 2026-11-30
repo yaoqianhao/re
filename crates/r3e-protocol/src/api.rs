@@ -28,9 +28,11 @@ use crate::terrain::{
 };
 use crate::verify::VerifyQuery;
 
+mod anim;
 mod nav;
 mod prefab;
 
+pub use anim::AnimApi;
 pub use nav::NavApi;
 pub use prefab::{PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
 
@@ -43,8 +45,9 @@ pub use prefab::{PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
 /// 其余实现方写一个空的 `impl NavApi for .. {}` 就沿用「未实现」缺省。
 ///
 /// 继承 [`PrefabApi`]：prefab 两条（`prefab.spawn` / `prefab.info`）在 [`prefab`]
-/// 子模块里定义，口径同上——只实现不动的那部分，其余走缺省。
-pub trait EngineApi: NavApi + PrefabApi {
+/// 子模块里定义；继承 [`AnimApi`]：anim 两条（`anim.events` / `anim.ik`）在
+/// [`anim`] 子模块里定义。口径同上——只实现不动的那部分，其余走缺省。
+pub trait EngineApi: NavApi + PrefabApi + AnimApi {
     fn info(&mut self) -> EngineInfo;
 
     fn scene_list(

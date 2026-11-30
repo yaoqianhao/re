@@ -199,6 +199,34 @@ pub enum IkSkip {
     Degenerate,
 }
 
+/// 一帧 IK 阶段的计数快照（M2 F05，脚本面只读出口）。
+///
+/// 与 [`IkState`] 的逐条访问器等价，只是摊成一份可整体取走的 `Copy` 值：
+/// 脚本侧 `anim_ik_stats` 一次拿全十个字段，不必连调十次。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct IkStats {
+    /// 跑过 IK 阶段的帧数（该帧至少尝试了一条腿）。
+    pub frames: u64,
+    /// 成功解出的腿次数（含被夹紧的）。
+    pub solved: u64,
+    /// 因目标超出可达距离被夹紧的次数。
+    pub clamped: u64,
+    /// 无地形 / 不在地表内而跳过的次数。
+    pub skipped_no_terrain: u64,
+    /// 父链非等比缩放而跳过的次数。
+    pub skipped_nonuniform_scale: u64,
+    /// 关节路径解析不到或层级不成立而跳过的次数。
+    pub skipped_missing_node: u64,
+    /// 腿长为零 / 目标与髋部重合 / 解算非有限而跳过的次数。
+    pub skipped_degenerate: u64,
+    /// 解算结果非有限、写回被拒的次数（应恒为 0）。
+    pub rejected_nonfinite: u64,
+    /// 最近一次成功解算的夹紧残差（米）。
+    pub last_error: f32,
+    /// 最近一次成功解算的实际可达距离（米）。
+    pub last_reach: f32,
+}
+
 /// 实例级的 IK 运行期状态（**不进序列化、不进 `state_hash`**）。
 ///
 /// 声明随实例走（`set_decl`），计数按帧累积、可 `reset_counters`。与
@@ -302,6 +330,22 @@ impl IkState {
         self.rejected_nonfinite = 0;
         self.last_error = 0.0;
         self.last_reach = 0.0;
+    }
+
+    /// 一次取走全部计数与两个最近值（脚本面 `anim_ik_stats` 的唯一出口）。
+    pub fn stats(&self) -> IkStats {
+        IkStats {
+            frames: self.frames,
+            solved: self.solved,
+            clamped: self.clamped,
+            skipped_no_terrain: self.skipped_no_terrain,
+            skipped_nonuniform_scale: self.skipped_nonuniform_scale,
+            skipped_missing_node: self.skipped_missing_node,
+            skipped_degenerate: self.skipped_degenerate,
+            rejected_nonfinite: self.rejected_nonfinite,
+            last_error: self.last_error,
+            last_reach: self.last_reach,
+        }
     }
 
     /// 第 `index` 条链「IK 之前」的局部旋转快照（场景侧解算前还原用）。

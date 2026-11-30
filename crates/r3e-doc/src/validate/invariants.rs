@@ -129,6 +129,12 @@ pub const ISSUE_CODES: &[IssueCode] = &[
         layer: "refs",
         severity: Severity::Error,
     },
+    // M2-F05：事件帧号折算出的时刻必须落在片段时长内，否则运行期永不触发。
+    IssueCode {
+        code: "anim.event_frame_out_of_range",
+        layer: "refs",
+        severity: Severity::Error,
+    },
     IssueCode {
         code: "skin.name.empty",
         layer: "refs",

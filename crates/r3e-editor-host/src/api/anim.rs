@@ -2,6 +2,8 @@
 //!
 //! 由 M0-S2 从单体 `api.rs` 搬入：`self` → `api`，其余语句未改写。
 
+use r3e_core::anim_event_fire::FiredEvent;
+
 use super::support::*;
 use super::*;
 
@@ -161,4 +163,105 @@ pub(super) fn scene_anim_layer_set(
         "layer": anim_layer_value(&patch.instance, layer),
     }))
     })
+}
+
+// ---------------- M2-F05：动画事件队列 / 脚部 IK 诊断（两条只读 RPC） ----------------
+//
+// 两条都只**采样**运行期状态：读事件快照不消费队列、读 IK 计数不推进解算，因此
+// 不动 `state_hash`、不进脏标记。字段命名沿用宿主既有风格（`snake_case`），与脚本面
+// `r3e-script/src/api/anim_events.rs` 的 `event_map` / `chain_map` / `stats_map`
+// **逐字段同名**——面板上的数一旦和脚本抓到的不是一回事，排查会先怀疑引擎。
+
+/// 事件队列快照（`anim.events`）：`count` / `overflow` / `events[]`。
+///
+/// `count` 是**截断前**的总条数（`limit` 只截 `events` 数组）：否则调用方无法区分
+/// 「真没事件」与「被我截掉了」。`limit` 省略即不截断。
+pub(super) fn anim_events(
+    api: &mut LocalEngineApi<'_>,
+    instance: Option<&str>,
+    limit: Option<usize>,
+) -> Result<Value, RpcFailure> {
+    let scene = api.scene.borrow();
+    // 显式点名却查不到实例 → 参数错误；不点名 = 全部实例（合法的「没事件」）。
+    if let Some(name) = instance {
+        if scene.anim_instance(name).is_none() {
+            return Err(RpcFailure::invalid_params(format!(
+                "没有名为 `{name}` 的动画实例"
+            )));
+        }
+    }
+    let events: Vec<&FiredEvent> = match instance {
+        Some(name) => scene
+            .anim_events()
+            .iter()
+            .filter(|e| e.instance == name)
+            .collect(),
+        None => scene.anim_events().iter().collect(),
+    };
+    let count = events.len();
+    let events: Vec<Value> = events
+        .into_iter()
+        .take(limit.unwrap_or(usize::MAX))
+        .map(|e| {
+            json!({
+                "instance": e.instance,
+                "clip": e.clip,
+                "frame": e.frame,
+                "name": e.name,
+                // 与脚本面同口径：缺载荷给空串，判空即可，不必再分「没有」和「为空」。
+                "payload": e.payload.clone().unwrap_or_default(),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "count": count,
+        "overflow": scene.anim_event_overflow(),
+        "events": events,
+    }))
+}
+
+/// 脚部 IK 声明与逐帧计数（`anim.ik`）：`instance` / `chains[]` / `stats{}`。
+///
+/// 实例不存在回参数错误（与 `anim.events` 同口径）：IK 链是「某条腿的声明」，
+/// 回空数组会让人以为「实例在、只是没声明腿」。
+pub(super) fn anim_ik(api: &mut LocalEngineApi<'_>, instance: &str) -> Result<Value, RpcFailure> {
+    let scene = api.scene.borrow();
+    let inst = scene
+        .anim_instance(instance)
+        .ok_or_else(|| RpcFailure::invalid_params(format!("没有名为 `{instance}` 的动画实例")))?;
+    let chains: Vec<Value> = inst
+        .ik
+        .decl()
+        .map(|decl| {
+            decl.chains
+                .iter()
+                .map(|c| {
+                    json!({
+                        "hip": c.hip,
+                        "knee": c.knee,
+                        "foot": c.foot,
+                        "ground_offset": c.ground_offset,
+                        "weight": c.weight,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let stats = inst.ik.stats();
+    Ok(json!({
+        "instance": inst.name,
+        "chains": chains,
+        "stats": {
+            "frames": stats.frames,
+            "solved": stats.solved,
+            "clamped": stats.clamped,
+            "skipped_no_terrain": stats.skipped_no_terrain,
+            "skipped_nonuniform_scale": stats.skipped_nonuniform_scale,
+            "skipped_missing_node": stats.skipped_missing_node,
+            "skipped_degenerate": stats.skipped_degenerate,
+            "rejected_nonfinite": stats.rejected_nonfinite,
+            "last_error": stats.last_error,
+            "last_reach": stats.last_reach,
+        },
+    }))
 }

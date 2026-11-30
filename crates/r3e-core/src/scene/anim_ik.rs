@@ -20,7 +20,8 @@ use glam::{Mat4, Quat};
 use super::*;
 use crate::anim::AnimBinding;
 use crate::anim_ik::{
-    ground_height, is_uniform_scale, quat_from_matrix, solve_two_bone, IkChainDecl, IkSkip, LegPose,
+    ground_height, is_uniform_scale, quat_from_matrix, solve_two_bone, IkChainDecl, IkDecl, IkSkip,
+    IkStats, LegPose,
 };
 
 impl Scene {
@@ -176,6 +177,73 @@ fn blend_rotation(current: Quat, want: Quat, weight: f32) -> Quat {
     } else {
         current.slerp(want, weight).normalize()
     }
+}
+
+/// 脚本面（M2 F05）：IK 声明与诊断计数的读写入口。
+///
+/// 四条方法只碰 `AnimInstance.ik` 这条运行期状态，**不解算、不改姿态**：声明是「下
+/// 一帧按什么解」的输入，计数是「上一帧解得怎样」的输出，几何仍全在
+/// [`Scene::apply_foot_ik`] 里做。实例名不存在时读返回 `None`、写返回 `false`，
+/// 脚本据此就能判断该不该先建模。
+impl Scene {
+    /// 读某实例当前的腿链声明（按声明序克隆）；实例不存在返回 `None`。
+    ///
+    /// 未声明过 IK 的实例返回空 `Vec`（而不是 `None`）——「实例在、链没有」和「实例
+    /// 都没有」是两种不同的脚本处境，前者可以接着 `anim_ik_set_chain` 加链。
+    pub fn anim_ik_chains(&self, instance: &str) -> Option<Vec<IkChainDecl>> {
+        let inst = self.anim_instance(instance)?;
+        Some(inst.ik.decl().map(|d| d.chains.clone()).unwrap_or_default())
+    }
+
+    /// 追加（或替换）一条腿链；实例不存在、或三个关节路径有空串时返回 `false`。
+    ///
+    /// 「同一条链」的判定用髋 / 膝 / 脚三路径（大小写不敏感，与解算期
+    /// [`resolve_node`] 的匹配口径一致）：命中则原位替换，否则追加到声明末尾——保声明
+    /// 序即保解算序，重复调用不会让同一条腿越堆越多。写入后链表非空即视为启用，
+    /// 下一帧 `apply_foot_ik` 生效。
+    pub fn anim_ik_set_chain(&mut self, instance: &str, chain: IkChainDecl) -> bool {
+        if chain.hip.trim().is_empty()
+            || chain.knee.trim().is_empty()
+            || chain.foot.trim().is_empty()
+        {
+            return false;
+        }
+        let Some(inst) = self.anim_instance_mut(instance) else {
+            return false;
+        };
+        let mut chains = inst.ik.decl().map(|d| d.chains.clone()).unwrap_or_default();
+        match chains.iter_mut().find(|c| same_chain(c, &chain)) {
+            Some(existing) => *existing = chain,
+            None => chains.push(chain),
+        }
+        inst.ik.set_decl(Some(IkDecl::new(chains)));
+        true
+    }
+
+    /// 清空某实例的全部腿链声明（`ik` 回到「未声明」，等价于没写该键）；实例不存在
+    /// 返回 `false`。
+    ///
+    /// 只清声明、不动计数：清空后 `anim_ik_stats` 仍能读到清空前的累计值，便于脚本
+    /// 在「关掉 IK」之后对账。
+    pub fn anim_ik_clear(&mut self, instance: &str) -> bool {
+        let Some(inst) = self.anim_instance_mut(instance) else {
+            return false;
+        };
+        inst.ik.set_decl(None);
+        true
+    }
+
+    /// 读某实例的 IK 计数快照；实例不存在返回 `None`（未跑过 IK 的实例返回全零）。
+    pub fn anim_ik_stats(&self, instance: &str) -> Option<IkStats> {
+        Some(self.anim_instance(instance)?.ik.stats())
+    }
+}
+
+/// 两条声明是不是「同一条腿」：髋 / 膝 / 脚三路径大小写不敏感全等。
+fn same_chain(a: &IkChainDecl, b: &IkChainDecl) -> bool {
+    a.hip.eq_ignore_ascii_case(&b.hip)
+        && a.knee.eq_ignore_ascii_case(&b.knee)
+        && a.foot.eq_ignore_ascii_case(&b.foot)
 }
 
 /// 解析一条腿链的三个节点。

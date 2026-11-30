@@ -31,7 +31,7 @@ use r3e_core::{LocalLight, LocalLightKind, Node, ObjectDesc, Scene};
 use r3e_core::{ShadowSettings, MAX_CASCADES, MAX_SCENE_STACK};
 use r3e_doc::Document;
 use r3e_editor::{
-    AnimLayerPatch, AudioSpatialPatch, CastQuery, CharacterBindQuery, CharacterNameQuery,
+    AnimApi, AnimLayerPatch, AudioSpatialPatch, CastQuery, CharacterBindQuery, CharacterNameQuery,
     CharacterStepQuery, CharacterTeleportQuery, EngineApi, EngineInfo, EnvironmentMapPatch,
     EnvironmentPatch, LightPatch, ListenerPatch, MaterialPatch, MaterialUpsert, MeshStatsQuery,
     NavApi, NavBakeOptions, NavFileTarget, NavNearestQuery, NavPathQuery, NavPointQuery,
@@ -464,6 +464,28 @@ impl PrefabApi for LocalEngineApi<'_> {
     }
     fn prefab_info(&mut self, req: PrefabInfoRequest) -> Result<Value, RpcFailure> {
         prefab::prefab_info(self, req)
+    }
+}
+
+/// 动画诊断两条（M2-F05）：`anim.events` / `anim.ik`。
+///
+/// 与 [`NavApi`] / [`PrefabApi`] 同样单独成块，理由同样是分层对齐：协议层是
+/// `EngineApi: AnimApi` 子 trait，缺省实现回 `METHOD_NOT_FOUND`，宿主这边一句话
+/// 委托，回包整形（字段名 / 截断口径 / 实例不存在）全在 `api::anim` 子模块。
+///
+/// 余下四条动画诊断命令（`anim_event_overflow` / `anim_ik_set_chain` /
+/// `anim_ik_clear` / `anim_ik_stats`）不在本块：它们没有 RPC 入口，只在脚本侧有
+/// 注册点（`r3e-script/src/api/anim_events.rs`）。
+impl AnimApi for LocalEngineApi<'_> {
+    fn anim_events(
+        &mut self,
+        instance: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<Value, RpcFailure> {
+        anim::anim_events(self, instance, limit)
+    }
+    fn anim_ik(&mut self, instance: &str) -> Result<Value, RpcFailure> {
+        anim::anim_ik(self, instance)
     }
 }
 

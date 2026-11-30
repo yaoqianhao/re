@@ -1,9 +1,14 @@
-//! 引用存在性：动画绑定 / 蒙皮关节 / 形变实例指向的节点必须真的在场景里。
+//! 引用存在性：动画绑定 / 蒙皮关节 / 形变实例指向的节点必须真的在场景里，动画事件
+//! 的帧号必须真的落在片段时长内（M2-F05）。
 //!
 //! 这类悬空引用是删除节点后最容易留下的残留：`despawn` 会剪 skins 引用（实测已做），
 //! 但热重载、脚本手动写 Vec、以及外部反序列化都可能绕过那层保护，所以校验器要兜住。
 
-use r3e_core::Scene;
+use r3e_core::{
+    anim::AnimInstance,
+    anim_event::{event_fps, EventSpan},
+    Scene,
+};
 
 use super::Issue;
 
@@ -26,6 +31,7 @@ fn check_animations(scene: &Scene, out: &mut Vec<Issue>) {
                 "动画实例名为空，脚本无法按名字定位",
             ));
         }
+        check_anim_event_frames(anim, i, out);
         for (j, binding) in anim.bindings.iter().enumerate() {
             if scene.get(binding.node).is_none() {
                 out.push(Issue::error(
@@ -37,6 +43,45 @@ fn check_animations(scene: &Scene, out: &mut Vec<Issue>) {
                     ),
                 ));
             }
+        }
+    }
+}
+
+/// 事件帧号越界（M2-F05）：帧号折算出的时刻必须落在片段时长内。
+///
+/// 帧号 `n` 的时间窗是 `[n/fps, (n+1)/fps)`（D21 FP2=B，`fps` 缺省 30）。一旦
+/// `n/fps >= duration`，这条事件在**任何**播放进度下都不会被 `events_in_span` 命中：
+/// 落盘能存、运行期永不触发，属于「写得出来但语义为假」的声明，静态层直接判 error，
+/// 而不是等美术发现「爆炸声怎么没了」。
+///
+/// 三类刻意不判，避免假阳性：
+/// - 声明带 `clip` 且不等于本实例片段名：时长在另一段片段上，静态层看不到；
+/// - 片段时长为 0（空片段）：边界本身无意义，由片段自身的校验负责；
+/// - `fps` 非法：反序列化已拦 `0`，这里按缺省 30 fps 折算。
+fn check_anim_event_frames(anim: &AnimInstance, i: usize, out: &mut Vec<Issue>) {
+    let duration = anim.clip.duration;
+    if duration <= 0.0 {
+        return;
+    }
+    let fps = event_fps(anim.event_fps);
+    for (j, event) in anim.events.iter().enumerate() {
+        if let Some(clip) = &event.clip {
+            if !clip.eq_ignore_ascii_case(&anim.clip.name) {
+                continue;
+            }
+        }
+        // 用与运行期完全相同的折算函数，避免「校验一套、采样另一套」的两套口径。
+        let start = EventSpan::new(event.frame, fps).start;
+        if start >= duration {
+            out.push(Issue::error(
+                "anim.event_frame_out_of_range",
+                format!("animations[{i}].events[{j}].frame"),
+                format!(
+                    "动画「{}」的事件帧号 {}（{fps} fps）折算为 {start:.3}s，超出片段时长 \
+                     {duration:.3}s，运行期永不触发",
+                    anim.name, event.frame
+                ),
+            ));
         }
     }
 }
