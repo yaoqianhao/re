@@ -798,6 +798,7 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | F01–F06 | ✅ **6 / 6 卡**：F01 ✅（`513c981`，事件轨道数据）、F02 ✅（`d0f85fb`，固定帧触发 + 只读快照）、F03 ✅（`1867476`，根运动提取与不滑步驱动）、F04 ✅（两骨 IK 脚部贴地）、F05 ✅（动画事件与 IK 命令面及不变量）、F06 ✅（`bc24f2d`，地形行走可玩性回归：`assets/labs/anim_terrain/` + core 三条判据 + runtime 音频计数） |
 | F07 追加卡 | ✅ **收口（2026-12-02）**：根位移与实体变换解耦落地，见 §16；旧动画根位移驱动路径退役，改为「实体是位置权威」+ 反向守卫测试 |
 | F08–F15 补齐卡 | ⏳ **已规划未开工（2026-12-02）**：几何不穿插 8 项补齐已拆成卡表并排定优先级，见 §19（最小肉眼可验证闭环 = F08 + F09；P0 为 F08 / F09） |
+| F16–F20 四足适配卡 | ⏳ **已规划未开工（2026-12-02）**：`assets/Animation/Akita_IP.fbx`（52 骨 / 88 clip）纳入四足动画与回归，见 §20（P0 = F16 + F17；F20 收口依赖 F08 / F09 / F11 / F13） |
 | 当前基线 | tests 实测 **2562**（F01 +12 后 2507，F02 +12 后 2519，F03 +14 后 2533，F04 +14 后 2547，F05 +6 后 2553，F06 +4 后 2557，F07 净 +5 后 2562）、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、写点台账 **256**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
 | 目标基线（F 后） | tests **2562**、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、`size_debt` 20、`dep_debt` 0 |
 | 关键路径 | 约 **10.5 人日**（含 0.5 天基线对齐与 `FP` 拍板缓冲），严格串行 |
@@ -1538,6 +1539,188 @@ invariants 增量归属：位置写入经执行层（F08）、IK 地面目标为
 | **飞行单位侧向避让** | §18.6 飞行专项（悬停软约束、上下界 clamp、`mode_override`、banking）尚未开工，侧向避让属其后续；本批只解决地面单位的几何穿插。 |
 
 ---
+
+## 20. 四足动画资产适配（Akita_IP，F16–F20）
+
+> **依据**：2026-12-02 对 `assets/Animation/Akita_IP.fbx` 与本仓动画 / IK / 碰撞 / 事件 / 回归链路的只读核查（结构化解析 FBX 头与 Connections、逐 clip 统计曲线、逐文件:行号核对）。本节只给可执行卡与判据，不复制核查原始输出。
+> **前提判定**：该资产**数据完备但完全未声明化**——全仓对 `akita` 仅命中文件名本身 1 处，无 `.r3e.json`、无骨架 / clip 声明、无场景引用。FBX 导入链路已具备（`crates/r3e-asset/src/importer.rs:32-48` 的 `FbxImporter` + ufbx 0.11.5，`lib.rs:795-873` 自动提取 88 个 clip），**不需要 FBX→glTF 转换**。真正的缺口是四处人形硬绑定：IK 固定「髋→膝→脚踝」三节点两骨、碰撞体只有竖直人形胶囊、动画事件表在 spawn 时一次写死、回归夹具双足硬编码。F16–F20 即为此补齐。
+> **状态**：**已规划未开工**（2026-12-02）。字段口径同 §19。
+
+### 20.1 开工实测真值（2026-12-02 只读打点，开工须用 `--dump-asset` / `--dump-anim` 复核）
+
+| 项 | 实测值 | 影响 |
+|---|---|---|
+| 文件 | 24.8 MiB（25,981,532 B），mtime 2026-12-02 15:46 | 无资产体积门禁，须在 F20 补观测 |
+| 单位 | `UnitScaleFactor=100`（厘米建模）→ ufbx `unit_meters=1.0`，与 `TARGET_UNIT_METERS=1.0` 一致 | **`scale` 取 1.0，禁止照抄 TwinSword 的 `scale: [0.01,0.01,0.01]`**；仍须 `--dump-asset` 实测确认 |
+| 轴口径 | `+X right / +Y up / +Z front`（`crates/r3e-asset/src/lib.rs:536-550`） | 直视 +Z，与既有资产一致 |
+| 骨架 | 52 骨（`LimbNode 52` / `Cluster 52` 互证） | 逐层建节点可复用 `asset_scene.rs:304-363` |
+| 主干 | `Root_bone > Spine_base > Spine_01..05 > neck/head`，尾 `tail_01..05` | 根唯一，符合「实体是位置权威」口径 |
+| 每条腿 | **6 站点 / 5 段骨**：`hip_f→thigh_f→leg_f→shin_f→foot_f→claws_f`（后腿 `hip_b→…→claws_b` 同构；另有 `Helper_*` 辅助骨） | 三节点两骨 IK 必然有 2 段落在覆盖外，见 F17 |
+| 体尺 | 网格 4065 顶点 / ~4142 三角；bbox `X 0.2248 × Y 0.6383 × Z 0.9689` m | 竖直胶囊表达不足，见 F18 |
+| clip | 88 个 AnimationStack，全部 `Arm_Dog|` 前缀，覆盖 `Walk_* / Trot_* / Run_* / Idle_1..5 / Attack_* / Jump_* / Death_* / Hit_* / Crouch_* / Turn_* / Swim_* / Sitting_* / Lie_* / Digging_* / Drink_* / Eat_* / Fall_* / Pissing` | 全部自动注册进场景，运行期 `set_anim_clip` 可切 |
+| 根位移 | 仅 4 个 clip 的 `Root_bone` 平移明显非零（`Attack_run_IP`、`Attack_trot_IP`、`Jump_place`、`Jump_trot_IP`），其余为原地动画 | 与 M2 后「根位移采样置零、实体推位移」天然一致，不构成新缺口 |
+| 循环标记 | FBX 不携带；`anim.looping` 为声明字段，需人工判定（`_loop` 后缀可作线索） | F16 逐 clip 落表 |
+
+### 20.2 卡表
+
+#### F16 —— 四足资产接入：打点与声明样板（P0）
+
+**目标**：把 `Akita_IP.fbx` 变成可被场景加载的**动画数据源**——实测单位 / 轴 / 52 骨路径 / 88 clip，产出 `assets/labs/anim_quadruped/quadruped.r3e.json`（`spawn=false`，只作数据源），步态用单实例 + `set_anim_clip` 切换，不重复加载 24.8 MiB。
+
+**依赖**：无（可立即开工）。**F17 依赖本卡产出的链路径口径**。
+
+**改动落点**：
+- `assets/labs/anim_quadruped/quadruped.r3e.json`（新建）：样板照 `assets/labs/anim_terrain/anim_terrain.r3e.json` 的 `assets[0]`（`spawn=false`，`anim.clip/looping/fps/events/ik.chains` 字段）。
+- 只读参照：`crates/r3e-asset/src/lib.rs:795-873`（`extract_animations`，clip 名 = AnimationStack 名）、`crates/r3e-runtime/src/asset_scene.rs:436-457`（`set_anim_clip` / `set_anim_clip_fade`）。
+- **禁止**在 `crates/r3e-asset/src/lib.rs` 里加代码：该文件在 `xtask/size_debt.json` 已登记 1859 行（limit 800，只降不涨）。
+
+**验收判据**（可自动化 / 可复现）：
+1. `--dump-asset` / `--dump-anim` 输出与本表 20.1 逐项一致（单位、52 骨、88 clip、bbox），数值写回本节；
+2. 声明加载后 88 个 clip 全部注册，`set_anim_clip` 在 `Walk_*` / `Trot_*` / `Idle_1_*` 间切换成功且不重建实例；
+3. 同一场景内声明两次 `Akita_IP` 不出现 `#1` 后缀的重复实例（单实例口径成立）。
+
+**门禁影响**：tests **+2**（`r3e-asset/tests` 1 条：结构计数冒烟（52 骨 / 88 clip / bbox），**不进主测试流**，用 `#[ignore]` 或 feature 隔离，避免 24.8 MiB 拖慢该 crate；`r3e-runtime/tests` 1 条：单实例 + 切 clip 不重复加载）；写点台账 **±0**；invariants **0**；`size_debt` **0**。
+
+**风险与回滚**：单位照抄 TwinSword 的 0.01 会让狗缩成 1 cm，是本卡最大坑，必须以 dump 实测为准；88 clip × 41976 曲线一次导入的耗时与内存当前**无任何门禁与观测**（首次导入可能数十秒）。回滚：删除 lab 目录即完全回退，无代码改动。
+
+#### F17 —— 四足 IK：爪底锚点与链扩展（P0）
+
+**目标**：让四足 4 条腿的**爪底**贴地。现状三节点两骨 + 直接父子约束（`anim_ik.rs:1,105,110`、`scene/anim_ik.rs:72-74`）在 5 段腿上必然漏 2 段（`foot_*` + `claws_*`），「爪贴地」无锚点。分两步走，先让肉眼可判，再升精度：
+- **v1（折叠口径）**：`foot_*` + `claws_*` 视为刚性末端，IK 仍解 `hip→…→shin` 段，末端偏移由绑定位姿推导「踝（`shin` 末端）→ 爪底」向量，`ground_offset` 取该偏移的竖直分量，不再硬编码 0.0；
+- **v2（3 骨扩展）**：把链扩为「上段 / 中段 / 下段 + 末端」四站点解算，爪底 pitch 随坡面。
+
+**依赖**：F16（链路径前缀口径必须实测确认：`thigh_f.L` 还是 `Akita_IP/Root_bone/.../thigh_f.L`，`scene/anim_ik.rs:250-276` 的 `resolve_node` 不剥离前缀）；F09（脚底口径的通用化——建议 F09 就把「末端骨骼 + 偏移」做成通用形式，四足直接复用，避免二次改）。
+
+**改动落点**：
+- `crates/r3e-core/src/anim_ik.rs:1,105,110`：链结构由「三节点两骨」扩为「末端骨骼 + 末端偏移 + 可选 3 段」；`:51-52` `DEFAULT_IK_GROUND_OFFSET` 改为绑定姿态推导（人形与四足共用推导逻辑，缺省不猜）。
+- `crates/r3e-core/src/scene/anim_ik.rs:72-74`（父子链校验）、`:109-115`（目标点构造）、`:151-165`（写回集合）、`:250-276`（路径解析）。
+- 行数约束：`anim_ik.rs` 583 行、`scene/anim_ik.rs` 317 行，逼近 800 上限，新增解算须拆到新文件（如 `anim_ik_chain.rs`），**不得撑大既有文件**。
+
+**验收判据**（可量化）：
+1. 4 条链同时生效（`anim_ik_chains` 报 4），前腿 / 后腿按 `*_f` / `*_b` 分组统计；
+2. 爪底相对地表 `|Δ| < 0.02 m`（沿用 `ramp_accuracy` 2 cm 包络），平地 + 5° / 15° / 30° / 40° 坡面逐档断言；
+3. `Trot` 步态 600 帧无爪底持续入地（同足连续 3 帧 `Δ < -0.02 m` 判失败）；
+4. 链路径口径实测记录入文档：错误路径必须显式 `MissingNode`，不允许静默按前缀猜测。
+
+**门禁影响**：tests **+6**（`r3e-core/tests` 6 条：4 链生效、平地爪底 2 cm、四档坡面、Trot 600 帧不入地、错误路径报 `MissingNode`、末端偏移可由绑定位姿推导）；写点台账 **±0**；invariants **+2**（IK 末端锚点必须为爪底 / 脚底口径；链路径解析不得静默回退到前缀猜测）；`size_debt` **+1**（新增链解算文件）。
+
+**风险与回滚**：v1 折叠口径下爪的 pitch 不随坡面，陡坡会出现「爪面翘起」（视觉可接受但不达标，须在文档标注为已知限制）；3 骨扩展的解析解在髋部限位下可能无解，须保留 v1 回退路径。回滚：链声明退回三节点两骨即恢复现状。
+
+#### F18 —— 四足体尺与碰撞体口径（P1）
+
+**目标**：给四足一套**非人形**碰撞口径，不再靠「加大 radius」蒙混。量化现状代价：竖直胶囊固定 +Y 且硬约束 `height >= 2*radius`（`crates/r3e-character/src/config.rs:15,142-167`、`crates/r3e-physics/src/port/mod.rs:109-134`），要覆盖 0.9689 m 体长须 `radius ≥ 0.4845` → 被逼到 `height ≥ 0.969`，比实际身高 0.6383 m 高 **0.331 m**，横向空出 **0.372 m**（0.4845 − 0.1124）——狗身前后各露 0.165 m 可穿墙、0.7 m 宽通道进不去、贴墙到 0.37 m 就判撞墙；若改按身高取 `radius = 0.319`，则首尾各 0.165 m 落在胶囊外，穿模无判据。
+
+**方案（v1，不引入横向胶囊）**：新增 `body_profile` 声明（取值 `quadruped`），允许 `height` 与 `radius` 解耦（`height >= 2*radius` 仅对人形生效），并用**双截胶囊**（前躯 + 后躯，各带自身 radius / height，沿 +Z 前后排布）近似体长；Rapier 侧复用现有 `ParryCapsule::new_y` 实例化两次（`rapier_backend.rs:623,658`）。
+
+**依赖**：F12（`max_penetration` 与 `SKIN` 参数拆分落地后，四足参数才有挂点）。
+
+**改动落点**：
+- `crates/r3e-character/src/config.rs:15,142-167`（`body_profile` 与解耦校验）、`:82-139`（越界校验风格照抄）。
+- `crates/r3e-core/src/character.rs`（`CharacterSpec` 增加 profile 字段）。
+- `crates/r3e-physics/src/port/mod.rs:109-134`（多段胶囊的 `support_under` / 底面口径）、`rapier_backend.rs:623,658`（两段实例化）、`builtin_backend.rs:434-512`（AABB 近似同口径）。
+
+**验收判据**（可量化）：
+1. 四足声明合法通过，人形声明仍受 `height >= 2*radius` 约束（回归不破）；
+2. 0.7 m 宽通道可通过（不误判撞墙）；贴墙间隙 ≤ 0.15 m 才判撞（对照当前 0.37 m）；
+3. 首尾露出胶囊外长度 < 0.05 m（前后各测）；
+4. 两段之间不漏检：构造横向 0.3 m 障碍穿越用例，命中 ≥ 1 次。
+
+**门禁影响**：tests **+4**（`r3e-character/tests` 2 条：四足声明合法 + 人形约束不破、越界参数被拒；`r3e-physics/tests` 2 条：双截胶囊底面口径、腰缝不漏检）；写点台账 **±0**；invariants **+1**（非人形碰撞体不得复用人形 `height >= 2*radius` 约束）；`size_debt` **0**。
+
+**风险与回滚**：两段胶囊在台阶边缘可能「翻越」或抖动（两段分别判 grounded）；`support_under` 由单点变两点，所有依赖「单一支撑面」的既有断言需复核。回滚：`body_profile` 缺省即人形单胶囊，四足退回加大 radius 的近似口径。
+
+#### F19 —— 四足事件与音频相位（P1）
+
+**目标**：四足要 4 足触地事件（`sfx.paw.fl / fr / bl / br`）且**随步态变化**。现状事件结构本身够用（`{frame,name,payload}`，无枚举、无左右脚硬编码），但事件表在 spawn 时一次性拷进实例、切 clip 不动事件、且无运行期改表命令（`asset_scene.rs:484-496`、`scene/anim.rs:356-371`）——`Walk`→`Trot` 后事件仍是最初那套，落爪相位不同即音效错拍。
+
+**路线（按成本递增，默认走 ①）**：
+- ① **声明侧按步态分实例**（零代码）：每个步态一份 `assets[]` 条目（`spawn=false`），各自带自己的 `events`，场景先加载全部实例，脚本侧封装「切实例」；
+- ② **clip→events 映射表**（需 schema + 命令面变更）：`anim.events_by_clip`，spawn 时按初始 clip 取表，切 clip 时同步换表，另加 `set_anim_events` 读 / 写命令。
+
+**依赖**：F16（88 clip 与步态筛选）；路线 ② 另需 `docs/capabilities.json` 三源同步。
+
+**改动落点**：
+- 路线 ①：仅 `assets/labs/anim_quadruped/*.r3e.json` + 脚本封装，无 Rust 改动。
+- 路线 ②：`crates/r3e-runtime/src/asset_scene.rs:484-496`（spawn 事件表）、`crates/r3e-core/src/scene/anim.rs:356-385`（切 clip 时同步）、`crates/r3e-core/src/cmd_spec/anim.rs:466-476`（新增命令）、`assets/scene.schema.json:63-78`（`events_by_clip`）。
+
+**验收判据**（可量化）：
+1. `Walk_*` 与 `Trot_*` 各自的事件相位与本步态理论拍一致（walk 4 拍 / trot 对角 2 拍），互不串用；
+2. 触地事件帧号与爪底最低点帧的偏差 ≤ 2 帧（逐足统计）；
+3. 摘掉 events 后播放次数为 0（沿用 `anim_audio_events.rs:282-295` 口径）；
+4. 路线 ② 若实现：`gen-capabilities --check` 无漂移，commands 同步 +1。
+
+**门禁影响**：路线 ① tests **+2**（`r3e-runtime/tests` 2 条：两步态相位不串、摘 events 后 0 播放）；路线 ② tests **+5**（另加 `r3e-core` 2 条切 clip 换表、`r3e-doc` 1 条 schema 校验）。invariants **+1**（事件表必须与当前 clip 匹配）。`size_debt` **0**。
+
+**风险与回滚**：路线 ① 是「一个步态一个实例」，若 `set_anim_clip` 不能跨 clip 复用同一资产实例，24.8 MiB 资产会按实例重复加载、内存爆掉——须先由 F16 验收 3 证实复用成立，否则 ① 不成立、必须走 ②；事件帧依赖爪底曲线推算，取整误差 1~2 帧会让音效提前 / 滞后。回滚：退回单套事件表（现状），音效错拍记为已知限制。
+
+#### F20 —— 四足回归夹具与门禁登记（收口）
+
+**目标**：把四足纳入回归，阻断「能加载但一跑就穿地 / 音效错拍」的退化。含四件事：① 新 lab 场景与脚本；② core 四足判据；③ runtime 音频按足位分组计数（**`left.abs_diff(right) <= 1` 在四足不成立**，对角小跑同侧两足同相位、左右差可达 2）；④ 门禁登记与资产体积 / 导入耗时观测。
+
+**依赖**：F16、F17、F19，以及 F08（运行态装配）、F09（脚底口径）、F11（非地形地面）、**F13（几何穿透判据）**——判据 2 的「0 穿透」必须等 F13。
+
+**改动落点**：
+- `assets/labs/anim_quadruped/scripts/quadruped_walk.rhai`（新建，照 `assets/labs/anim_terrain/scripts/walk.rhai:22-32,34-42,52-55,63-64` 改写：4 足名 `foot_f.L/R`、`foot_b.L/R`；4 事件 `sfx.paw.*`；HUD「爪底…(±1)」；4 链计数）。
+- `crates/r3e-core/tests/quadruped_regression.rs`（新建，勿撑大已 618 行的 `anim_regression.rs`）：四足步态**合成轨道**（`anim_regression.rs:15` 已明确真实 FBX 轨道无法在单测导入），数据结构由 `foot_y Vec<[f32;2]>` / `for leg in 0..2` 扩为 `[f32;4]` / `0..4`（对应 `anim_regression.rs:401-405,422,479` 的双足口径）。
+- `crates/r3e-runtime/tests/anim_audio_events.rs:228,242,256-280`：前缀匹配扩 `sfx.paw.`，左右差断言改为按足位分组计数。
+- `xtask/tests_baseline.json`（同步登记）、`xtask/size_debt.json`（新文件不涨基数）。
+
+**验收判据**（可自动化）：
+1. 四足三判据全绿：4 足爪底相对地表 2 cm 包络、触地事件帧与爪底最低点对齐（±2 帧）、同 dt 序列逐位可复现；
+2. 行走 600 帧几何穿透命中 0；故意埋爪用例命中 ≥ 1（接 F13 检测器）；
+3. 音频：4 足各自计数 > 0，对角 / 同侧分组满足步态理论（trot 对角同步、walk 四拍依次），摘 events 后 0；
+4. 门禁：`tests_baseline` 上调后 `cargo xtask test` 与 `gen-capabilities --check` 全绿；资产体积（25,981,532 B）与首次导入耗时进观测（**只 warn 不拦**，本批不引入新硬门禁）。
+
+**门禁影响**：tests **+6**（`r3e-core` 4 条四足判据 + `r3e-runtime` 2 条音频分组）；写点台账 **±0**；invariants **+1**（四足回归必须覆盖 4 足而非 2 足，防止双足夹具代跑四足）；`size_debt` **0**（`anim_regression.rs` 与 `r3e-asset/src/lib.rs` 均不碰）。
+
+**风险与回滚**：单测无法导入真实 24.8 MiB FBX，四足判据全部基于合成轨道，真实资产的骨骼路径 / 相位差异只能靠真窗口肉眼与 `--dump` 对照——须如实标注这一证据缺口，不得宣称「已用真实资产覆盖」；合成步态规格若写错，判据全绿也无效。回滚：新 lab 与新测试文件删除即完全回退。
+
+### 20.3 与 F08–F15 的交叉点
+
+| 交叉 | 处置 |
+|---|---|
+| F09 脚底口径 vs F17 爪底口径 | **同一抽象**：统一为「末端骨骼 + 末端偏移」。F09 落地时就按通用形式实现，F17 只提供四足的偏移推导，避免二次改。 |
+| F11 非地形地面查询 | 四足上下台阶是常态，F11 对四足是前置而非增强，**对四足视为 P0**（F20 判据 1 会用到）。 |
+| F12 埋深阈值 / skin width | F18 的前置；参数拆分先落地，四足体尺才有挂点。 |
+| F13 几何穿透判据 | F20 判据 2 的前置；四足关键点须扩 `claws_f/b`、尾尖、耳，否则狗身中段穿墙不检出。 |
+| F14 水平滑动 | 四足「单点滑动体」问题更重（无支撑多边形），本批只做 slide 不做步态，沿用 F14 结论即可。 |
+
+### 20.4 优先级与依赖图
+
+```
+F16 ──→ F17 ──┐
+  └──→ F19 ───┼→ F20
+F12 ──→ F18 ──┘
+F08 + F09 + F11 + F13 ──→ F20 判据前置
+```
+
+- **P0**：F16、F17（不声明化无从谈起；不修爪底锚点则四足一跑即穿地）。
+- **P1**：F18、F19。
+- **收口**：F20（依赖 F08 / F09 / F11 / F13 全部落地）。
+- 建议串行：`F16 → F17 → F18 → F19 → F20`；F18 可在 F12 之后插入并行，F19 路线 ① 可提前做（纯资产 + 脚本）。
+
+### 20.5 门禁预算合计
+
+| 项 | F08–F15 后 | 四足 5 卡增量 | 目标 |
+|---|---|---|---|
+| tests | 2592 | **+20**（F19 走路线 ② 则 +23） | **2612 / 2615** |
+| 写点台账 | 256–257 | **±0** | 256–257 |
+| invariants | 55 | **+5** | **60** |
+| `size_debt` | 21 | **+1**（F17 链解算新文件） | **22** |
+| `dep_debt` | 0 | 0 | 0 |
+| commands / rpc | 425 / 87 | **±0**（F19 走路线 ② 则 +1 / +1） | 425 / 87 |
+
+tests 增量按 crate 归属：`r3e-core` **+10**（F17 六条 + F20 四条）、`r3e-runtime` **+4**（F16 一条 + F19 两条 + F20 一条）、`r3e-character` **+2**、`r3e-physics` **+2**、`r3e-asset` **+2**（隔离冒烟，不进主测试流，其中一条与 `r3e-runtime` 合并计）。上表为规划估算，落地以实测覆盖，每卡同批回填 §17 基线行。
+
+### 20.6 明确不做（四足批范围外）
+
+| 不做项 | 理由 |
+|---|---|
+| **四足步态物理**（支撑多边形、对角小跑动力学、脚滑抑制、抓地力） | 属 locomotion 层，与本批「资产可加载、爪底贴地、事件对齐」不同层；当前执行模型是单点滑动体，做步态须重写执行层。 |
+| **横向胶囊 / 通用多段碰撞体** | 体形表达级改造，牵动 Rapier 与 Builtin 两后端的扫掠、贴障、坡面包络全部路径；F18 的双截竖直胶囊已能消掉「0.7 m 通道」与「贴墙 0.37 m 误判」两个量化缺陷。 |
+| **3 骨 IK 的完整闭式解** | F17 v2 只做四站点解算 + 限位钳制；犬类前腿（肩-肘-腕）多解情形下闭式解收益不高。 |
+| **四足 ragdoll / 游泳位移 / 挖掘交互** | 88 clip 中 `Swim_* / Digging_* / Drink_* / Eat_*` 只保证**数据可播**，不做水中与交互位移语义。 |
+| **资产体积硬门禁** | 本批只在 F20 加观测（warn），不引入会拦 CI 的新阈值——25.98 MiB / 41976 曲线首次导入耗时尚无基线，先观测再定阈值。 |
 
 *§1–§15 为立项取证稿（未修改任何代码、未改仓库、未提交）；拍板 `FP1`–`FP8` 后按 §13 逐卡落地，每卡的规划稿与代码同批本地提交、不 push。*
 *（内容由AI生成，仅供参考）*
