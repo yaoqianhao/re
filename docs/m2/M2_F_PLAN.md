@@ -1557,7 +1557,7 @@ invariants 增量归属：位置写入经执行层（F08）、IK 地面目标为
 | 主干 | `Root_bone > Spine_base > Spine_01..05 > neck/head`，尾 `tail_01..05` | 根唯一，符合「实体是位置权威」口径 |
 | 每条腿 | **6 站点 / 5 段骨**：`hip_f→thigh_f→leg_f→shin_f→foot_f→claws_f`（后腿 `hip_b→…→claws_b` 同构；另有 `Helper_*` 辅助骨） | 三节点两骨 IK 必然有 2 段落在覆盖外，见 F17 |
 | 体尺 | 网格 4065 顶点 / ~4142 三角；bbox `X 0.2248 × Y 0.6383 × Z 0.9689` m | 竖直胶囊表达不足，见 F18 |
-| clip | 88 个 AnimationStack，全部 `Arm_Dog|` 前缀，覆盖 `Walk_* / Trot_* / Run_* / Idle_1..5 / Attack_* / Jump_* / Death_* / Hit_* / Crouch_* / Turn_* / Swim_* / Sitting_* / Lie_* / Digging_* / Drink_* / Eat_* / Fall_* / Pissing` | 全部自动注册进场景，运行期 `set_anim_clip` 可切 |
+| clip | 88 个 AnimationStack，前缀统一为 `Arm_Dog` 后接竖线分隔符（片段名 = Arm_Dog 加动作名），覆盖 `Walk_* / Trot_* / Run_* / Idle_1..5 / Attack_* / Jump_* / Death_* / Hit_* / Crouch_* / Turn_* / Swim_* / Sitting_* / Lie_* / Digging_* / Drink_* / Eat_* / Fall_* / Pissing` | 全部自动注册进场景，运行期 `set_anim_clip` 可切 |
 | 根位移 | 仅 4 个 clip 的 `Root_bone` 平移明显非零（`Attack_run_IP`、`Attack_trot_IP`、`Jump_place`、`Jump_trot_IP`），其余为原地动画 | 与 M2 后「根位移采样置零、实体推位移」天然一致，不构成新缺口 |
 | 循环标记 | FBX 不携带；`anim.looping` 为声明字段，需人工判定（`_loop` 后缀可作线索） | F16 逐 clip 落表 |
 
