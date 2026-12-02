@@ -177,7 +177,9 @@ impl Renderer {
                 Option<SurfaceKey>,
                 Option<crate::pbr::SceneMaterialKey>,
             ),
-            world_matrix: Mat4,
+            /// M1：渲染用的实例变换（蒙皮网格 = 实体组装矩阵，静态网格 = 节点世界矩阵）。
+            /// 包围盒、半透明深度、`InstanceRaw.model` 三处都吃这一份，口径不许分叉。
+            model_matrix: Mat4,
             color: Vec4,
             /// 该网格的形变登记（无形状为 `None`），第二遍填进 `InstanceRaw`。
             morph: Option<MeshMorph>,
@@ -211,6 +213,19 @@ impl Renderer {
             if !node.visible {
                 continue;
             }
+            // M1：蒙皮实例的变换**不再取网格节点自己的世界矩阵**。
+            //
+            // 旧实现只认 `node.world`，而脚本 `set_pos` 写的是资产实例根（实体），
+            // 网格节点压根不在那条链上 —— 于是「数据对了、画面不动」。
+            // 现在统一组装成 `实体现在 · 实体绑定时⁻¹ · 网格绑定时`：
+            // 实体不动时退化成网格自己的静止变换（逐位不变），实体一动网格整体跟随。
+            let model_matrix = match scene.skin_of(node.id) {
+                Some(skin) => {
+                    let entity_now = skin.entity.and_then(|e| scene.get(e).map(|n| n.world));
+                    skin.model_world(entity_now, node.world)
+                }
+                None => node.world,
+            };
             // S4-A：物件引用了场景材质表里的材质时，它整份取代网格资产材质与
             // 物件级覆盖，所以此时把 surface 抹掉 —— 留着只会让同一份材质按
             // 「永远被忽略的 metallic/roughness」拆成多个批次，画面完全一样。
@@ -277,7 +292,7 @@ impl Renderer {
             let world_bounds = match self.mesh_cache.bounds(node.mesh) {
                 Some(local) => {
                     // 蒙皮网格的形变会跑出静止姿态包围盒，按比例留余量再测
-                    let world = local.transformed(&node.world);
+                    let world = local.transformed(&model_matrix);
                     let world = if scene.skin_of(node.id).is_some() {
                         world.inflate_relative(SKIN_CULL_MARGIN)
                     } else {
@@ -291,8 +306,10 @@ impl Renderer {
                     // 15 cm 位移连累撑大七倍。
                     let world = match morph {
                         Some(morph) if morph.max_displacement > 0.0 => {
-                            let inflate = morph
-                                .cull_inflate_weights(&morph_weights, max_axis_scale(&node.world));
+                            let inflate = morph.cull_inflate_weights(
+                                &morph_weights,
+                                max_axis_scale(&model_matrix),
+                            );
                             if inflate > 0.0 {
                                 morph_cull_inflate += inflate;
                                 world.inflate(inflate)
@@ -330,7 +347,7 @@ impl Renderer {
                 tree_slot,
                 world: world_bounds,
                 key,
-                world_matrix: node.world,
+                model_matrix,
                 color: node.color,
                 morph,
                 upload,
@@ -469,7 +486,7 @@ impl Renderer {
                 morph_instances += 1;
             }
             let instance = InstanceRaw {
-                model: item.world_matrix.to_cols_array_2d(),
+                model: item.model_matrix.to_cols_array_2d(),
                 color: color.to_array(),
                 joint_base,
                 // 扩展三十六：形变登记（无形状时全 0，着色器看 morph_count = 0 直接跳过）
@@ -487,7 +504,7 @@ impl Renderer {
             };
             // 平移列就是实例的世界位置；用它到相机的距离平方当半透明排序键
             let depth =
-                transparency::view_depth(item.world_matrix.w_axis.truncate(), camera.position);
+                transparency::view_depth(item.model_matrix.w_axis.truncate(), camera.position);
             let slot = staged_all.len() as u32;
             staged_all.push(StagedInstance {
                 instance,

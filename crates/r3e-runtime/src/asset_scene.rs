@@ -165,6 +165,8 @@ pub(crate) fn attach_morph_bindings_with(
 /// 一个资产实例建出来的骨架句柄：节点下标 → 场景节点，供蒙皮按 `node_index` 对齐。
 pub(crate) struct SkeletonSpawn {
     prefix: String,
+    /// M1：资产实例根（= 实体，位置唯一权威）。蒙皮绑定它，网格整体跟随它移动。
+    root: NodeId,
     ids: Vec<Option<NodeId>>,
 }
 
@@ -194,6 +196,13 @@ pub(crate) fn bind_asset_skins(
             continue;
         };
         let mut inst = SkinInstance::new(format!("{}/skin#{mi}", skel.prefix), mesh_node);
+        // M1：把资产实例根登记成这层蒙皮的「实体」——之后位置唯一权威就是它。
+        // 网格节点是独立根、自己已经带了实例变换，所以绑定时两者世界矩阵都算基准：
+        // 实体不动时 `entity_now · entity_bind⁻¹ · mesh_bind` 退化成 `mesh_bind`
+        // （与 M1 之前逐位相同），实体一动网格整体跟随（修复画面的那一环）。
+        if let Some(entity_world) = scene.get(skel.root).map(|n| n.world) {
+            inst.bind_entity(skel.root, entity_world, mesh_world);
+        }
         for joint in &data.joints {
             let Some(Some(node)) = skel.ids.get(joint.node_index as usize) else {
                 continue;
@@ -272,7 +281,7 @@ pub(crate) fn spawn_asset_anim(
 
     // 资产实例根：承载 `assets[].position/rotation/scale`，骨架各根节点挂在它下面
     let root_name = prefix.clone();
-    if let Err(e) = scene.spawn(ObjectDesc {
+    let root = match scene.spawn(ObjectDesc {
         name: root_name.clone(),
         mesh: None,
         position: spec.position,
@@ -285,9 +294,12 @@ pub(crate) fn spawn_asset_anim(
         material: None,
         ..ObjectDesc::default()
     }) {
-        log::warn!("资产实例根 `{root_name}` 创建失败: {e}");
-        return None;
-    }
+        Ok(id) => id,
+        Err(e) => {
+            log::warn!("资产实例根 `{root_name}` 创建失败: {e}");
+            return None;
+        }
+    };
 
     // 建节点：父节点先建，父下标缺失时挂到实例根
     let mut ids: Vec<Option<NodeId>> = vec![None; entry.nodes.len()];
@@ -451,6 +463,7 @@ pub(crate) fn spawn_asset_anim(
         );
         return Some(SkeletonSpawn {
             prefix: prefix.clone(),
+            root,
             ids,
         });
     };
@@ -481,9 +494,15 @@ pub(crate) fn spawn_asset_anim(
     // M2 F02：事件声明与帧率随实例走（运行期缓存，不进场景文件——真源仍是 `assets[].anim`）
     inst.events = decl.events.clone();
     inst.event_fps = decl.fps;
-    // M2 F03：根运动声明随实例走（真源仍是 `assets[].anim.root_motion`）。
-    // 未声明时这里置 `None`，实例的逐帧姿态与 F02 逐位一致。
-    inst.root_motion.set_decl(decl.root_motion.clone());
+    // M2：`assets[].anim.root_motion` **不再解析成运行期行为**（方案 v2.0 §0 / §4.2）。
+    // 位置权威已收敛为实体，根平移在采样阶段恒置零；声明留着只为让旧场景能读进来。
+    // 这里只留一条可检索的日志，避免「字段还在 → 以为开关还能打开」的复发。
+    if r3e_core::is_ignored_at_runtime(&decl.root_motion) {
+        log::warn!(
+            "动画实例 `{inst_name}` 声明了 `root_motion`，M2 起已弃用并忽略：位移由实体承担，\
+             需要动画自带位移请按方案 §4.5① 把曲线导出成 clip 元数据交给位移执行层"
+        );
+    }
     // M2 F04：脚部 IK 声明随实例走（真源仍是 `assets[].anim.ik`）。
     inst.ik.set_decl(decl.ik.clone());
     let tracks = inst.track_count();
@@ -504,5 +523,5 @@ pub(crate) fn spawn_asset_anim(
         }
     );
     let _ = inst_name;
-    Some(SkeletonSpawn { prefix, ids })
+    Some(SkeletonSpawn { prefix, root, ids })
 }

@@ -111,13 +111,19 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     });
 
     // ---------------- 变换 ----------------
+    // M2：脚本侧的位置写入**只留下这一个入口**（方案 §4.2）。`set_pos` 与 `move_by`
+    // 都落到 `write_entity_position`，不再各自直接摸 `transform.position`。
+    // 意义：M3 的位移执行层（碰撞 / 地面贴合 / 外力叠加）要接管脚本位移时，
+    // 改这一个函数就够，不会出现「某条 API 绕过执行层直写」的漏网路径。
     let c = ctx.clone();
     engine.register_fn(
         "set_pos",
         move |name: &str, x: f64, y: f64, z: f64| -> bool {
-            edit(&c.doc, name, |n| {
-                n.transform.position = Vec3::new(f32_of(x), f32_of(y), f32_of(z));
-            })
+            write_entity_position(
+                &c.doc,
+                name,
+                PositionWrite::Absolute(Vec3::new(f32_of(x), f32_of(y), f32_of(z))),
+            )
         },
     );
 
@@ -125,9 +131,11 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     engine.register_fn(
         "move_by",
         move |name: &str, dx: f64, dy: f64, dz: f64| -> bool {
-            edit(&c.doc, name, |n| {
-                n.transform.position += Vec3::new(f32_of(dx), f32_of(dy), f32_of(dz));
-            })
+            write_entity_position(
+                &c.doc,
+                name,
+                PositionWrite::Delta(Vec3::new(f32_of(dx), f32_of(dy), f32_of(dz))),
+            )
         },
     );
 
@@ -268,4 +276,32 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
             }
         }
     });
+}
+
+/// 位置写入的两种语义：绝对覆盖 / 相对叠加。
+///
+/// 只描述「意图」，不描述「怎么落地」——落地（碰撞夹紧、地面贴合、外力叠加）属于
+/// M3 的位移执行层，届时在 [`write_entity_position`] 内部接手即可。
+enum PositionWrite {
+    /// `set_pos`：把实体局部平移直接设为给定值。
+    Absolute(Vec3),
+    /// `move_by`：在实体局部平移上叠加一个 delta。
+    Delta(Vec3),
+}
+
+/// 脚本侧**唯一**的位置写入口（M2，方案 §4.2）。
+///
+/// 为什么必须收敛成一个函数：位置权威已收敛为实体，而实体位置只能有一条写入链路。
+/// 只要还有第二条（直写 `transform.position`、动画根位移累积器、物理回写之外的旁路），
+/// 「数据对、画面不对」这类缺陷就会再次失去单点可读性。
+///
+/// 当前实现等价于原先两个闭包的逐字节行为（`Absolute` 赋值、`Delta` 累加），
+/// 不引入任何 clamp / 四舍五入，因此既有真窗口读数与回放哈希不变。
+///
+/// 返回 `false` 表示目标节点不存在（脚本侧照旧打印失败，不 panic）。
+fn write_entity_position(doc: &Rc<RefCell<Document>>, name: &str, write: PositionWrite) -> bool {
+    edit(doc, name, |n| match write {
+        PositionWrite::Absolute(p) => n.transform.position = p,
+        PositionWrite::Delta(d) => n.transform.position += d,
+    })
 }

@@ -98,7 +98,7 @@ fn slope_terrain_keeps_both_feet_on_ground_for_600_frames() {
 }
 
 // ---------------------------------------------------------------------------
-// 判据②：根运动同开时 IK 目标随实体平移，不原地不动
+// 判据②：实体被推着走时 IK 目标随实体平移，不原地不动
 // ---------------------------------------------------------------------------
 
 /// 判据②：`1 m/s` 走 600 帧（10s，走 10m），脚踝世界 `x` 必须跟着实体一起走。
@@ -107,11 +107,14 @@ fn slope_terrain_keeps_both_feet_on_ground_for_600_frames() {
 /// * 「不原地不动」——末帧脚 `x` 相对首帧至少前进 5m（钉死「目标留在出生点」的实现）；
 /// * 「同步平移」——脚 `x` 与实体 `x` 的差恒定在半个跨距内（允许一帧的先后，见下）。
 ///
-/// 一帧的先后是 D9 的形状：根运动在 `update_animations` 的采样阶段提取、由实体在
-/// 之后写平移，IK 在函数末尾读到的位置比「本帧位移已落地」早一步，故容差取
-/// `2 · dt · v`。
+/// 一帧的先后是采样与位移分层的形状：`update_animations` 只解决姿态，实体位置由位移
+/// 执行层在采样之后写；IK 在 `update_animations` 末尾读到的位置比「本帧位移已落地」
+/// 早一步，故容差取 `2 · dt · v`。
+///
+/// M2 起这个「推实体的人」不再是根运动累积器，而是测试自己扮演的位移执行层
+/// （[`Rig::advance`]）——位置权威只剩实体，判据本身不变。
 #[test]
-fn ik_target_follows_root_motion_instead_of_standing_still() {
+fn ik_target_follows_entity_instead_of_standing_still() {
     let speed = Vec3::new(1.0, 0.0, 0.0);
     let mut rig = Rig::new(
         0.0,
@@ -122,19 +125,14 @@ fn ik_target_follows_root_motion_instead_of_standing_still() {
     );
 
     let first_root = rig.root_position().x;
-    rig.scene.update_animations(DT);
-    // `update_animations` 只写局部变换，取世界位置前必须先刷一次矩阵
-    rig.scene.update_world_transforms();
+    rig.step();
     let start_foot = rig.foot_world(rig.left.2).x;
     let start_root = rig.root_position().x;
 
     let mut worst_error = 0.0f32;
     for _ in 0..600 {
-        // 与运行时同序：先 `update_animations`（含 IK），再把本帧根运动位移落到实体
-        rig.scene.update_animations(DT);
-        let delta = rig.accum_delta();
-        rig.translate_root(delta);
-        rig.scene.update_world_transforms();
+        // 与运行时同序：先 `update_animations`（含 IK），再由位移执行层推实体
+        rig.step();
         worst_error = worst_error.max(rig.foot_error(rig.left.2, 0.0));
         worst_error = worst_error.max(rig.foot_error(rig.right.2, 0.0));
     }
@@ -261,12 +259,15 @@ fn undeclared_ik_leaves_pose_bit_identical() {
     assert!(!ik.enabled());
     assert!(empty_decl.ik().frames() == 0, "空链声明同样不进入 IK 阶段");
 
-    // 动画本身照常：`hero` 走到了轨道采样的位置（2 m/s × 300 帧 = 10 s 一圈回到 0 附近）
-    let want = wrap_time(300.0 * DT, true, 10.0) * speed.x;
-    let got = silent.root_position().x;
-    assert!(
-        (got - want).abs() < 1e-3,
-        "动画采样该照常写回 hero，期望 {want} 实际 {got}"
+    // 动画本身照常：`hero` 的轨道仍在，但根平移被清零，位置停在 spawn 基准位。
+    // M1 起 `hero` 是骨架根：轨道上那 2 m/s 的位移在采样阶段就被清零，
+    // 根节点只能停在 spawn 的基准位上。这条断言守的就是「根平移恒置零」。
+    let want = Vec3::ZERO;
+    let got = silent.root_position();
+    assert_eq!(
+        want.to_array().map(f32::to_bits),
+        got.to_array().map(f32::to_bits),
+        "根轨道不得写根位置（M1 恒置零），期望 {want:?} 实际 {got:?}"
     );
 }
 

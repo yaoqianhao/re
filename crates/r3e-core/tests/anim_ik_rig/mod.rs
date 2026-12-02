@@ -6,14 +6,13 @@
 pub use std::sync::Arc;
 
 pub use glam::{Quat, Vec3};
-pub use r3e_core::anim::{wrap_time, AnimBinding};
+pub use r3e_core::anim::AnimBinding;
 pub use r3e_core::anim_ik::{
     ground_height, is_uniform_scale, solve_two_bone, IkChainDecl, IkDecl, LegPose,
     DEFAULT_IK_GROUND_OFFSET, DEFAULT_IK_WEIGHT, IK_FOOT_ERROR_LIMIT, IK_REACH_EPS,
 };
 pub use r3e_core::{
-    AnimClip, AnimDecl, AnimInstance, AnimKey, AnimTrack, ObjectDesc, RootMotionDecl, Scene,
-    TerrainPatch,
+    AnimClip, AnimDecl, AnimInstance, AnimKey, AnimTrack, ObjectDesc, Scene, TerrainPatch,
 };
 
 // ---------------------------------------------------------------------------
@@ -48,23 +47,30 @@ pub struct Rig {
     pub root: u64,
     pub left: Leg,
     pub right: Leg,
-    /// 上一帧读到的根运动累积量（差分出「本帧位移」，判据②用）。
-    pub prev_accum: Vec3,
+    /// 位移执行层每帧推给实体的速度（`Vec3::ZERO` 表示原地不动，判据②用）。
+    ///
+    /// M2 起位置权威只有实体，测试自己扮演位移执行层：每帧 `position += advance * DT`。
+    /// 这个字段就是解耦之后「谁在推实体」的唯一答案。
+    pub advance: Vec3,
 }
 
 impl Rig {
     /// 造场景。
     ///
-    /// `root_motion` 给 `Some(speed)` 时额外挂一条 `Root` 线性位移轨道并声明根运动
-    /// （判据二要的是「根运动与 IK 同帧」）。`tracks` 里的路径按场景节点名解析
+    /// `advance` 给 `Some(speed)` 时，[`Rig::step`] 每帧把实体按 `speed * DT` 往前推
+    /// （判据二要的是「边被推着走边贴地」）。`tracks` 里的路径按场景节点名解析
     /// （如 `hero/hip_l/knee`），绑不上的轨道不入绑定表。
+    ///
+    /// 注意这里**不再**挂 `Root` 位移轨道：M1 起动画根平移在采样阶段恒置零，
+    /// 挂上去也是原地踏步，反而会让「谁该动」变得含糊。
     pub fn new(
         root_y: f32,
         terrain: Vec<TerrainPatch>,
         decl: Option<IkDecl>,
-        mut tracks: Vec<AnimTrack>,
-        root_motion: Option<Vec3>,
+        tracks: Vec<AnimTrack>,
+        advance: Option<Vec3>,
     ) -> Rig {
+        let advance = advance.unwrap_or(Vec3::ZERO);
         let mut scene = Scene::new();
         scene.terrain = terrain;
         scene
@@ -78,18 +84,9 @@ impl Rig {
         let left = spawn_leg(&mut scene, "l", -HALF_STANCE);
         let right = spawn_leg(&mut scene, "r", HALF_STANCE);
 
-        if let Some(speed) = root_motion {
-            tracks.push(linear_track("Root", 10.0, speed));
-        }
         let mut bindings = Vec::new();
         for (index, track) in tracks.iter().enumerate() {
-            let node = scene.find_id(&track.node_path).or_else(|| {
-                if track.node_path.eq_ignore_ascii_case("Root") {
-                    Some(root)
-                } else {
-                    None
-                }
-            });
+            let node = scene.find_id(&track.node_path);
             if let Some(node) = node {
                 bindings.push(AnimBinding {
                     node,
@@ -108,11 +105,6 @@ impl Rig {
         let mut instance = AnimInstance::new("stand", clip);
         instance.bindings = bindings;
         instance.ik.set_decl(decl);
-        if root_motion.is_some() {
-            instance
-                .root_motion
-                .set_decl(Some(RootMotionDecl::new("Root")));
-        }
         scene.add_anim_instance(instance);
 
         Rig {
@@ -120,14 +112,30 @@ impl Rig {
             root,
             left,
             right,
-            prev_accum: Vec3::ZERO,
+            advance,
         }
     }
 
-    /// 跑一帧：先 `update_animations`（IK 在其尾部），再刷新世界矩阵以便对账。
+    /// 跑一帧：先 `update_animations`（IK 在其尾部），再由位移执行层推实体，
+    /// 最后刷新世界矩阵以便对账。
+    ///
+    /// 顺序与运行时同：动画采样只解决姿态，实体位置由位移执行层在采样之后写。
     pub fn step(&mut self) {
         self.scene.update_animations(DT);
+        self.advance_root();
         self.scene.update_world_transforms();
+    }
+
+    /// 位移执行层替身：把实体按 [`Rig::advance`] 推一帧。
+    ///
+    /// M3 会在这里塞进碰撞约束、地面射线与外力叠加；本测试只需要「有东西在推实体」。
+    fn advance_root(&mut self) {
+        if self.advance == Vec3::ZERO {
+            return;
+        }
+        if let Some(node) = self.scene.get_mut(self.root) {
+            node.transform.position += self.advance * DT;
+        }
     }
 
     pub fn ik(&self) -> &r3e_core::anim_ik::IkState {
@@ -156,30 +164,6 @@ impl Rig {
             .expect("hero 在")
             .transform
             .position
-    }
-
-    /// 模拟运行时把本帧提取出的根运动位移加到实体上（与 `app` 的同序动作一致）。
-    pub fn translate_root(&mut self, delta: Vec3) {
-        if let Some(node) = self.scene.get_mut(self.root) {
-            node.transform.position += delta;
-        }
-        self.scene.update_world_transforms();
-    }
-
-    pub fn accum(&self) -> Vec3 {
-        self.scene
-            .anim_instance("stand")
-            .expect("实例在")
-            .root_motion
-            .accum()
-    }
-
-    /// 本帧根运动位移（累积器差分）。模拟运行时把这一步落到实体上。
-    pub fn accum_delta(&mut self) -> Vec3 {
-        let now = self.accum();
-        let delta = now - self.prev_accum;
-        self.prev_accum = now;
-        delta
     }
 
     pub fn all_ids(&self) -> Vec<u64> {

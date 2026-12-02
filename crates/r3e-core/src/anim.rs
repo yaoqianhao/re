@@ -256,11 +256,16 @@ pub struct AnimInstance {
     pub events: Vec<crate::anim_event::AnimEventDecl>,
     /// 事件帧率（同 `AnimDecl.fps`）：`None` 按 [`crate::anim_event::DEFAULT_EVENT_FPS`] 折算。
     pub event_fps: Option<u32>,
-    /// 根运动运行期状态（M2 F03）：声明 + 累积器 + 上一帧采样点。
+    /// M1：骨架根绑定（`bindings` 里 `node` 落在这些节点上的，平移在采样阶段恒置零）。
     ///
-    /// 未声明时 `update_animations` 对它的唯一动作是一次 `Option` 判空，姿态写回与
-    /// F02 逐位一致。
-    pub root_motion: crate::anim_root_motion::RootMotionState,
+    /// 存的是**节点 id** 而不是 `node_index`：`node_index` 是骨架内序号，
+    /// 手工搭骨架 / 测试夹具里常常整列填 0（多个不同节点同号），拿它做身份判定
+    /// 会把根绑定的清零误伤到兄弟节点上。节点 id 在场景内唯一，才是可靠口径。
+    ///
+    /// 为空时 [`crate::Scene::update_animations`] 会按场景层级自动推断一次并回填
+    /// （见 `Scene::resolve_anim_root_nodes`）：层级上再没有其它绑定节点做祖先的那些
+    /// 就是根。显式写死优先，用于脚本手工造的骨架。
+    pub root_nodes: Vec<crate::NodeId>,
     /// 两骨骼 IK 运行期状态（M2 F04）：声明 + 每帧计数。
     ///
     /// 未声明 `ik` 时 `update_animations` 尾部那次 `apply_foot_ik` 在首次扫描后就返回，
@@ -282,7 +287,7 @@ impl AnimInstance {
             layers: Vec::new(),
             events: Vec::new(),
             event_fps: None,
-            root_motion: Default::default(),
+            root_nodes: Vec::new(),
             ik: Default::default(),
         }
     }

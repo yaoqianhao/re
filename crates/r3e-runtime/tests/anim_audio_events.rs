@@ -130,7 +130,9 @@ struct Fixture {
     frame: usize,
     doc: Rc<RefCell<Document>>,
     audio: Rc<CountingAudio>,
-    hero: u64,
+    /// 资产里的 hero 节点 id。M2 起实体位置不由动画写，本测试也不再驱动它，
+    /// 仅保留取值以确认资产树结构完整（`find_id` 找不到就是资产坏了）。
+    _hero: u64,
 }
 
 impl Fixture {
@@ -166,7 +168,12 @@ impl Fixture {
         instance.playing = anim.play.unwrap_or(true);
         instance.speed = anim.speed.unwrap_or(1.0);
         instance.time = anim.time.unwrap_or(0.0);
-        instance.root_motion.set_decl(anim.root_motion.clone());
+        // M2：`AnimInstance` 已没有 `root_motion` 状态，资产里的声明连注入点都没有了。
+        // 这里只确认契约仍在：数据能读进来，但运行期不认行为。
+        assert!(
+            r3e_core::is_ignored_at_runtime(&anim.root_motion),
+            "M2 契约：root_motion 声明在运行期必须被忽略"
+        );
         instance.ik.set_decl(anim.ik.clone());
         scene.add_anim_instance(instance);
         scene.update_world_transforms();
@@ -186,7 +193,7 @@ impl Fixture {
             frame: 0,
             doc,
             audio,
-            hero,
+            _hero: hero,
         }
     }
 
@@ -200,29 +207,16 @@ impl Fixture {
 
     /// 推一帧并派发声音，返回本帧事件条数。
     ///
-    /// 顺序与运行时同：`update_animations` → 根运动差分落到实体 → `update_world_transforms`
+    /// 顺序与运行时同：`update_animations` → `update_world_transforms`
     /// → 脚本 `on_update`（读这一帧的事件快照）。
+    ///
+    /// M2 起这里不再有「根运动差分落到实体」那一步：位移执行层（M3）才会写实体位置，
+    /// 本测试只关心「事件 → 声音」，实体一动不动不影响任何断言。
     fn step(&mut self) -> usize {
-        let before = self.prev_accum();
         {
             let mut doc = self.doc.borrow_mut();
             doc.write(|scene| scene.update_animations(DT));
-            let now = doc
-                .as_scene()
-                .anim_instance(INSTANCE)
-                .expect("实例在")
-                .root_motion
-                .accum();
-            let delta = now - before;
-            let hero = self.hero;
-            doc.write(move |scene| {
-                if delta.length_squared() > 0.0 {
-                    if let Some(node) = scene.get_mut(hero) {
-                        node.transform.position += delta;
-                    }
-                }
-                scene.update_world_transforms();
-            });
+            doc.write(|scene| scene.update_world_transforms());
         }
         let fired = self.doc.borrow().as_scene().anim_events().to_vec();
         let frame = self.frame;
@@ -233,16 +227,6 @@ impl Fixture {
             .iter()
             .filter(|e| e.name.starts_with("sfx.step."))
             .count()
-    }
-
-    fn prev_accum(&self) -> glam::Vec3 {
-        self.doc
-            .borrow()
-            .as_scene()
-            .anim_instance(INSTANCE)
-            .expect("实例在")
-            .root_motion
-            .accum()
     }
 }
 

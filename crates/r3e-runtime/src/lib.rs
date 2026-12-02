@@ -7,7 +7,6 @@
 //! 通过 [`port::EditorService`] 把协议请求接进主循环。这样「跑一次像素回归」
 //! 与「开一个编辑器会话」共用同一条帧路径，谁也不用为了对方多链接一堆东西。
 
-pub mod anim_root_motion;
 pub mod app;
 mod asset_scene;
 pub mod capture;

@@ -1206,19 +1206,19 @@
       "type": "object"
     },
     "RootMotionDecl": {
-      "description": "场景侧声明的根运动（`assets[].anim.root_motion`）。\n\n字段顺序即落盘顺序：`path` 必填，`scale` / `yaw_only` 取缺省时不输出，\n因此既有场景重存后逐字节不变。",
+      "description": "场景侧声明的根运动（`assets[].anim.root_motion`）—— **仅数据形状，运行期不解析**。\n\n字段顺序即落盘顺序：`path` 必填，`scale` / `yaw_only` 取缺省时不输出，\n因此既有场景重存后逐字节不变（M2 之前定下的落盘契约照旧成立）。",
       "properties": {
         "path": {
-          "description": "根轨道的节点路径（大小写不敏感，与 [`AnimClip::track_index`] 同口径）。\n\n必须是**轨道路径**而不是场景节点名：绑定发生在导入期，轨道是资产的原始视图。",
+          "description": "根轨道的节点路径（大小写不敏感，与 `AnimClip::track_index` 同口径）。\n\n必须是**轨道路径**而不是场景节点名：绑定发生在导入期，轨道是资产的原始视图。",
           "type": "string"
         },
         "scale": {
-          "description": "位移缩放，缺省 1.0。FBX 以厘米建模时填 0.01 即可换回米。",
+          "description": "位移缩放，缺省 1.0。FBX 以厘米建模时填 0.01 即可换回米。\n\n弃用后无消费者：M1 起根平移恒置零，位移由实体承担（缩放请写在实体变换上）。",
           "format": "float",
           "type": "number"
         },
         "yaw_only": {
-          "description": "是否只取绕 Y 的偏航（丢弃俯仰 / 滚转），缺省 false。",
+          "description": "是否只取绕 Y 的偏航（丢弃俯仰 / 滚转），缺省 false。\n\n弃用后无消费者，仅保留字段使旧场景不报错。",
           "type": "boolean"
         }
       },

@@ -52,15 +52,26 @@ fn line_track(index: u32, path: &str, end: Vec3) -> AnimTrack {
 /// arm（下标 1）+ leg（下标 2）：walk 把两者推到 x=10，atk 把 arm 推到 x=100，idle 恒 0。
 fn fixture() -> Fixture {
     let mut scene = Scene::new();
+    // M1：骨架根是静止的 `root`，`arm` / `leg` 是它下面的骨骼（与片段里的 `root/arm` 路径同形）。
+    // 根平移在采样阶段恒置零，这里要读的是骨骼的平移，所以夹具必须把静止根建出来，
+    // 否则 `arm` 自己就是根，位移断言会一律读成 0。
+    let root = scene
+        .spawn(ObjectDesc {
+            name: "root".to_string(),
+            ..Default::default()
+        })
+        .unwrap();
     let arm = scene
         .spawn(ObjectDesc {
             name: "arm".to_string(),
+            parent: Some("root".to_string()),
             ..Default::default()
         })
         .unwrap();
     let leg = scene
         .spawn(ObjectDesc {
             name: "leg".to_string(),
+            parent: Some("root".to_string()),
             ..Default::default()
         })
         .unwrap();
@@ -85,6 +96,8 @@ fn fixture() -> Fixture {
     };
 
     let mut inst = AnimInstance::new(INST, Arc::new(walk));
+    // 显式声明骨架根：`root` 静止不动，骨骼照常写平移。
+    inst.root_nodes = vec![root];
     inst.bindings = vec![
         AnimBinding {
             node: arm,

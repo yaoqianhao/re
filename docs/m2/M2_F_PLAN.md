@@ -12,7 +12,7 @@ AIGC:
 # M2 F 阶段方案：IK + 根运动 + 动画事件（F01–F06）
 
 > 本稿为**立项取证 + 逐卡方案**，不含实现代码（2026-11-28 已随方案入库提交，仅为文档）。全部行号与计数均于 **2026-11-28** 在 `D:\rust3d-engine` 实测取得（工作树干净，`HEAD = 3998256`）；取证之后仓库另落 3 个提交，**仅动 `.gitignore` / `docs/ASSETS.md` / `xtask/tests_baseline.json`**（三提交合计未触及 `crates/`），故本文全部文件行号与计数**仍然有效**。
-> 结构对齐 `docs/m2/M2_A~E_PLAN.md`：`0` 一句话 → `1` 交付映射 → `2` 开工实测真值 → `3` 总体设计 → `4–9` 逐卡（F01–F06） → `10` 判据写法 → `11` 必拍板决策项 → `12` 门禁配平 → `13` 执行顺序 → `14` 风险与回滚 → `15` 明确不做 → `16` 当前进度。
+> 结构对齐 `docs/m2/M2_A~E_PLAN.md`：`0` 一句话 → `1` 交付映射 → `2` 开工实测真值 → `3` 总体设计 → `4–9` 逐卡（F01–F06） → `10` 判据写法 → `11` 必拍板决策项 → `12` 门禁配平 → `13` 执行顺序 → `14` 风险与回滚 → `15` 明确不做 → `16` F07 收口记录 → `17` 当前进度。
 > 与 E 稿的差异：F 是 **6 卡**（E 为 5 卡），故"逐卡"占 §4–§9 六节，其后章节编号相对 E 顺延 1 位。
 
 ---
@@ -735,16 +735,66 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 
 ---
 
-## 16. 当前进度（速览）
+## 16. F07 收口记录：根位移与实体变换解耦（2026-12-02）
+
+> 本节为 F01–F06 收口后的追加卡（方案见 `docs/m2/根位移与实体变换解耦及地形飞行适配方案.md`），只记录落地与实测，不改前文任何判据口径。
+
+**背景**：F03 的根运动把「动画根轨道」当作位移真源，与 M1 的「实体是位置权威」冲突，并直接导致真窗口画面异常——实体 `set_pos` 不驱动蒙皮网格，角色黑块恒定停在旧位置、循环回绕时整块瞬移。判据层暴露为 `undeclared_ik_leaves_pose_bit_identical` 失败（期望根位置 `(0,0,0)`，实际 `(10.00002,0,0)`）。
+
+**实现落点**
+
+| 文件 | 动作 |
+|---|---|
+| `r3e-core/src/scene/anim.rs` | 删除 `resolve_anim_root_nodes()` 中 `roots.len() == binds.len()` 的「扁平摆放即非骨架」跳过分支：单绑定、多根互不为父子一律按根处理并置零 |
+| `r3e-core/src/anim_root_motion.rs` / `scene/skin.rs` / `skin.rs` | 根平移在采样阶段无条件置零（`root_trs.translation = Vec3::ZERO`），不留「Flying 保留根位移」的分支 |
+| `r3e-render/src/renderer/instancing.rs` | 蒙皮绘制改走 `skin.model_world(entity_now, node.world)`；包围盒、morph cull inflate、`InstanceRaw.model`、半透明排序 depth 全部吃同一 `model_matrix` |
+| `r3e-runtime/src/anim_root_motion.rs`（整文件删除）、`tests/anim_root_motion_drv.rs`（整文件删除） | 旧「提取→驱动实体」路径退役，改由实体变换反向守卫 |
+| `crates/r3e-core/tests/anim_entity_drive.rs`、`crates/r3e-runtime/tests/entity_drive_skinning.rs` | 新增：矩阵级 + 脚本入口级双向钉死「实体为位置权威」 |
+| `crates/r3e-script/tests/{anim_layers,blend_space,clip_playback,layer_sync,layer_sync_group}_api.rs` | 5 个夹具把 `arm/leg` 由无父节点改为「静止 root + 子骨骼 + `root_nodes`」，与新根语义一致（不改断言口径） |
+
+**判据如实性**：`undeclared_ik_leaves_pose_bit_identical` 的断言**未改、未跳过、未 `#[ignore]`**，失败是由实现修正消除的（`cargo test -p r3e-core --test anim_ik undeclared_ik_leaves_pose_bit_identical` → `1 passed; 0 failed`）。
+
+**门禁读数（`cargo xtask verify` 全绿）**
+
+| 计数 | F06 后 | F07 后 | 说明 |
+|---|---|---|---|
+| `tests`（台账） | 2557 | **2562** | core 744→**749**、runtime 79 持平（新增 +12、删除 −11 后净 +5，见 `tests_baseline.json` `_comment`） |
+| `verify` 内实测通过数 | — | **2567 passed / 0 failed** | 191 个测试二进制累计（含 bin 目标），台账按 crate 归集，口径不同 |
+| `commands` / `rpc` / `script_only` / `domains` | 425 / 87 / 338 / 18 | 425 / 87 / 338 / 18 | 未加命令面 |
+| `invariants` | 46 | 46 | 三源一致 |
+| 写点台账 | 253 | **256** | runtime +1（新夹具借 `doc.write` 调 `Scene::update_world_transforms`） |
+| `size_debt` / `dep_debt` | 20 / 0 | 20 / 0 | 未上涨 / 违规 0 |
+| 回放金标 | `385482eb033d2964` | `385482eb033d2964` | 未漂移 |
+
+**真窗口验收（组 A，`--capture` 960×600，暗像素口径 `max(R,G,B) < 60`）**
+
+| 段 | 实体 x / ground_y | 修复前 bbox（质心 cx） | 修复后 bbox（质心 cx） |
+|---|---|---|---|
+| f=25 | −5.6 / 0.0 | (201,277,237,323) cx=217.06 | (222,266,256,320) cx=236.89 |
+| f=60 | −2.0 / 0.5 | (201,277,237,323) cx=216.96 | (383,243,419,296) cx=400.83 |
+| f=100 | +2.0 / 1.665770 | (201,277,237,322) cx=217.44 | (566,188,605,248) cx=586.07 |
+| f=125 | +5.0 / 1.032895 | (201,277,237,323) cx=217.14 | (702,218,743,277) cx=723.78 |
+
+- **横移**：修复后 bbox 左/右边界右移 480 / 487 px、质心右移 **486.89 px**（判据 300+ px 满足）；修复前四段质心差 < 0.5 px（画面与实体脱钩）。
+- **不埋地形**：修复后质心 `cy` 随 `ground_y` 抬升而上移（292.06 → 268.72 → 216.20 → 245.43，f=100 最高拱起对应 `ground_y=1.66577`），高度与地形相关；修复前 `cy` 恒在 301.81–302.35，与 `ground_y` 无关，即角色被地面切割穿模。
+- **循环回绕**：播放态（不冻结）跨回绕帧 f=962/970/978/986，修复前质心 `210.00→209.58→237.20→236.85`（跨回绕 Δcx **+27.62 px**，bbox 从 (190,281,233,325) 跳到 (218,267,258,319)）；修复后 `492.88→492.97→493.00→493.17`（Δcx **+0.17 px**，bbox 恒定 474/475,220,510/511,282），黑块瞬移消失。
+- 证据图：`output\pairA_before_x_*.png` / `output\pairA_after_x_*.png` / `output\pairB~E_*.png`，拼图 `output\M1M2_组A及回绕_前后对照.png`。
+
+**偏差留痕**：F03（§6.1）的 runtime 侧 `RootMotionDriver` 与 5 条互斥/累积判据随本卡整体删除；这些判据的前提（动画根位移驱动实体）已被 M1 方案否决，故以反向守卫（`anim_entity_drive.rs` + `entity_drive_skinning.rs`）替代，删除量与新增量同 crate 内配平后 core +5、runtime 持平。
+
+---
+
+## 17. 当前进度（速览）
 
 | 项 | 状态 |
 |---|---|
 | 文档 | ✅ **已入库**：`docs/m2/M2_F_PLAN.md`（2026-11-28；v1 取证稿 + 入库订正三处） |
 | 拍板 | ✅ **已拍板（2026-11-28）**：`FP1`–`FP8` **八项全采方案推荐值** → `M2_DECISIONS.md` `D21` |
 | 基线对齐 | ✅ `B1` 已闭合（`92734ca`）：`tests_baseline.total` = 实测 **2495** |
-| F01–F06 | ✅ **6 / 6 卡**：F01 ✅（`513c981`，事件轨道数据）、F02 ✅（`d0f85fb`，固定帧触发 + 只读快照）、F03 ✅（`1867476`，根运动提取与不滑步驱动）、F04 ✅（两骨 IK 脚部贴地）、F05 ✅（动画事件与 IK 命令面及不变量）、F06 ✅（本卡，地形行走可玩性回归：`assets/labs/anim_terrain/` + core 三条判据 + runtime 音频计数） |
-| 当前基线 | tests 实测 **2557**（F01 +12 后 2507，F02 +12 后 2519，F03 +14 后 2533，F04 +14 后 2547，F05 +6 后 2553，F06 +4 后 2557）、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
-| 目标基线（F 后） | tests **2557**、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、`size_debt` 20、`dep_debt` 0 |
+| F01–F06 | ✅ **6 / 6 卡**：F01 ✅（`513c981`，事件轨道数据）、F02 ✅（`d0f85fb`，固定帧触发 + 只读快照）、F03 ✅（`1867476`，根运动提取与不滑步驱动）、F04 ✅（两骨 IK 脚部贴地）、F05 ✅（动画事件与 IK 命令面及不变量）、F06 ✅（`bc24f2d`，地形行走可玩性回归：`assets/labs/anim_terrain/` + core 三条判据 + runtime 音频计数） |
+| F07 追加卡 | ✅ **收口（2026-12-02）**：根位移与实体变换解耦落地，见 §16；旧动画根位移驱动路径退役，改为「实体是位置权威」+ 反向守卫测试 |
+| 当前基线 | tests 实测 **2562**（F01 +12 后 2507，F02 +12 后 2519，F03 +14 后 2533，F04 +14 后 2547，F05 +6 后 2553，F06 +4 后 2557，F07 净 +5 后 2562）、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、写点台账 **256**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
+| 目标基线（F 后） | tests **2562**、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、`size_debt` 20、`dep_debt` 0 |
 | 关键路径 | 约 **10.5 人日**（含 0.5 天基线对齐与 `FP` 拍板缓冲），严格串行 |
 | 后续改动必读 | 本稿 §2.3（可复用件与行号）/ §3.1（每帧顺序）/ §11（FP1–FP8 与 B1–B7）/ §12（配平）/ §14（R1–R10） |
 

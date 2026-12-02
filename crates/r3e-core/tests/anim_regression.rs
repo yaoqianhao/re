@@ -15,12 +15,21 @@
 //! 真实 FBX 的采样轨道无法在单测里导入，这里按同一份步态规格合成（见 [`foot_track`]）。
 //! 资产写错（腿链接不上、事件帧写偏、根轨道路径对不上）测试会直接红。
 //!
-//! # 步进顺序必须与运行时同序
+//! 注意资产里的 `root_motion` 声明在 M2 之后**只是一份数据**：`RootMotionDecl` 仍能
+//! 反序列化，但运行期不再解析成任何位移行为（`is_ignored_at_runtime` 恒为 true）。
 //!
-//! `update_animations` → 读本帧事件快照 → 把根运动累积器差分落到 `hero` →
-//! `update_world_transforms`。这与 `r3e-runtime` 的 `RootMotionDriver` 一致：动画层只
-//! 提取位移，"谁说了算 + 直写实体"在驱动侧。位移只有这一个来源，脚本侧不调
-//! `physics_raycast` 也不调 `set_pos`，所以不存在「根运动 + 运动学」双位移。
+//! # 步进顺序（M2 起：根位移不再驱动实体）
+//!
+//! `update_animations` → 读本帧事件快照 → 位移执行层推进 `hero` → `update_world_transforms`。
+//!
+//! M1/M2 之后位置权威只有一个：实体。根轨道在采样阶段被恒置零（`scene/anim.rs` 的
+//! `root_nodes` 分支），`r3e-runtime::anim_root_motion::RootMotionDriver` 已随 F03 一并删除，
+//! 所以测试里「读累积器差分写 hero」那段也必须删掉，改由本测试显式扮演**位移执行层**：
+//! 每次步进把 `hero` 推到该到的位置（x 线性前移、y 贴地形），尺子与 [`root_track`] 完全相同。
+//!
+//! 这样断言口径一字未改（脚的世界 x 仍由 [`foot_world_x`] 标定），而且顺带多了一层守卫：
+//! `root_track` 依然把 x 线性位移喂给根节点，**如果根平移没被清零**，`hero` 就会被叠加两次
+//! 位移，脚的世界 x 立刻偏离 `foot_world_x`，判据①②③ 当场变红。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -117,7 +126,11 @@ fn foot_world_x(t: f32, phase: f32) -> f32 {
     }
 }
 
-/// 实体（`hero`）的世界 x。首帧根运动不产位移，故从第二帧起走。
+/// 实体（`hero`）的世界 x 增量。首帧不产位移，故从第二帧起走。
+///
+/// M2 起这个函数**不再描述根运动累积器**，而是位移执行层的推进量：
+/// 测试用它决定每帧把 `hero` 推到哪，`foot_track` 用它把脚的世界 x 折算回局部位置。
+/// 两处必须共用同一把尺子，否则脚会被钉在错误的地形横坐标上（F06 首跑的坑）。
 fn hero_model_x(t: f32) -> f32 {
     (SPEED * (t - DT)).max(0.0)
 }
@@ -130,7 +143,12 @@ struct Lab {
     scene: Scene,
     hero: u64,
     feet: [u64; 2],
-    prev_accum: Vec3,
+    /// 位移执行层的推进计数（1 起，等于已推的物理帧数）。
+    frame: usize,
+    /// `hero` 的静态基准位（实体出生点，`set_pos` 之前的值）。
+    hero_base: Vec3,
+    /// 出生点处的地面高度，作为根轨道 y 的零点。
+    ground_y0: f32,
     offsets: [f32; 2],
 }
 
@@ -156,10 +174,13 @@ impl Lab {
         ];
 
         // 实体起点：根轨道的 y 要按「世界 x」采样地形，必须知道起点在哪。
-        let hero_x0 = scene
+        // M2 起这个基准位也供位移执行层替身使用（每帧从基准位重新算出绝对位置）。
+        let hero_base = scene
             .get(hero)
-            .map(|node| node.transform.position.x)
-            .unwrap_or(0.0);
+            .map(|node| node.transform.position)
+            .unwrap_or(Vec3::ZERO);
+        let hero_x0 = hero_base.x;
+        let ground_y0 = ground_height(&scene.terrain, hero_x0, 0.0).unwrap_or(0.0);
 
         let anim = lab
             .assets
@@ -219,7 +240,12 @@ impl Lab {
         instance.playing = anim.play.unwrap_or(true);
         instance.speed = anim.speed.unwrap_or(1.0);
         instance.time = anim.time.unwrap_or(0.0);
-        instance.root_motion.set_decl(anim.root_motion.clone());
+        // M2：`instance.root_motion` 字段已随 F03 一并删除，资产里的 `root_motion`
+        // 声明在这里只做反序列化存在性检查，不再注入任何运行期行为。
+        assert!(
+            r3e_core::is_ignored_at_runtime(&anim.root_motion),
+            "M2 契约：资产保留 root_motion 数据时运行期必须忽略它"
+        );
         instance.ik.set_decl(anim.ik.clone());
         let offsets = anim
             .ik
@@ -241,7 +267,9 @@ impl Lab {
             scene,
             hero,
             feet,
-            prev_accum: Vec3::ZERO,
+            frame: 0,
+            hero_base,
+            ground_y0,
             offsets,
         };
         lab.scene.update_world_transforms();
@@ -249,24 +277,26 @@ impl Lab {
     }
 
     /// 推一帧，返回本帧的事件快照（顺序即声明序，多实例按实例序）。
+    ///
+    /// **M2 起动画不再产出位移**：根平移在采样阶段被恒置零，实体位置只有
+    /// 「位移执行层」一个写入口（方案 §4.2）。本方法就是执行层的替身——
+    /// 按 [`root_track`] 同一把尺子把 `hero` 推进到该到的位置：
+    /// x 线性前移 `SPEED`，y 减去出生点地面高度后贴地形。
     fn step(&mut self) -> Vec<FiredEvent> {
         self.scene.update_animations(DT);
         let fired = self.scene.anim_events().to_vec();
 
-        // 根运动落地：与 `r3e-runtime::anim_root_motion::RootMotionDriver` 同序同义。
-        let now = self
-            .scene
-            .anim_instance(INSTANCE)
-            .expect("实例在")
-            .root_motion
-            .accum();
-        let delta = now - self.prev_accum;
-        self.prev_accum = now;
-        if delta.length_squared() > 0.0 {
-            if let Some(node) = self.scene.get_mut(self.hero) {
-                node.transform.position += delta;
-            }
+        // 位移执行层：唯一的位置写入（对应 `r3e-script` 的 `write_entity_position`）
+        self.frame += 1;
+        let t = self.frame as f32 * DT;
+        let x = hero_model_x(t);
+        let y = ground_height(&self.scene.terrain, self.hero_base.x + x, 0.0)
+            .unwrap_or(self.ground_y0)
+            - self.ground_y0;
+        if let Some(node) = self.scene.get_mut(self.hero) {
+            node.transform.position = self.hero_base + Vec3::new(x, y, 0.0);
         }
+
         self.scene.update_world_transforms();
         fired
     }

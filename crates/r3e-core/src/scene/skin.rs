@@ -24,9 +24,9 @@ impl Scene {
     /// 必须在静止姿态调用；返回 `false` 表示没有可用关节或父链异常。
     /// [`Self::update_skinning`] 会对尚未固定的蒙皮自动调一次（惰性兜底）。
     pub fn align_skin_frame(&mut self, index: usize) -> bool {
-        let (mesh_node, first) = match self.skins.get(index) {
+        let (mesh_node, first, entity) = match self.skins.get(index) {
             Some(skin) => match skin.bindings.first() {
-                Some(b) => (skin.mesh_node, b.node),
+                Some(b) => (skin.mesh_node, b.node, skin.entity),
                 None => return false,
             },
             None => return false,
@@ -40,10 +40,16 @@ impl Scene {
         ) else {
             return false;
         };
+        // M1：实体（资产实例根）也在这一刻定基准 —— 之后它是位置唯一权威，
+        // 网格世界变换由「实体现在 · 实体绑定时⁻¹ · 网格绑定时」逐帧组装。
+        let entity_world = entity.and_then(|e| self.nodes.get(&e).map(|n| n.world));
         let Some(skin) = self.skins.get_mut(index) else {
             return false;
         };
         skin.bind_frame(anchor, anchor_world, mesh_world);
+        if let (Some(entity), Some(entity_world)) = (entity, entity_world) {
+            skin.bind_entity(entity, entity_world, mesh_world);
+        }
         true
     }
 
