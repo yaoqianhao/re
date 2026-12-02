@@ -14,6 +14,11 @@ use crate::ui::{UiImageProvider, UiPass, UiStats};
 use super::*;
 
 pub struct Renderer {
+    pub(crate) particle_sprites: Vec<crate::particle::ParticleSprite>,
+    pub(crate) particle_pass: Option<crate::particle::ParticlePass>,
+    pub(crate) gpu_particle_pass: Option<crate::gpu_particle::GpuParticlePass>,
+    pub(crate) gpu_particle_errors: Vec<(u64, String)>,
+    pub(crate) particle_texture_provider: Option<std::sync::Arc<dyn UiImageProvider>>,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     /// 扩展四十四：设备能力摘要（纯数据）。**上层唯一可见的设备身份** ——
@@ -187,6 +192,38 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    pub fn set_particle_sprites(&mut self, sprites: Vec<crate::particle::ParticleSprite>) {
+        self.particle_sprites = sprites;
+    }
+
+    pub fn set_gpu_particle_frames(
+        &mut self,
+        frames: Vec<crate::gpu_particle::GpuParticleFrame>,
+    ) -> Vec<(u64, String)> {
+        if self.gpu_particle_pass.is_none() && !frames.is_empty() {
+            match crate::gpu_particle::GpuParticlePass::new(&self.device) {
+                Ok(mut pass) => {
+                    if let Some(provider) = &self.particle_texture_provider {
+                        pass.set_texture_provider(std::sync::Arc::clone(provider));
+                    }
+                    self.gpu_particle_pass = Some(pass);
+                }
+                Err(error) => {
+                    return frames
+                        .iter()
+                        .map(|frame| (frame.id, error.clone()))
+                        .collect()
+                }
+            }
+        }
+        self.gpu_particle_pass
+            .as_mut()
+            .map_or_else(Vec::new, |pass| pass.set_frames(&self.device, frames))
+    }
+
+    pub fn take_gpu_particle_errors(&mut self) -> Vec<(u64, String)> {
+        std::mem::take(&mut self.gpu_particle_errors)
+    }
     /// HDR 后处理链（扩展十三）：离屏目标尺寸、泛光层级、最近一帧生效的设置。
     pub fn postfx(&self) -> &PostFxPass {
         &self.postfx
@@ -199,6 +236,10 @@ impl Renderer {
 
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    pub fn present_mode_name(&self) -> String {
+        format!("{:?}", self.config.present_mode)
     }
 
     /// 扩展四十四：设备能力摘要（纯数据）。**上层唯一允许看到的设备身份**。
@@ -298,7 +339,11 @@ impl Renderer {
 
     /// 注入 UI 图片解码器（应用层复用 asset 的 image 依赖实现）。
     pub fn set_ui_image_provider(&mut self, provider: std::sync::Arc<dyn UiImageProvider>) {
-        self.ui.set_image_provider(provider);
+        self.ui.set_image_provider(std::sync::Arc::clone(&provider));
+        if let Some(pass) = &mut self.gpu_particle_pass {
+            pass.set_texture_provider(std::sync::Arc::clone(&provider));
+        }
+        self.particle_texture_provider = Some(provider);
     }
 
     /// 注入资产库（由应用层加载 FBX 后调用）。渲染层本身不认识文件 IO。

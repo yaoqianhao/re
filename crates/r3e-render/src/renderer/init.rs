@@ -538,6 +538,11 @@ impl Renderer {
         let staging = UploadStaging::new(&device, staging_enabled_from_env());
 
         Ok(Self {
+            particle_sprites: Vec::new(),
+            particle_pass: None,
+            gpu_particle_pass: None,
+            gpu_particle_errors: Vec::new(),
+            particle_texture_provider: None,
             device,
             queue,
             gfx_info,

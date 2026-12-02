@@ -1,0 +1,778 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use bytemuck::{Pod, Zeroable};
+use particle_core::EffectAsset;
+use particle_runtime::gpu::wgpu_backend::ResidentSimulator;
+use particle_runtime::GpuEmitterSchedule;
+use r3e_core::Camera;
+use wgpu::util::DeviceExt;
+
+pub struct GpuParticleFrame {
+    pub id: u64,
+    pub generation: u64,
+    pub effect: Arc<EffectAsset>,
+    pub schedules: Vec<GpuEmitterSchedule>,
+    pub dt: Option<f32>,
+    pub transform: glam::Mat4,
+    pub visible: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParticleBlend {
+    Alpha,
+    Additive,
+    Premultiplied,
+}
+
+impl ParticleBlend {
+    fn from_str(mode: &str) -> Result<Self, String> {
+        match mode.to_ascii_lowercase().as_str() {
+            "alpha" => Ok(Self::Alpha),
+            "additive" => Ok(Self::Additive),
+            "premultiplied" | "premultiplied_alpha" => Ok(Self::Premultiplied),
+            other => Err(format!(
+                "GPU sprite renderer does not support blend_mode '{other}' (supported: alpha, additive, premultiplied_alpha)"
+            )),
+        }
+    }
+
+    fn wgpu_blend(self) -> wgpu::BlendState {
+        match self {
+            Self::Alpha => wgpu::BlendState::ALPHA_BLENDING,
+            Self::Additive => wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::SrcAlpha,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            },
+            Self::Premultiplied => wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct DrawParams {
+    view_projection: [[f32; 4]; 4],
+    world: [[f32; 4]; 4],
+    right: [f32; 4],
+    up: [f32; 4],
+    tint: [f32; 4],
+    material: [f32; 4],
+    uv_anim: [f32; 4],
+    depth_flags: [f32; 4],
+    emitter_index: u32,
+    emitter_count: u32,
+    size_multiplier: f32,
+    world_scale: f32,
+}
+
+const _: () = assert!(std::mem::size_of::<DrawParams>() % 16 == 0);
+
+struct Draw {
+    group: wgpu::BindGroup,
+    emitter_index: usize,
+    blend: ParticleBlend,
+}
+
+struct Instance {
+    simulator: ResidentSimulator,
+    frame: GpuParticleFrame,
+    draws: Vec<Draw>,
+    failed: bool,
+}
+
+pub(crate) struct GpuParticlePass {
+    bind_group_layout: wgpu::BindGroupLayout,
+    alpha_pipeline: wgpu::RenderPipeline,
+    additive_pipeline: wgpu::RenderPipeline,
+    premultiplied_pipeline: wgpu::RenderPipeline,
+    white_texture: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    textures: BTreeMap<String, Result<wgpu::TextureView, String>>,
+    texture_provider: Option<Arc<dyn crate::ui::UiImageProvider>>,
+    instances: BTreeMap<u64, Instance>,
+    rejected: BTreeMap<u64, u64>,
+}
+
+impl GpuParticlePass {
+    pub fn new(device: &wgpu::Device) -> Result<Self, String> {
+        let limits = device.limits();
+        if limits.max_storage_buffers_per_shader_stage < 6
+            || limits.max_compute_invocations_per_workgroup < 128
+            || limits.max_compute_workgroup_size_x < 128
+        {
+            return Err("device does not support GPU particle compute requirements".into());
+        }
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gpu-particle-sprite"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("gpu_particle.wgsl").into()),
+        });
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gpu-particle-sprite-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gpu-particle-sprite-layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let create_pipeline = |label: &str, blend: ParticleBlend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: crate::renderer::DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: crate::MSAA_SAMPLE_COUNT,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: crate::HDR_FORMAT,
+                        blend: Some(blend.wgpu_blend()),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let white_texture = crate::renderer::create_white_texture(device);
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("gpu-particle-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Ok(Self {
+            bind_group_layout,
+            alpha_pipeline: create_pipeline("gpu-particle-sprite-alpha", ParticleBlend::Alpha),
+            additive_pipeline: create_pipeline(
+                "gpu-particle-sprite-additive",
+                ParticleBlend::Additive,
+            ),
+            premultiplied_pipeline: create_pipeline(
+                "gpu-particle-sprite-premultiplied",
+                ParticleBlend::Premultiplied,
+            ),
+            white_texture,
+            sampler,
+            textures: BTreeMap::new(),
+            texture_provider: None,
+            instances: BTreeMap::new(),
+            rejected: BTreeMap::new(),
+        })
+    }
+
+    pub fn set_texture_provider(&mut self, provider: Arc<dyn crate::ui::UiImageProvider>) {
+        self.texture_provider = Some(provider);
+    }
+
+    fn resolve_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &str,
+    ) -> Result<wgpu::TextureView, String> {
+        if let Some(cached) = self.textures.get(path) {
+            return cached.clone();
+        }
+        let result = (|| {
+            let provider = self
+                .texture_provider
+                .as_ref()
+                .ok_or_else(|| format!("no texture provider configured to load '{path}'"))?;
+            let image = provider.load_ui_image(path)?;
+            crate::renderer::upload_texture(
+                device,
+                queue,
+                &image,
+                device.limits().max_texture_dimension_2d,
+                crate::renderer::TextureColorSpace::Srgb,
+            )
+            .ok_or_else(|| format!("failed to upload particle texture '{path}'"))
+        })();
+        self.textures.insert(path.to_owned(), result.clone());
+        result
+    }
+
+    pub fn set_frames(
+        &mut self,
+        device: &wgpu::Device,
+        frames: Vec<GpuParticleFrame>,
+    ) -> Vec<(u64, String)> {
+        let ids: BTreeSet<_> = frames.iter().map(|frame| frame.id).collect();
+        self.instances.retain(|id, _| ids.contains(id));
+        self.rejected.retain(|id, _| ids.contains(id));
+        let mut errors = Vec::new();
+        for frame in frames {
+            if self.rejected.get(&frame.id) == Some(&frame.generation) {
+                continue;
+            }
+            if self
+                .instances
+                .get(&frame.id)
+                .is_some_and(|instance| instance.frame.generation != frame.generation)
+            {
+                self.instances.remove(&frame.id);
+            }
+            if let Some(instance) = self.instances.get_mut(&frame.id) {
+                instance.frame = frame;
+                continue;
+            }
+            match ResidentSimulator::new(device, &frame.effect, &frame.schedules) {
+                Ok(simulator) => {
+                    self.rejected.remove(&frame.id);
+                    self.instances.insert(
+                        frame.id,
+                        Instance {
+                            simulator,
+                            frame,
+                            draws: Vec::new(),
+                            failed: false,
+                        },
+                    );
+                }
+                Err(error) => {
+                    self.rejected.insert(frame.id, frame.generation);
+                    errors.push((frame.id, error));
+                }
+            }
+        }
+        errors
+    }
+
+    pub fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: &Camera,
+        depth_view: &wgpu::TextureView,
+    ) -> Vec<(u64, String)> {
+        let mut errors = Vec::new();
+        let inverse = camera.view().inverse();
+        let instance_ids: Vec<u64> = self.instances.keys().copied().collect();
+        for id in instance_ids {
+            let Some(instance) = self.instances.get_mut(&id) else {
+                continue;
+            };
+            instance.draws.clear();
+            if instance.failed {
+                continue;
+            }
+            if let Some(dt) = instance.frame.dt.take() {
+                if let Err(error) = instance.simulator.encode_step(
+                    device,
+                    encoder,
+                    &instance.frame.effect,
+                    &instance.frame.schedules,
+                    dt,
+                ) {
+                    instance.failed = true;
+                    errors.push((id, error));
+                    continue;
+                }
+            }
+            if !instance.frame.visible {
+                continue;
+            }
+            let transform = instance.frame.transform;
+            let scale = transform
+                .x_axis
+                .truncate()
+                .length()
+                .max(transform.y_axis.truncate().length())
+                .max(transform.z_axis.truncate().length());
+            let effect = Arc::clone(&instance.frame.effect);
+            let mut emitter_specs = Vec::new();
+            for (emitter_index, emitter) in effect.emitters.iter().enumerate() {
+                for renderer in emitter
+                    .renderers
+                    .iter()
+                    .filter(|r| r.enabled && r.kind == "sprite")
+                {
+                    let mat = effect.resolve_material(renderer);
+                    emitter_specs.push((emitter_index, renderer.size_multiplier, mat));
+                }
+            }
+            let mut resolved_draws = Vec::with_capacity(emitter_specs.len());
+            let mut material_error = None;
+            for (emitter_index, size_multiplier, mat) in emitter_specs {
+                let blend = match ParticleBlend::from_str(&mat.blend_mode) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        material_error = Some(e);
+                        break;
+                    }
+                };
+                let (tex_view, use_texture) = if let Some(path) = mat.texture_path.as_deref() {
+                    match self.resolve_texture(device, queue, path) {
+                        Ok(view) => (view, 1.0f32),
+                        Err(e) => {
+                            material_error = Some(e);
+                            break;
+                        }
+                    }
+                } else {
+                    (self.white_texture.clone(), 0.0f32)
+                };
+                resolved_draws.push((
+                    emitter_index,
+                    size_multiplier,
+                    mat,
+                    blend,
+                    tex_view,
+                    use_texture,
+                ));
+            }
+            let Some(instance) = self.instances.get_mut(&id) else {
+                continue;
+            };
+            if let Some(error) = material_error {
+                instance.failed = true;
+                errors.push((id, error));
+                continue;
+            }
+            for (emitter_index, size_multiplier, mat, blend, tex_view, use_texture) in
+                resolved_draws
+            {
+                let params = DrawParams {
+                    view_projection: camera.view_projection().to_cols_array_2d(),
+                    world: transform.to_cols_array_2d(),
+                    right: inverse.x_axis.to_array(),
+                    up: inverse.y_axis.to_array(),
+                    tint: mat.tint,
+                    material: [
+                        mat.emissive_intensity,
+                        mat.soft_distance,
+                        mat.dissolve_amount,
+                        mat.dissolve_edge,
+                    ],
+                    uv_anim: [
+                        mat.uv_scroll[0],
+                        mat.uv_scroll[1],
+                        mat.sub_uv_tiles[0] as f32,
+                        mat.sub_uv_tiles[1] as f32,
+                    ],
+                    depth_flags: [
+                        camera.znear,
+                        camera.zfar,
+                        if mat.soft_particle { 1.0 } else { 0.0 },
+                        use_texture,
+                    ],
+                    emitter_index: emitter_index as u32,
+                    emitter_count: effect.emitters.len() as u32,
+                    size_multiplier,
+                    world_scale: scale,
+                };
+                let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("gpu-particle-draw-params"),
+                    contents: bytemuck::bytes_of(&params),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("gpu-particle-draw-bindings"),
+                    layout: &self.bind_group_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: uniform.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: instance.simulator.particle_buffer().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: instance.simulator.count_buffer().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: instance.simulator.plan_buffer().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::TextureView(depth_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::TextureView(&tex_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                    ],
+                });
+                instance.draws.push(Draw {
+                    group,
+                    emitter_index,
+                    blend,
+                });
+            }
+        }
+        errors
+    }
+
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let mut active_blend: Option<ParticleBlend> = None;
+        for instance in self.instances.values() {
+            for draw in &instance.draws {
+                if active_blend != Some(draw.blend) {
+                    let pipeline = match draw.blend {
+                        ParticleBlend::Alpha => &self.alpha_pipeline,
+                        ParticleBlend::Additive => &self.additive_pipeline,
+                        ParticleBlend::Premultiplied => &self.premultiplied_pipeline,
+                    };
+                    pass.set_pipeline(pipeline);
+                    active_blend = Some(draw.blend);
+                }
+                pass.set_bind_group(0, &draw.group, &[]);
+                pass.draw_indirect(
+                    instance.simulator.draw_buffer(),
+                    ((draw.emitter_index + 1) * 16) as u64,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sprite_shader_validates() {
+        let module = naga::front::wgsl::parse_str(include_str!("gpu_particle.wgsl")).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+
+    #[test]
+    fn blend_mode_parsing_accepts_supported_and_rejects_unsupported() {
+        assert_eq!(ParticleBlend::from_str("alpha"), Ok(ParticleBlend::Alpha));
+        assert_eq!(
+            ParticleBlend::from_str("Additive"),
+            Ok(ParticleBlend::Additive)
+        );
+        assert_eq!(
+            ParticleBlend::from_str("premultiplied_alpha"),
+            Ok(ParticleBlend::Premultiplied)
+        );
+        assert_eq!(
+            ParticleBlend::from_str("premultiplied"),
+            Ok(ParticleBlend::Premultiplied)
+        );
+        assert!(ParticleBlend::from_str("multiply").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu-capable GPU"]
+    fn instances_remain_independent_across_pause_reset_and_removal() {
+        let wgpu_instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(
+            wgpu_instance.request_adapter(&wgpu::RequestAdapterOptions::default()),
+        )
+        .expect("wgpu adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits::default(),
+            ..Default::default()
+        }))
+        .expect("wgpu device");
+        let mut pass = GpuParticlePass::new(&device).unwrap();
+        let (_depth_tex, depth_view) = crate::renderer::create_depth_target(&device, 64, 64);
+        let mut effect = EffectAsset::default();
+        effect.emitters[0].capacity = 32;
+        let effect = Arc::new(effect);
+        let frame = |id, generation, dt, rate| GpuParticleFrame {
+            id,
+            generation,
+            dt,
+            effect: Arc::clone(&effect),
+            schedules: vec![GpuEmitterSchedule {
+                emitter_index: 0,
+                rate,
+                burst_count: 0,
+            }],
+            transform: glam::Mat4::IDENTITY,
+            visible: true,
+        };
+        let step = |pass: &mut GpuParticlePass, frames: Vec<GpuParticleFrame>| {
+            assert!(pass.set_frames(&device, frames).is_empty());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            assert!(pass
+                .encode(
+                    &device,
+                    &queue,
+                    &mut encoder,
+                    &Camera::default(),
+                    &depth_view
+                )
+                .is_empty());
+            let ids: Vec<_> = pass.instances.keys().copied().collect();
+            let readback = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gpu-particle-instance-test"),
+                size: (ids.len() * 16) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            for (index, id) in ids.iter().enumerate() {
+                encoder.copy_buffer_to_buffer(
+                    pass.instances[id].simulator.draw_buffer(),
+                    0,
+                    &readback,
+                    (index * 16) as u64,
+                    16,
+                );
+            }
+            queue.submit([encoder.finish()]);
+            let (sender, receiver) = std::sync::mpsc::channel();
+            readback
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| {
+                    sender.send(result).unwrap()
+                });
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            receiver.recv().unwrap().unwrap();
+            let data = readback.slice(..).get_mapped_range().unwrap();
+            ids.iter()
+                .enumerate()
+                .map(|(index, id)| {
+                    let offset = index * 16 + 4;
+                    (
+                        *id,
+                        bytemuck::pod_read_unaligned::<u32>(&data[offset..offset + 4]),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            step(
+                &mut pass,
+                vec![frame(1, 0, Some(0.1), 10.0), frame(2, 0, Some(0.1), 20.0)]
+            ),
+            vec![(1, 1), (2, 2)]
+        );
+        assert_eq!(
+            step(
+                &mut pass,
+                vec![frame(1, 0, None, 10.0), frame(2, 0, Some(0.1), 20.0)]
+            ),
+            vec![(1, 1), (2, 4)]
+        );
+        assert_eq!(
+            step(
+                &mut pass,
+                vec![frame(1, 1, None, 10.0), frame(2, 0, None, 20.0)]
+            ),
+            vec![(1, 0), (2, 4)]
+        );
+        assert_eq!(
+            step(&mut pass, vec![frame(1, 1, Some(0.1), 10.0)]),
+            vec![(1, 1)]
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu-capable GPU"]
+    fn sprite_material_soft_particle_and_missing_texture_errors() {
+        let wgpu_instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(
+            wgpu_instance.request_adapter(&wgpu::RequestAdapterOptions::default()),
+        )
+        .expect("wgpu adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits::default(),
+            ..Default::default()
+        }))
+        .expect("wgpu device");
+        let mut pass = GpuParticlePass::new(&device).unwrap();
+        let (_depth_tex, depth_view) = crate::renderer::create_depth_target(&device, 64, 64);
+
+        let mut effect = EffectAsset::default();
+        effect.emitters[0].capacity = 16;
+        effect.emitters[0].renderers[0].sprite_material = Some(particle_core::MaterialAsset {
+            texture_path: None,
+            tint: [1.0, 0.8, 0.4, 1.0],
+            blend_mode: "additive".to_owned(),
+            soft_particle: true,
+            emissive_intensity: 3.0,
+            soft_distance: 0.75,
+            sub_uv_tiles: [2, 2],
+            uv_scroll: [0.1, 0.0],
+            dissolve_amount: 0.2,
+            dissolve_edge: 0.05,
+        });
+        let frame_ok = GpuParticleFrame {
+            id: 1,
+            generation: 0,
+            effect: Arc::new(effect),
+            schedules: vec![GpuEmitterSchedule {
+                emitter_index: 0,
+                rate: 10.0,
+                burst_count: 0,
+            }],
+            dt: Some(0.1),
+            transform: glam::Mat4::IDENTITY,
+            visible: true,
+        };
+
+        let mut bad_tex = EffectAsset::default();
+        bad_tex.emitters[0].capacity = 16;
+        bad_tex.emitters[0].renderers[0].sprite_material = Some(particle_core::MaterialAsset {
+            texture_path: Some("nonexistent/missing.png".to_owned()),
+            ..Default::default()
+        });
+        let frame_bad_tex = GpuParticleFrame {
+            id: 2,
+            generation: 0,
+            effect: Arc::new(bad_tex),
+            schedules: vec![GpuEmitterSchedule {
+                emitter_index: 0,
+                rate: 10.0,
+                burst_count: 0,
+            }],
+            dt: Some(0.1),
+            transform: glam::Mat4::IDENTITY,
+            visible: true,
+        };
+
+        let mut bad_blend = EffectAsset::default();
+        bad_blend.emitters[0].capacity = 16;
+        bad_blend.emitters[0].renderers[0].sprite_material = Some(particle_core::MaterialAsset {
+            blend_mode: "multiply".to_owned(),
+            ..Default::default()
+        });
+        let frame_bad_blend = GpuParticleFrame {
+            id: 3,
+            generation: 0,
+            effect: Arc::new(bad_blend),
+            schedules: vec![GpuEmitterSchedule {
+                emitter_index: 0,
+                rate: 10.0,
+                burst_count: 0,
+            }],
+            dt: Some(0.1),
+            transform: glam::Mat4::IDENTITY,
+            visible: true,
+        };
+
+        assert!(pass
+            .set_frames(&device, vec![frame_ok, frame_bad_tex, frame_bad_blend])
+            .is_empty());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let errors = pass.encode(
+            &device,
+            &queue,
+            &mut encoder,
+            &Camera::default(),
+            &depth_view,
+        );
+        assert_eq!(errors.len(), 2);
+        assert_eq!(errors[0].0, 2);
+        assert!(errors[0].1.contains("texture"));
+        assert_eq!(errors[1].0, 3);
+        assert!(errors[1].1.contains("blend_mode"));
+        assert_eq!(pass.instances[&1].draws.len(), 1);
+        assert_eq!(pass.instances[&1].draws[0].blend, ParticleBlend::Additive);
+    }
+}

@@ -95,8 +95,8 @@ workspace 共 **16 个引擎 crate** + 1 个 `xtask` 工具 crate，依赖单向
 本机已配置 MinGW-w64 + `stable-x86_64-pc-windows-gnu` 工具链：
 
 > **工具链版本**：workspace 声明 `rust-version = 1.79`，但 `crates/r3e-audio` 依赖的 `rodio 0.23`
-> 要求 rustc ≥ 1.87，该 crate 单独声明了 `rust-version = 1.87`。因此**编整个 workspace 需要 ≥ 1.87**
-> （本机实测 `rustc 1.99.1`）；只有 1.79–1.86 的工具链会在 `r3e-audio` 处报 MSRV 错误。
+> 要求 rustc ≥ 1.87，`r3e-runtime` 所依赖的粒子系统声明最低 Rust 版本为 1.88。
+> 因此整个 workspace 至少需要 1.88；实际编译还取决于锁定依赖的要求。
 
 ```powershell
 cd D:\rust3d-engine
@@ -112,6 +112,41 @@ cargo run --release -- assets\scene.json scripts\main.rhai
 > workspace 里有**两个 bin**：主程序 `r3e`（`crates/r3e-app`）与 IDE 插件 `r3e-plugin`（`crates/r3e-plugin`）。
 > `crates/r3e-app/Cargo.toml` 已声明 `default-run = "r3e"`，所以在仓库根目录直接 `cargo run` / `cargo run --release`
 > 启动的就是主程序，不需要再加 `--bin`；要单独跑插件时显式指定包：`cargo run -p r3e-plugin -- --help`。
+
+### 粒子特效接入（CPU / GPU Sprite）
+
+当前开发版通过本地路径依赖相邻的粒子系统仓库：两个目录需分别为 `E:\re`
+和 `E:\Particle`，或在其他位置保持 `re` 与 `Particle` 同级。可用以下命令
+加载粒子编辑器导出的 RON 特效：
+
+```powershell
+cargo run -p r3e-app -- --particle-effect ..\Particle\assets\effects\FireSystem.ron
+cargo run -p r3e-app -- --particle-effect ..\Particle\assets\effects\FireSystem.ron --particle-node spinner
+cargo run -p r3e-app -- --particle-effect ..\Particle\assets\effects\FireSystem.ron --particle-node spinner --particle-backend wgpu
+```
+
+省略节点时特效位于世界原点；指定节点时在节点局部空间模拟，已有粒子也随节点
+变换移动。场景重建时绑定节点的实例会被移除。引擎暂停时粒子不推进；也可使用
+`--headless-frames 30` 验证 CPU 无窗口模拟；无窗口模式不支持 `wgpu` 后端。
+
+默认 `cpu` 后端将所有轨道交给 CPU 模拟；显式选择 `wgpu` 时，无论 RON 中的
+轨道标记如何，整个特效的轨道均在引擎的 wgpu 设备上模拟。GPU 粒子数据和绘制
+计数常驻显存，通过间接绘制 Sprite；正常运行不逐粒子回读。GPU 支持点、球、盒
+发射、基础力和生命周期曲线，不支持已启用的碰撞、虫洞和障碍物。两种后端都
+拒绝 Mesh 发射和非 Sprite Renderer；CPU 还拒绝 Mesh 虫洞。能力或设备不支持时
+报错，不自动回退 CPU。默认帧接触上限尚未生效，非默认有限值会被拒绝。
+
+粒子尚未接入引擎场景物理。CPU 粒子内部排序，GPU 粒子未排序，两者均在场景
+透明物体之后绘制，不能保证与其他透明物体或彼此间的正确混合顺序。节点旋转和
+缩放会作用于局部空间中的粒子、力场及 CPU 内置碰撞规则。GPU 实例的 `alive_count`
+不提供同步读回，会返回错误；运行时 GPU 错误会暂停实例，需 `stop` 后才能重启。
+
+引擎只加载和运行编辑器保存的 RON，不提供特效编辑功能。引用不存在的曲线或
+启用尚未实现的 `emitter_state` 模块时会报错；加载错误包含特效文件路径。
+引擎代码可通过 `app.particles_mut().set_intensity(id, value)` 按实例调整发射
+强度，并用 `app.particles().intensity(id)` 查询。有效值为 0～3；缺省为 1，
+改动不会写回 RON 文件或影响其他实例。
+当前强度影响持续发射速率，不影响一次性 burst。
 
 编译产物：`D:\rust3d-engine\target\x86_64-pc-windows-gnu\debug\r3e.exe`（或 `release\r3e.exe`；
 `.cargo/config.toml` 指定了 `x86_64-pc-windows-gnu` 目标，故产物带三元组目录），

@@ -13,6 +13,8 @@ glam.workspace = true
 bytemuck.workspace = true
 pollster.workspace = true
 log.workspace = true
+particle-core = { path = "../../../Particle/crates/particle-core" }
+particle-runtime = { path = "../../../Particle/crates/particle-runtime", features = ["wgpu-backend"] }
 
 [dev-dependencies]
 # 与 wgpu 30 内置的 naga 同版本：无 GPU 也能对着色器做语法 + 语义校验

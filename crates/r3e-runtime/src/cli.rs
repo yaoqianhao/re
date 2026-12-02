@@ -82,6 +82,9 @@ r3e —— Rust 3D Engine
   --asset PATH              导入 FBX 并按资产内节点路径 spawn（可重复）
   --assets-root DIR         场景 assets 段相对路径的解析根（默认场景文件所在目录）
   --dump-asset PATH         导入 FBX 打印资产报告后退出（不建窗口）
+  --particle-effect PATH    加载 RON 粒子特效
+  --particle-node NAME      将特效绑定到指定场景节点
+  --particle-backend MODE   粒子模拟: cpu（默认）| wgpu
 
 场景选项（M1 场景保存）:
   --save-scene PATH         读入场景后按引擎写法保存到 PATH 并退出（不建窗口）
@@ -91,6 +94,8 @@ r3e —— Rust 3D Engine
   --anim-clip NAME          配合 --dump-anim 只看指定片段
   --show-bones              把骨架节点画成小方块，肉眼确认节点动画
   --run-seconds SEC         窗口运行指定秒数后自动退出（无人值守验证）
+  --quality-capture PATH    固定步窗口性能采样，保存新 CSV 后退出（不覆盖）
+  --quality-instances N     采样时创建 N 个粒子实例（需 --particle-effect）
 
 视觉回归选项（capture.frame 像素级基线）:
   --window-size WxH         窗口物理像素尺寸（不乘 DPI 缩放），如 640x360
@@ -117,6 +122,7 @@ pub fn parse(argv: Vec<String>, root: PathBuf) -> Parsed {
         let arg = argv[i].clone();
         let take_value = |name: &str, i: &mut usize| -> Option<String> {
             if let Some(v) = arg.split_once('=').map(|(_, v)| v.to_string()) {
+                *i += 1;
                 return Some(v);
             }
             if *i + 1 < argv.len() {
@@ -124,6 +130,7 @@ pub fn parse(argv: Vec<String>, root: PathBuf) -> Parsed {
                 Some(argv[*i - 1].clone())
             } else {
                 log::error!("参数 {name} 缺少取值");
+                *i += 1;
                 None
             }
         };
@@ -185,6 +192,34 @@ pub fn parse(argv: Vec<String>, root: PathBuf) -> Parsed {
                 }
                 continue;
             }
+            "--particle-effect" => {
+                if let Some(v) = take_value("--particle-effect", &mut i) {
+                    if v.trim().is_empty() {
+                        log::error!("--particle-effect 需要非空路径");
+                    } else {
+                        cli.particle_effect = Some(PathBuf::from(v));
+                    }
+                }
+                continue;
+            }
+            "--particle-node" => {
+                if let Some(v) = take_value("--particle-node", &mut i) {
+                    if v.trim().is_empty() {
+                        log::error!("--particle-node 需要非空节点名");
+                    } else {
+                        cli.particle_node = Some(v);
+                    }
+                }
+                continue;
+            }
+            "--particle-backend" => {
+                if let Some(v) = take_value("--particle-backend", &mut i) {
+                    cli.particle_backend = Some(v);
+                } else {
+                    cli.particle_backend = Some(String::new());
+                }
+                continue;
+            }
             "--assets-root" => {
                 if let Some(v) = take_value("--assets-root", &mut i) {
                     if v.trim().is_empty() {
@@ -235,6 +270,19 @@ pub fn parse(argv: Vec<String>, root: PathBuf) -> Parsed {
                         _ => log::error!("--run-seconds 取值应为正数秒，收到 `{v}`"),
                     }
                 }
+                continue;
+            }
+            "--quality-capture" => {
+                let value = take_value("--quality-capture", &mut i).unwrap_or_default();
+                cli.quality_capture = Some(PathBuf::from(value));
+                continue;
+            }
+            "--quality-instances" => {
+                cli.quality_instances = Some(
+                    take_value("--quality-instances", &mut i)
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .unwrap_or(0),
+                );
                 continue;
             }
             "--font" => {
@@ -361,6 +409,12 @@ fn parse_window_size(raw: &str) -> Option<(u32, u32)> {
 /// `None` 表示没有这类选项，继续走窗口 / headless 流程。
 pub fn run_offscreen_tools(parsed: &Parsed) -> Option<i32> {
     let cli = &parsed.cli;
+    if cli.quality_capture.is_some()
+        && (cli.dump_asset.is_some() || cli.dump_anim.is_some() || cli.save_scene.is_some())
+    {
+        eprintln!("--quality-capture cannot be used with offscreen tools");
+        return Some(1);
+    }
 
     // --dump-asset：无窗口路径，导入后打印报告直接退出
     if let Some(path) = cli.dump_asset.clone() {
@@ -422,7 +476,49 @@ fn _path_marker(_p: &Path) {}
 
 #[cfg(test)]
 mod tests {
-    use super::parse_window_size;
+    use super::{parse, parse_window_size};
+    use std::path::PathBuf;
+
+    #[test]
+    fn quality_capture_accepts_both_forms_and_preserves_missing_value() {
+        for args in [
+            vec!["--quality-capture".to_owned(), "capture.csv".to_owned()],
+            vec!["--quality-capture=capture.csv".to_owned()],
+        ] {
+            assert_eq!(
+                parse(args, PathBuf::from(".")).cli.quality_capture,
+                Some(PathBuf::from("capture.csv"))
+            );
+        }
+        assert_eq!(
+            parse(vec!["--quality-capture".into()], PathBuf::from("."))
+                .cli
+                .quality_capture,
+            Some(PathBuf::new())
+        );
+    }
+    #[test]
+    fn particle_backend_accepts_both_forms_and_rejects_missing_value_at_startup() {
+        for args in [
+            vec!["--particle-backend".to_owned(), "wgpu".to_owned()],
+            vec!["--particle-backend=wgpu".to_owned()],
+        ] {
+            assert_eq!(
+                parse(args, PathBuf::from("."))
+                    .cli
+                    .particle_backend
+                    .as_deref(),
+                Some("wgpu")
+            );
+        }
+        assert_eq!(
+            parse(vec!["--particle-backend".into()], PathBuf::from("."))
+                .cli
+                .particle_backend
+                .as_deref(),
+            Some("")
+        );
+    }
 
     #[test]
     fn window_size_accepts_common_separators() {

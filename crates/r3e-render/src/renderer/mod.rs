@@ -23,7 +23,7 @@ mod upload;
 #[cfg(test)]
 mod tests;
 
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const INITIAL_INSTANCE_CAPACITY: u64 = 512;
 /// 主通道的 MSAA 采样数（扩展十九）。
 ///

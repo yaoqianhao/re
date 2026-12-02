@@ -1,6 +1,6 @@
 //! 应用层：窗口、事件循环、主循环、终端指令与脚本热重载。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
@@ -23,7 +23,7 @@ use r3e_core::{
     SceneCommand, SceneStack, StackEntry, UiInteraction,
 };
 use r3e_doc::{mix_u64, Document, FNV_OFFSET};
-use r3e_physics::{Physics, PhysicsConfig, PhysicsKind};
+use r3e_physics::{Physics, PhysicsConfig};
 use r3e_render::ui::UiImageProvider;
 use r3e_render::Renderer;
 use r3e_script::ScriptHost;
@@ -39,6 +39,9 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, KeyCode as WinitKeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
+
+mod cli_options;
+mod particle_api;
 
 /// UI 图片加载器：把「按路径取图」接到 r3e-asset 的解码链路（png / jpg / tga / bmp）。
 ///
@@ -174,6 +177,11 @@ impl std::fmt::Display for HeadlessReport {
 
 #[derive(Debug, Clone, Default)]
 pub struct CliOptions {
+    pub particle_effect: Option<PathBuf>,
+    pub particle_node: Option<String>,
+    pub particle_backend: Option<String>,
+    pub quality_capture: Option<PathBuf>,
+    pub quality_instances: Option<usize>,
     pub physics: Option<bool>,
     pub backend: Option<String>,
     pub gravity: Option<[f32; 3]>,
@@ -228,47 +236,19 @@ pub struct CliOptions {
     pub headless_frames: Option<u64>,
 }
 
-impl CliOptions {
-    /// 转成物理配置。后端名非法时只告警、不阻断启动。
-    pub fn to_config(&self) -> PhysicsConfig {
-        let kind = self.backend.as_deref().and_then(|name| {
-            let parsed = PhysicsKind::parse(name);
-            if parsed.is_none() {
-                log::warn!(
-                    "未知物理后端 `{name}`，当前构建可用：{}",
-                    PhysicsKind::available_names().join(" / ")
-                );
-            }
-            parsed
-        });
-        PhysicsConfig {
-            enabled: self.physics,
-            kind,
-            gravity: self.gravity.map(Vec3::from),
-            ground: self.ground,
-            ccd: self.ccd,
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.physics.is_none()
-            && self.backend.is_none()
-            && self.gravity.is_none()
-            && self.ground.is_none()
-            && self.ccd.is_none()
-    }
-}
-
 pub struct EngineApp {
     scene_path: PathBuf,
     script_path: PathBuf,
 
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
+    particles: crate::particle::ParticleSystem,
+    particle_scene_rebuilt: Rc<Cell<bool>>,
 
     scene: Rc<RefCell<Document>>,
     physics: Rc<RefCell<Physics>>,
     scripts: ScriptHost,
+    script_load_error: Option<String>,
     /// 音频门面（非空间化）。无设备时内部已是静默后端，这里是同一份句柄的 app 侧引用，
     /// 主循环每帧驱动 `update()` 回收播完的实例。
     audio: Rc<RefCell<Audio>>,
@@ -338,6 +318,9 @@ pub struct EngineApp {
     /// 无窗口运行必须**可复现**：同一份场景 + 同一个脚本跑 600 帧，两次数值轨迹
     /// 要逐位相同，否则「无头跑通了」只是一句口号。墙钟 dt 做不到这一点。
     fixed_dt: Option<f32>,
+    quality_capture: Option<crate::quality_capture::QualityCapture>,
+    quality_error: Option<String>,
+    quality_complete: bool,
     /// 每帧最多消化的编辑器请求数，避免编辑器洪泛把一帧拖成几百毫秒。
     rpc_max_per_frame: usize,
     /// `--window-size WxH`：窗口物理像素尺寸；`None` = 1280x720 逻辑尺寸。
@@ -564,13 +547,16 @@ impl EngineApp {
             }
         }
 
+        let particle_scene_rebuilt = Rc::new(Cell::new(false));
         // 场景热重载 / F5 会把场景重放成纯净 JSON，资产节点与动画实例需要补挂回去
         {
             let hook_nodes = asset_nodes.clone();
             let hook_assets = assets.clone();
             let hook_specs = asset_specs.clone();
             let show_bones = cli.show_bones;
+            let particle_scene_rebuilt = particle_scene_rebuilt.clone();
             scripts.set_rebuild_hook(move |scene| {
+                particle_scene_rebuilt.set(true);
                 // 每次都取当前生效的库与声明：热重载换过库之后，这里必须看到新的那份
                 let library = hook_assets.borrow().clone();
                 let specs = hook_specs.borrow().clone();
@@ -588,16 +574,21 @@ impl EngineApp {
         let physics_sync = crate::physics_sync::prebound(&physics, &scene, &assets);
 
         // 脚本必须在资产（含动画实例）就绪之后再跑：`on_start` 里常要枚举 `anims()`
-        if script_path.exists() {
-            if let Err(e) = scripts.load_file(&script_path) {
-                log::error!("脚本载入失败: {e}");
+        let script_load_error = if script_path.exists() {
+            match scripts.load_file(&script_path) {
+                Ok(()) => None,
+                Err(e) => {
+                    log::error!("脚本载入失败: {e}");
+                    Some(e)
+                }
             }
         } else {
             log::warn!(
                 "脚本 {} 不存在 (script not found)，跳过",
                 script_path.display()
             );
-        }
+            Some(format!("script not found: {}", script_path.display()))
+        };
 
         let scene_mtime = std::fs::metadata(&scene_path)
             .ok()
@@ -613,15 +604,19 @@ impl EngineApp {
             }
         };
         let now = Instant::now();
+        particle_scene_rebuilt.set(false);
 
         Self {
             scene_path,
             script_path,
             window: None,
             renderer: None,
+            particles: crate::particle::ParticleSystem::default(),
+            particle_scene_rebuilt,
             scene,
             physics,
             scripts,
+            script_load_error,
             audio,
             input,
             gilrs,
@@ -653,6 +648,9 @@ impl EngineApp {
             exit_pending: false,
             editor,
             fixed_dt: None,
+            quality_capture: None,
+            quality_error: None,
+            quality_complete: false,
             rpc_max_per_frame: cli.rpc_max_per_frame.unwrap_or(8).max(1),
             window_size: cli.window_size,
             capture_frame: cli.capture_frame.clone(),
@@ -664,12 +662,50 @@ impl EngineApp {
         }
     }
 
+    pub(crate) fn enable_quality_capture(
+        &mut self,
+        capture: crate::quality_capture::QualityCapture,
+    ) -> Result<(), String> {
+        if let Some(error) = &self.script_load_error {
+            return Err(format!("script initialization failed: {error}"));
+        }
+        if let Some(error) = &self.scripts.last_error {
+            return Err(format!("script initialization failed: {error}"));
+        }
+        self.fixed_dt = Some(HEADLESS_FIXED_DT);
+        self.quality_capture = Some(capture);
+        Ok(())
+    }
+
+    pub(crate) fn quality_result(&self) -> Result<(), String> {
+        if let Some(error) = &self.quality_error {
+            Err(error.clone())
+        } else if self.quality_capture.is_some() && !self.quality_complete {
+            Err("quality capture ended before completion".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn fail_quality(&mut self, error: impl Into<String>) {
+        if self.quality_capture.is_some() && self.quality_error.is_none() {
+            let error = error.into();
+            log::error!("quality capture invalidated: {error}");
+            self.quality_error = Some(error);
+            self.exit_pending = true;
+        }
+    }
+
     /// 处理终端输入：一行 Rhai 代码，立即作用于当前场景。
     fn pump_console(&mut self) {
         while let Ok(line) = self.console.try_recv() {
             let line = line.trim().to_string();
             if line.is_empty() {
                 continue;
+            }
+            if self.quality_capture.is_some() {
+                self.fail_quality("console input received");
+                return;
             }
             if !self.paused {
                 self.paused = true;
@@ -832,14 +868,32 @@ impl EngineApp {
 
     fn step_and_render(&mut self) {
         self.pump_console();
+        if self.quality_error.is_some() {
+            return;
+        }
         self.drain_editor_jobs();
         // 编辑器 / 脚本排队的场景命令在这里落地：本帧脚本 tick 之前，
         // 保证 `on_update` 看到的是切完之后的世界，而不是切一半的。
         self.apply_pending_scene_command();
+        if self.particle_scene_rebuilt.replace(false) {
+            if self.quality_capture.is_some() {
+                self.fail_quality("scene was rebuilt during capture");
+                return;
+            }
+            let removed = self.particles.remove_attached();
+            if removed > 0 {
+                log::warn!("场景重建：移除了 {removed} 个绑定节点的粒子实例");
+            }
+        }
         self.poll_gamepad();
+        if self.quality_capture.is_some() && self.input.borrow().pad.connected {
+            self.fail_quality("a gamepad is connected");
+            return;
+        }
 
         let now = Instant::now();
-        let measured = (now - self.last_frame).as_secs_f32();
+        let measured_duration = now - self.last_frame;
+        let measured = measured_duration.as_secs_f32();
         self.last_frame = now;
         // 固定步优先：headless / 回归用例要的是「同一输入必然同一输出」，
         // 墙钟 dt 会把机器负载带进物理与动画，同一份基线在不同机器上跑不出同一结果。
@@ -861,6 +915,7 @@ impl EngineApp {
         //     放在暂停判断之外——暂停时点选物件是常用操作（选中、查看），不该等恢复。
         self.sync_pick_bounds();
 
+        let mut particle_update_ms = 0.0;
         if !self.paused {
             self.time += dt as f64;
             self.frame_index += 1;
@@ -873,6 +928,12 @@ impl EngineApp {
             };
             self.scripts
                 .tick(dt as f64, self.time, self.frame_index, fps);
+            if self.quality_capture.is_some() {
+                if let Some(error) = self.scripts.last_error.clone() {
+                    self.fail_quality(format!("script failed: {error}"));
+                    return;
+                }
+            }
 
             // 2) 键盘驱动的相机移动
             self.apply_camera_input(dt);
@@ -903,6 +964,18 @@ impl EngineApp {
             self.scene
                 .borrow_mut()
                 .write(|s| s.update_world_transforms());
+            let particle_start = self.quality_capture.as_ref().map(|_| Instant::now());
+            let particle_errors = self.particles.update(&self.scene.borrow(), dt);
+            if let Some(start) = particle_start {
+                particle_update_ms = start.elapsed().as_secs_f64() * 1000.0;
+            }
+            for error in particle_errors {
+                log::error!("{error}");
+                self.fail_quality(format!("particle update failed: {error}"));
+            }
+            if self.quality_error.is_some() {
+                return;
+            }
         }
 
         // 音频空间化（§12 第十项）：听者跟着活动相机走、声源位置从绑定节点灌，
@@ -924,8 +997,27 @@ impl EngineApp {
         self.sync_env_probe();
         self.sync_terrain_draw();
 
+        let mut quality_render_error = None;
+        let mut render_call_ms = 0.0;
         if let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.window.as_ref()) {
-            renderer.render(&self.scene.borrow());
+            renderer.set_particle_sprites(self.particles.sprites(&self.scene.borrow()));
+            let gpu_frames = self.particles.gpu_frames(&self.scene.borrow());
+            for (id, error) in renderer.set_gpu_particle_frames(gpu_frames) {
+                self.particles.report_gpu_error(id, &error);
+                quality_render_error = Some(format!("GPU particle setup failed: {error}"));
+            }
+            let render_start = self.quality_capture.as_ref().map(|_| Instant::now());
+            let rendered = renderer.render_report(&self.scene.borrow());
+            if let Some(start) = render_start {
+                render_call_ms = start.elapsed().as_secs_f64() * 1000.0;
+            }
+            if !rendered {
+                quality_render_error = Some("surface frame was not rendered".to_owned());
+            }
+            for (id, error) in renderer.take_gpu_particle_errors() {
+                self.particles.report_gpu_error(id, &error);
+                quality_render_error = Some(format!("GPU particle rendering failed: {error}"));
+            }
             let stats = renderer.stats();
             let pad_tag = {
                 let i = self.input.borrow();
@@ -965,6 +1057,43 @@ impl EngineApp {
                 phys_tag,
                 audio_tag
             ));
+        } else if self.quality_capture.is_some() {
+            quality_render_error = Some("window or renderer unavailable".to_owned());
+        }
+        if let Some(error) = quality_render_error {
+            self.fail_quality(error);
+            if self.quality_error.is_some() {
+                return;
+            }
+        }
+
+        if self.quality_capture.is_some() {
+            let camera = self.scene.borrow().camera.position.to_array();
+            if !camera.iter().all(|coordinate| coordinate.is_finite()) {
+                self.fail_quality("camera position is not finite");
+                return;
+            }
+            let capture = self.quality_capture.as_mut().expect("capture exists");
+            if capture.record(
+                Instant::now(),
+                crate::quality_capture::Frame::new(
+                    self.frame_index,
+                    self.time,
+                    measured_duration.as_secs_f64() * 1000.0,
+                    particle_update_ms,
+                    render_call_ms,
+                    camera,
+                ),
+            ) {
+                match capture.write() {
+                    Ok(()) => {
+                        log::info!("quality capture completed");
+                        self.quality_complete = true;
+                        self.exit_pending = true;
+                    }
+                    Err(error) => self.fail_quality(error),
+                }
+            }
         }
 
         // 视觉回归产图：跑到约定帧后截一张就退，供基准图生成与像素比对使用
@@ -2127,6 +2256,13 @@ impl EngineApp {
         }
         self.last_watch = Instant::now();
 
+        if let Some(capture) = &self.quality_capture {
+            if let Err(error) = capture.check_inputs() {
+                self.fail_quality(error);
+            }
+            return;
+        }
+
         // 1) 场景文件变化 -> 重放场景并重跑脚本
         let scene_mtime = std::fs::metadata(&self.scene_path)
             .ok()
@@ -2403,6 +2539,15 @@ impl ApplicationHandler for EngineApp {
                 log::info!("渲染器就绪: {}x{}", renderer.size().0, renderer.size().1);
                 // 扩展四十三：后端 / 特性协商结果一行入日志，真机验收直接抓这一行。
                 log::info!("{}", renderer.caps_line());
+                if let Some(capture) = self.quality_capture.as_mut() {
+                    capture.add_metadata("renderer", renderer.caps_line());
+                    capture.add_metadata("present_mode", renderer.present_mode_name());
+                    capture.add_metadata(
+                        "window_pixels",
+                        format!("{}x{}", renderer.size().0, renderer.size().1),
+                    );
+                    capture.add_metadata("scale_factor", window.scale_factor().to_string());
+                }
                 let library = self.assets.borrow().clone();
                 if !library.is_empty() {
                     renderer.set_asset_library(library.clone());
@@ -2452,6 +2597,44 @@ impl ApplicationHandler for EngineApp {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let capturing = self
+            .quality_capture
+            .as_ref()
+            .is_some_and(|capture| capture.started());
+        if self.quality_capture.is_some()
+            && !capturing
+            && matches!(
+                &event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::CursorMoved { .. }
+            )
+        {
+            return;
+        }
+        if capturing {
+            let invalid = match &event {
+                WindowEvent::CloseRequested => Some("window closed"),
+                WindowEvent::Focused(false) => Some("window lost focus"),
+                WindowEvent::ScaleFactorChanged { .. } => Some("window scale changed"),
+                WindowEvent::Resized(size)
+                    if Some((size.width, size.height)) != self.window_size =>
+                {
+                    Some("window size changed")
+                }
+                WindowEvent::KeyboardInput { .. } => Some("keyboard input received"),
+                WindowEvent::MouseInput { .. } => Some("mouse input received"),
+                WindowEvent::MouseWheel { .. } => Some("mouse wheel input received"),
+                WindowEvent::CursorMoved { .. } => Some("cursor moved"),
+                _ => None,
+            };
+            if let Some(reason) = invalid {
+                self.fail_quality(reason);
+                event_loop.exit();
+                return;
+            }
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -2493,7 +2676,33 @@ impl ApplicationHandler for EngineApp {
                 });
             }
             WindowEvent::RedrawRequested => {
+                if self.quality_capture.is_some() {
+                    if !self
+                        .window
+                        .as_ref()
+                        .is_some_and(|window| window.has_focus())
+                    {
+                        if capturing {
+                            self.fail_quality("window is not focused");
+                            event_loop.exit();
+                        }
+                        return;
+                    }
+                    if self.window.as_ref().map(|window| {
+                        let size = window.inner_size();
+                        (size.width, size.height)
+                    }) != self.window_size
+                    {
+                        self.fail_quality("actual window size differs from requested size");
+                        event_loop.exit();
+                        return;
+                    }
+                }
                 self.watch_files();
+                if self.quality_error.is_some() {
+                    event_loop.exit();
+                    return;
+                }
                 self.step_and_render();
                 if self.exit_pending {
                     event_loop.exit();

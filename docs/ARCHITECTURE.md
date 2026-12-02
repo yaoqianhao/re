@@ -46,8 +46,8 @@ r3e 是一个用纯 Rust 实现的**最小可用 3D 游戏引擎**，核心命�
 
 Rust 版本要求：workspace 声明 `rust-version = 1.79`（core / 渲染 / 脚本链路的底线）；
 `crates/r3e-audio` 因 `rodio 0.23` 自身要求 rustc ≥ 1.87，单独声明 `rust-version = 1.87`。
-两者不冲突（crate 级声明覆盖 workspace 默认值），但**编译整个 workspace 需要 ≥ 1.87 的工具链**；
-本机实测工具链为 `rustc 1.99.1`。若用 1.79–1.86 的工具链，`cargo build` 会在 `r3e-audio` 处报 MSRV 错误。
+`r3e-runtime` 依赖的粒子系统声明最低 Rust 版本为 1.88，因此该 crate 单独声明 1.88。
+crate 级声明覆盖 workspace 默认值；编译整个 workspace 至少需要 1.88，实际要求还取决于锁定依赖。
 
 ---
 

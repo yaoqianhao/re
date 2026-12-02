@@ -12,10 +12,12 @@ mod asset_scene;
 pub mod capture;
 pub mod cli;
 pub mod nav_ops;
+pub mod particle;
 mod physics_bind;
 mod physics_sync;
 pub mod port;
 pub mod prefab_ops;
+mod quality_capture;
 mod scene_material_import;
 pub mod terrain_draw;
 pub mod terrain_field;
@@ -45,7 +47,94 @@ pub fn run(parsed: cli::Parsed, editor: Option<Box<dyn EditorService>>) -> anyho
     log::info!("脚本: {}", parsed.script_path.display());
 
     let headless_frames = parsed.cli.headless_frames;
+    let particle_effect = parsed.cli.particle_effect.clone();
+    let particle_node = parsed.cli.particle_node.clone();
+    let particle_backend = match parsed.cli.particle_backend.as_deref() {
+        None | Some("cpu") => particle::ParticleBackend::Cpu,
+        Some("wgpu") => particle::ParticleBackend::Wgpu,
+        Some(value) => anyhow::bail!("unknown particle backend '{value}'; expected cpu or wgpu"),
+    };
+    if particle_backend == particle::ParticleBackend::Wgpu && headless_frames.is_some() {
+        anyhow::bail!("wgpu particle simulation is not available in headless mode");
+    }
+    if particle_backend == particle::ParticleBackend::Wgpu && particle_effect.is_none() {
+        anyhow::bail!("--particle-backend wgpu requires --particle-effect");
+    }
+    if let Some(count) = parsed.cli.quality_instances {
+        if count == 0 || parsed.cli.quality_capture.is_none() || particle_effect.is_none() {
+            anyhow::bail!("--quality-instances requires a positive count, --quality-capture and --particle-effect");
+        }
+    }
+    let instance_count = if particle_effect.is_some() {
+        parsed.cli.quality_instances.unwrap_or(1)
+    } else {
+        0
+    };
+    let quality = if let Some(path) = parsed.cli.quality_capture.clone() {
+        if path.as_os_str().is_empty() || path.to_string_lossy().starts_with("--") {
+            anyhow::bail!("--quality-capture requires a nonempty output path");
+        }
+        if headless_frames.is_some()
+            || parsed.cli.run_seconds.is_some()
+            || parsed.cli.capture_frame.is_some()
+            || parsed.cli.window_size.is_none()
+            || editor.is_some()
+            || parsed.cli.rpc_port.is_some()
+        {
+            anyhow::bail!("--quality-capture requires --window-size and cannot be combined with headless, run-seconds, capture-frame, or RPC");
+        }
+        let scene = std::fs::read_to_string(&parsed.scene_path)?;
+        r3e_doc::parse_scene(&scene).map_err(|e| anyhow::anyhow!("invalid scene: {e}"))?;
+        let mut inputs = vec![parsed.scene_path.clone(), parsed.script_path.clone()];
+        if let Some(effect) = &particle_effect {
+            inputs.push(effect.clone());
+        }
+        let mut capture =
+            quality_capture::QualityCapture::new(path, &inputs).map_err(anyhow::Error::msg)?;
+        capture.add_metadata("scene", parsed.scene_path.display().to_string());
+        capture.add_metadata("script", parsed.script_path.display().to_string());
+        capture.add_metadata(
+            "particle_effect",
+            particle_effect
+                .as_ref()
+                .map_or_else(|| "none".into(), |p| p.display().to_string()),
+        );
+        capture.add_metadata(
+            "particle_node",
+            particle_node.clone().unwrap_or_else(|| "none".into()),
+        );
+        capture.add_metadata("particle_instances", instance_count.to_string());
+        if let Some(path) = &particle_effect {
+            let effect = particle_core::load_effect(path).map_err(|e| {
+                anyhow::anyhow!("cannot load particle effect {}: {e}", path.display())
+            })?;
+            capture.add_metadata("seed", effect.seed.to_string());
+        }
+        capture.add_metadata("particle_backend", format!("{particle_backend:?}"));
+        capture.add_metadata("fixed_dt_s", HEADLESS_FIXED_DT.to_string());
+        Some(capture)
+    } else {
+        None
+    };
     let mut app = EngineApp::new(parsed.scene_path, parsed.script_path, parsed.cli, editor);
+    if let Some(path) = particle_effect {
+        for _ in 0..instance_count {
+            app.spawn_particle_with_backend(&path, particle_node.as_deref(), particle_backend)
+                .map_err(anyhow::Error::msg)?;
+        }
+        log::info!(
+            "粒子特效已载入: {} ({} instances)",
+            path.display(),
+            instance_count
+        );
+    } else if particle_node.is_some() {
+        anyhow::bail!("--particle-node requires --particle-effect");
+    }
+    if let Some(capture) = quality {
+        capture.check_inputs().map_err(anyhow::Error::msg)?;
+        app.enable_quality_capture(capture)
+            .map_err(anyhow::Error::msg)?;
+    }
 
     if let Some(frames) = headless_frames {
         // 无头模式不接编辑器：桥的存在意义是「有人在看」，无头进程没有。
@@ -62,5 +151,6 @@ pub fn run(parsed: cli::Parsed, editor: Option<Box<dyn EditorService>>) -> anyho
     // 脚本与物理就停在那儿了。
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
     event_loop.run_app(&mut app)?;
+    app.quality_result().map_err(anyhow::Error::msg)?;
     Ok(())
 }

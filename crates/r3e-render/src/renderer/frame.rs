@@ -9,14 +9,35 @@ use super::*;
 impl Renderer {
     /// 绘制一帧。场景的任何变化都会在下一帧生效，不需要重建管线。
     pub fn render(&mut self, scene: &Scene) {
+        self.render_report(scene);
+    }
+
+    /// Returns whether a surface frame was acquired and submitted.
+    pub fn render_report(&mut self, scene: &Scene) -> bool {
         let Some(frame) = self.acquire_surface_frame() else {
-            return;
+            if let Some(particles) = &mut self.gpu_particle_pass {
+                let mut encoder =
+                    self.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("gpu-particle-offscreen-step"),
+                        });
+                self.gpu_particle_errors.extend(particles.encode(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    &scene.camera,
+                    &self.depth_view,
+                ));
+                self.queue.submit(Some(encoder.finish()));
+            }
+            return false;
         };
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.render_to_view(scene, &view);
         self.queue.present(frame);
+        true
     }
 
     /// 取一帧 swapchain 纹理。`None` = 本帧应跳过（surface 失效 / 非致命错误）。
@@ -69,6 +90,19 @@ impl Renderer {
         self.prepare_materials(&groups);
         // M2-C03b：地形通道的上传与 uniform。没有地形时这一步零动作。
         self.prepare_terrain(scene);
+        if !self.particle_sprites.is_empty() && self.particle_pass.is_none() {
+            self.particle_pass = Some(crate::particle::ParticlePass::new(&self.device));
+        }
+        if let Some(particles) = &mut self.particle_pass {
+            let mut camera = scene.camera;
+            camera.aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+            particles.prepare(
+                &self.device,
+                &self.queue,
+                &camera,
+                &mut self.particle_sprites,
+            );
+        }
         // 阶段 D：先把本帧的阴影贴图渲好，主通道再采样它
         // 扩展二十四：多带一份「每级保留哪些实例」的掩码
         let shadow_plan = self.prepare_shadow(
@@ -91,6 +125,17 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("r3e-encoder"),
             });
+        if let Some(particles) = &mut self.gpu_particle_pass {
+            let mut camera = scene.camera;
+            camera.aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+            self.gpu_particle_errors.extend(particles.encode(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &camera,
+                &self.depth_view,
+            ));
+        }
 
         // 扩展三十五：把本帧暂存环里的块拷贝录进编码器 —— 之前 `prepare_*` 阶段
         // 只往暂存槽写了一次，真正的「槽 → 实例/关节缓冲」搬运在这里按段展开。
@@ -216,6 +261,12 @@ impl Renderer {
             let transparent = self.draw_group_range(&mut pass, &groups[transparent_start..]);
             transparent_draws = transparent.0;
             transparent_instances = transparent.1;
+            if let Some(particles) = &self.particle_pass {
+                particles.draw(&mut pass);
+            }
+            if let Some(particles) = &self.gpu_particle_pass {
+                particles.draw(&mut pass);
+            }
 
             let draw_calls = opaque_draws + transparent_draws + terrain_draws;
             let instances = opaque_instances + transparent_instances;

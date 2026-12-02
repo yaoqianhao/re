@@ -6,9 +6,11 @@
 pub mod envprobe;
 pub mod gfx;
 pub mod gpu_caps;
+pub mod gpu_particle;
 pub mod instance_upload;
 pub mod mesh;
 pub mod occlusion;
+pub mod particle;
 pub mod pbr;
 pub mod postfx;
 pub mod renderer;
@@ -39,6 +41,7 @@ pub use occlusion::{
     OcclusionCuller, OcclusionStats, DEFAULT_READBACK_INTERVAL, MAX_READBACK_INTERVAL,
     MIN_READBACK_INTERVAL,
 };
+pub use particle::ParticleSprite;
 pub use pbr::{MaterialUniform, SceneMaterialKey, SurfaceKey};
 pub use postfx::{PostFxPass, PostFxStats, BLOOM_LEVELS, HDR_FORMAT};
 pub use renderer::{
