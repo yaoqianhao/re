@@ -4,14 +4,85 @@
 //! 这里的函数都接收 `&mut Scene`，是 S3 doc 改造后的**受控出口**之一——
 //! 调用方必须处于 `Document::write` 闭包内，`cargo xtask doc-gate` 规则 2 白名单已登记。
 
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use r3e_asset::AssetLibrary;
 use r3e_core::anim::{AnimBinding, AnimInstance};
 use r3e_core::{MeshRef, NodeId, ObjectDesc, Scene, SkinInstance};
 
 use crate::app::AssetSpec;
+
+/// 一个「场景里声明了、资产库里却没有」的资产（M2 F16，D5=A 取证口径）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MissingAsset {
+    /// `AssetId::value()`，HUD / 日志按数值对齐。
+    pub(crate) id: u32,
+    /// 声明里的资产路径（原样，便于直接回去改场景）。
+    pub(crate) path: String,
+}
+
+/// 缺失资产登记簿。
+///
+/// D5=A 决定四足资产**本体不入仓**，于是「缺资产」是预期状态而不是异常——但预期
+/// 不等于可以静默：一旦 [`spawn_asset_nodes`] 在 `AssetLibrary::get` 失败时无声
+/// `continue`，场景会退化成一堆缺节点的空壳，取证时会被误读成「加载成功」。
+/// 这里按 **资产 id 每资产只登记一次**（热重载 / F5 会反复调装配函数，重复刷同一条
+/// 告警只会把日志淹掉），计数由 [`missing_asset_count`] 暴露给日志与 HUD。
+static MISSING_ASSETS: OnceLock<Mutex<Vec<MissingAsset>>> = OnceLock::new();
+
+fn missing_assets_guard() -> std::sync::MutexGuard<'static, Vec<MissingAsset>> {
+    let cell = MISSING_ASSETS.get_or_init(|| Mutex::new(Vec::new()));
+    match cell.lock() {
+        Ok(guard) => guard,
+        // 登记簿只做取证计数：毒化了也照常读写，不把一条日志升级成 panic
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// 登记一次「声明了但库里没有」的资产；**首次**登记返回 `true`。
+///
+/// 返回 `false` 表示这个资产已经记过——调用方据此只打一条 `warn!`。
+pub(crate) fn note_missing_asset(id: r3e_core::AssetId, path: &str) -> bool {
+    let mut guard = missing_assets_guard();
+    if guard.iter().any(|m| m.id == id.value()) {
+        return false;
+    }
+    guard.push(MissingAsset {
+        id: id.value(),
+        path: path.to_string(),
+    });
+    true
+}
+
+/// 当前已登记的缺失资产（每资产一条，热重载不重复累加）。
+pub(crate) fn missing_assets() -> Vec<MissingAsset> {
+    missing_assets_guard().clone()
+}
+
+/// 缺失资产计数（**每资产一次**，不随热重载增长）。
+pub(crate) fn missing_asset_count() -> usize {
+    missing_assets_guard().len()
+}
+
+/// 声明的等价键：路径 + 变换位模式。
+///
+/// `f32` 不能直接 `Hash`，用 `to_bits` 做按位等价即可——本函数只用于判断
+/// 「是不是同一条声明」，不做数值容差比较。
+type SpecKey = (String, Option<[u32; 3]>, Option<[u32; 3]>, Option<[u32; 3]>);
+
+fn spec_key(spec: &AssetSpec, path_str: &str) -> SpecKey {
+    fn bits(v: Option<[f32; 3]>) -> Option<[u32; 3]> {
+        v.map(|a| [a[0].to_bits(), a[1].to_bits(), a[2].to_bits()])
+    }
+    (
+        path_str.to_string(),
+        bits(spec.position),
+        bits(spec.rotation),
+        bits(spec.scale),
+    )
+}
 
 /// 按资产内节点路径把一个 FBX 的每个网格 spawn 成场景物件。
 ///
@@ -28,13 +99,34 @@ pub(crate) fn spawn_asset_nodes(
     show_bones: bool,
 ) -> usize {
     let mut spawned = 0usize;
+    // 单实例口径（§20.2 F16 判据③）：**同路径 + 同变换**被声明两次时只装配一次。
+    // 同一 FBX 的**不同**变换仍是既有的多实例语义（`stem#N`），本处不动。
+    let mut seen: HashSet<SpecKey> = HashSet::new();
+    let mut skipped_dup = 0usize;
+    let mut missing_now: Vec<String> = Vec::new();
     for spec in specs {
         if !spec.spawn {
             continue;
         }
         let path_str = spec.path.display().to_string();
+        if !seen.insert(spec_key(spec, &path_str)) {
+            skipped_dup += 1;
+            continue;
+        }
         let id = r3e_core::AssetId::from_path(&path_str);
         let Some(entry) = library.get(id) else {
+            // D5=A：资产本体不入仓，缺资产是**预期状态**，但绝不能静默 continue ——
+            // 那会让场景退化成缺节点的空壳，取证时被误读成「加载成功」。
+            // 每资产只告警一次（热重载会反复走到这里）。
+            if note_missing_asset(id, &path_str) {
+                log::warn!(
+                    "资产缺失：`{path_str}`（id={}）不在资产库里，其节点不装配；\
+                     资产本体不入仓（D5=A），需要它请把文件放回该路径，\
+                     或用 `--asset` 指向本地副本。缺失计数见 `missing_asset_count()`",
+                    id.value()
+                );
+            }
+            missing_now.push(path_str);
             continue;
         };
         // 网格节点按资产内 mesh 下标对齐（P4 蒙皮要拿它当被驱动对象）
@@ -95,6 +187,28 @@ pub(crate) fn spawn_asset_nodes(
                 bind_asset_skins(scene, entry, &path_str, &skel, &mesh_nodes);
             }
         }
+    }
+    if skipped_dup > 0 {
+        log::info!(
+            "资产声明去重：{skipped_dup} 条「同路径 + 同变换」重复声明按单实例口径跳过\
+             （不建 `#N` 副本、不重复加载资产）"
+        );
+    }
+    if !missing_now.is_empty() {
+        // 一次装配一条汇总：逐条已在上面的 `warn!` 里按资产各打过一次；
+        // 计数走 `missing_asset_count()`（HUD / 远端日志取的是同一份登记簿）
+        let all = missing_assets();
+        let list: Vec<String> = all
+            .iter()
+            .map(|m| format!("{}（id={}）", m.path, m.id))
+            .collect();
+        log::warn!(
+            "本次装配跳过 {} 条缺失资产声明（`{}`）；缺失资产累计 {} 个：{}",
+            missing_now.len(),
+            missing_now.join("`、`"),
+            missing_asset_count(),
+            list.join("、")
+        );
     }
     spawned
 }

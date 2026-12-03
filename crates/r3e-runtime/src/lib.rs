@@ -9,6 +9,9 @@
 
 pub mod app;
 mod asset_scene;
+// 装配单测单独成文件：`asset_scene.rs` 已逼近 size_debt 阈值，测试不宜再塞回去。
+#[cfg(test)]
+mod asset_scene_tests;
 pub mod capture;
 pub mod cli;
 pub mod nav_ops;
