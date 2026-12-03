@@ -558,7 +558,11 @@ fn follow_end(nav: &Nav, route: &[Vec3], boxes: &[Bbox]) -> Vec3 {
 
 /// `nav.bake --path` 指向的那个文件。
 fn nav_product_path() -> PathBuf {
-    let mut p = std::env::temp_dir();
+    // Scratch under the cargo target dir: the system Temp folder can deny
+    // create/write to the GNU-linked test executables on this machine.
+    let mut p = std::env::var("CARGO_TARGET_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"));
     p.push(format!("r3e_d06_nav_follow_{}.navmesh", std::process::id()));
     p
 }

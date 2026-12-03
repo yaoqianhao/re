@@ -751,11 +751,20 @@ mod tests {
     }
 
     /// 每个用例一个独立目录，避免并行测试互相踩文件。
+    fn test_scratch_dir() -> PathBuf {
+        let base = std::env::var("CARGO_TARGET_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"))
+            .join("r3e-test-tmp");
+        std::fs::create_dir_all(&base).expect("create target scratch dir");
+        base
+    }
+
     fn unique_dir(tag: &str) -> PathBuf {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or(0);
-        std::env::temp_dir().join(format!("r3e_visual_{tag}_{}_{stamp}", std::process::id()))
+        test_scratch_dir().join(format!("r3e_visual_{tag}_{}_{stamp}", std::process::id()))
     }
 }

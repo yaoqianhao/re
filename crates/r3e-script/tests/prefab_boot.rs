@@ -108,10 +108,15 @@ const SCENE_WITH_DECLARED_CHILD: &str = r#"{
 /// Rhai 字符串里反斜杠是转义符，Windows 路径必须换成 `/` 直接塞进脚本；文件名带
 /// `tag` 与 pid，避免并行跑测试时互踩。
 fn write_template(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "r3e_prefab_boot_{}_{tag}.prefab.json",
-        std::process::id()
-    ));
+    // Scratch under the cargo target dir: the system Temp folder can deny
+    // create/write to the GNU-linked test executables on this machine.
+    let path = std::env::var("CARGO_TARGET_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"))
+        .join(format!(
+            "r3e_prefab_boot_{}_{tag}.prefab.json",
+            std::process::id()
+        ));
     std::fs::write(&path, TEMPLATE_JSON).expect("写模板文件");
     path
 }

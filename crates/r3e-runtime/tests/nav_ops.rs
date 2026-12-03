@@ -42,7 +42,12 @@ fn export_then_import_roundtrips_through_file() {
     let baked = r3e_nav::Nav::bake_scene(&scene).expect("平地 + 一面墙必须能烘出来");
     let stats_before = nav_ops::stats(&baked);
 
-    let file = std::env::temp_dir().join(format!("r3e-d04-{}.navmesh", std::process::id()));
+    // Scratch under the cargo target dir: the system Temp folder can deny
+    // create/write to the GNU-linked test executables on this machine.
+    let file = std::env::var("CARGO_TARGET_TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"))
+        .join(format!("r3e-d04-{}.navmesh", std::process::id()));
     let path = file.display().to_string();
     let written = nav_ops::export(&baked, &path).expect("导出必须成功");
     assert!(written.bytes > 0, "写出的字节数必须为正");

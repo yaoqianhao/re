@@ -7,7 +7,12 @@ use std::io::Write;
 use std::path::PathBuf;
 
 fn temp_path(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("r3e_glb_integrity");
+    // Scratch under the cargo target dir: the system Temp folder can deny
+    // create/write to the GNU-linked test executables on this machine.
+    let dir = std::env::var("CARGO_TARGET_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"))
+        .join("r3e_glb_integrity");
     std::fs::create_dir_all(&dir).expect("建临时目录");
     dir.join(name)
 }

@@ -128,7 +128,14 @@ fn texture_missing_is_error_only_with_dir() {
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("r3e_s4a_{tag}_{}", std::process::id()))
+    // Scratch under the cargo target dir: the system Temp folder can deny
+    // create/write to the GNU-linked test executables on this machine.
+    let base = std::env::var("CARGO_TARGET_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"))
+        .join("r3e-test-tmp");
+    std::fs::create_dir_all(&base).expect("建临时目录");
+    base.join(format!("r3e_s4a_{tag}_{}", std::process::id()))
 }
 
 // ---------- 正向 ----------

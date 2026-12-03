@@ -199,6 +199,15 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
 
 #[cfg(test)]
 mod tests {
+    fn test_scratch_dir() -> std::path::PathBuf {
+        let base = std::env::var("CARGO_TARGET_TMPDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"))
+            .join("r3e-test-tmp");
+        std::fs::create_dir_all(&base).expect("create target scratch dir");
+        base
+    }
+
     use super::*;
 
     /// 造一张 2x2 的合法 PNG（直接用 crate 自己的写盘工具，避免引测试夹具）。
@@ -208,7 +217,9 @@ mod tests {
     }
 
     fn tmp(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        // Scratch under the cargo target dir: the system Temp folder can deny
+        // create/write to the GNU-linked test executables on this machine.
+        let dir = test_scratch_dir().join(format!(
             "r3e_s4a_tex_{tag}_{}_{:?}",
             std::process::id(),
             std::thread::current().id()
