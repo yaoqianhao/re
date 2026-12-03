@@ -422,9 +422,7 @@ mod tests {
             // back to the manifest-relative target path for lib tests.
             let base = std::env::var("CARGO_TARGET_TMPDIR")
                 .map(PathBuf::from)
-                .unwrap_or_else(|_| {
-                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target")
-                })
+                .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"))
                 .join("r3e-test-tmp");
             std::fs::create_dir_all(&base).expect("create target scratch dir");
             let directory = base.join(format!(

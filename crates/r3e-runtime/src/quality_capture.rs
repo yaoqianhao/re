@@ -181,9 +181,7 @@ mod tests {
     fn test_scratch_dir() -> PathBuf {
         let base = std::env::var("CARGO_TARGET_TMPDIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target")
-            })
+            .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"))
             .join("r3e-test-tmp");
         std::fs::create_dir_all(&base).expect("create target scratch dir");
         base
