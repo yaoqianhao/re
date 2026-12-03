@@ -414,7 +414,20 @@ mod tests {
 
     impl EffectFile {
         fn save(effect: &EffectAsset) -> Self {
-            let directory = std::env::temp_dir().join(format!(
+            // Scratch dir under the cargo target directory: the system Temp
+            // folder can be restricted for the GNU-linked test executables on
+            // this machine (os error 5 on create/write), while the target
+            // directory is always writable and cleaned by `cargo clean`.
+            // CARGO_TARGET_TMPDIR is only set for integration tests, so fall
+            // back to the manifest-relative target path for lib tests.
+            let base = std::env::var("CARGO_TARGET_TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| {
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target")
+                })
+                .join("r3e-test-tmp");
+            std::fs::create_dir_all(&base).expect("create target scratch dir");
+            let directory = base.join(format!(
                 "r3e-particle-{}-{}",
                 std::process::id(),
                 effect.emitters[0].id

@@ -172,8 +172,25 @@ fn csv(value: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Test scratch directory under the cargo target directory. The system
+    /// Temp folder can be restricted for the GNU-linked test executables on
+    /// this machine (os error 5 on create/write), while the target directory
+    /// is always writable and cleaned by `cargo clean`. CARGO_TARGET_TMPDIR
+    /// is only set for integration tests, so fall back to the
+    /// manifest-relative target path for lib tests.
+    fn test_scratch_dir() -> PathBuf {
+        let base = std::env::var("CARGO_TARGET_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target")
+            })
+            .join("r3e-test-tmp");
+        std::fs::create_dir_all(&base).expect("create target scratch dir");
+        base
+    }
+
     fn path(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
+        test_scratch_dir().join(format!(
             "r3e-quality-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
