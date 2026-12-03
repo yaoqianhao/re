@@ -40,6 +40,7 @@ pub mod scene_stack;
 pub mod scene_tables;
 pub mod shadow_cull;
 pub mod skin;
+pub mod skin_align;
 pub mod spawn;
 pub mod ssao;
 pub mod tangent;
@@ -165,6 +166,10 @@ pub use shadow_cull::{
 };
 pub use skin::{
     SkinBinding, SkinData, SkinInstance, SkinJoint, MAX_JOINTS_PER_VERTEX, MAX_JOINT_MATRICES,
+};
+pub use skin_align::{
+    world_aabb_center, AlignAnchor, AlignProbe, AlignStats, AlignVerdict, LocomotionKind,
+    ALIGN_FLYING_THRESHOLD, ALIGN_GROUND_THRESHOLD, ALIGN_SAMPLE_EVERY,
 };
 pub use spawn::{SpawnDecl, SPAWN_MAX, SPAWN_NAME_MAX_LEN};
 pub use ssao::{
