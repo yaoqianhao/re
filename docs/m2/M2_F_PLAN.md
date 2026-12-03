@@ -1544,11 +1544,11 @@ invariants 增量归属：位置写入经执行层（F08）、IK 地面目标为
 
 > **依据**：2026-12-02 对 `assets/Animation/Akita_IP.fbx` 与本仓动画 / IK / 碰撞 / 事件 / 回归链路的只读核查（结构化解析 FBX 头与 Connections、逐 clip 统计曲线、逐文件:行号核对）。本节只给可执行卡与判据，不复制核查原始输出。
 > **前提判定**：该资产**数据完备但完全未声明化**——全仓对 `akita` 仅命中文件名本身 1 处，无 `.r3e.json`、无骨架 / clip 声明、无场景引用。FBX 导入链路已具备（`crates/r3e-asset/src/importer.rs:32-48` 的 `FbxImporter` + ufbx 0.11.5，`lib.rs:795-873` 自动提取 88 个 clip），**不需要 FBX→glTF 转换**。真正的缺口是四处人形硬绑定：IK 固定「髋→膝→脚踝」三节点两骨、碰撞体只有竖直人形胶囊、动画事件表在 spawn 时一次写死、回归夹具双足硬编码。F16–F20 即为此补齐。
-> **状态**：**已拍板，F16 已落地（2026-12-02，本地提交未 push），F17–F20 待开工**。五项决策见 §20.7：`D1=B`（F17 直接 3 骨四站点）、`D2=B`（F19 走 `events_by_clip` + `set_anim_events`）、`D3=N 段胶囊`（F18 参数化，默认 3 段 `radius≈0.24`）、`D4=A`（F16 立刻插做）、`D5=A`（只入声明、资产不入仓、双轨取证）。本批卡面、判据与门禁预算已按拍板结论重算。字段口径同 §19。
+> **状态**：**已拍板，F16 已落地（2026-12-02，本地提交未 push），F17–F20 待开工**。**F16 门禁与真资产证据已于 2026-12-03 独立实跑补齐**（`cargo xtask verify` exit 0 全通过、`cargo xtask check-tests` 2565→2565、`quadruped_asset_smoke --ignored` 1 passed，根位移 clip 由 4 订正为 5），详见 §20.2 F16「落地记录补遗」。五项决策见 §20.7：`D1=B`（F17 直接 3 骨四站点）、`D2=B`（F19 走 `events_by_clip` + `set_anim_events`）、`D3=N 段胶囊`（F18 参数化，默认 3 段 `radius≈0.24`）、`D4=A`（F16 立刻插做）、`D5=A`（只入声明、资产不入仓、双轨取证）。本批卡面、判据与门禁预算已按拍板结论重算。字段口径同 §19。
 
 ### 20.1 开工实测真值（2026-12-02 只读打点，开工须用 `--dump-asset` / `--dump-anim` 复核）
 
-> **F16 复核结论（2026-12-02）**：已用 `r3e --dump-asset assets/Animation/Akita_IP.fbx` 与 `r3e --dump-anim assets/Animation/Akita_IP.fbx` 逐项核对，下表每行标「**已实测**」（有 dump 文本直证）/「**已复核**」（无 dump 字段、以源码常量或 FBX 原始字节直证）/「**未重测**」（本卡未取到证据，沿用开工前核查）。**两处差异已就地订正**：bbox X 0.2248 → **0.2249**；体尺表述「4065 顶点 / ~4142 三角」→ 拆角后 **16202 顶点 / 7918 三角**（源 4065 顶点 / 4142 面）。口径提醒：`--dump-asset` **不打印**单位 / 轴字段，`--dump-anim` **不打印** `Root_bone` 单轨幅度（只给「位移最大轨道」），这两项不能声称「dump 实测」，只能走下列替代证据。
+> **F16 复核结论（2026-12-02）**：已用 `r3e --dump-asset assets/Animation/Akita_IP.fbx` 与 `r3e --dump-anim assets/Animation/Akita_IP.fbx` 逐项核对，下表每行标「**已实测**」（有 dump 文本直证）/「**已复核**」（无 dump 字段、以源码常量或 FBX 原始字节直证）/「**未重测**」（本卡未取到证据，沿用开工前核查）。**两处差异已就地订正**：bbox X 0.2248 → **0.2249**；体尺表述「4065 顶点 / ~4142 三角」→ 拆角后 **16202 顶点 / 7918 三角**（源 4065 顶点 / 4142 面）。口径提醒：`--dump-asset` **不打印**单位 / 轴字段，`--dump-anim` **不打印** `Root_bone` 单轨幅度（只给「位移最大轨道」），这两项不能声称「dump 实测」，只能走下列替代证据。**补充（2026-12-03）**：`Root_bone` 单轨幅度已用只读离线探针（调 `r3e-asset` 公共 API `AssetLibrary::load` + `AnimTrack.node_path/keys`）实测补齐，见「根位移」行；单位 / 轴仍为「已复核」口径不变。
 
 | 项 | 实测值 | 影响 |
 |---|---|---|
@@ -1560,7 +1560,7 @@ invariants 增量归属：位置写入经执行层（F08）、IK 地面目标为
 | 每条腿 | **已实测** 6 站点 / 5 段骨逐名命中：`hip_f.L → thigh_f.L → leg_f.L → shin_f.L → foot_f.L → claws_f.L`（`.R` 与后腿 `_b` 同构；辅助骨 `Helper_foot_b.L/.R`、`Helper_shin_f.L/.R` 亦在 `--dump-anim` 轨道路径中出现） | 三节点两骨 IK 必然有 2 段落在覆盖外，见 F17 |
 | 体尺 | **已实测（含订正）** 网格源 4065 顶点 / 4142 面（四边面）→ 导入拆角后 **16202 顶点 / 7918 三角**；AABB min `(-0.1124, -0.0034, -0.5386)`、max `(0.1124, 0.6349, 0.4303)`，尺寸 `X 0.2249 × Y 0.6383 × Z 0.9689` m（原表 X 记 0.2248，差 0.0001，属四舍五入，**已订正为 0.2249**） | 竖直胶囊表达不足，见 F18 |
 | clip | **已实测** 88 个 AnimationStack，**全部** `Arm_Dog|` 前缀（88/88 无例外），每片段 53 条轨道；覆盖 `Walk_* / Trot_* / Run_* / Idle_1..5 / Attack_* / Jump_* / Death_* / Hit_* / Crouch_* / Turn_* / Swim_* / Sitting_* / Lie_* / Digging_* / Drink_* / Eat_* / Fall_* / Pissing`；F16 样板点名 `Arm_Dog|Walk_F_IP`（1.00s）/ `Arm_Dog|Trot_F_IP`（0.83s）/ `Arm_Dog|Idle_1`（4.17s）三片段时长已核对 | 全部自动注册进场景，运行期 `set_anim_clip` 可切 |
-| 根位移 | **未重测**：`--dump-anim` 只输出每个片段「位移最大轨道」（多为 `Root_bone/Helper_*`），不输出 `Root_bone` 单轨幅度，本轮取不到判据；沿用开工前只读核查结论：仅 4 个 clip（`Attack_run_IP`、`Attack_trot_IP`、`Jump_place`、`Jump_trot_IP`）根位移明显非零 | 与 M2 后「根位移采样置零、实体推位移」天然一致，不构成新缺口；F20 若需门禁须补一条能打印 `Root_bone` 幅度的 dump |
+| 根位移 | **已实测（2026-12-03 离线探针补测，原记「未重测」已解除）**：`--dump-anim` 只输出每片段「位移最大轨道」、不打印 `Root_bone` 单轨幅度，故改用只读离线探针（`r3e-asset` 公共 API：`AssetLibrary::load` → `AnimClip.tracks` 中 `node_path` 末段为 `Root_bone`（实际路径 `Arm_Dog/Root_bone`，`node_index=3`）→ 逐关键帧 `position` 取各分量极差，幅度 = 极差向量长度）逐 clip 统计 88/88。实测 **5 个 clip**（非原记 4 个）`Root_bone` 平移明显非零，按幅度降序：`Arm_Dog\|Attack_trot_IP` **0.82284**（dX 0 / dY 0.00849 / dZ 0.82279，9 关键帧，1.67s）、`Arm_Dog\|Jump_trot_IP` **0.82282**（0 / 0.00632 / 0.82279，9 帧，1.88s）、`Arm_Dog\|Attack_run_IP` **0.80878**（0 / 0.01225 / 0.80869，9 帧，1.88s）、`Arm_Dog\|Jump_run_IP` **0.80870**（0 / 0.00446 / 0.80869，9 帧，1.96s）、`Arm_Dog\|Jump_place` **0.80347**（0 / 0 / 0.80347，6 帧，1.50s）；其余 **83 个 clip 幅度恒 0.00000**（各轨道仅 2 关键帧），88 个 clip 全部带 `Root_bone` 轨道（无轨数 0）。阈值不敏感：`diag > 0.001 / 0.01 / 0.05 / 0.10` 四档命中名单完全相同（均为上述 5 个）。**订正记录**：开工前只读核查漏了 `Jump_run_IP`（其 dZ 0.80869 与 `Attack_run_IP` 同量级），原「仅 4 个」表述作废，以实测 5 个为准；位移方向集中在 **+Z（体长轴，前向）**，与 `+Z front` 轴口径自洽 | 与 M2 后「根位移采样置零、实体推位移」天然一致，不构成新缺口；F20 若需门禁须补一条能打印 `Root_bone` 幅度的 dump（探针逻辑可直接并入，不需另起工具） |
 | 循环标记 | **已复核** FBX 不携带循环标志（AnimationStack 无 loop 属性），`anim.looping` 纯属声明字段，需人工判定（`_loop` 后缀可作线索） | F16 样板按循环步态取 `looping=true`；其余片段逐 clip 落表留 F19 |
 
 ### 20.2 卡表
@@ -1591,7 +1591,7 @@ invariants 增量归属：位置写入经执行层（F08）、IK 地面目标为
 
 **落地记录（2026-12-02，F16 已交付，本地提交未 push）**
 
-- **打点（判据①）**：`r3e --dump-asset` / `r3e --dump-anim` 双向实测完成，结论已回填 §20.1。实测值：`[AssetId] 1c274998`、容器 `fbx`、网格 1（`Plane.004`）、节点 55、骨骼表 `#0 "Arm_Dog" 52 关节`、动画栈 88、AABB `min(-0.1124,-0.0034,-0.5386) / max(0.1124,0.6349,0.4303)`、尺寸 `0.2249 × 0.6383 × 0.9689` m、源 4065 顶点 / 4142 面 → 拆角后 16202 顶点 / 7918 三角；点名片段 `Arm_Dog|Walk_F_IP` 1.00s / `Arm_Dog|Trot_F_IP` 0.83s / `Arm_Dog|Idle_1` 4.17s，均 53 轨道。**未重测项**只有「根位移那 4 个 clip」——`--dump-anim` 不输出 `Root_bone` 单轨幅度，已在表中如实标注「未重测」而非伪装成实测。
+- **打点（判据①）**：`r3e --dump-asset` / `r3e --dump-anim` 双向实测完成，结论已回填 §20.1。实测值：`[AssetId] 1c274998`、容器 `fbx`、网格 1（`Plane.004`）、节点 55、骨骼表 `#0 "Arm_Dog" 52 关节`、动画栈 88、AABB `min(-0.1124,-0.0034,-0.5386) / max(0.1124,0.6349,0.4303)`、尺寸 `0.2249 × 0.6383 × 0.9689` m、源 4065 顶点 / 4142 面 → 拆角后 16202 顶点 / 7918 三角；点名片段 `Arm_Dog|Walk_F_IP` 1.00s / `Arm_Dog|Trot_F_IP` 0.83s / `Arm_Dog|Idle_1` 4.17s，均 53 轨道。**当时未重测项**只有「根位移那 4 个 clip」——`--dump-anim` 不输出 `Root_bone` 单轨幅度，当日如实标注「未重测」而非伪装成实测；该项已于 **2026-12-03 离线探针补测解除**，实测为 **5 个** clip（订正，含 `Jump_run_IP`），逐值见 §20.1「根位移」行与下方补遗。
 - **声明（判据②）**：新建 `assets/labs/anim_quadruped/quadruped.r3e.json`，照 `anim_terrain.r3e.json` 的 `assets[0]` 结构：`path: "../../Animation/Akita_IP.fbx"`、`spawn: false`、`scale: [1.0,1.0,1.0]`、`position/rotation` 全 0、`anim.clip: "Arm_Dog|Walk_F_IP"`、`speed: 1.0`、`looping: true`、`time: 0.0`、`play: true`、`fps: 30`；`$comment` 记录体积、scale 依据与事件 / IK 留待后卡。用 `r3e <该声明> --save-scene` 往返验证：exit=0、`物理 0 个`、`assets[0]` 字段保真（`$comment` 被 serde 忽略不影响加载）。
 - **缺资产可见性（D5=A 配套前置）**：`crates/r3e-runtime/src/asset_scene.rs` 的 `spawn_asset_nodes()` 内 `library.get(id)` 失败由静默 `continue` 改为：进程级登记簿 `MISSING_ASSETS`（`OnceLock<Mutex<Vec<MissingAsset>>>`，按 `AssetId` 每资产只登记一次）→ 首次 `log::warn!` 打印路径 / id / 恢复办法；函数尾追加一条装配期汇总 `log::warn!`（列出本次跳过条目与累计数）；对外 `missing_asset_count()` / `missing_assets()` 供 HUD 与远端日志取同一份计数。**不 panic、不改函数签名（`xtask/doc_gate.json` 白名单无需改动）、不改其它加载语义**。**口径说明**：仓库当前没有 HUD 渲染层（`ScreenText` / `Document::write` 只是基础设施），所以本卡的可见性落在 `log::warn!` 两条；计数访问器已备好，接 HUD 属于后续卡，不在本卡越界改 UI 通道。同处另加「同路径 + 同变换」声明去重（`HashSet<SpecKey>`，`f32::to_bits` 拼键），使「同一场景声明两次 Akita」落成单实例而非 `#1` 副本；同 FBX 不同变换仍保留既有 `#N` 多实例语义。
 - **测试（判据③④）**：共 +3，均不改断言、不 skip。
@@ -1599,6 +1599,39 @@ invariants 增量归属：位置写入经执行层（F08）、IK 地面目标为
   - `r3e-asset`（1 条，`crates/r3e-asset/tests/quadruped_asset_smoke.rs::akita_quadruped_structure_counts`，`#[ignore]` 隔离、不进主测试流）：真资产结构计数 52 骨 / 55 节点 / 88 clip / 全 `Arm_Dog|` 前缀 / 三片段时长 ±0.02 / bbox ±1e-3 / 16202 顶点 / 7918 三角。手动执行命令：`cargo test -p r3e-asset --test quadruped_asset_smoke -- --ignored --nocapture`。
   - **口径说明（不粉饰）**：判据②③ 的「88 clip 全注册 + `set_anim_clip` 切换」在自动化里跑在**合成资产**上；真实资产的 88 clip 由上面那条 `#[ignore]` 用例与 `--save-scene` 往返取证。原因是 D5=A 不入仓，CI 无 24.8 MiB 资产可用，要给真资产做切换断言就必须带资产进 CI，与本卡决策冲突。
 - **门禁**：`xtask/tests_baseline.json` 由 `r3e-asset 69 → 70`、`r3e-runtime 79 → 81`、`total 2562 → 2565`（+3，只增不减，`_comment` 已记更新理由）；`size_debt` 未动（`crates/r3e-asset/src/lib.rs` **零改动**，四足代码全部落在 `r3e-runtime` 与 `assets/labs/`）；命令面 / RPC / invariants 均 0 变更。
+
+**落地记录补遗（2026-12-03 门禁与真资产实跑取证，零功能改动）**
+
+> 目的：F16 交付当日的门禁全绿只存在于提交信息自述，本轮独立复跑取真实退出码与原始输出，并按实测订正 §20.1。除本文件外**无任何代码 / 声明 / 基线改动**。
+
+- **命令① `cargo xtask test`（按要求实跑）：exit code `2`，子命令不存在。** 原始输出 `未知子命令：test`，`xtask` 打印的合法子命令为 `verify / lint-size / check-tests / dep-check / doc-gate / gen-capabilities / invariants / scene-verify`，末尾 `error: process didn't exit successfully: ... xtask.exe test (exit code: 2)`。**结论：本仓从来没有 `cargo xtask test` 入口，任何「xtask test 通过」表述均不成立**；不为其新增子命令（属新增功能，超出本卡范围），等价的完整取证由 ② 承担、单测数门禁由 `check-tests` 承担。
+- **命令② `cargo xtask verify`：exit code `0`，末行 `[verify] 全部通过`，无失败项。** 覆盖 11 段，逐段真实统计：
+  - `cargo test --workspace`：`test result:` 汇总 **2569 passed / 0 failed / 3 ignored**。其中 2565 条是 18 个 crate 的单测（与基线同数），另 4 条为 doc-tests（`r3e_doc` 2 / `r3e_nav` 1 / `r3e_terrain` 1）；3 条 ignored = `tests\quadruped_asset_smoke.rs` 1 条（本卡 `#[ignore]` 真资产冒烟）+ `xtask` 既有 2 条。
+  - `check-tests`：`r3e-asset 70 -> 70`、`r3e-runtime 81 -> 81`、其余 16 个 crate 亦全部相等，合计 `2565 -> 2565`，`[check-tests] ok`。**与 `xtask/tests_baseline.json`（`total 2565` / `r3e-asset 70` / `r3e-runtime 81`）完全一致，基线无需订正。**
+  - `replay`：600 帧 / 10 个采样点 / 两次运行哈希一致（`final=385482eb033d2964`）。
+  - `lint-size`：扫 500 个 `.rs`，阈值 800 行，债务白名单 20 项，`ok（白名单命中 20 项，全部未上涨）` —— `crates/r3e-asset/src/lib.rs` 仍在白名单内且未上涨。
+  - `doc-gate`：500 个 `.rs` / 18 crate / 8 条规则 / 白名单 15 项 / 写点台账 5 crate 256 处，`ok`。
+  - `dep-check`：19 crate 规则表、扫 18 个引擎 crate，白名单 0 条（上限 0 条）、违规 0 条，`ok`。
+  - `gen-capabilities`：`commands=425 rpc=87 script_only=338 domains=18 invariants=46`，清单与代码一致。
+  - `invariants`：`A(登记表)=46 / B(反例测试)=46 / C(能力清单)=46`，三源一致。
+  - `scene-verify`：7 个夹具全部符合期望（`overlap_bad/ok`、`floating_bad/ok`、`unreachable_bad/ok`、`character_ramp.r3e.json`）。
+- **命令③ `cargo test -p r3e-asset --test quadruped_asset_smoke -- --ignored`：exit code `0`，`1 passed; 0 failed; 0 ignored`。** 原始输出行：`Akita 实测：骨 52 / 节点 55 / clip 88 / bbox [0.2249, 0.6383, 0.9689] / 顶点 16202 / 三角 7918`。前置条件已核：`assets/Animation/Akita_IP.fbx` 存在，`25,981,532 B`，mtime `2026-12-02 15:46:27`。
+
+- **§20.1 逐项核对结论（以本轮真实输出为准）**
+
+| §20.1 项 | 表内记录 | 本次真实输出 | 结论 |
+|---|---|---|---|
+| 文件 | 25,981,532 B / mtime 2026-12-02 15:46:27 | 冒烟用例读到同一文件，`25981532 B` / `2026/12/2 15:46:27` | ✅ 一致 |
+| 单位 / 轴 | `UnitScaleFactor=100` → `scale=1.0`；`+X right / +Y up / +Z front` | 冒烟不读这两字段（`--dump-asset` 亦不打印），仍为「已复核」口径 | ✅ 未变，口径不升格 |
+| 骨架 | 52 关节 / 节点 55（52 骨 + 3 非骨） | `骨 52`、`节点 55` | ✅ 一致 |
+| clip | 88 个，全部 `Arm_Dog\|` 前缀 | `clip 88`，用例内前缀断言通过 | ✅ 一致 |
+| 体尺 | bbox `0.2249 × 0.6383 × 0.9689` m；拆角后 16202 顶点 / 7918 三角 | `bbox [0.2249, 0.6383, 0.9689]`、`顶点 16202`、`三角 7918` | ✅ 一致（含此前 0.2248→0.2249 订正） |
+| 主干 / 每条腿 | `Root_bone > Spine_base > Spine_01..05 > neck/head > tail_01..05`；每腿 6 站点 5 骨 | 探针在 88 个 clip 中均命中 `node_path = Arm_Dog/Root_bone`（`node_index=3`），轨道路径 `Arm_Dog/Root_bone/Helper_*` 可见 | ✅ 一致 |
+| 根位移 | 原「未重测 / 4 个 clip」 | 探针实测 **5 个 clip** 非零（见下） | ⚠️ **已订正：4 → 5** |
+| 循环标记 | FBX 不携带 loop，属声明字段 | 本轮未涉及（F19 范围） | — 不变 |
+
+- **根位移实测名单（补测手段）**：`--dump-anim` 只打印「位移最大轨道」，故在仓库外写只读探针（`r3e-asset` 公共 API，零仓库改动）逐 clip 取 `Root_bone` 轨道的 `position` 极差。**非零 5 个**（降序）：`Attack_trot_IP` 0.82284、`Jump_trot_IP` 0.82282、`Attack_run_IP` 0.80878、`Jump_run_IP` 0.80870、`Jump_place` 0.80347；其余 **83 个 clip 恒 0**；阈值 0.001/0.01/0.05/0.1 四档名单相同。**原「仅 4 个」漏掉 `Jump_run_IP`，已在 §20.1 就地订正并保留订正记录。**
+- **本轮结论**：F16 判据①（dump 数值）②③④（声明 / 单实例切 clip / 缺资产告警）在 `9332323` 中已落地，判据①的门禁与真资产自动化证据已于本轮补齐并通过；`tests_baseline.json`（2565 / 70 / 81）经独立实跑确认无需改动；唯一数据订正为根位移 clip 数 4→5。仓库代码 / 声明 / 基线在本轮**零改动**，`assets/Animation/` 未被触碰（`.gitignore` 仍忽略）。
 
 #### F17 —— 四足 IK：爪底锚点与链扩展（P0）
 
@@ -1701,7 +1734,7 @@ Akita 实测口径（`segments=3`，`radius=0.24`，`height=0.64`，`segment_spa
 1. 四足三判据全绿：4 足爪底相对地表 2 cm 包络、触地事件帧与爪底最低点对齐（±2 帧）、同 dt 序列逐位可复现；
 2. 行走 600 帧几何穿透命中 0；故意埋爪用例命中 ≥ 1（接 F13 检测器）；
 3. 音频：4 足各自计数 > 0，对角 / 同侧分组满足步态理论（trot 对角同步、walk 四拍依次），摘 events 后 0；
-4. 门禁：`tests_baseline` 上调后 `cargo xtask test` 与 `gen-capabilities --check` 全绿；资产体积（25,981,532 B）与首次导入耗时进观测（**只 warn 不拦**，本批不引入新硬门禁）；
+4. 门禁：`tests_baseline` 上调后 `cargo xtask verify`（含 `check-tests` 单测数比对）与 `gen-capabilities --check` 全绿；资产体积（25,981,532 B）与首次导入耗时进观测（**只 warn 不拦**，本批不引入新硬门禁）。**注（2026-12-03 实测）**：本仓 `xtask` **没有** `test` 子命令（`cargo xtask test` 直接 exit 2「未知子命令」），本条原文写的 `cargo xtask test` 作废，以 `cargo xtask verify` + `cargo xtask check-tests` 为准；
 5. **双轨取证登记（`D5=A`）**：CI 轨 = 纯合成轨道，`assets/Animation/` 缺失时全绿（缺资产告警由 F16 判据 4 兜住）；本地轨 = 真实 FBX 人工跑 `--dump-asset` / `--dump-anim` + 真窗口截图，产物落 `docs/m2/evidence/quadruped/`（不入仓或按仓库既有证据惯例处理），路径与本轮结论回填 §20.1；两条轨的结论必须分别陈述，禁止把合成轨道绿灯表述为「真实资产已验证」。
 
 **门禁影响**：tests **+6**（`r3e-core` 4 条四足判据 + `r3e-runtime` 2 条音频分组）；写点台账 **±0**；invariants **+1**（四足回归必须覆盖 4 足而非 2 足，防止双足夹具代跑四足）；`size_debt` **0**（`anim_regression.rs` 与 `r3e-asset/src/lib.rs` 均不碰）。
