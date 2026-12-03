@@ -81,4 +81,45 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Cheap,
         since: "M2-B01",
     },
+    // ── M4 飞行专项：模式切换与悬停参数（P2=C 脚本轨 + P3 开放命令面）─────
+    //
+    // 这三条改的都是**宿主侧运行态**，不写场景、不进 `state_hash`：模式与悬停
+    // 参数是「这一局怎么跑」，不是「这个场景长什么样」。因此 `reversible: false`
+    // （改了不写反事务就回不去），但不影响场景文件的字节。
+    CommandSpec {
+        // 显式切模式。起飞/降落动画的通知帧也走同一条解析（P2=A），
+        // 两条轨最终都落到 `MovementMode::parse`，词表只有一份。
+        name: "character_mode",
+        rpc: Some("character.mode"),
+        domain: Domain::Physics,
+        params: &["&str", "&str"],
+        returns: "bool",
+        reversible: false,
+        cost: Cost::Cheap,
+        since: "M4",
+    },
+    CommandSpec {
+        // 悬停参数全量覆盖：目标高度 / 容差 / 上下界 / 刚度 / 最大速率 / 过渡时长。
+        // 七个数字一次给全，理由同几何参数：半套悬停配置写进去比写错更难查。
+        name: "character_hover",
+        rpc: Some("character.hover"),
+        domain: Domain::Physics,
+        params: &["&str", "f64", "f64", "f64", "f64", "f64", "f64", "f64"],
+        returns: "bool",
+        reversible: false,
+        cost: Cost::Cheap,
+        since: "M4",
+    },
+    CommandSpec {
+        // 飞行运行态回读：模式、过渡包络、悬停目标与偏差。
+        // §18.6 的「悬停高度在目标带内」断言只需要这一个入口就能取到判据。
+        name: "character_flight",
+        rpc: Some("character.flight"),
+        domain: Domain::Physics,
+        params: &["&str"],
+        returns: "Map",
+        reversible: true,
+        cost: Cost::Cheap,
+        since: "M4",
+    },
 ];

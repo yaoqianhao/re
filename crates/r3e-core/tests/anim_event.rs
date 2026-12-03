@@ -34,6 +34,7 @@ fn ev(frame: u32, name: &str) -> AnimEventDecl {
         frame,
         name: name.to_string(),
         payload: None,
+        mode: None,
     }
 }
 
@@ -77,6 +78,7 @@ fn roundtrip_fields_equal_and_order_preserved() {
                 frame: 30,
                 name: "footstep".into(),
                 payload: Some("sfx/step.wav".into()),
+                mode: None,
             },
             ev(10, "start"),
         ],

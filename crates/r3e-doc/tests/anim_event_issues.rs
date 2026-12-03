@@ -67,6 +67,7 @@ fn frames_within_duration_are_silent() {
             frame: 59,
             name: "sfx.step".to_string(),
             payload: Some("footstep.wav".to_string()),
+            mode: None,
         },
         // 900 帧折算 30 s，远超 2 s——但声明的是别的片段，时长静态层看不到，
         // 按「刻意不判」的第二类放过。
@@ -75,6 +76,7 @@ fn frames_within_duration_are_silent() {
             frame: 900,
             name: "sfx.jump".to_string(),
             payload: None,
+            mode: None,
         },
     ]));
     let found = codes(&doc);
@@ -95,6 +97,7 @@ fn frame_past_duration_is_error() {
         frame: 90,
         name: "sfx.explode".to_string(),
         payload: None,
+        mode: None,
     }]));
     assert_error(&doc, "anim.event_frame_out_of_range");
     let message = range_message(&doc);

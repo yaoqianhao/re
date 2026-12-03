@@ -14,7 +14,8 @@
 use serde_json::Value;
 
 use crate::character::{
-    CharacterBindQuery, CharacterNameQuery, CharacterStepQuery, CharacterTeleportQuery,
+    CharacterBindQuery, CharacterHoverQuery, CharacterModeQuery, CharacterNameQuery,
+    CharacterStepQuery, CharacterTeleportQuery,
 };
 use crate::inspect::{MeshStatsQuery, SimulateQuery, SnapshotQuery, ValidateQuery};
 use crate::material::MaterialUpsert;
@@ -495,49 +496,40 @@ pub trait EngineApi: NavApi + PrefabApi + AnimApi {
         Err(RpcFailure::unsupported("physics.bind"))
     }
 
-    // ---- M2-B01：角色控制器（六条）----
+    // ---- M2-B01 / M4：角色控制器（九条）----
     //
-    // 六条的共同口径：
-    //
-    // 1. **配置真源在场景**：`character.create` / `character.config` 写的是
-    //    `Node::character`，不是宿主内部的一份影子配置。写成功即 `stateHash` 变；
-    //    宿主缓存的控制器只是它的运行副本。
-    // 2. **运行态不写场景**：`step` / `state` / `teleport` 只动宿主侧控制器，
-    //    `stateHash` 前后必须一致（脚底位置由宿主主循环同步回 `Transform`，
-    //    不在协议臂里做）。
-    // 3. **区分「没有」和「不会」**：节点不存在回 `INVALID_PARAMS`-级的具体原因，
-    //    节点没配 `character` 段回「未创建控制器」，**绝不回一个全零状态**糊过去
-    //    （全零会被读成「角色站在原点」）。
+    // 共同口径三条：**配置真源在场景**（写的是 `Node::character`，不是宿主影子配置，
+    // 写成功即 `stateHash` 变）；**运行态不写场景**（`step` / `state` / `teleport` 与
+    // M4 三条只动宿主侧控制器，`stateHash` 前后一致）；**区分「没有」和「不会」**
+    // （节点不存在与「未创建控制器」各自报具体原因，**绝不回全零状态**糊过去——
+    // 全零会被读成「角色站在世界原点」）。M4 三条的回包契约与拒绝口径见
+    // [`crate::character`] 模块文档。
 
     /// 建立角色控制器（M2-B01）：按「给了的字段 + 缺省值」建，已存在则等价于 `config`。
+    /// 回包：`{ "node", "created", "spec": { "radius", "height", "slopeLimitDeg",
+    /// "stepHeight", "snapDistance" }, "stateHash" }`。
     ///
-    /// 回包契约：`{ "node": String, "created": bool, "spec": { "radius": f32,
-    /// "height": f32, "slopeLimitDeg": f32, "stepHeight": f32,
-    /// "snapDistance": f32 }, "stateHash": String }`。
-    ///
-    /// `created: false` 有两种情形（已存在 / 复用），宿主必须带 `spec` 让调用方看得见
-    /// 实际生效的参数——「我明明传了 45° 为什么还是上不去」这类问题只能靠回读解释。
+    /// `created: false` 时宿主必须带 `spec` 让调用方看见实际生效的参数：这类「我明明
+    /// 传了 45° 为什么还是上不去」的问题只能靠回读解释。
     fn character_create(&mut self, _q: CharacterBindQuery) -> Result<Value, RpcFailure> {
         Err(RpcFailure::unsupported("character.create"))
     }
 
     /// 修改已有控制器配置（M2-B01）：**只改给了的字段**，没给的保持现值。
     ///
-    /// 回包契约与 `character.create` 同构；控制器不存在时回 `created: false` 且
-    /// `spec` 反映新建后的值（等价于 `create`），不单独报错——脚本里
-    /// 「先 config 再 create」和「先 create 再 config」都该工作。
+    /// 回包与 `character.create` 同构；控制器不存在时等价于 `create` 而不单独报错——
+    /// 「先 config 再 create」与「先 create 再 config」都该工作。
     fn character_config(&mut self, _q: CharacterBindQuery) -> Result<Value, RpcFailure> {
         Err(RpcFailure::unsupported("character.config"))
     }
 
     /// 推进一个固定步长（M2-B01）。回的是**这一帧的结果**，不是缓存。
     ///
-    /// 回包契约：`{ "node": String, "position": [f32;3], "verticalSpeed": f32,
-    /// "grounded": bool, "blocked": bool, "stepUp": bool }`；
-    /// `position` 是**脚底**。
+    /// 回包：`{ "node", "position": [f32;3], "verticalSpeed", "grounded", "blocked",
+    /// "stepUp" }`，`position` 是**脚底**。
     ///
-    /// 未创建控制器回 `CharacterNotCreated` 类失败（`INVALID_PARAMS`）而不是
-    /// 自动建一个：自动建会拿缺省尺寸把角色瞬移到原点，比不生效更糟。
+    /// 未创建控制器回 `INVALID_PARAMS` 而不是自动建一个：自动建会拿缺省尺寸把角色
+    /// 瞬移到原点，比不生效更糟。
     fn character_step(&mut self, _q: CharacterStepQuery) -> Result<Value, RpcFailure> {
         Err(RpcFailure::unsupported("character.step"))
     }
@@ -555,13 +547,32 @@ pub trait EngineApi: NavApi + PrefabApi + AnimApi {
         Err(RpcFailure::unsupported("character.teleport"))
     }
 
-    /// 累计统计（M2-B01，只读）：`{ "backend": String, "controllers": u64,
-    /// "steps": u64, "blocked": u64, "stepUps": u64 }`。
-    ///
-    /// `backend` 必须如实带出（`"none"` 表示宿主没接真实现）：没有这一项，
-    /// 「统计全是 0」会被读成「角色没动过」，而真相是「压根没接」。
+    /// 累计统计（M2-B01，只读）：`{ "backend": String, "controllers": u64, "steps": u64,
+    /// "blocked": u64, "stepUps": u64 }`。`backend` 必须如实带出（`"none"` = 宿主没接真
+    /// 实现）：少了它，「统计全是 0」会被读成「角色没动过」而不是「压根没接」。
     fn character_stats(&mut self) -> Result<Value, RpcFailure> {
         Err(RpcFailure::unsupported("character.stats"))
+    }
+
+    /// 切换运动模式（M4，P2=C 脚本轨 / P2=A 动画通知帧共用同一入口）。
+    ///
+    /// 回包与 `character.flight` 同形（契约见 [`crate::character`]）；`mode` 回生效后的
+    /// 规范名，切完不回写 `blend`——包络从当前值继续推进，起飞当帧不被硬拉到 `1.0`。
+    fn character_mode(&mut self, _q: CharacterModeQuery) -> Result<Value, RpcFailure> {
+        Err(RpcFailure::unsupported("character.mode"))
+    }
+
+    /// 覆盖悬停与过渡参数（M4，P3 开放命令面）。
+    ///
+    /// 七个参数**全量**覆盖，非法组合整次拒绝（理由见 [`crate::character`]）。
+    fn character_hover(&mut self, _q: CharacterHoverQuery) -> Result<Value, RpcFailure> {
+        Err(RpcFailure::unsupported("character.hover"))
+    }
+
+    /// 读飞行运行态（M4，只读）。`blend` 是起降过渡包络（`0` 纯步行 / `1` 纯飞行）：
+    /// §18.6「起降无高度跳变」的验收靠它，否则只能靠逐帧高度差分去猜。
+    fn character_flight(&mut self, _q: CharacterNameQuery) -> Result<Value, RpcFailure> {
+        Err(RpcFailure::unsupported("character.flight"))
     }
 
     /// 列场景材质表（M1-S4-D）。

@@ -26,12 +26,14 @@ fn scene_with_events() -> Scene {
             frame: 6,
             name: "footstep".to_string(),
             payload: Some("sfx/step.wav".to_string()),
+            mode: None,
         },
         AnimEventDecl {
             clip: None,
             frame: 15,
             name: "breath".to_string(),
             payload: None,
+            mode: None,
         },
     ];
     let mut scene = Scene::new();

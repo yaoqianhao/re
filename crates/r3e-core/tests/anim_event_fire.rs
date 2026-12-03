@@ -43,6 +43,7 @@ fn ev(frame: u32, name: &str) -> AnimEventDecl {
         frame,
         name: name.to_string(),
         payload: None,
+        mode: None,
     }
 }
 

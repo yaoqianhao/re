@@ -89,9 +89,11 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     });
 }
 
-/// 一条已触发事件 → 脚本 Map（`instance` / `clip` / `frame` / `name` / `payload`）。
+/// 一条已触发事件 → 脚本 Map（`instance` / `clip` / `frame` / `name` / `payload` / `mode`）。
 ///
 /// `payload` 缺失时给空串：脚本侧判空即可，不必再区分「没有载荷」与「载荷为空」。
+/// `mode` 同理：空串即「这条事件不切模式」，非空时脚本可以自己
+/// `character_mode(node, e.mode)` 落地，A 轨与 C 轨共用同一个词表。
 fn event_map(e: &FiredEvent) -> Dynamic {
     let mut out = Map::new();
     out.insert("instance".into(), Dynamic::from(e.instance.clone()));
@@ -101,6 +103,10 @@ fn event_map(e: &FiredEvent) -> Dynamic {
     out.insert(
         "payload".into(),
         Dynamic::from(e.payload.clone().unwrap_or_default()),
+    );
+    out.insert(
+        "mode".into(),
+        Dynamic::from(e.mode.clone().unwrap_or_default()),
     );
     Dynamic::from(out)
 }

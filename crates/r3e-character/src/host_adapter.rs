@@ -23,11 +23,14 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use glam::Vec3;
-use r3e_core::host::{CharReq, CharRsp, CharacterHost, CharacterStateDto, CharacterStatsDto};
+use r3e_core::host::{
+    CharReq, CharRsp, CharacterFlightDto, CharacterHost, CharacterStateDto, CharacterStatsDto,
+    HoverDto,
+};
 use r3e_core::{CharacterSpec, Node};
 use r3e_physics::port::{MoveIntent, PhysicsQueryPort};
 
-use crate::config::CharacterConfig;
+use crate::config::{CharacterConfig, HoverConfig, MovementMode};
 use crate::contract::CharacterSolver;
 use crate::state::CharacterState;
 use crate::step::KinematicSolver;
@@ -82,6 +85,35 @@ struct Ctrl {
     spec: CharacterSpec,
     config: CharacterConfig,
     state: CharacterState,
+}
+
+/// 公共契约里的悬停参数 → 求解器配置。
+///
+/// 两层结构不是重复：`HoverDto` 住 `r3e-core`（脚本 / RPC 只认识它），
+/// `HoverConfig` 住本 crate（求解器只认识它），中间这一跳是分层代价，
+/// 换来 `r3e-script` 不必依赖 `r3e-character`。
+fn hover_of(dto: HoverDto) -> HoverConfig {
+    HoverConfig {
+        target_height: dto.target_height as f32,
+        tolerance: dto.tolerance as f32,
+        min_height: dto.min_height as f32,
+        max_height: dto.max_height as f32,
+        stiff: dto.stiff as f32,
+        max_rate: dto.max_rate as f32,
+    }
+}
+
+/// 求解器配置 → 公共契约里的悬停参数（回读用）。
+fn hover_dto_of(cfg: &HoverConfig, transition: f32) -> HoverDto {
+    HoverDto {
+        target_height: cfg.target_height as f64,
+        tolerance: cfg.tolerance as f64,
+        min_height: cfg.min_height as f64,
+        max_height: cfg.max_height as f64,
+        stiff: cfg.stiff as f64,
+        max_rate: cfg.max_rate as f64,
+        transition: transition as f64,
+    }
 }
 
 /// 累计统计与全部控制器。
@@ -314,6 +346,56 @@ impl CharacterHost for CharacterRuntime {
                     blocked: inner.blocked,
                     step_ups: inner.step_ups,
                 })
+            }
+            CharReq::SetMode { name, mode } => {
+                // 解析失败与控制器不存在都回 `false`：词表是编译期常量，
+                // 写错属于脚本 bug，不需要运行期另一种应答形态（见 trait 文档）。
+                match MovementMode::parse(mode) {
+                    Some(want) => {
+                        let mut inner = self.inner.borrow_mut();
+                        match inner.ctrls.get_mut(name) {
+                            Some(ctrl) => {
+                                // 只改终态，**不动** `state.mode_blend`：
+                                // 包络从当前值出发推进，切回步行时不会一帧掉回地面。
+                                ctrl.config.movement_mode = want;
+                                CharRsp::Bool(true)
+                            }
+                            None => CharRsp::Bool(false),
+                        }
+                    }
+                    None => CharRsp::Bool(false),
+                }
+            }
+            CharReq::SetHover { name, hover } => {
+                let cfg = hover_of(hover);
+                let transition = hover.transition as f32;
+                let mut inner = self.inner.borrow_mut();
+                match inner.ctrls.get_mut(name) {
+                    Some(ctrl) => {
+                        // 先在副本上整体校验再落地：只让「本次参数非法」挡住本次设置，
+                        // 不与控制器里其它历史字段连坐，也不会留下半生效的配置。
+                        let mut probe = ctrl.config;
+                        probe.hover = cfg;
+                        probe.mode_transition = transition;
+                        if probe.validate().is_err() {
+                            CharRsp::Bool(false)
+                        } else {
+                            ctrl.config = probe;
+                            CharRsp::Bool(true)
+                        }
+                    }
+                    None => CharRsp::Bool(false),
+                }
+            }
+            CharReq::Flight { name } => {
+                let inner = self.inner.borrow();
+                CharRsp::Flight(inner.ctrls.get(name).map(|ctrl| CharacterFlightDto {
+                    mode: ctrl.config.movement_mode.as_str().to_string(),
+                    blend: ctrl.state.mode_blend as f64,
+                    hover: hover_dto_of(&ctrl.config.hover, ctrl.config.mode_transition),
+                    hover_target_y: ctrl.state.hover_target_y.map(|y| y as f64),
+                    hover_error: ctrl.state.hover_error as f64,
+                }))
             }
             CharReq::Backend => CharRsp::Text(BACKEND.to_string()),
         }

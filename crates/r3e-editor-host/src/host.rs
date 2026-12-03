@@ -31,6 +31,11 @@ pub struct RpcHost {
     ///
     /// 与 `nav` 槽位同理，它**不进 `Document`**——运行态不入场景，回放金标才不漂。
     character: RefCell<Option<Rc<dyn CharacterHost>>>,
+    /// A 轨（动画通知帧切模式）已经报过「找不到控制器」的实例名。
+    ///
+    /// 通知帧每帧都会重新触发一次，没有去重的话同一个拼错的实例名会以每秒
+    /// 六十条的频率把日志刷满，真正想看的那一条反而被冲掉。
+    mode_notify_warned: RefCell<std::collections::BTreeSet<String>>,
 }
 
 impl RpcHost {
@@ -42,7 +47,45 @@ impl RpcHost {
             server,
             nav: RefCell::new(None),
             character: RefCell::new(None),
+            mode_notify_warned: RefCell::new(std::collections::BTreeSet::new()),
         })
+    }
+
+    /// A 轨落地：把当帧动画通知帧里的 `mode` 应用到角色控制器。
+    ///
+    /// 为什么挂在 `poll_one` 开头、而不是某条 RPC 里：通知帧是「动画推进的副产物」，
+    /// 一帧一条地躺在事件队列里，没有一个调用方对它们负责——放在这里等于
+    /// 「编辑器桥在跑，A 轨就在跑」，与 `character.*` 有没有被调用无关。
+    ///
+    /// 命名约定：**动画实例名 == 角色控制器名**。不同名不猜：猜错是把别人的模式改掉，
+    /// 而这种错只在多角色场景里才显形，最难追。找不到就记一条去重日志，让配错的名字自己暴露。
+    ///
+    /// 重复无害：同一批事件在一帧内被多次 `poll_one` 看到时，`set_mode` 只是重复写同一个
+    /// 枚举值（不动过渡包络），不会把正在进行的起降包络重置回起点。
+    fn apply_event_modes(&self, access: &EngineAccess<'_>) {
+        let slot = self.character.borrow();
+        let Some(character) = slot.as_ref() else {
+            return;
+        };
+        let doc = access.scene.borrow();
+        let scene = doc.as_scene();
+        for event in scene.anim_events() {
+            let mode = match event.mode.as_deref() {
+                Some(mode) if !mode.trim().is_empty() => mode,
+                // 空串 / 缺省 = 这条事件只是音效或特效通知，不参与模式切换。
+                _ => continue,
+            };
+            if character.set_mode(&event.instance, mode) {
+                continue;
+            }
+            let mut warned = self.mode_notify_warned.borrow_mut();
+            if warned.insert(format!("{}|{mode}", event.instance)) {
+                log::warn!(
+                    "动画通知帧的模式没有落地：实例 `{}` 上找不到同名角色控制器（mode = `{mode}`，词表见 `character.mode`）",
+                    event.instance
+                );
+            }
+        }
     }
 
     /// 底层服务端（测试与诊断要查连接数 / 令牌）。
@@ -53,6 +96,9 @@ impl RpcHost {
 
 impl EditorService for RpcHost {
     fn poll_one(&mut self, access: EngineAccess<'_>) -> bool {
+        // A 轨先落地：动画通知帧切模式不需要任何请求触发，与队列空不空无关。
+        // 放在 `try_recv` 之前——放后面就等于「没请求时 A 轨停摆」，而这正是常态。
+        self.apply_event_modes(&access);
         // 一帧一条：队列里剩下的留到下一帧，主循环才是节奏的掌控者。
         let Some(job) = self.server.try_recv() else {
             return false;

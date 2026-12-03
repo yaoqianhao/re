@@ -194,8 +194,9 @@ fn prefab_spawn_forwards_params_and_keeps_reference_error() {
 fn rpc_methods_register_exactly_spawn_and_info() {
     assert_eq!(
         RPC_METHODS.len(),
-        87,
-        "RPC 方法总数应为 87（E03 的 83 + prefab 两条 + M2-F05 的 anim 两条）；改本数等于改门禁口径"
+        90,
+        "RPC 方法总数应为 90（E03 的 83 + prefab 两条 + M2-F05 的 anim 两条 + M4 的 \
+         character.mode/hover/flight 三条）；改本数等于改门禁口径"
     );
 
     let mut prefab: Vec<&str> = RPC_METHODS

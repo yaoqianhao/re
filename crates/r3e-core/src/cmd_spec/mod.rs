@@ -197,8 +197,8 @@ mod tests {
         );
         assert_eq!(
             rpc,
-            rpc_only + 40,
-            "87 个 RPC 方法里 40 个能对到脚本命令（含 M2-B01 的 character 六条、M2-C06 的 terrain 七条、M2-E04 的 prefab 两条、M2-F05 的 anim 两条），其余 47 个只有 RPC（Meta 域：tx.* / query.* / physics.* / nav.* 十条 / material / verify / M1-S1-D 四条 / M2-C06 的 terrain.mesh）"
+            rpc_only + 43,
+            "90 个 RPC 方法里 43 个能对到脚本命令（含 M2-B01 的 character 六条、M2-C06 的 terrain 七条、M2-E04 的 prefab 两条、M2-F05 的 anim 两条、M4 的 character_mode/hover/flight 三条），其余 47 个只有 RPC（Meta 域：tx.* / query.* / physics.* / nav.* 十条 / material / verify / M1-S1-D 四条 / M2-C06 的 terrain.mesh）"
         );
     }
 

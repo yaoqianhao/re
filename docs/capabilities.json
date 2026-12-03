@@ -4,8 +4,8 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 425,
-    "rpc": 87,
+    "commands": 428,
+    "rpc": 90,
     "script_only": 338,
     "domains": 18,
     "invariants": 46
@@ -1238,6 +1238,50 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M2-B01"
+    },
+    {
+      "name": "character_flight",
+      "domain": "physics",
+      "rpc": "character.flight",
+      "params": [
+        "&str"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "M4"
+    },
+    {
+      "name": "character_hover",
+      "domain": "physics",
+      "rpc": "character.hover",
+      "params": [
+        "&str",
+        "f64",
+        "f64",
+        "f64",
+        "f64",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "M4"
+    },
+    {
+      "name": "character_mode",
+      "domain": "physics",
+      "rpc": "character.mode",
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "M4"
     },
     {
       "name": "character_state",

@@ -55,6 +55,7 @@ fn fixture() -> Fixture {
         frame: 6,
         name: "sfx.step".to_string(),
         payload: None,
+        mode: None,
     }];
     scene.add_anim_instance(inst);
 

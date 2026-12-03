@@ -37,6 +37,19 @@ pub struct AnimEventDecl {
     /// 可选字符串载荷（音效名 / 参数等），不参与状态哈希。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload: Option<String>,
+    /// 可选运动模式通知：本事件触发时把角色的运动模式切到该值（M4 · P2=A）。
+    ///
+    /// 为什么挂在事件上而不是单独开一条「模式轨」：起降时机的权威来源是**动画本身**
+    /// ——「起飞动作播到第 12 帧离地」这件事只有动画知道，脚本再猜一遍必然和美术
+    /// 对不上。挂在事件上还能白拿已有的触发语义（(from, to] 判定、循环回绕拆段、
+    /// 倒放跳过），不必为模式切换重写一套时间窗逻辑。
+    ///
+    /// 取值交给消费方解析（`walking` / `flying` 及若干同义词），此处只存文本：
+    /// core 不认识角色 crate 的枚举，反向依赖会把分层打破。
+    ///
+    /// 省略即「本事件不是模式通知」，既有场景重存后字节不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// 事件帧号折算出的时间窗（秒），半开区间 `[start, end)`。

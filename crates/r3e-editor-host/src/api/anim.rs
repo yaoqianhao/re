@@ -210,6 +210,9 @@ pub(super) fn anim_events(
                 "name": e.name,
                 // 与脚本面同口径：缺载荷给空串，判空即可，不必再分「没有」和「为空」。
                 "payload": e.payload.clone().unwrap_or_default(),
+                // M4 飞行专项：通知帧要切的运动模式（`walking` / `flying`）。
+                // 同样缺省给空串：空串即「这条事件不切模式」，非空才交给角色库解析。
+                "mode": e.mode.clone().unwrap_or_default(),
             })
         })
         .collect();

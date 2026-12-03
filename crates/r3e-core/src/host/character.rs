@@ -50,6 +50,65 @@ pub struct CharacterStatsDto {
     pub step_ups: u64,
 }
 
+/// 悬停参数（M4 · P3=开放命令面的落点）。
+///
+/// 全部是「脚底离地高度」口径，不是胶囊中心也不是世界 y：地形起伏时目标高度
+/// 跟着地表走，用世界 y 会让角色在斜坡上方越飞越低。
+///
+/// 为什么这组参数要在命令面开放而不是写成常量：§18.6 的验收带（0.15 m 阈值、
+/// 容差内不振荡）在不同体型 / 不同扑翼幅度下取值差得多，冻成常量就得改代码重编；
+/// 开放成命令，同一帧里脚本就能按当前资产调参，验收也不必为每个资产重出门禁版本。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HoverDto {
+    /// 悬停目标离地高度（米）。
+    pub target_height: f64,
+    /// 目标高度容差（米）：偏差落在容差内视为已到位，不再施加速度。
+    pub tolerance: f64,
+    /// 悬停高度下界（米），地形 / 高度场采样给出的 clamp 下限。
+    pub min_height: f64,
+    /// 悬停高度上界（米）。
+    pub max_height: f64,
+    /// 比例增益（1/秒）：偏差越大速度越大，无积分项，故不产生累积漂移。
+    pub stiff: f64,
+    /// 最大竖直速度（米/秒）：增益算出的速度按它封顶，避免远处瞬移贴位。
+    pub max_rate: f64,
+    /// 起降过渡时长（秒）。`0` 表示显式硬切。
+    pub transition: f64,
+}
+
+impl Default for HoverDto {
+    fn default() -> Self {
+        Self {
+            target_height: 0.9,
+            tolerance: 0.005,
+            min_height: 0.2,
+            max_height: 3.0,
+            stiff: 8.0,
+            max_rate: 3.0,
+            transition: 0.35,
+        }
+    }
+}
+
+/// 飞行状态的运行态快照（只读）。
+///
+/// `blend` 是过渡包络当前值：`0` 纯步行、`1` 纯飞行。对外暴露它而不是只报
+/// `mode`，是因为「已经下令切飞行」和「已经切完」是两件事——断言起降无跳变要
+/// 看的正是这段中间过程。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CharacterFlightDto {
+    /// 目标模式名（`"walking"` / `"flying"`）。
+    pub mode: String,
+    /// 过渡包络当前值，`0..=1`。
+    pub blend: f64,
+    /// 当前悬停参数（回读，用于确认命令是否真的生效）。
+    pub hover: HoverDto,
+    /// 最近一帧的悬停目标脚底世界高度；未采样到地形且无锚点时为空。
+    pub hover_target_y: Option<f64>,
+    /// 最近一帧的悬停高度偏差（目标 - 实际，米）；步行态恒为 0。
+    pub hover_error: f64,
+}
+
 /// 脚本对角色控制器的全部诉求。实现方只需给出 `execute`。
 #[derive(Debug)]
 pub enum CharReq<'a> {
@@ -92,6 +151,32 @@ pub enum CharReq<'a> {
     },
     /// 读累计统计。
     Stats,
+    /// 切换运动模式（M4 · P2=C 的落点）。`mode` 是文本，由实现方解析。
+    ///
+    /// 为什么走文本而不是枚举：`r3e-core` 不认识角色 crate 的 `MovementMode`，
+    /// 而序列化归协议层；文本入口让脚本 / RPC / 动画通知三处共用同一条解析，
+    /// 词表只维护在 `MovementMode::parse` 一处。
+    SetMode {
+        /// 节点名。
+        name: &'a str,
+        /// 目标模式文本（`walking` / `flying` 及同义词）。
+        mode: &'a str,
+    },
+    /// 覆盖悬停参数（M4 · P3=开放命令面）。
+    ///
+    /// 全量覆盖而非增量：增量语义下「只想改目标高度」会把上一次设的容差留在
+    /// 库里，跑两轮断言就对不上口径；全量给能让调用方把参数写成一行常量。
+    SetHover {
+        /// 节点名。
+        name: &'a str,
+        /// 新参数（全部字段生效）。
+        hover: HoverDto,
+    },
+    /// 读飞行运行态（含过渡包络与悬停偏差）。
+    Flight {
+        /// 节点名。
+        name: &'a str,
+    },
     /// 读后端名（用于诊断「到底接没接真实现」）。
     Backend,
 }
@@ -105,6 +190,8 @@ pub enum CharRsp {
     State(Option<CharacterStateDto>),
     /// 统计。
     Stats(CharacterStatsDto),
+    /// 飞行运行态；`None` = 没有这个控制器。
+    Flight(Option<CharacterFlightDto>),
     /// 文本（后端名）。
     Text(String),
 }
@@ -167,6 +254,37 @@ pub trait CharacterHost {
         }
     }
 
+    /// 切换运动模式；模式文本无法解析或控制器不存在返回 `false`。
+    ///
+    /// 注意「无法解析」与「不存在」在这里合并成同一个 `false`：脚本层靠先
+    /// `character_state` 判断控制器在不在，模式词表则是编译期常量，写错属于
+    /// 脚本 bug 而非运行期状况，不值得为它单开一种应答形态。
+    fn set_mode(&self, name: &str, mode: &str) -> bool {
+        matches!(
+            self.execute(CharReq::SetMode { name, mode }),
+            CharRsp::Bool(true)
+        )
+    }
+
+    /// 覆盖悬停参数；参数非法（容差非正、下界大于上界等）返回 `false`。
+    ///
+    /// 非法参数不写进控制器：留着会让下一帧求解器算出 NaN 速度，整帧位置被污染，
+    /// 且症状出现在离调用点很远的地方。宁可这一次设置失败。
+    fn set_hover(&self, name: &str, hover: HoverDto) -> bool {
+        matches!(
+            self.execute(CharReq::SetHover { name, hover }),
+            CharRsp::Bool(true)
+        )
+    }
+
+    /// 读飞行运行态。
+    fn flight(&self, name: &str) -> Option<CharacterFlightDto> {
+        match self.execute(CharReq::Flight { name }) {
+            CharRsp::Flight(f) => f,
+            _ => None,
+        }
+    }
+
     /// 后端名；未接真实实现时为 `"none"`。
     fn backend(&self) -> String {
         match self.execute(CharReq::Backend) {
@@ -196,10 +314,13 @@ impl CharacterHost for NullCharacterHost {
         match req {
             CharReq::State { .. } => CharRsp::State(None),
             CharReq::Stats => CharRsp::Stats(CharacterStatsDto::default()),
+            CharReq::Flight { .. } => CharRsp::Flight(None),
             CharReq::Backend => CharRsp::Text("none".to_string()),
-            CharReq::Bind { .. } | CharReq::Unbind { .. } | CharReq::Step { .. } => {
-                CharRsp::Bool(false)
-            }
+            CharReq::Bind { .. }
+            | CharReq::Unbind { .. }
+            | CharReq::Step { .. }
+            | CharReq::SetMode { .. }
+            | CharReq::SetHover { .. } => CharRsp::Bool(false),
             CharReq::Teleport { .. } => CharRsp::Bool(false),
         }
     }
@@ -247,6 +368,22 @@ mod tests {
         assert!(!host.teleport("hero", [0.0, 0.0, 0.0]));
         assert_eq!(host.stats(), CharacterStatsDto::default());
         assert_eq!(host.backend(), "none");
+    }
+
+    #[test]
+    fn 空实现的飞行面一律回否() {
+        let host = NullCharacterHost::new();
+        assert!(!host.set_mode("hero", "flying"));
+        assert!(!host.set_hover("hero", HoverDto::default()));
+        assert!(host.flight("hero").is_none());
+    }
+
+    #[test]
+    fn 悬停默认参数自身合法() {
+        let h = HoverDto::default();
+        assert!(h.min_height <= h.target_height && h.target_height <= h.max_height);
+        assert!(h.tolerance > 0.0 && h.stiff > 0.0 && h.max_rate > 0.0);
+        assert!(h.transition >= 0.0);
     }
 
     #[test]

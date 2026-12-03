@@ -36,7 +36,7 @@ mod host_adapter;
 mod state;
 mod step;
 
-pub use config::{CharacterConfig, ConfigError};
+pub use config::{CharacterConfig, ConfigError, HoverConfig, MovementMode};
 pub use contract::CharacterSolver;
 pub use host_adapter::CharacterRuntime;
 pub use r3e_physics::port::{MoveIntent, MoveOutcome, PhysicsQueryPort};

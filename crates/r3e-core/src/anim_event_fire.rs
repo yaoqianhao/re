@@ -64,6 +64,11 @@ pub struct FiredEvent {
     pub name: String,
     /// 可选字符串载荷（音效名 / 参数等）。
     pub payload: Option<String>,
+    /// 可选运动模式通知（M4 · P2=A）：非 `None` 时本事件同时是一次模式切换指令。
+    ///
+    /// 原样带出声明里的文本，不在 core 里解析成枚举：解析归属角色库，
+    /// 消费方（runtime）拿到后交给 `MovementMode::parse`。
+    pub mode: Option<String>,
 }
 
 /// 帧内事件快照 + 溢出计数。
@@ -179,6 +184,7 @@ fn fire_window(inst: &AnimInstance, clip: &str, from: f32, to: f32, queue: &mut 
             frame: decl.frame,
             name: decl.name.clone(),
             payload: decl.payload.clone(),
+            mode: decl.mode.clone(),
         });
     }
 }

@@ -280,3 +280,146 @@ pub(super) fn character_stats(api: &mut LocalEngineApi<'_>) -> Result<Value, Rpc
     let character = host(api)?;
     Ok(stats_value(character.stats(), &character.backend()))
 }
+
+// ── M4 飞行专项：模式、悬停、飞行运行态 ─────────────────────────────
+//
+// 这三条**只动控制器运行态，不碰场景**（见文件头「配置 / 运行态」那条线）。
+// 由此带出两个与上面六条一致的取舍：
+//
+// 1. `character.mode` 不校验「节点是不是角色」之外的任何场景条件：模式是「这一局
+//    怎么跑」，换个模式不该让 `state_hash` 动一个字节，因此不进命令层、不进撤销栈。
+// 2. 切模式**不回写 `blend`**：包络从当前值继续推进，起飞那一帧不会被硬拉到 1.0。
+//    `character.flight` 把 `blend` 摆出来，就是为了让断言能看见这段过渡。
+
+/// [`r3e_core::host::HoverDto`] → 回包（camelCase，与入参对齐）。
+fn hover_value(h: &r3e_core::host::HoverDto) -> Value {
+    json!({
+        "targetHeight": h.target_height,
+        "tolerance": h.tolerance,
+        "minHeight": h.min_height,
+        "maxHeight": h.max_height,
+        "stiff": h.stiff,
+        "maxRate": h.max_rate,
+        "transition": h.transition,
+    })
+}
+
+/// 飞行运行态 → 回包。
+///
+/// `hoverTargetY` 显式给 `null` 而不是 0：悬停锚点只在飞行时才有意义，
+/// 用 0 冒充会被读成「锚在世界原点」。
+fn flight_value(node: &str, f: r3e_core::host::CharacterFlightDto) -> Value {
+    json!({
+        "node": node,
+        "mode": f.mode,
+        "blend": f.blend,
+        "hoverTargetY": f.hover_target_y,
+        "hoverError": f.hover_error,
+        "hover": hover_value(&f.hover),
+        "sceneSynced": false,
+    })
+}
+
+/// 节点存在性 + 控制器就绪的前置检查，`mode` / `hover` / `flight` 共用。
+fn ready_host<'a>(
+    api: &'a LocalEngineApi<'a>,
+    node: &str,
+) -> Result<&'a Rc<dyn CharacterHost>, RpcFailure> {
+    let character = host(api)?;
+    {
+        let document = api.scene.borrow();
+        if document.find(node).is_none() {
+            return Err(RpcFailure::engine(format!("找不到节点 `{node}`")));
+        }
+    }
+    Ok(character)
+}
+
+/// `character.mode`：显式切运动模式（`walking` / `flying`）。
+///
+/// 模式词表由 `r3e-character` 解析（见 `MovementMode::parse`），协议层只搬字符串。
+/// 解析失败按参数错误报，**不**降级成「切不动但不吭声」——写错模式名的脚本
+/// 希望立刻炸，而不是看着角色原地走了一整天。
+pub(super) fn character_mode(
+    api: &mut LocalEngineApi<'_>,
+    q: CharacterModeQuery,
+) -> Result<Value, RpcFailure> {
+    let character = ready_host(api, &q.node)?;
+    if !character.set_mode(&q.node, &q.mode) {
+        // 控制器在不在上面已经查过：到这里只剩「模式词不认识」一种可能。
+        return Err(RpcFailure::invalid_params(format!(
+            "参数 `mode` 不认识：`{}`——可用 `walking` / `flying`",
+            q.mode
+        )));
+    }
+    let f = character
+        .flight(&q.node)
+        .ok_or_else(|| not_ready(&q.node))?;
+    Ok(flight_value(&q.node, f))
+}
+
+/// `character.hover`：全量覆盖悬停参数。
+///
+/// 七个值互相约束（下界 ≤ 目标 ≤ 上界、容差 / 刚度 / 速率 > 0），因此**要么全生效、
+/// 要么全不生效**：校验不过就整次拒绝，绝不留「半套新参数」在控制器里等着下一帧
+/// 把角色拽到奇怪的高度。
+pub(super) fn character_hover(
+    api: &mut LocalEngineApi<'_>,
+    q: CharacterHoverQuery,
+) -> Result<Value, RpcFailure> {
+    let h = q.hover;
+    for (value, key) in [
+        (h.target_height, "targetHeight"),
+        (h.tolerance, "tolerance"),
+        (h.min_height, "minHeight"),
+        (h.max_height, "maxHeight"),
+        (h.stiff, "stiff"),
+        (h.max_rate, "maxRate"),
+        (h.transition, "transition"),
+    ] {
+        if !value.is_finite() {
+            return Err(RpcFailure::invalid_params(format!(
+                "参数 `{key}` 必须是有限数，收到 {value}"
+            )));
+        }
+    }
+    let character = ready_host(api, &q.node)?;
+    let dto = r3e_core::host::HoverDto {
+        target_height: h.target_height as f64,
+        tolerance: h.tolerance as f64,
+        min_height: h.min_height as f64,
+        max_height: h.max_height as f64,
+        stiff: h.stiff as f64,
+        max_rate: h.max_rate as f64,
+        transition: h.transition as f64,
+    };
+    if !character.set_hover(&q.node, dto) {
+        return Err(RpcFailure::new(
+            CHARACTER_SPEC_INVALID,
+            format!(
+                "节点 `{}` 的悬停参数不合法（要求 minHeight 至 maxHeight 覆盖 targetHeight，\
+                 且 tolerance / stiff / maxRate 为正、transition 非负），保持原值",
+                q.node
+            ),
+        ));
+    }
+    let f = character
+        .flight(&q.node)
+        .ok_or_else(|| not_ready(&q.node))?;
+    Ok(flight_value(&q.node, f))
+}
+
+/// `character.flight`：只读飞行运行态（模式 / 过渡包络 / 悬停锚点与误差）。
+///
+/// 断言口径就落在这条上：`blend` 得是 0 或 1 之间连续推进的，`hoverError` 得落在
+/// `tolerance` 内——两条一起看，才能说清「起降没跳变」和「悬停没漂」。
+pub(super) fn character_flight(
+    api: &mut LocalEngineApi<'_>,
+    q: CharacterNameQuery,
+) -> Result<Value, RpcFailure> {
+    let character = ready_host(api, &q.node)?;
+    let f = character
+        .flight(&q.node)
+        .ok_or_else(|| not_ready(&q.node))?;
+    Ok(flight_value(&q.node, f))
+}

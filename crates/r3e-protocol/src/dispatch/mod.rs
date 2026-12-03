@@ -80,6 +80,21 @@ fn opt_f32(params: &Value, key: &str) -> Result<Option<f32>, RpcFailure> {
         .ok_or_else(|| RpcFailure::invalid_params(format!("参数 `{key}` 应为数字")))
 }
 
+/// 取出必填数字参数：缺失、`null`、非数字三种情形各自报出具体键名。
+///
+/// 和 [`opt_f32`] 的分工不是风格差异：`Option` 参数缺省是**合法语义**（保持现值），
+/// 必填参数缺省是**调用错误**。把必填参数写成 `opt` 再 `unwrap_or(0.0)`，
+/// 等于把一个漏参数静默变成「设成 0」——最难查的一类错。
+fn require_f32(params: &Value, key: &str) -> Result<f32, RpcFailure> {
+    match param(params, key) {
+        None | Some(Value::Null) => {
+            Err(RpcFailure::invalid_params(format!("缺少数字参数 `{key}`")))
+        }
+        Some(_) => opt_f32(params, key)?
+            .ok_or_else(|| RpcFailure::invalid_params(format!("缺少数字参数 `{key}`"))),
+    }
+}
+
 /// 取出可选字符串参数；缺省得到 `None`（含显式 `null`），给了但不是字符串则报错。
 fn opt_str<'a>(params: &'a Value, key: &str) -> Result<Option<&'a str>, RpcFailure> {
     match param(params, key) {
