@@ -38,6 +38,18 @@ pub struct CharacterConfig {
     pub step_height: f32,
     /// 落地吸附距离（米）。下楼梯 / 走下缓坡时向下补探的最大距离。
     pub snap_distance: f32,
+    /// 碰撞皮肤宽度（米）：**查询胶囊比几何尺寸横向收缩**这么多。
+    ///
+    /// 方案 §18.5.3 的口径是「约为碰撞半径的 10%」，用途是让贴墙 / 沿墙滑行时
+    /// 胶囊与几何之间始终留一线余量，减少贴面抖动与「起点重叠」型误判。
+    ///
+    /// 默认 **0**：现有一整套台阶 / 斜坡 / 吸附判据全是按零皮肤调准的，
+    /// 默认一开会让既有断言整体漂移（`step_height` 与 `snap_distance` 都贴着
+    /// 默认半径取值）。要玩法级贴墙手感时显式开，见 [`Self::with_skin_ratio`]。
+    ///
+    /// 收缩只发生在横向：圆柱段半高同量加长，胶囊**总高不变**，
+    /// 因此脚底 / 头顶口径与 [`Self::feet`] / [`Self::center`] 完全一致。
+    pub skin_width: f32,
     /// 期望水平速度（米/秒）。控制器把「方向 × dt」换算成扫掠距离。
     pub move_speed: f32,
     /// 起跳初速度（米/秒，竖直向上）。
@@ -58,6 +70,7 @@ impl Default for CharacterConfig {
             max_slope_deg: 45.0,
             step_height: 0.35,
             snap_distance: 0.4,
+            skin_width: 0.0,
             move_speed: 4.5,
             jump_speed: 6.0,
             gravity: -20.0,
@@ -80,6 +93,8 @@ pub enum ConfigError {
     SlopeOutOfRange { deg: f32 },
     /// 重力为零或向上：控制器不处理「失重 / 反重力」，那是另一个玩法。
     GravityNotDownward { value: f32 },
+    /// 皮肤宽度不小于半径：查询胶囊会退化成零半径。
+    SkinTooLarge { value: f32, radius: f32 },
 }
 
 impl fmt::Display for ConfigError {
@@ -99,6 +114,10 @@ impl fmt::Display for ConfigError {
             Self::GravityNotDownward { value } => {
                 write!(f, "角色重力必须为负值（向下），实际为 {value}")
             }
+            Self::SkinTooLarge { value, radius } => write!(
+                f,
+                "角色皮肤宽度 {value} 必须小于胶囊半径 {radius}（否则查询胶囊退化）"
+            ),
         }
     }
 }
@@ -116,6 +135,7 @@ impl CharacterConfig {
             ("max_slope_deg", self.max_slope_deg),
             ("step_height", self.step_height),
             ("snap_distance", self.snap_distance),
+            ("skin_width", self.skin_width),
             ("move_speed", self.move_speed),
             ("jump_speed", self.jump_speed),
             ("gravity", self.gravity),
@@ -138,10 +158,19 @@ impl CharacterConfig {
         for (field, value) in [
             ("step_height", self.step_height),
             ("snap_distance", self.snap_distance),
+            ("skin_width", self.skin_width),
         ] {
             if value < 0.0 {
                 return Err(ConfigError::NonPositive { field, value });
             }
+        }
+        // 皮肤宽度必须给胶囊留出正半径：等于或超过半径时查询胶囊退化成点 / 反向，
+        // 扫掠与重叠判定会全部失真，宁可在配置校验这一步就拒。
+        if self.skin_width >= self.radius {
+            return Err(ConfigError::SkinTooLarge {
+                value: self.skin_width,
+                radius: self.radius,
+            });
         }
         if self.jump_speed < 0.0 {
             return Err(ConfigError::NonPositive {
@@ -188,8 +217,37 @@ impl CharacterConfig {
     }
 
     /// 以中心点构造查询胶囊。
+    ///
+    /// 与几何尺寸的差别只有**皮肤宽度**：横向半径减 `skin_width`，圆柱段半高同量
+    /// 加长，总高不变（脚底 / 头顶口径不受影响）。`skin_width = 0` 时与
+    /// `Capsule::new(center, half_height(), radius)` 逐位相同。
     pub fn capsule(&self, center: Vec3) -> Capsule {
-        Capsule::new(center, self.half_height(), self.radius)
+        Capsule::new(center, self.query_half_height(), self.query_radius())
+    }
+
+    /// 查询胶囊的半径（已扣掉皮肤宽度）。
+    ///
+    /// 下限不取 0：零半径胶囊在 `is_degenerate()` 里被判无效，整帧位移会被吃掉。
+    /// 未校验的配置（`skin_width >= radius`）在这里被夹到一个极小正数，
+    /// 真正的拒绝发生在 [`Self::validate`]。
+    pub fn query_radius(&self) -> f32 {
+        (self.radius - self.skin_width).max(1e-4)
+    }
+
+    /// 查询胶囊的圆柱段半高：把横向让出的皮肤宽度补回竖直方向，保证总高不变。
+    pub fn query_half_height(&self) -> f32 {
+        self.half_height() + (self.radius - self.query_radius()).max(0.0)
+    }
+
+    /// 按半径比例设皮肤宽度（方案 §18.5.3 推荐 10%）。
+    ///
+    /// 规格化在这里做一次：负数按 0 处理，`ratio` 非有限时不动原值 ——
+    /// 这两个边界都是「配置里写错一个数」，不该让角色当场退化。
+    pub fn with_skin_ratio(mut self, ratio: f32) -> Self {
+        if ratio.is_finite() {
+            self.skin_width = self.radius * ratio.max(0.0);
+        }
+        self
     }
 
     /// 可站立判据的 `normal.y` 阈值（即 `cos(max_slope_deg)`）。

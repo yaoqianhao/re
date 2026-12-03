@@ -35,6 +35,7 @@ fn free_walk_moves_full_step() {
         MoveIntent {
             wish_dir: Vec3::X,
             jump: false,
+            external: Vec3::ZERO,
         },
         FIXED_DT,
         &world,
@@ -63,6 +64,7 @@ fn wall_stops_horizontal() {
         MoveIntent {
             wish_dir: Vec3::Z,
             jump: false,
+            external: Vec3::ZERO,
         },
         FIXED_DT,
         &world,
@@ -96,6 +98,7 @@ fn low_ledge_steps_up() {
         MoveIntent {
             wish_dir: Vec3::Z,
             jump: false,
+            external: Vec3::ZERO,
         },
         FIXED_DT,
         &world,
@@ -123,6 +126,7 @@ fn tall_ledge_blocks() {
         MoveIntent {
             wish_dir: Vec3::Z,
             jump: false,
+            external: Vec3::ZERO,
         },
         FIXED_DT,
         &world,
@@ -161,6 +165,7 @@ fn jump_leaves_ground() {
         MoveIntent {
             wish_dir: Vec3::ZERO,
             jump: true,
+            external: Vec3::ZERO,
         },
         FIXED_DT,
         &world,

@@ -35,6 +35,14 @@ use crate::step::KinematicSolver;
 /// 后端名：如实告诉调用方「接的是运动学求解器」。
 const BACKEND: &str = "kinematic";
 
+/// 查询胶囊的皮肤宽度占半径的比例（方案 §18.5.3 给的经验值 10%）。
+///
+/// 为什么不写进 [`CharacterConfig::default`]：默认值是**所有**调用方（含几十条
+/// 几何判据）的基准，一处改动会让贴墙距离、起点重叠判定整体漂移 0.03 米，
+/// 排查成本远大于收益。运行态需要这份余量（贴墙不抖、起点不误判成卡住），
+/// 所以在「场景配置 → 求解器配置」这一层显式打开，改动范围只到真宿主。
+const SKIN_RATIO: f32 = 0.1;
+
 /// 场景配置 → 求解器配置。
 ///
 /// 运动常量（速度 / 跳跃 / 重力）暂用 [`CharacterConfig::default`]：
@@ -49,6 +57,7 @@ fn config_of(spec: &CharacterSpec) -> CharacterConfig {
         snap_distance: spec.snap_distance,
         ..CharacterConfig::default()
     }
+    .with_skin_ratio(SKIN_RATIO)
 }
 
 /// 节点的出生脚底坐标。
@@ -79,6 +88,12 @@ struct Ctrl {
 #[derive(Default)]
 struct Inner {
     ctrls: BTreeMap<String, Ctrl>,
+    /// 待消费的外力位移（按节点名），每帧取走一次。
+    ///
+    /// 用「累积 + 取走」而不是「每帧由调用方直接传」：击退 / 风 / 载具拖带的
+    /// 生产者散落在脚本、战斗、物理多个子系统，它们手里不该有 `MoveIntent`；
+    /// 攒到一次求解里叠加，也避免同一帧多次推动被扫掠重复裁剪。
+    pending_external: BTreeMap<String, Vec3>,
     steps: u64,
     blocked: u64,
     step_ups: u64,
@@ -138,6 +153,24 @@ impl CharacterRuntime {
         self.inner.borrow().ctrls.len()
     }
 
+    /// 给某个角色追加一次外力位移（世界空间，米），下一帧求解时消费。
+    ///
+    /// 累积语义：同一帧多次调用会相加；竖直分量同样走竖直结算，所以「向上击飞」
+    /// 也会被顶棚挡住，不会穿出屋顶。返回 `false` 表示该名字没有控制器，
+    /// 调用方（战斗 / 环境系统）据此判断是否算错了对象，而不是静默丢弃。
+    pub fn push_external(&self, name: &str, delta: Vec3) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if !inner.ctrls.contains_key(name) {
+            return false;
+        }
+        let slot = inner
+            .pending_external
+            .entry(name.to_string())
+            .or_insert(Vec3::ZERO);
+        *slot += delta;
+        true
+    }
+
     /// 按节点配置建立/刷新控制器。返回是否成功建立。
     fn bind(&self, node: &Node) -> bool {
         let Some(spec) = node.character else {
@@ -175,6 +208,12 @@ impl CharacterRuntime {
     fn step(&self, node: &Node, wish: [f64; 2], jump: bool, dt: f64) -> Option<CharacterStateDto> {
         let mut inner = self.inner.borrow_mut();
 
+        // 外力每帧取走一次：留在表里会变成「越滚越快」的隐形推力。
+        let external = inner
+            .pending_external
+            .remove(&node.name)
+            .unwrap_or(Vec3::ZERO);
+
         // 控制器只在这一块里可变借用：借完就把快照拿出来，统计字段才能再借一次。
         let (snapshot, blocked, step_up) = {
             let ctrl = inner.ctrls.get_mut(&node.name)?;
@@ -190,6 +229,7 @@ impl CharacterRuntime {
             let intent = MoveIntent {
                 wish_dir: Vec3::new(wish[0] as f32, 0.0, wish[1] as f32),
                 jump,
+                external,
             };
             let port: &dyn PhysicsQueryPort = &*self.physics;
             // TEMP-DIAG（定位真窗口不贴地，定位后删除）
@@ -234,7 +274,11 @@ impl CharacterHost for CharacterRuntime {
         match req {
             CharReq::Bind { node } => CharRsp::Bool(self.bind(node)),
             CharReq::Unbind { name } => {
-                CharRsp::Bool(self.inner.borrow_mut().ctrls.remove(name).is_some())
+                let mut inner = self.inner.borrow_mut();
+                // 外力跟着控制器一起走：解绑后留着，同名新角色一上场就被上一轮
+                // 的击退推一下，属于最难查的那种「只在复活瞬间出现」的位移。
+                inner.pending_external.remove(name);
+                CharRsp::Bool(inner.ctrls.remove(name).is_some())
             }
             CharReq::Step {
                 node,
@@ -415,5 +459,66 @@ mod tests {
         let rt = runtime();
         assert_eq!(rt.backend(), "kinematic");
         assert_eq!(rt.stats().controllers, 0);
+    }
+
+    /// 外力：只认已注册角色、同帧累加、只消费一帧、解绑即丢弃。
+    #[test]
+    fn external_is_accumulated_consumed_once_and_dropped() {
+        let rt = runtime();
+        let node = hero(CharacterSpec::new());
+        assert!(
+            !rt.push_external("hero", glam::Vec3::new(1.0, 0.0, 0.0)),
+            "没有控制器时必须返回 false，让调用方发现对象写错了"
+        );
+        assert!(rt.bind(&node));
+
+        assert!(rt.push_external("hero", glam::Vec3::new(0.1, 0.0, 0.0)));
+        assert!(rt.push_external("hero", glam::Vec3::new(0.1, 0.0, 0.0)));
+        let s1 = rt
+            .step(&node, [0.0, 0.0], false, 1.0 / 60.0)
+            .expect("已 bind");
+        assert!(
+            (s1.position[0] - 0.2).abs() < 1e-4,
+            "同帧两次推送应累加成 0.2，实得 {}",
+            s1.position[0]
+        );
+
+        let s2 = rt
+            .step(&node, [0.0, 0.0], false, 1.0 / 60.0)
+            .expect("已 bind");
+        assert!(
+            (s2.position[0] - s1.position[0]).abs() < 1e-4,
+            "外力只消费一帧，第二帧不该继续被推"
+        );
+
+        assert!(rt.push_external("hero", glam::Vec3::new(0.5, 0.0, 0.0)));
+        assert!(rt.unbind("hero"));
+        assert!(rt.bind(&node));
+        let s3 = rt
+            .step(&node, [0.0, 0.0], false, 1.0 / 60.0)
+            .expect("已重绑");
+        assert!(
+            s3.position[0].abs() < 1e-4,
+            "解绑应连未消费的外力一起丢掉，重生不该继承上一轮的击退"
+        );
+    }
+
+    /// 宿主配置带皮肤宽度：胶囊比碰撞半径略细，总高不变（§18.5.3 的 10%）。
+    #[test]
+    fn host_config_enables_skin_width() {
+        let spec = CharacterSpec::new();
+        let cfg = config_of(&spec);
+        assert!(
+            cfg.query_radius() < cfg.radius,
+            "宿主配置必须收缩查询半径，否则贴墙时会误判成起点重叠"
+        );
+        assert!(
+            (cfg.radius - cfg.query_radius() - spec.radius * SKIN_RATIO).abs() < 1e-6,
+            "皮肤宽度应为半径的 10%"
+        );
+        assert!(
+            (cfg.height - spec.height).abs() < 1e-6,
+            "横向收缩必须由竖直补偿，脚底与头顶口径不变"
+        );
     }
 }

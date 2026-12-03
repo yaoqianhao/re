@@ -99,6 +99,7 @@ fn step(physics: &Physics, state: &mut CharacterState, wish: Vec3) -> r3e_charac
         MoveIntent {
             wish_dir: wish,
             jump: false,
+            external: Vec3::ZERO,
         },
         FIXED_DT,
         physics,

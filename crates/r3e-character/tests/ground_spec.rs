@@ -43,6 +43,7 @@ fn step(physics: &Physics, state: &mut CharacterState, wish: Vec3, dt: f32) -> M
         MoveIntent {
             wish_dir: wish,
             jump: false,
+            external: Vec3::ZERO,
         },
         dt,
         physics,

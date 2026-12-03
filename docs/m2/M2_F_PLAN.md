@@ -799,10 +799,10 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | F07 追加卡 | ✅ **收口（2026-12-02）**：根位移与实体变换解耦落地，见 §16；旧动画根位移驱动路径退役，改为「实体是位置权威」+ 反向守卫测试 |
 | F08–F15 补齐卡 | ⏳ **已规划未开工（2026-12-02）**：几何不穿插 8 项补齐已拆成卡表并排定优先级，见 §19（最小肉眼可验证闭环 = F08 + F09；P0 为 F08 / F09） |
 | F16–F20 四足适配卡 | ✅ **已拍板（2026-12-02）**：`D1=B`（F17 直接 3 骨四站点）/ `D2=B`（F19 `events_by_clip` + `set_anim_events`）/ `D3=N 段胶囊`（F18 默认 3 段 `radius≈0.24`）/ `D4=A`（F16 立刻插做）/ `D5=A`（只入声明、资产不入仓、双轨取证），见 §20 与 §20.7；门禁目标 tests **2617**、invariants **60**、commands/rpc **426/88**、`size_debt` **22** |
-| 当前基线 | tests 实测 **2562**（F01 +12 后 2507，F02 +12 后 2519，F03 +14 后 2533，F04 +14 后 2547，F05 +6 后 2553，F06 +4 后 2557，F07 净 +5 后 2562）、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、写点台账 **256**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
+| 当前基线 | tests 实测 **2577**（F07 后 2562，F16 后 2565，§18.5.3 M3 收口 +12 后 **2577**）、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、写点台账 **256**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
 | 目标基线（F 后） | tests **2562**、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、`size_debt` 20、`dep_debt` 0 |
 | 关键路径 | 约 **10.5 人日**（含 0.5 天基线对齐与 `FP` 拍板缓冲），严格串行 |
-| 方案 v2.0 里程碑 | **M1 ✅ 完成 · M2 ✅ 完成 · M3 ⏳ 部分完成 · M4 / M5 / M6 ❌ 未做**（M1/M2 见 §16 实测，条目级核查见 §18.11） |
+| 方案 v2.0 里程碑 | **M1 ✅ 完成 · M2 ✅ 完成 · M3 ✅ 完成（2026-12-03：`stepOffset` / `skin width` / 外力叠加三项收口）· M4 ❌ 未做 · M5 ❌ 未做 · M6 ⏳ 部分完成**（M1/M2 见 §16 实测，M3 见 §18.5.3 落地实况，条目级核查见 §18.11） |
 | 后续改动必读 | 本稿 §2.3（可复用件与行号）/ §3.1（每帧顺序）/ §11（FP1–FP8 与 B1–B7）/ §12（配平）/ §14（R1–R10） |
 
 ---
@@ -955,6 +955,26 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 
 **验收**：上坡 / 下坡不穿模、不被弹飞；坡面移动速度与平面一致（位移已投影到地面平面）。
 
+> **落地实况（2026-12-03 已落地，M3 收口）**：本节五项职责全部有代码与判据，落点与口径如下。
+>
+> | 职责 | 落点 | 判据 |
+> |---|---|---|
+> | 碰撞约束（胶囊扫掠、防穿墙穿地） | `crates/r3e-physics/src/port/character.rs`（`move_horizontal` / `settle_vertical`） | `r3e-character` 的 `step_spec` / `route_spec` / `solver_spec` |
+> | 地面检测（向下采样取高度与法线、水平位移贴坡） | 同上 + `r3e-physics/src/port_terrain.rs` | `ramp_accuracy` / `ramp_sampler` / `r3e-runtime` 的 `terrain_roam` |
+> | `slopeLimit` | `CharacterConfig.max_slope_deg`（由 `CharacterSpec.slope_limit_deg` 注入，默认 45°） | `solver_spec` 的坡度裁决组 |
+> | `stepOffset` | `CharacterConfig.step_height`（由 `CharacterSpec.step_height` 注入，默认 **0.35 m**，落在本节建议区间下沿） | `step_spec` 的台阶抬升组 |
+> | `skin width` | `CharacterConfig.skin_width` + `with_skin_ratio()`；**默认 0**，宿主按 `SKIN_RATIO = 0.1`（半径 10%）在 `config_of()` 打开 | `external_force` 的 `skin_*` 三条 + `host_adapter::host_config_enables_skin_width` |
+> | 重力积分（落地 / 离地判定） | `crates/r3e-character/src/step.rs` 第 ①③ 步 | `solver_spec` 起跳与落地组 |
+> | 外力叠加（击退 / 风 / 载具 / 传送补正） | `MoveIntent.external` → 水平与竖直合成后走同一条扫掠；宿主入口 `CharacterRuntime::push_external` | `external_force` 十条 + `host_adapter::external_is_accumulated_consumed_once_and_dropped` |
+>
+> **三处实现决策（落地时才暴露、原文没写清的）**：
+>
+> 1. **皮肤宽度不给默认值**。`CharacterConfig::default().skin_width = 0`，只有 `r3e-character` 真宿主按 10% 打开。理由：`default()` 是几十条几何判据的公共基线，改默认会让贴墙距离、起点重合判定整体漂移 0.03 m；运行态需要这份余量，判据不需要。查询胶囊的横向收缩由圆柱段半高等量加长补偿，**总高与脚底口径不变**（`query_radius()` / `query_half_height()`），否则 Foot IK 的贴地量会跟着漂。
+> 2. **外力是「位移」不是「速度」**。`MoveIntent.external` 语义为世界空间**本帧位移**（米），由上层按 `速度 × dt` 折好再交；竖直分量在 `step.rs` 里折成等效速度参与 `settle_vertical`，但**不写回** `state.velocity_y`——否则一次击退会变成永久上升速度。
+> 3. **外力必须有硬上限**。新增 `EXTERNAL_MAX_STEP = 8.0 m`：超长位移截断（而不是整张地图交给一次扫掠），非有限值整体丢弃（`NaN` 一旦进扫掠会把整帧位置污染成穿地）。宿主侧 `push_external` 用「累积 + 每帧取走一次」，解绑时连同未消费外力一起丢弃，避免同名重生继承上一轮击退。
+>
+> **读数（2026-12-03）**：`cargo test -p r3e-character` 全绿（含新增 `external_force` 10 条 + `host_adapter` 2 条），`cargo test -p r3e-runtime` **81 passed / 0 failed**（宿主启用 10% 皮肤宽度后既有地形漫游判据未漂移）。
+
 #### 18.5.4 第四步：姿态层（地面单位）
 
 - 根节点对齐地面法线：沿 Y 轴向下射线取 `hit.normal`，把角色朝向对齐法线。
@@ -1033,7 +1053,9 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | M5 | 表现型位移（曲线即配置） | 导出器 + §18.14.5 校验全绿；前冲距离误差 < 0.05 m；撞墙可裁剪、可取消 |
 | M6 | 断言基建 | 修复后计数恒为 0，峰值低于阈值 |
 
-**当前实际状态（2026-12-02）**：M1 ✅ 完成、M2 ✅ 完成、M3 ⏳ 部分完成、M4 / M5 / M6 ❌ 未做。条目级核查见 §18.11，进度速览同步登记在 §17。
+**当前实际状态（2026-12-03）**：M1 ✅ 完成、M2 ✅ 完成、**M3 ✅ 完成（2026-12-03 收口：`stepOffset` / `skin width` / 外力叠加三项补齐，见 §18.5.3 落地实况）**、M4 ❌ 未做、M5 ❌ 未做、M6 ⏳ 部分完成（反向守卫已有，周期 AABB 偏差断言与峰值 HUD 未建）。条目级核查见 §18.11，进度速览同步登记在 §17。
+
+**M3 收口的三条读数**：`cargo test -p r3e-character` 全绿（新增 12 条：`external_force` 10 + `host_adapter` 2）；`cargo test -p r3e-runtime` 81 passed / 0 failed；坡面既有判据（`ramp_accuracy` / `ramp_sampler`）在皮肤宽度 10% 下未漂移。
 
 ---
 
@@ -1063,9 +1085,9 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 
 ---
 
-### 18.11 落地进度核查小结（2026-12-02）
+### 18.11 落地进度核查小结（2026-12-02 初核，2026-12-03 M3 收口后订正）
 
-> 核查口径：逐条比对本节与仓库实况（`HEAD = 23c3c27`），共 **36 个条目**，结论 **完成 12 / 部分完成 4 / 未做 20**。本节只给条目级结论与要点，不复制完整核查报告。
+> 核查口径：逐条比对本节与仓库实况。初核 `HEAD = 23c3c27` 时为 **36 个条目**、**完成 12 / 部分完成 4 / 未做 20**；2026-12-03 收口 M3 后为 **完成 13 / 部分完成 3 / 未做 20**。本节只给条目级结论与要点，不复制完整核查报告。
 
 **里程碑状态**
 
@@ -1073,7 +1095,7 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 |---|---|---|
 | M1 实体 × 骨骼根组装 + 根平移恒置零 | ✅ 完成 | §16 落地；组 A 质心右移 **486.89 px**（判据 300+ px） |
 | M2 残骸清理 + 零平移守卫 | ✅ 完成 | runtime 侧驱动与夹具整文件删除；清零落在 `scene/anim.rs`，无模式分支 |
-| M3 地面位移执行层 | ⏳ 部分完成 | 坡度上限与地形贴合已有，`stepOffset` / `skin width` / 外力叠加层未落 |
+| M3 地面位移执行层 | ✅ **完成（2026-12-03）** | `stepOffset`（`CharacterSpec.step_height = 0.35` 已注入）、`skin width`（宿主按半径 10% 打开）、外力叠加（`MoveIntent.external` + `CharacterRuntime::push_external`）三项补齐；新增 12 条判据全绿，见 §18.5.3 落地实况 |
 | M4 飞行单位专项 | ❌ 未做 | 无悬停约束、无 `mode_override` 通知钩子 |
 | M5 表现型位移（曲线即配置） | ❌ 未做 | 无离线导出器、无 clip 位移元数据、无取消策略 |
 | M6 断言基建（AABB vs 实体） | ⏳ 部分完成 | 已由矩阵级 / 脚本入口级反向守卫替代，阈值断言与 HUD 峰值未建 |
@@ -1086,12 +1108,12 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | 18.2 背景与问题三处根因 | ✅ 已闭合 | 组装层、根位移未处置、缺断言三项均已处置 |
 | 18.5.1 最小侵入修复 | ✅ 完成 | 组装 `model = 实体 × 骨骼根`、根平移无条件置零 |
 | 18.5.2 清理根运动残骸 | ⏳ 部分完成 | 积分路径已删；`anim_root_motion` 开关字段仍保留（仅声明 + 忽略判定） |
-| 18.5.3 位移执行层 | ⏳ 部分完成 | 碰撞 / 地形高度 / 重力已有，缺 `stepOffset`、`skin width`、外力统一叠加 |
-| 18.5.4 姿态层 | ⏳ 部分完成 | Foot IK（两骨解析解 `solve_two_bone`）已随 F04 完成；地面法线对齐、Motion Warping 未做 |
-| 18.5.5 表现型位移 | ❌ 未做 | 三条补偿路径均未实现 |
-| 18.6 飞行专项 | ❌ 未做 | 四小项全未落 |
-| 18.7 一致性断言 | ⏳ 部分完成 | 反向守卫已有，周期性 AABB 偏差断言与峰值 HUD 未建 |
-| 18.12–18.15 附录 A–D | 对照 / 规范 | 附录 C 的 Schema、采样、校验与验收用例均为待实现规范 |
+| 18.5.3 位移执行层 | ✅ **完成（2026-12-03）** | 碰撞 / 地形高度与法线 / 重力 / `slopeLimit` / `stepOffset` / `skin width` / 外力统一叠加七项齐备，落点与判据见 §18.5.3 落地实况 |
+| 18.5.4 姿态层 | ⏳ 部分完成 | Foot IK（两骨解析解 `solve_two_bone`）已随 F04 完成；地面法线对齐、Motion Warping 未做（归 §19 F09 / F14） |
+| 18.5.5 表现型位移 | ❌ 未做 | 三条补偿路径均未实现（归 §19 F11 / F12） |
+| 18.6 飞行专项 | ❌ 未做 | 四小项全未落（归 §19 F10） |
+| 18.7 一致性断言 | ⏳ 部分完成 | 反向守卫已有，周期性 AABB 偏差断言与峰值 HUD 未建（归 §19 F15） |
+| 18.12–18.15 附录 A–D | 对照 / 规范 | 附录 C 的 Schema、采样、校验与验收用例均为待实现规范（归 §19 F11） |
 
 **原文与实况的偏差（已在合并时对齐口径，不改原文判据）**
 
