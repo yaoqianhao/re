@@ -1,6 +1,84 @@
 {
-  "_comment": "依赖方向规则表（对照 AI_ROADMAP.md §2.2 映射到当前 crate 集）。allow=引擎 crate 白名单，未列入者即违规；forbid_all_engine=除 allow 外一律禁止。v0 报告态已于 M0-S5 转硬门禁：白名单外违规、债务新增、债务残留都红，存量债见 xtask/dep_debt.json（只减不增）。note 写的是当下生效的规则；若写的是目标态，必须同时指出现存债在哪儿，避免把目标态读成现状。M0-S5 起 r3e-protocol 独立成 crate（allow 空），r3e-editor 只依赖它。",
-  "forbid_engine_all": [
+ "_comment": "依赖方向规则表（对照 AI_ROADMAP.md §2.2 映射到当前 crate 集）。allow=引擎 crate 白名单，未列入者即违规；forbid_all_engine=除 allow 外一律禁止。v0 报告态已于 M0-S5 转硬门禁：白名单外违规、债务新增、债务残留都红，存量债见 xtask/dep_debt.json（只减不增）。note 写的是当下生效的规则；若写的是目标态，必须同时指出现存债在哪儿，避免把目标态读成现状。M0-S5 起 r3e-protocol 独立成 crate（allow 空），r3e-editor 只依赖它。",
+ "forbid_engine_all": [
+  "r3e-core",
+  "r3e-doc",
+  "r3e-render",
+  "r3e-physics",
+  "r3e-script",
+  "r3e-asset",
+  "r3e-audio",
+  "r3e-editor",
+  "r3e-protocol",
+  "r3e-plugin",
+  "r3e-runtime",
+  "r3e-editor-host",
+  "r3e-replay",
+  "r3e-app",
+  "r3e-nav",
+  "r3e-character",
+  "r3e-terrain",
+  "r3e-cli"
+ ],
+ "crates": {
+  "r3e-core": {
+   "allow": [],
+   "note": "内核零引擎依赖：纯数据与算法"
+  },
+  "r3e-doc": {
+   "allow": [
+    "r3e-core"
+   ],
+   "note": "文档层只许依赖 core：场景唯一真值 + 唯一写入口（S3 立项）"
+  },
+  "r3e-render": {
+   "allow": [
+    "r3e-core"
+   ],
+   "note": "渲染只许向下依赖 core，禁止依赖 asset/physics/audio/script"
+  },
+  "r3e-asset": {
+   "allow": [
+    "r3e-core"
+   ],
+   "note": "导入管线不依赖 render"
+  },
+  "r3e-physics": {
+   "allow": [
+    "r3e-core"
+   ],
+   "note": "物理只许依赖 core"
+  },
+  "r3e-audio": {
+   "allow": [
+    "r3e-core"
+   ],
+   "note": "音频只许依赖 core"
+  },
+  "r3e-script": {
+   "allow": [
+    "r3e-core",
+    "r3e-doc",
+    "r3e-protocol"
+   ],
+   "note": "M1 目标：只能经 CapabilityHost trait 端口注入子系统，不得直连具体实现；场景写走 doc 写入口。现状：全仓无 CapabilityHost，script→physics / script→audio 两条直连债已登记在 xtask/dep_debt.json，勿把本行读成现状"
+  },
+  "r3e-protocol": {
+   "allow": [],
+   "note": "协议层零引擎依赖：只认 JSON 值，deps 仅 serde/serde_json（M0-S5 从 r3e-editor 剥离）"
+  },
+  "r3e-editor": {
+   "allow": [
+    "r3e-protocol"
+   ],
+   "note": "只剩传输层：只许依赖 protocol，不得回连 core/render/physics 等（M0-S5 已完成剥离）"
+  },
+  "r3e-plugin": {
+   "allow": [],
+   "note": "M1 目标：插件是进程外工具，只许依赖 protocol；现状 plugin→core / plugin→physics 两条直连债已登记在 xtask/dep_debt.json（重写 tools.rs 1405 行属 M1-S1）"
+  },
+  "r3e-runtime": {
+   "allow": [
     "r3e-core",
     "r3e-doc",
     "r3e-render",
@@ -8,150 +86,73 @@
     "r3e-script",
     "r3e-asset",
     "r3e-audio",
-    "r3e-editor",
+    "r3e-nav",
+    "r3e-terrain",
+    "r3e-character"
+   ],
+   "note": "运行时可用下层全部能力，但不得依赖 editor / editor-host / plugin（运行时不懂 RPC）。§19 F08 起补上 r3e-character：脚本位移要经执行层结算，而真窗口的脚本宿主正是由 runtime 装配的（terrain_host::script_host），角色控制器的真实现只能在这一层注入"
+  },
+  "r3e-editor-host": {
+   "allow": [
+    "r3e-core",
+    "r3e-doc",
     "r3e-protocol",
-    "r3e-plugin",
+    "r3e-editor",
     "r3e-runtime",
-    "r3e-editor-host",
-    "r3e-replay",
-    "r3e-app",
+    "r3e-asset",
+    "r3e-audio",
+    "r3e-physics",
+    "r3e-render",
+    "r3e-script",
     "r3e-nav",
     "r3e-character",
-    "r3e-terrain",
-    "r3e-cli"
-  ],
-  "crates": {
-    "r3e-core": {
-      "allow": [],
-      "note": "内核零引擎依赖：纯数据与算法"
-    },
-    "r3e-doc": {
-      "allow": [
-        "r3e-core"
-      ],
-      "note": "文档层只许依赖 core：场景唯一真值 + 唯一写入口（S3 立项）"
-    },
-    "r3e-render": {
-      "allow": [
-        "r3e-core"
-      ],
-      "note": "渲染只许向下依赖 core，禁止依赖 asset/physics/audio/script"
-    },
-    "r3e-asset": {
-      "allow": [
-        "r3e-core"
-      ],
-      "note": "导入管线不依赖 render"
-    },
-    "r3e-physics": {
-      "allow": [
-        "r3e-core"
-      ],
-      "note": "物理只许依赖 core"
-    },
-    "r3e-audio": {
-      "allow": [
-        "r3e-core"
-      ],
-      "note": "音频只许依赖 core"
-    },
-    "r3e-script": {
-      "allow": [
-        "r3e-core",
-        "r3e-doc",
-        "r3e-protocol"
-      ],
-      "note": "M1 目标：只能经 CapabilityHost trait 端口注入子系统，不得直连具体实现；场景写走 doc 写入口。现状：全仓无 CapabilityHost，script→physics / script→audio 两条直连债已登记在 xtask/dep_debt.json，勿把本行读成现状"
-    },
-    "r3e-protocol": {
-      "allow": [],
-      "note": "协议层零引擎依赖：只认 JSON 值，deps 仅 serde/serde_json（M0-S5 从 r3e-editor 剥离）"
-    },
-    "r3e-editor": {
-      "allow": [
-        "r3e-protocol"
-      ],
-      "note": "只剩传输层：只许依赖 protocol，不得回连 core/render/physics 等（M0-S5 已完成剥离）"
-    },
-    "r3e-plugin": {
-      "allow": [],
-      "note": "M1 目标：插件是进程外工具，只许依赖 protocol；现状 plugin→core / plugin→physics 两条直连债已登记在 xtask/dep_debt.json（重写 tools.rs 1405 行属 M1-S1）"
-    },
-    "r3e-runtime": {
-      "allow": [
-        "r3e-core",
-        "r3e-doc",
-        "r3e-render",
-        "r3e-physics",
-        "r3e-script",
-        "r3e-asset",
-        "r3e-audio",
-        "r3e-nav",
-        "r3e-terrain"
-      ],
-      "note": "运行时可用下层全部能力，但不得依赖 editor / editor-host / plugin（运行时不懂 RPC）"
-    },
-    "r3e-editor-host": {
-      "allow": [
-        "r3e-core",
-        "r3e-doc",
-        "r3e-protocol",
-        "r3e-editor",
-        "r3e-runtime",
-        "r3e-asset",
-        "r3e-audio",
-        "r3e-physics",
-        "r3e-render",
-        "r3e-script",
-        "r3e-nav",
-        "r3e-character",
-        "r3e-terrain"
-      ],
-      "note": "叶子适配器：把 EngineApi 桥到运行时，允许依赖下层全部子系统（反向则一条都不许）。三条不变式：① 不得被任何下层 crate 反向依赖；② 不得依赖 plugin（进程外工具）；③ forbid_engine_all 不因此放开"
-    },
-    "r3e-app": {
-      "allow": [
-        "r3e-runtime",
-        "r3e-editor-host"
-      ],
-      "note": "薄壳：只许 runtime + editor-host，不得直接依赖 wgpu/winit/gilrs 或子系统"
-    },
-    "xtask": {
-      "allow": [],
-      "note": "工程工具不参与引擎依赖图"
-    },
-    "r3e-replay": {
-      "allow": [
-        "r3e-core",
-        "r3e-doc"
-      ],
-      "note": "回放器只允许依赖真值与哈希，不得引入 render/audio/physics"
-    },
-    "r3e-nav": {
-      "allow": [
-        "r3e-core",
-        "r3e-physics"
-      ],
-      "note": "导航只许依赖 core（场景数据 / 地形高度）+ physics（碰撞形状语义，障碍物怎么挡人）；不得依赖 render / runtime / doc——工具链与编辑器都要能在不开启渲染的情况下烘焙与校验"
-    },
-    "r3e-character": {
-      "allow": [
-        "r3e-core",
-        "r3e-physics"
-      ],
-      "note": "角色控制器只许依赖 core（纯数据）+ physics（查询端口 trait）；不写场景、不认后端，宿主负责把结果写回场景"
-    },
-    "r3e-terrain": {
-      "allow": [
-        "r3e-core"
-      ],
-      "note": "地形派生层：只许依赖 core（唯一地形真值），永远是纯函数——不持有持久状态、不认 render / physics / asset。R8 红线：这张 allow 表永远只有 core，渲染与物理都不许反向进来（M2-C01 立项，CD-2）"
-    },
-    "r3e-cli": {
-      "allow": [
-        "r3e-protocol"
-      ],
-      "note": "进程外命令行客户端：只许依赖协议，不得链接任何引擎 crate（回放走子进程复用 r3e-replay，而不是把回放器当库拉进来）。M1-S5 起与本表同提交登记"
-    }
+    "r3e-terrain"
+   ],
+   "note": "叶子适配器：把 EngineApi 桥到运行时，允许依赖下层全部子系统（反向则一条都不许）。三条不变式：① 不得被任何下层 crate 反向依赖；② 不得依赖 plugin（进程外工具）；③ forbid_engine_all 不因此放开"
+  },
+  "r3e-app": {
+   "allow": [
+    "r3e-runtime",
+    "r3e-editor-host"
+   ],
+   "note": "薄壳：只许 runtime + editor-host，不得直接依赖 wgpu/winit/gilrs 或子系统"
+  },
+  "xtask": {
+   "allow": [],
+   "note": "工程工具不参与引擎依赖图"
+  },
+  "r3e-replay": {
+   "allow": [
+    "r3e-core",
+    "r3e-doc"
+   ],
+   "note": "回放器只允许依赖真值与哈希，不得引入 render/audio/physics"
+  },
+  "r3e-nav": {
+   "allow": [
+    "r3e-core",
+    "r3e-physics"
+   ],
+   "note": "导航只许依赖 core（场景数据 / 地形高度）+ physics（碰撞形状语义，障碍物怎么挡人）；不得依赖 render / runtime / doc——工具链与编辑器都要能在不开启渲染的情况下烘焙与校验"
+  },
+  "r3e-character": {
+   "allow": [
+    "r3e-core",
+    "r3e-physics"
+   ],
+   "note": "角色控制器只许依赖 core（纯数据）+ physics（查询端口 trait）；不写场景、不认后端，宿主负责把结果写回场景"
+  },
+  "r3e-terrain": {
+   "allow": [
+    "r3e-core"
+   ],
+   "note": "地形派生层：只许依赖 core（唯一地形真值），永远是纯函数——不持有持久状态、不认 render / physics / asset。R8 红线：这张 allow 表永远只有 core，渲染与物理都不许反向进来（M2-C01 立项，CD-2）"
+  },
+  "r3e-cli": {
+   "allow": [
+    "r3e-protocol"
+   ],
+   "note": "进程外命令行客户端：只许依赖协议，不得链接任何引擎 crate（回放走子进程复用 r3e-replay，而不是把回放器当库拉进来）。M1-S5 起与本表同提交登记"
   }
+ }
 }

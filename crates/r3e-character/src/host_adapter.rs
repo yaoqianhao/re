@@ -28,12 +28,12 @@ use r3e_core::host::{
     HoverDto,
 };
 use r3e_core::{CharacterSpec, Node};
-use r3e_physics::port::{MoveIntent, PhysicsQueryPort};
+use r3e_physics::port::{Capsule, CharacterPort, MoveIntent, MoveOutcome, PhysicsQueryPort};
 
 use crate::config::{CharacterConfig, HoverConfig, MovementMode};
 use crate::contract::CharacterSolver;
 use crate::state::CharacterState;
-use crate::step::KinematicSolver;
+use crate::step::{KinematicSolver, EXTERNAL_MAX_STEP};
 
 /// 后端名：如实告诉调用方「接的是运动学求解器」。
 const BACKEND: &str = "kinematic";
@@ -299,6 +299,113 @@ impl CharacterRuntime {
         }
         Some(snapshot)
     }
+
+    /// 按给定位移推进一次（§19 F08）：走与 [`Self::step`] 同一套水平扫掠与竖直结算，
+    /// 但**不碰**竖直速度、运动模式包络与外力队列。
+    ///
+    /// 为什么不能直接复用 `step`（把位移塞进 `external`）：`step` 的竖直分支会先做
+    /// 重力积分再结算，脚本 `set_pos(x, y, z)` 就会「落到 y 之后立刻再掉一截」；
+    /// 而且 `external` 会被 [`EXTERNAL_MAX_STEP`] 截断成 8 米，`set_pos` 到 20 米外的
+    /// 用法会静默变成只挪 8 米。这里的处理办法是**分段**推进（每段 ≤ 8 米），
+    /// 段与段之间不积速度，位移总量因此完整，而穿墙概率仍按单段距离控制。
+    ///
+    /// 三个刻意关掉的能力，每个都对应一次具体症状：
+    /// * **不跨台阶**（`max_step = 0`）：台阶是「脚下有实面时主动抬升」，格定位移没有
+    ///   这个语义；放开会让贴墙的一帧位移莫名抬高一个台阶高度。
+    /// * **不吸附**（`snap = 0`）：`move_by(y = -0.5)` 会被吸附吃掉，「想下沉却不下沉」。
+    /// * **不写 `velocity_y`**：`set_pos` 不是「从这儿继续掉」，速度留给后续 `step` 解算。
+    fn nudge(&self, name: &str, delta: Vec3, dt: f32) -> Option<CharacterStateDto> {
+        let mut inner = self.inner.borrow_mut();
+        let (snapshot, blocked_any, step_up_any) = {
+            let ctrl = inner.ctrls.get_mut(name)?;
+            let port: &dyn PhysicsQueryPort = &*self.physics;
+            let dt = if dt.is_finite() && dt > 0.0 {
+                dt.min(crate::MAX_DT)
+            } else {
+                crate::FIXED_DT
+            };
+            // 非有限位移整段丢弃：一帧 NaN 会把脚底坐标污染成永久 NaN，
+            // 之后所有胶囊查询都回「不可站」，症状离调用点很远。
+            let mut remaining = if delta.is_finite() { delta } else { Vec3::ZERO };
+            let mut center = ctrl.state.center(&ctrl.config);
+            let mut grounded = ctrl.state.grounded;
+            let mut normal = ctrl.state.ground_normal;
+            let mut blocked_any = false;
+            let mut step_up_any = 0.0f32;
+
+            while remaining.length_squared() > 0.0 {
+                let len = remaining.length();
+                let chunk = if len > EXTERNAL_MAX_STEP {
+                    remaining * (EXTERNAL_MAX_STEP / len)
+                } else {
+                    remaining
+                };
+                remaining -= chunk;
+
+                let capsule = ctrl.config.capsule(center);
+                let horiz = Vec3::new(chunk.x, 0.0, chunk.z);
+                let mut after_h = capsule;
+                if horiz.length_squared() > 0.0 {
+                    let (next, blocked, step_up) = port.move_horizontal(
+                        &capsule,
+                        horiz.normalize_or_zero(),
+                        horiz.length(),
+                        0.0,
+                        ctrl.config.min_up_dot(),
+                    );
+                    after_h = Capsule::new(next, capsule.half_height, capsule.radius);
+                    blocked_any |= blocked;
+                    step_up_any = step_up_any.max(step_up);
+                    // 贴墙即停：脚本挪 10 米撞墙就该停在墙面，不能把剩余位移
+                    // 交给下一段「沿着墙滑」——那等于给脚本偷偷加了滑动语义。
+                    if blocked {
+                        center = next;
+                        break;
+                    }
+                }
+                if chunk.y == 0.0 {
+                    // 竖直分量为 0 只做一次落地探测：位置不变，`grounded` 刷新到当下，
+                    // 免得「脚本挪完角色还拿着 3 帧前的落地状态」。
+                    let (next, g, n) = port.settle_vertical(&after_h, 0.0, dt, 0.0);
+                    center = next;
+                    grounded = g;
+                    normal = n;
+                } else {
+                    // 手里是位移、端口要速度：`chunk.y / dt` 换算后 `settle_vertical`
+                    // 内部再做 `速度 * dt` 正好还原成本段位移。
+                    let speed = chunk.y / dt;
+                    let (next, g, n) = port.settle_vertical(&after_h, speed, dt, 0.0);
+                    center = next;
+                    grounded = g;
+                    normal = n;
+                }
+            }
+
+            let grounded = grounded && ctrl.config.is_walkable(normal);
+            ctrl.state.apply(
+                &ctrl.config,
+                &MoveOutcome {
+                    position: center,
+                    grounded,
+                    ground_normal: if grounded { normal } else { Vec3::ZERO },
+                    blocked: blocked_any,
+                    step_up: step_up_any,
+                },
+            );
+            (Inner::snapshot(ctrl), blocked_any, step_up_any)
+        };
+
+        // 统计口径：`nudge` **不计** `steps`（那不是一帧物理推进，把它算进去会让
+        // 「每秒步数」这条断言凭空变高），但被挡与台阶抬升如实记账 ——
+        // 「脚本挪不动」要靠 `blocked` 计数才查得出来。
+        if blocked_any {
+            inner.blocked += 1;
+        }
+        if step_up_any > 0.0 {
+            inner.step_ups += 1;
+        }
+        Some(snapshot)
+    }
 }
 
 impl CharacterHost for CharacterRuntime {
@@ -322,6 +429,11 @@ impl CharacterHost for CharacterRuntime {
                 let inner = self.inner.borrow();
                 CharRsp::State(inner.ctrls.get(name).map(Inner::snapshot))
             }
+            CharReq::Nudge { name, delta, dt } => CharRsp::State(self.nudge(
+                name,
+                Vec3::new(delta[0] as f32, delta[1] as f32, delta[2] as f32),
+                dt as f32,
+            )),
             CharReq::Teleport { name, position } => {
                 let mut inner = self.inner.borrow_mut();
                 match inner.ctrls.get_mut(name) {

@@ -55,27 +55,40 @@ impl TerrainFacade {
     }
 }
 
-/// 装配入口：拿**真实**物理学 / 音频 / 地形能力面构造脚本宿主（M2-C06）。
+/// 装配入口：拿**真实**物理学 / 音频 / 地形 / 角色能力面构造脚本宿主（M2-C06，§19 F08）。
 ///
-/// 只有本 crate 能这么干：`r3e-script` 不认识 `Physics` / `Audio` / [`TerrainFacade`]，
-/// 而 `app.rs` 在 `size_debt` 名单里（新增 >100 行要提前 G02），所以把「怎么拼」
-/// 收进这里，`app.rs` 只留一行调用——装配知识放装配层，编辑器 / 回归夹具要换后端时
-/// 也只改这一处。
+/// 只有本 crate 能这么干：`r3e-script` 不认识 `Physics` / `Audio` / [`TerrainFacade`] /
+/// `CharacterRuntime`，而 `app.rs` 在 `size_debt` 名单里（新增 >100 行要提前 G02），
+/// 所以把「怎么拼」收进这里，`app.rs` 只留一行调用——装配知识放装配层，
+/// 编辑器 / 回归夹具要换后端时也只改这一处。
 ///
-/// 角色控制器仍是空实现：B01 只把脚本侧能力面铺好，真装配留到 D 阶段
-/// （与 `M2_B_PLAN` 的收口口径一致，不在本卡偷偷扩围）。
+/// ## 角色控制器为什么必须在这里接（§19 F08）
+///
+/// 脚本的 `set_pos` / `move_by` 已经改成「有控制器就经执行层结算」（见
+/// `r3e_script::api::basic::write_entity_position`）。判断依据是
+/// `CharacterHost::nudge` 返回不返回状态——**接不上真实现，那条链路永远是直写**，
+/// 也就是说「脚本把角色挪进墙里」这个缺陷只在真窗口里存在，单测里看不见。
+/// 因此真窗口这一层必须注入 [`r3e_character::CharacterRuntime`]，
+/// 否则 F08 的验收（真窗口侧 `CharacterRuntime` 在册）不成立。
+///
+/// 编辑器宿主早就这么干了（`r3e-editor-host/src/host.rs` 的惰性装配），
+/// 两处用的是同一个 `wrap`：脚本侧只看 `Rc<dyn CharacterHost>`，不关心谁装的。
 pub fn script_host(
     doc: Rc<RefCell<Document>>,
     physics: Rc<RefCell<r3e_physics::Physics>>,
     input: Rc<RefCell<r3e_core::InputState>>,
     audio: Rc<RefCell<r3e_audio::Audio>>,
 ) -> r3e_script::ScriptHost {
+    // `RefCell<Physics>` 自身实现了 `PhysicsQueryPort`（`r3e-physics` 的 port_impl），
+    // 所以这里传的是共享槽位本身：控制器读到的永远是脚本 / 渲染刚写完的那份物理世界，
+    // 不存在「两份 Physics」这类最难查的分叉。
+    let character = r3e_character::CharacterRuntime::wrap(physics.clone());
     r3e_script::ScriptHost::new_with_full(
         doc,
         r3e_physics::PhysicsFacade::wrap(physics),
         input,
         r3e_audio::AudioFacade::wrap(audio),
-        Rc::new(r3e_core::host::NullCharacterHost::new()),
+        character,
         Rc::new(TerrainFacade::new()),
     )
 }

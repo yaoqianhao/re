@@ -149,6 +149,20 @@ pub enum CharReq<'a> {
         /// 目标脚底位置。
         position: [f64; 3],
     },
+    /// 按给定位移推进一次（脚本 `set_pos` / `move_by` 的执行层入口，§19 F08）。
+    ///
+    /// 与 [`Self::Teleport`] 的分界：`Teleport` 是「直接落位」，不看碰撞、不贴地，
+    /// 归传送 / 复活这类合法越界用；`Nudge` 把 `delta` 当作本帧位移，走与
+    /// [`Self::Step`] 完全相同的水平扫掠与竖直结算 —— 撞墙会被裁到贴面、
+    /// 下落会被地形接住。脚本改位置必须走这条路，否则「脚本一挪就穿墙」无解。
+    Nudge {
+        /// 节点名。
+        name: &'a str,
+        /// 位移（世界空间，米）：水平与竖直分量都按执行层规则结算。
+        delta: [f64; 3],
+        /// 步长（秒）。仅用于竖直侧的时间换算，水平位移与它无关。
+        dt: f64,
+    },
     /// 读累计统计。
     Stats,
     /// 切换运动模式（M4 · P2=C 的落点）。`mode` 是文本，由实现方解析。
@@ -246,6 +260,18 @@ pub trait CharacterHost {
         )
     }
 
+    /// 按给定位移推进一次，返回结算后的运行态；控制器不存在返回 `None`。
+    ///
+    /// 返回的是**执行层结算后**的位置，不是调用方想要的落点：脚本侧必须用这个
+    /// 返回值写回场景，否则「撞墙了但节点还在墙里」——把执行层的结论丢掉，
+    /// 等于绕过了执行层。
+    fn nudge(&self, name: &str, delta: [f64; 3], dt: f64) -> Option<CharacterStateDto> {
+        match self.execute(CharReq::Nudge { name, delta, dt }) {
+            CharRsp::State(s) => s,
+            _ => None,
+        }
+    }
+
     /// 累计统计。
     fn stats(&self) -> CharacterStatsDto {
         match self.execute(CharReq::Stats) {
@@ -322,6 +348,9 @@ impl CharacterHost for NullCharacterHost {
             | CharReq::SetMode { .. }
             | CharReq::SetHover { .. } => CharRsp::Bool(false),
             CharReq::Teleport { .. } => CharRsp::Bool(false),
+            // `Nudge` 走 `State` 应答（没有控制器时就是 `State(None)`）：
+            // 空实现不能回 `Bool`，否则脚本侧分不清「挪了 0 米」和「压根没控制器」。
+            CharReq::Nudge { .. } => CharRsp::State(None),
         }
     }
 

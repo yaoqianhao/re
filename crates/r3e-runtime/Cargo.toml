@@ -23,6 +23,11 @@ r3e-script.workspace = true
 # M2·D04：`nav.*` 的 smooth / stats / export / import 落在 runtime 的 `nav_ops`
 # （与 terrain_ops 同口径：结构化结果、不碰协议 JSON）。dep_rules 已放行本边。
 r3e-nav.workspace = true
+# §19 F08：真窗口的形状是「runtime 装配脚本宿主」，而脚本位移要经执行层结算，
+# 所以角色控制器的真实现必须由本 crate 注入（`terrain_host::script_host`）。
+# 本边是**能力面实现**的依赖，不是 RPC 依赖：runtime 仍然不懂 editor / protocol。
+# 之前这条只在 dev-dependencies（`tests/terrain_roam.rs` 驱动角色用），F08 起转生产依赖。
+r3e-character.workspace = true
 rhai.workspace = true
 serde_json.workspace = true
 winit.workspace = true
@@ -32,8 +37,3 @@ pollster.workspace = true
 glam.workspace = true
 log.workspace = true
 anyhow.workspace = true
-
-# 仅供 `tests/terrain_roam.rs`（C07）驱动角色：dev-dependencies 里的引擎 crate
-# 不计入生产依赖图（见 xtask `main.rs` 的依赖规则扫描），运行时本体不依赖 character。
-[dev-dependencies]
-r3e-character.workspace = true

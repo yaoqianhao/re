@@ -120,7 +120,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         "set_pos",
         move |name: &str, x: f64, y: f64, z: f64| -> bool {
             write_entity_position(
-                &c.doc,
+                &c,
                 name,
                 PositionWrite::Absolute(Vec3::new(f32_of(x), f32_of(y), f32_of(z))),
             )
@@ -132,7 +132,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         "move_by",
         move |name: &str, dx: f64, dy: f64, dz: f64| -> bool {
             write_entity_position(
-                &c.doc,
+                &c,
                 name,
                 PositionWrite::Delta(Vec3::new(f32_of(dx), f32_of(dy), f32_of(dz))),
             )
@@ -289,19 +289,58 @@ enum PositionWrite {
     Delta(Vec3),
 }
 
-/// 脚本侧**唯一**的位置写入口（M2，方案 §4.2）。
+/// 脚本侧**唯一**的位置写入口（M2，方案 §4.2；§19 F08 起接执行层）。
 ///
 /// 为什么必须收敛成一个函数：位置权威已收敛为实体，而实体位置只能有一条写入链路。
 /// 只要还有第二条（直写 `transform.position`、动画根位移累积器、物理回写之外的旁路），
 /// 「数据对、画面不对」这类缺陷就会再次失去单点可读性。
 ///
-/// 当前实现等价于原先两个闭包的逐字节行为（`Absolute` 赋值、`Delta` 累加），
-/// 不引入任何 clamp / 四舍五入，因此既有真窗口读数与回放哈希不变。
+/// ## 分派规则（§19 F08）
+///
+/// * **节点在角色控制器册**（脚本对它 `character_create` 过，或场景启动时按
+///   `Node::character` 绑过）→ 位移交给 [`CharacterHost::nudge`] 结算，写回的是
+///   **执行层的返回值**，不是调用方给的落点。这样「脚本把角色挪进墙里」不再可能：
+///   撞墙那天执行层已经把它裁到贴面，把裁完的位置丢掉才叫失败。
+/// * **节点不在册**（普通实体、或宿主没注入角色能力面）→ 保留 M2 的逐字节行为：
+///   `Absolute` 赋值、`Delta` 累加，不做任何 clamp。这条回退不是偷懒：绝大多数
+///   脚本挪的是道具 / 相机 / 触发器，它们没有被执行层管，硬塞进扫掠会让
+///   「脚本挪箱子」变成「箱子被地形挡住」这种莫名其妙的失败。
+///
+/// 执行层拿不到控制器（宿主没注入 / 已解绑）时同样回退直写，但**只在真的问过之后**
+/// 才回退——`NullCharacterHost` 的 `nudge` 返回 `None`，与「有控制器但不叫这名」同形，
+/// 两者都走直写，语义上都属于「这个节点没人管」。
 ///
 /// 返回 `false` 表示目标节点不存在（脚本侧照旧打印失败，不 panic）。
-fn write_entity_position(doc: &Rc<RefCell<Document>>, name: &str, write: PositionWrite) -> bool {
-    edit(doc, name, |n| match write {
-        PositionWrite::Absolute(p) => n.transform.position = p,
-        PositionWrite::Delta(d) => n.transform.position += d,
-    })
+fn write_entity_position(ctx: &ScriptContext, name: &str, write: PositionWrite) -> bool {
+    // 先只读取一次当前位置：绝对语义要换算成位移，相对语义要拿它当基准。
+    let current = match ctx.doc.borrow().find(name) {
+        Some(n) => n.transform.position,
+        None => return false,
+    };
+
+    let delta = match write {
+        PositionWrite::Absolute(p) => p - current,
+        PositionWrite::Delta(d) => d,
+    };
+    let dt = ctx.clock.borrow().dt;
+    if let Some(state) = ctx.character.nudge(
+        name,
+        [delta.x as f64, delta.y as f64, delta.z as f64],
+        dt,
+    ) {
+        // 写回执行层结算后的脚底位置：DTO 的位置口径就是脚底，也正是
+        // `Transform` 对角色节点的口径（见 `CharacterStateDto` 的文档）。
+        let p = Vec3::new(
+            state.position[0] as f32,
+            state.position[1] as f32,
+            state.position[2] as f32,
+        );
+        return edit(&ctx.doc, name, |n| n.transform.position = p);
+    }
+
+    let target = match write {
+        PositionWrite::Absolute(p) => p,
+        PositionWrite::Delta(d) => current + d,
+    };
+    edit(&ctx.doc, name, |n| n.transform.position = target)
 }
