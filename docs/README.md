@@ -13,6 +13,7 @@ docs/
 ├─ ASSETS.md                     # 活文档：FBX/glTF 资产加载
 ├─ PHYSICS.md                    # 活文档：物理子系统
 ├─ PARTICLE_RENDER_CONTRACT.md   # 活文档：粒子渲染契约（引擎↔粒子库）
+├─ SOFT_PARTICLE_ACCEPTANCE.md   # 验收报告：软粒子深度淡出像素级验收（Task #14）
 ├─ AI_ROADMAP.md                 # 活文档：路线图、状态表、看板
 ├─ AI_WORKFLOW.md                # 活文档：M0 之后的标准工作流
 ├─ CI_GPU_RUNNER.md              # 活文档：自建 GPU runner 配置
@@ -30,6 +31,7 @@ docs/
 | `docs/ASSETS.md` | 活文档 | 资产加载与已知限制 |
 | `docs/PHYSICS.md` | 活文档 | 物理三层开关、场景字段、脚本 API |
 | `docs/PARTICLE_RENDER_CONTRACT.md` | 活文档 | 粒子渲染契约：HDR 管线/深度/混合/材质字段分工与已知缺口（阶段 2 依据） |
+| `docs/SOFT_PARTICLE_ACCEPTANCE.md` | 验收报告 | 软粒子深度淡出像素级验收：方法、结果、测试用例与边界（Task #14） |
 | `docs/AI_ROADMAP.md` | 活文档 | 阶段路线图、§0.2 状态表、§八 看板、附录 B 门禁清单 |
 | `docs/AI_WORKFLOW.md` | 活文档 | 开工基线 → 改码闭环 → 判定树 → 记账 → 文档同频 |
 | `docs/CI_GPU_RUNNER.md` | 活文档 | `visual-gpu` 自建 runner 配置方法 |
