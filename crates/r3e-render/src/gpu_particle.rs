@@ -355,11 +355,23 @@ impl GpuParticlePass {
                 continue;
             }
             if let Some(dt) = instance.frame.dt.take() {
-                if let Err(error) = instance.simulator.encode_step(
+                // 阶段 2 透明排序首版：把相机视深行传给模拟层，
+                // render 索引按「远在前」分桶重排（见 particle_sort.wgsl）。
+                // view 矩阵第 3 行（glam 列主序：第 3 行 = [m2, m6, m10, m14]）。
+                // view_z = dot(pos, row.xyz) + row.w；右手系相机空间 -Z 朝前。
+                let view = camera.view();
+                let view_cols = view.to_cols_array();
+                let sort_camera = particle_runtime::gpu::SortCamera {
+                    view_z_row: [view_cols[2], view_cols[6], view_cols[10], view_cols[14]],
+                    znear: camera.znear,
+                    zfar: camera.zfar,
+                };
+                if let Err(error) = instance.simulator.encode_step_with_sort_view(
                     device,
                     encoder,
                     &instance.frame.effect,
                     &instance.frame.schedules,
+                    &sort_camera,
                     dt,
                 ) {
                     instance.failed = true;
@@ -477,8 +489,10 @@ impl GpuParticlePass {
                             resource: instance.simulator.particle_buffer().as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
+                            // 阶段 2 透明排序：绑定排序后的索引数组（远在前）。
+                            // 未经排序编码时布局与原始 render 索引一致，行为不变。
                             binding: 2,
-                            resource: instance.simulator.count_buffer().as_entire_binding(),
+                            resource: instance.simulator.sorted_indices().as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 3,
