@@ -15,6 +15,7 @@ docs/
 ├─ PARTICLE_RENDER_CONTRACT.md   # 活文档：粒子渲染契约（引擎↔粒子库）
 ├─ SOFT_PARTICLE_ACCEPTANCE.md   # 验收报告：软粒子深度淡出像素级验收（Task #14）
 ├─ UV_ANIMATION_ACCEPTANCE.md    # 验收报告：UV 动画（sub-UV/滚动）双层验收（Task #16）
+├─ DISSOLVE_ACCEPTANCE.md        # 验收报告：溶解双层验收（Task #17）
 ├─ AI_ROADMAP.md                 # 活文档：路线图、状态表、看板
 ├─ AI_WORKFLOW.md                # 活文档：M0 之后的标准工作流
 ├─ CI_GPU_RUNNER.md              # 活文档：自建 GPU runner 配置
@@ -35,6 +36,8 @@ docs/
 | `docs/SOFT_PARTICLE_ACCEPTANCE.md` | 验收报告 | 软粒子深度淡出像素级验收：方法、结果、测试用例与边界（Task #14） |
 | `docs/UV_ANIMATION_ACCEPTANCE.md` | 验收报告 | UV 动画双层验收：自动 GPU 测试 + 人工窗口观察，含排查记录（Task #16） |
 | `assets/quality/stage2/uv-anim/` | 验收资产 | Task #16 手动验收脚本、贴图、效果与证据截图（`verify-uv-anim.ps1`） |
+| `docs/DISSOLVE_ACCEPTANCE.md` | 验收报告 | 溶解双层验收：自动 GPU 测试 + 人工窗口观察，含像素佐证（Task #17） |
+| `assets/quality/stage2/dissolve/` | 验收资产 | Task #17 手动验收脚本、噪点贴图、效果与证据截图（`verify-dissolve.ps1`） |
 | `docs/AI_ROADMAP.md` | 活文档 | 阶段路线图、§0.2 状态表、§八 看板、附录 B 门禁清单 |
 | `docs/AI_WORKFLOW.md` | 活文档 | 开工基线 → 改码闭环 → 判定树 → 记账 → 文档同频 |
 | `docs/CI_GPU_RUNNER.md` | 活文档 | `visual-gpu` 自建 runner 配置方法 |
