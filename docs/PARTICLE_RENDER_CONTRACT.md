@@ -105,7 +105,7 @@ CPU Sprite 路径当前只消费粒子颜色（无材质贴图/tint 传递）—
 | 1 | **DDS 贴图**：粒子库编辑器支持（image crate `dds` feature），引擎 `r3e-asset` 不支持（只有 png/jpg/tga/bmp）——同一资产在编辑器可见贴图、引擎中回退白色纹理 | 引擎 | Task #13 |
 | 2 | **逐粒子排序**：首版已落地——视深 64 桶计数排序（远在前，`particle_sort.wgsl` + `encode_step_with_sort_view`）。已知边界：桶内无序、粒子层仍在场景透明段之后（particle-last）、additive 本就与顺序无关。更高质量 OIT 留作成本评估 | 引擎+粒子库 | Task #15 ✅ |
 | 3 | **CPU Sprite 无材质**：贴图/tint/emissive 仅 GPU 路径消费 | 引擎 | 记录为能力边界 |
-| 4 | **编辑器预览 vs 引擎渲染器**：两套不同实现（ash vs wgpu），同一资产颜色/混合行为需对照验收 | 两侧 | Task #18 |
+| 4 | **编辑器预览 vs 引擎渲染器**：对照记录已完成（`docs/EDITOR_ENGINE_PARITY.md`）——模拟层共享、差异全部在绘制端（编辑器无贴图/UV 动画/溶解/排序/HDR）；**扭曲引擎未接入**（粒子库已备 wgpu 合成器 `wgpu_distortion`，引擎渲染管线无消费点），编辑器为离屏预览（测试/PNG 背景、无深度），属阶段 3 候选 | 两侧 | Task #18 ✅ |
 | 5 | **混合模式值域**：资产校验范围 > 引擎渲染支持范围（§4），不支持时明确报错 | 引擎 | 已按边界原则处理，验收时记录 |
 | 6 | **曝光联动**：粒子 emissive 在场景 exposure/ACES 下的最终观感需实机验收（离屏测试不等于场景通过） | 引擎 | Task #19 |
 
