@@ -799,10 +799,10 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | F07 追加卡 | ✅ **收口（2026-12-02）**：根位移与实体变换解耦落地，见 §16；旧动画根位移驱动路径退役，改为「实体是位置权威」+ 反向守卫测试 |
 | F08–F15 补齐卡 | 🔨 **P0 已交付、P1 未开工（2026-12-02 排定；2026-12-04 更新）**：F08 已提交 `7dfdeba`，F09 已提交 `fcfae40`（脚底口径 + 脚掌厚度实测，门禁全绿，见 §19 F09 落地记录）：几何不穿插 8 项补齐已拆成卡表并排定优先级，见 §19（最小肉眼可验证闭环 = F08 + F09；P0 为 F08 / F09）。其中 **F15 的「断言 + HUD 闭环」基座已由 §18.7 M6 先落一半**（阈值常量、`AlignProbe` 统计、`probe.rs` 采样节拍与标题栏峰值行），F15 剩余部分仍等 F13 的穿透计数与 `IK_FOOT_ERROR_LIMIT` 判定接入 |
 | F16–F20 四足适配卡 | ✅ **已拍板（2026-12-02）**：`D1=B`（F17 直接 3 骨四站点）/ `D2=B`（F19 `events_by_clip` + `set_anim_events`）/ `D3=N 段胶囊`（F18 默认 3 段 `radius≈0.24`）/ `D4=A`（F16 立刻插做）/ `D5=A`（只入声明、资产不入仓、双轨取证），见 §20 与 §20.7；门禁目标 tests **2617**、invariants **60**、commands/rpc **426/88**、`size_debt` **22** |
-| 当前基线 | tests 实测 **2600**（F07 后 2562，F16 后 2565，M3 收口 **2577**，M6 收口 **2590**，M4 收口 **2600**）、commands **428**、rpc **90**、script_only **338**、domains **18**、invariants **46**、写点台账 **256**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
-| 目标基线（F 后） | tests **2562**、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、`size_debt` 20、`dep_debt` 0 |
+| 当前基线 | tests 实测 **2623**（F07 后 2562，F16 后 2565，M3 收口 **2577**，M6 收口 **2590**，M4 收口 **2600**，F08 后 **2608**，F09 收口 **2623**）、commands **429**、rpc **90**、script_only **339**、domains **18**、invariants **47**、写点台账 **256**（F08 / F09 均未新增写点）、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
+| 目标基线（F 后） | ⚠️ **原计划行（2026-11-28 估算，仅作历史留痕）**：tests 2562、commands 425、rpc 87、script_only 338、domains 18、invariants 46、`size_debt` 20、`dep_debt` 0 —— 实测已全数超出（2623 / 429 / 90 / 339 / 18 / 47 / 20 / 0），门禁只增不减，故不再据此配平；后续按各卡实测回填上一行 |
 | 关键路径 | 约 **10.5 人日**（含 0.5 天基线对齐与 `FP` 拍板缓冲），严格串行 |
-| 方案 v2.0 里程碑 | **M1 ✅ 完成 · M2 ✅ 完成 · M3 ✅ 完成（2026-12-03：`stepOffset` / `skin width` / 外力叠加三项收口）· M6 ✅ 完成（2026-12-03：周期 AABB 偏差断言 + 峰值 HUD）· M4 ✅ 完成（2026-12-03：悬停带 / 起降过渡 / 动画通知切模式 / 开放命令面）· M5 ❌ 未做**（M1/M2 见 §16 实测，M3 见 §18.5.3 落地实况，M6 见 §18.7 落地实况，M4 见 §18.6 落地实况，条目级核查见 §18.11） |
+| 方案 v2.0 里程碑 | **M1 ✅ 完成 · M2 ✅ 完成 · M3 ✅ 完成（2026-12-03：`stepOffset` / `skin width` / 外力叠加三项收口）· M6 ✅ 完成（2026-12-03：周期 AABB 偏差断言 + 峰值 HUD）· M4 ✅ 收口（2026-12-03：悬停带 / 起降过渡 / 动画通知切模式 / 开放命令面；**边界**：速度对齐 / banking / 俯仰的姿态层与真飞行角色 0.15 m 实测未做，见 §18.11）· M5 ❌ 未做**（M1/M2 见 §16 实测，M3 见 §18.5.3 落地实况，M6 见 §18.7 落地实况，M4 见 §18.6 落地实况，条目级核查见 §18.11） |
 | 后续改动必读 | 本稿 §2.3（可复用件与行号）/ §3.1（每帧顺序）/ §11（FP1–FP8 与 B1–B7）/ §12（配平）/ §14（R1–R10） |
 
 ---
@@ -1180,9 +1180,9 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | 18.5.1 最小侵入修复 | ✅ 完成 | 组装 `model = 实体 × 骨骼根`、根平移无条件置零 |
 | 18.5.2 清理根运动残骸 | ⏳ 部分完成 | 积分路径已删；`anim_root_motion` 开关字段仍保留（仅声明 + 忽略判定） |
 | 18.5.3 位移执行层 | ✅ **完成（2026-12-03）** | 碰撞 / 地形高度与法线 / 重力 / `slopeLimit` / `stepOffset` / `skin width` / 外力统一叠加七项齐备，落点与判据见 §18.5.3 落地实况 |
-| 18.5.4 姿态层 | ⏳ 部分完成 | Foot IK（两骨解析解 `solve_two_bone`）已随 F04 完成；地面法线对齐、Motion Warping 未做（归 §19 F09 / F14） |
+| 18.5.4 姿态层 | ⏳ 部分完成（2026-12-04 收窄） | Foot IK（两骨解析解 `solve_two_bone`）已随 F04 完成；**脚底锚点与脚掌厚度实测已随 F09 落地（2026-12-04）**，本条剩余未做项收窄为地面法线对齐与 Motion Warping（归 §19 F10 / F14） |
 | 18.5.5 表现型位移 | ❌ 未做 | 三条补偿路径均未实现（归 §19 F11 / F12） |
-| 18.6 飞行专项 | ⏳ **部分完成（2026-12-03）** | 四小项中 1 悬停软约束、2 显式过渡、4 悬停带断言已落（`flight_spec.rs` 8 条）；3 姿态校正未做，归 §19 F09 / F14 |
+| 18.6 飞行专项 | ⏳ **部分完成（2026-12-03）** | 四小项中 1 悬停软约束、2 显式过渡、4 悬停带断言已落（`flight_spec.rs` 8 条）；3 姿态校正未做，归 §19 F10 / F14 |
 | 18.7 一致性断言 | ✅ **完成（2026-12-03）** | 周期性 AABB 偏差断言 + 峰值 HUD 已落（`skin_align.rs` / `probe.rs`）；悬停带断言后由 M4 的 `flight_spec.rs` 补齐（见 §18.7 口径边界与 §18.6 落地实况） |
 | 18.12–18.15 附录 A–D | 对照 / 规范 | 附录 C 的 Schema、采样、校验与验收用例均为待实现规范（归 §19 F11） |
 
@@ -1472,6 +1472,13 @@ fn step_entity(entity: &mut Entity, ctrl: &mut Controller, clip: &Clip, prev_t: 
 
 **风险与回滚**：脚本层直接落位移除后，依赖"瞬移"语义的既有脚本与基准（`terrain_roam`、`ground_spec` 的脚本驱动路径）可能出现位移偏差或卡停；`Delta` 经执行层后单帧大位移会被扫掠夹取。回滚：保留旧路径为 feature 开关（默认关闭），单笔 commit 可整体 revert，无数据迁移。
 
+**落地记录（2026-12-03，已完成，提交 `7dfdeba`）**
+- `r3e-core`：`CharReq` 新增 `Nudge`（把 delta 当本帧位移走水平扫掠 + 竖直结算，与 `Teleport` 的直落位区分开）；`CharacterHost` 增 `nudge` 默认方法，`NullCharacterHost` 回 `State(None)`，把「没有控制器」与「挪了 0 米」分开。
+- `r3e-character`：`CharacterRuntime` 实现 `nudge`——非有限位移整段丢弃、按 `EXTERNAL_MAX_STEP` 分段、撞墙即停并记 `blocked` / `step_ups`，竖直走 `settle_vertical`（`snap = 0`，不动 `velocity_y`、不计 steps），结果经 `MoveOutcome` 落到 `state.apply`。
+- `r3e-script`：`set_pos` / `move_by` 先取当前 `Transform` 折算 delta，在册角色交执行层结算后回写 `state.position`；不在册节点 / 无控制器保留原直写语义（`position_executor` 的反向用例保证绕过执行层时在册两条会红）。
+- `r3e-runtime`：`script_host` 注入真 `CharacterRuntime`（`wrap` 共享 `Physics` 槽位），`dep_rules.json` 放行 `r3e-runtime -> r3e-character`。
+- 门禁：tests 2600 → 2608（`r3e-character` `nudge_spec` 4 条、`r3e-script` `position_executor` 4 条）；写点台账 256 未变；invariants 46/46/46；`dep-check` 违规 0。
+
 #### F09 —— 脚部锚点由脚踝改为脚底（P0）
 
 **目标**：明确"脚"的唯一锚点＝脚底。`DEFAULT_IK_GROUND_OFFSET` 不再缺省 0，改由绑定姿态推导脚掌厚度（**先实测厚度并把数值回填本节与 §18.5.4**，不得臆造）；目标点构造不再丢弃脚踝 y 后直接坐在地表。
@@ -1535,6 +1542,12 @@ fn step_entity(entity: &mut Entity, ctrl: &mut Controller, clip: &Clip, prev_t: 
 - `r3e-runtime`：`measured_sole_uses_skinned_vertices_not_bone_tips`（含无顶点归属、关节低于脚底两种回退）。
 - `r3e-script`：`anim_ik_sole_api`；`r3e-doc`：`anim_ik_issues`；`r3e-physics`：`terrain_field::ridge()`。
 - 既有判据同步到脚底口径（不是放宽断言）：`overreach_clamps_to_max_reach_without_nan`、`ground_offset_lifts_target_above_terrain`、`half_weight_blends_pose_between_rest_and_ground` 的期望值改为按「地表 + 厚度 + offset」公式计算。
+
+*提交与门禁（2026-12-04 收口）*
+- 代码提交 `fcfae40`（`feat(m2): §19 F09 脚底口径——脚掌厚度按蒙皮顶点实测锚定`，32 files changed / +1858 / -75）；文档回填 `fbfbb8b`（§19 状态行回填提交号）。均本地提交，未 push。
+- `cargo xtask verify` 全绿（日志 `target/verify3.out.log` / `verify3.err.log`）：`fmt` / `clippy -D warnings` / workspace test 无 failed；`check-tests` 2617 → 2623 后同批把 `xtask/tests_baseline.json` 对齐到实测 2623（含补遗说明）；`doc-gate` ok（写点台账 256）；`dep-check` 违规 0；`invariants` 三源 47/47/47；`scene-verify` 7 夹具 + 回放 `final=385482eb033d2964`；`lint-size` 20 项白名单全部未上涨；`gen-capabilities commands=429 rpc=90 script_only=339 domains=18 invariants=47`。
+- `.gitignore` 新增 `output/`，本机验收截图不再进工作区状态。
+- 遗留（与本卡无关，未入库）：工作区仍有 `out.png`、`新建 文本文档.txt` 两个未跟踪文件待主人处置。
 
 #### F10 —— 脚掌朝向校正（P1）
 
@@ -1667,7 +1680,10 @@ F14  独立                       水平滑动与 blocked 语义
 
 tests 增量按 crate 归属：`r3e-character` +13、`r3e-core` +12、`r3e-runtime` +6、`r3e-script` +2、`r3e-physics` +2、`r3e-doc` +1（用例共 36 条，其中 6 条并入既有测试文件不单列，净计 +30）。上表为规划估算，落地以实测覆盖，每卡在同批提交里回填 §17 基线行。
 
-invariants 增量归属：位置写入经执行层（F08）、IK 地面目标为脚底口径（F09）、`ground_normal` 消费者唯一（F10）、IK 地面查询覆盖两类地面（F11）、吸附行程与穿地量不得同参（F12）、穿模判据须为几何相交（F13）、AABB 中心偏差不作穿模判据（F13）、`TooSteep` 必置 `blocked`（F14）、阈值常量必须有判定消费点（F15）。
+> **已交付实况（F08 + F09，2026-12-04 实测，取代上表"现状"列）**
+> tests **2600 → 2623**（净 +23：`r3e-character` +4、`r3e-script` +4、`r3e-core` +6、`r3e-doc` +5、`r3e-physics` +1、`r3e-runtime` +1、其余持平；超规划的原因见 §19 F09「落地记录」的测试增量段与 `xtask/tests_baseline.json` 同批补遗）；invariants **46 → 47**（`anim.ik.sole_anchor` 已登记，余 8 条归 F10–F15）；写点台账 **256 不变**（F08 的 `set_pos` / `move_by` 复用既有位移执行层入口，没有新增第二处直写，故落在预算区间下界而非 257）；`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` 均未变。
+
+invariants 增量归属：位置写入经执行层（F08，已随 F08 落地）、IK 地面目标为脚底口径（F09，已随 F09 落地为 `anim.ik.sole_anchor`）、`ground_normal` 消费者唯一（F10）、IK 地面查询覆盖两类地面（F11）、吸附行程与穿地量不得同参（F12）、穿模判据须为几何相交（F13）、AABB 中心偏差不作穿模判据（F13）、`TooSteep` 必置 `blocked`（F14）、阈值常量必须有判定消费点（F15）。
 
 ### 19.4 明确不做（本批范围外）
 
