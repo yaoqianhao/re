@@ -253,6 +253,24 @@ impl ParticleSystem {
         Ok(())
     }
 
+    /// 当前实例数量（脚本按序号寻址的合法范围上界）。
+    pub fn len(&self) -> usize {
+        self.instances.len()
+    }
+
+    /// 按序号（创建顺序，0 基）取内部实例 id。
+    pub fn id_at(&self, index: u32) -> Option<ParticleInstanceId> {
+        self.instances
+            .keys()
+            .nth(usize::try_from(index).ok()?)
+            .copied()
+    }
+
+    /// 内部实例 id → 序号（创建顺序）；未知 id 返回 `None`。
+    pub fn index_of(&self, id: ParticleInstanceId) -> Option<u32> {
+        u32::try_from(self.instances.keys().position(|key| *key == id)?).ok()
+    }
+
     pub(crate) fn remove_attached(&mut self) -> usize {
         let before = self.instances.len();
         self.instances.retain(|_, instance| instance.node.is_none());

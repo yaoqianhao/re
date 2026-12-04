@@ -1897,6 +1897,109 @@ mod scene_binding_tests {
         assert!(!h.scene_command_pending(), "被拒绝的调用不该占槽");
     }
 
+    // ---------------- 粒子命令槽（阶段 3 T2b） ----------------
+
+    #[test]
+    fn particle_commands_queue_cleanly() {
+        let mut h = host();
+        assert!(eval_bool(
+            &mut h,
+            r#"spawn_particle_effect("fx/charge.ron", "energy_anchor", "wgpu")"#
+        ));
+        match h.take_scene_command() {
+            Some(SceneCommand::ParticleSpawn {
+                effect,
+                node,
+                backend,
+            }) => {
+                assert_eq!(effect, "fx/charge.ron");
+                assert_eq!(node.as_deref(), Some("energy_anchor"));
+                assert_eq!(backend.as_deref(), Some("wgpu"));
+            }
+            other => panic!("应排入 ParticleSpawn，实际: {other:?}"),
+        }
+
+        // 简化重载：不绑节点、缺省 backend。
+        assert!(eval_bool(&mut h, r#"spawn_particle_effect("fx/loop.ron")"#));
+        match h.take_scene_command() {
+            Some(SceneCommand::ParticleSpawn {
+                effect,
+                node,
+                backend,
+            }) => {
+                assert_eq!(effect, "fx/loop.ron");
+                assert!(node.is_none());
+                assert!(backend.is_none());
+            }
+            other => panic!("重载应生成缺省 ParticleSpawn，实际: {other:?}"),
+        }
+
+        assert!(eval_bool(&mut h, "stop_particle(0)"));
+        assert!(matches!(
+            h.take_scene_command(),
+            Some(SceneCommand::ParticleStop { index: 0 })
+        ));
+        assert!(eval_bool(&mut h, "destroy_particle(1)"));
+        assert!(matches!(
+            h.take_scene_command(),
+            Some(SceneCommand::ParticleDestroy { index: 1 })
+        ));
+    }
+
+    #[test]
+    fn particle_intensity_and_pause_queue_cleanly() {
+        let mut h = host();
+        assert!(eval_bool(&mut h, "set_particle_intensity(0, 1.5)"));
+        match h.take_scene_command() {
+            Some(SceneCommand::ParticleSetIntensity { index, value }) => {
+                assert_eq!(index, 0);
+                assert!((value - 1.5).abs() < 1e-6);
+            }
+            other => panic!("应排入 ParticleSetIntensity，实际: {other:?}"),
+        }
+        // 非法值在脚本边界就说不：负值、非有限数都不占槽。
+        assert!(!eval_bool(&mut h, "set_particle_intensity(0, -0.5)"));
+        assert!(!eval_bool(&mut h, "set_particle_intensity(-1, 1.0)"));
+        assert!(!h.scene_command_pending());
+
+        assert!(eval_bool(&mut h, "set_particle_paused(2, true)"));
+        assert!(matches!(
+            h.take_scene_command(),
+            Some(SceneCommand::ParticleSetPaused {
+                index: 2,
+                paused: true
+            })
+        ));
+    }
+
+    #[test]
+    fn simulation_pause_and_step_frame_queue_cleanly() {
+        let mut h = host();
+        // 循环播放与逐帧观察的脚本侧组合：
+        //   pause_simulation -> step_frame × n -> resume_simulation
+        assert!(eval_bool(&mut h, "pause_simulation()"));
+        assert!(matches!(
+            h.take_scene_command(),
+            Some(SceneCommand::SimulationSetPaused { paused: true })
+        ));
+        assert!(eval_bool(&mut h, "step_frame()"));
+        assert!(matches!(
+            h.take_scene_command(),
+            Some(SceneCommand::StepFrame)
+        ));
+        assert!(eval_bool(&mut h, "step_frame()"));
+        assert!(matches!(
+            h.take_scene_command(),
+            Some(SceneCommand::StepFrame)
+        ));
+        assert!(eval_bool(&mut h, "resume_simulation()"));
+        assert!(matches!(
+            h.take_scene_command(),
+            Some(SceneCommand::SimulationSetPaused { paused: false })
+        ));
+        assert!(!h.scene_command_pending(), "槽必须清空");
+    }
+
     #[test]
     fn single_slot_rejects_second_command_without_overwrite() {
         let mut h = host();

@@ -203,7 +203,7 @@ fn save_reflects_runtime_edits() {
 fn save_to_path_writes_readable_file() {
     let scene = Scene::from_json_str(include_str!("../../../../assets/scene_shadow.json"))
         .expect("scene_shadow.json 必须合法");
-    let dir = std::env::temp_dir().join(format!("r3e-save-{}", std::process::id()));
+    let dir = crate::test_scratch_dir("r3e-save");
     let path = dir.join("nested/scene_out.json");
 
     scene

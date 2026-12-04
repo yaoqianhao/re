@@ -518,7 +518,7 @@ impl SceneStack {
 /// `r3e-app` 的知识。脚本层与 RPC 层都不该知道宿主手里还有几本账，所以它们只能
 /// **登记**一条命令，由宿主在帧首统一执行——这样「脚本在自己的 `on_start` 里申请
 /// 切场景」也不会在重建到一半时把世界撕成两半。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SceneCommand {
     /// 切换到某个场景文件（相对路径按进程工作目录解析）。
     Switch { path: String },
@@ -528,6 +528,30 @@ pub enum SceneCommand {
     SaveArchive { path: Option<String> },
     /// 读回存档（既接受存档文件，也接受裸场景文件）。
     LoadArchive { path: String },
+    /// 阶段 3（T2b）：脚本驱动的粒子实例控制。
+    ///
+    /// 粒子实例按**序号**寻址（0 基，按引擎内部的创建顺序；脚本不用也不该
+    /// 知道内部 u64 id）。spawn 相对路径按进程工作目录解析——与 CLI
+    /// `--particle-effect` 同一口径，因此脚本可以从效果资产所在目录引用
+    /// 同目录贴图（texture_path 相对工作目录解析）。
+    ParticleSpawn {
+        effect: String,
+        node: Option<String>,
+        /// `None` = 引擎缺省（有 GPU 时 wgpu 窗口路径不受限；显式 `"cpu"` / `"wgpu"`）。
+        backend: Option<String>,
+    },
+    /// 停止发射：存量粒子自然消亡，实例保留（可 `set_paused` / 再度观察）。
+    ParticleStop { index: u32 },
+    /// 立即移除实例（含所有活跃粒子）。
+    ParticleDestroy { index: u32 },
+    /// 外部参数（SYS-09）：整体强度倍率实时改写。
+    ParticleSetIntensity { index: u32, value: f32 },
+    /// 单实例暂停/恢复（模拟冻结，渲染照常）。
+    ParticleSetPaused { index: u32, paused: bool },
+    /// 全局仿真暂停/恢复（脚本侧的逐帧观察入口；手柄 START 键同效）。
+    SimulationSetPaused { paused: bool },
+    /// 单帧步进：暂停状态下推进一帧仿真（逐帧观察用）。
+    StepFrame,
 }
 
 impl SceneCommand {
@@ -547,6 +571,38 @@ impl SceneCommand {
         Self::LoadArchive { path: path.into() }
     }
 
+    pub fn particle_spawn(
+        effect: impl Into<String>,
+        node: Option<String>,
+        backend: Option<String>,
+    ) -> Self {
+        Self::ParticleSpawn {
+            effect: effect.into(),
+            node,
+            backend,
+        }
+    }
+
+    pub fn particle_stop(index: u32) -> Self {
+        Self::ParticleStop { index }
+    }
+
+    pub fn particle_destroy(index: u32) -> Self {
+        Self::ParticleDestroy { index }
+    }
+
+    pub fn particle_set_intensity(index: u32, value: f32) -> Self {
+        Self::ParticleSetIntensity { index, value }
+    }
+
+    pub fn particle_set_paused(index: u32, paused: bool) -> Self {
+        Self::ParticleSetPaused { index, paused }
+    }
+
+    pub fn simulation_set_paused(paused: bool) -> Self {
+        Self::SimulationSetPaused { paused }
+    }
+
     /// 命令标识（日志与 RPC 回执里的 `command` 字段）。
     pub fn label(&self) -> &'static str {
         match self {
@@ -554,6 +610,13 @@ impl SceneCommand {
             Self::Back => "scene.back",
             Self::SaveArchive { .. } => "scene.archive.save",
             Self::LoadArchive { .. } => "scene.archive.load",
+            Self::ParticleSpawn { .. } => "particle.spawn",
+            Self::ParticleStop { .. } => "particle.stop",
+            Self::ParticleDestroy { .. } => "particle.destroy",
+            Self::ParticleSetIntensity { .. } => "particle.set_intensity",
+            Self::ParticleSetPaused { .. } => "particle.set_paused",
+            Self::SimulationSetPaused { .. } => "simulation.set_paused",
+            Self::StepFrame => "step_frame",
         }
     }
 
@@ -568,7 +631,7 @@ impl SceneCommand {
         match self {
             Self::Switch { path } | Self::LoadArchive { path } => Some(path.as_str()),
             Self::SaveArchive { path } => path.as_deref(),
-            Self::Back => None,
+            _ => None,
         }
     }
 }
@@ -738,7 +801,7 @@ mod tests {
     fn archive_save_and_load_round_trip_on_disk() {
         let scene = scene_with(&["disk"]);
         let archive = SceneArchive::from_scene(&scene);
-        let dir = std::env::temp_dir().join(format!("r3e-archive-{}", std::process::id()));
+        let dir = crate::test_scratch_dir("r3e-archive");
         let path = dir.join("nested/slot1.json");
         archive.save_to_path(&path).expect("写盘");
         let back = SceneArchive::load_path(&path).expect("读盘");

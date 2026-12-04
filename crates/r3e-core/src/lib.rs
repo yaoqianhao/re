@@ -184,3 +184,13 @@ pub use ui::{
     upsert, upsert_styled, Anchor, UiElement, UiEvent, UiEventKind, UiInteraction, UiKind, UiRect,
     UiUnit, UiUpsert, UiValue, DEFAULT_BORDER_WIDTH, MAX_UI_ELEMENTS, MAX_UI_EVENTS_PER_FRAME,
 };
+
+/// 单元测试的落盘暂存目录：GNU 链接的测试可执行文件在本机可能被拒绝创建
+/// 系统 Temp 目录（os error 5），因此统一走 `target/` 下的暂存目录。
+/// （集成测试用 `CARGO_TARGET_TMPDIR`；这里面向 `#[cfg(test)]` 单元测试。）
+#[cfg(test)]
+pub(crate) fn test_scratch_dir(prefix: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-scratch")
+        .join(format!("{prefix}-{}", std::process::id()))
+}

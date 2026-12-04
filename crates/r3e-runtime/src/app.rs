@@ -337,6 +337,8 @@ pub struct EngineApp {
     capture_after: u64,
     /// `--time-scale <x>`：模拟时间缩放（慢放/快放，作用于仿真 dt）。
     time_scale: f32,
+    /// `StepFrame` 场景命令登记的单帧步进请求（暂停状态下消费一次）。
+    step_frame_pending: bool,
     /// 本帧是否已经截过图（一次进程只截一张，截完就退出）。
     capture_done: bool,
     /// 已上传到渲染器的反射探针配置（扩展二十三）。相等就不重传：
@@ -664,6 +666,7 @@ impl EngineApp {
             capture_frame: cli.capture_frame.clone(),
             capture_after: u64::from(cli.capture_after.unwrap_or(2).max(1)),
             time_scale: cli.time_scale.unwrap_or(1.0).max(0.0),
+            step_frame_pending: false,
             capture_done: false,
             applied_env_map: None,
             env_map_error: None,
@@ -927,7 +930,14 @@ impl EngineApp {
         self.sync_pick_bounds();
 
         let mut particle_update_ms = 0.0;
-        if !self.paused {
+        // 单帧步进：暂停状态下消费一次登记的请求，把这一帧当成普通帧推进
+        // （脚本/物理/粒子都走完整 update，之后仍保持暂停）。
+        let step_frame = self.paused && self.step_frame_pending;
+        if step_frame {
+            self.step_frame_pending = false;
+            log::info!("单帧步进：推进一帧仿真（保持暂停）");
+        }
+        if !self.paused || step_frame {
             self.time += dt as f64;
             self.frame_index += 1;
 
@@ -2137,6 +2147,24 @@ impl EngineApp {
                     "已读档 `{}`（恢复动画实例 {restored} 个）",
                     target.display()
                 ))
+            }
+            // 阶段 3 T2b：粒子类命令分派到 particle_api；StepFrame 只做登记，
+            // 真正的单帧推进在主循环的暂停分支里消费（见 step_frame_pending）。
+            SceneCommand::ParticleSpawn { .. }
+            | SceneCommand::ParticleStop { .. }
+            | SceneCommand::ParticleDestroy { .. }
+            | SceneCommand::ParticleSetIntensity { .. }
+            | SceneCommand::ParticleSetPaused { .. } => self.apply_particle_command(cmd),
+            SceneCommand::SimulationSetPaused { paused } => {
+                self.paused = *paused;
+                Ok(format!(
+                    "全局仿真 {}",
+                    if *paused { "已暂停" } else { "已恢复" }
+                ))
+            }
+            SceneCommand::StepFrame => {
+                self.step_frame_pending = true;
+                Ok("已请求单帧步进（下一帧推进一步仿真）".to_string())
             }
         }
     }

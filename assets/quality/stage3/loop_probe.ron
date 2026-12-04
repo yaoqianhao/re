@@ -1,0 +1,29 @@
+(
+    name: "Stage3 Loop Probe",
+    seed: 4246,
+    user_params: {},
+    emitters: [
+        (
+            id: "probe",
+            name: "Probe",
+            track: Cpu,
+            capacity: 16,
+            source: (
+                kind: Point,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.0,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 0.25}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.0, "life": 2.0}),
+            ],
+            renderers: [(id: "r", kind: "sprite", enabled: true)],
+            initial_color: (1.0, 0.4, 0.85, 1.0),
+            initial_size: 0.6,
+        ),
+    ],
+)
