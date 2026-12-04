@@ -1,0 +1,43 @@
+(
+    name: "Stage2 Soft Particle Acceptance",
+    seed: 4245,
+    user_params: {},
+    emitters: [
+        (
+            id: "soft-blob",
+            name: "Soft blob",
+            track: Gpu,
+            capacity: 64,
+            source: (
+                kind: Point,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.0,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 0.25}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.0, "life": 4.0}),
+            ],
+            renderers: [(
+                id: "soft-sprite", kind: "sprite", enabled: true,
+                sprite_material: Some((
+                    texture_path: Some("uv_subuv_tiles.png"),
+                    tint: (2.5, 2.5, 2.5, 1.0),
+                    blend_mode: "alpha",
+                    emissive_intensity: 3.0,
+                    sub_uv_tiles: (1, 1),
+                    uv_scroll: (0.0, 0.0),
+                    soft_particle: true,
+                    soft_distance: 0.5,
+                    dissolve_amount: 0.0,
+                    dissolve_edge: 0.08,
+                )),
+            )],
+            initial_color: (1.0, 1.0, 1.0, 1.0),
+            initial_size: 1.2,
+        ),
+    ],
+)

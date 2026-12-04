@@ -1,0 +1,1118 @@
+﻿cmd : [2026-12-04T02:32:59Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:53 字符: 5
++     cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --capture-fr ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:32:59Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:32:59Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:32:59Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:32:59Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:32:59Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:32:59Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:32:5
+9Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:32:59Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:32:59Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:32:59Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x1f10cad8f40, name: ?)
+[2026-12-04T02:32:59Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:32:59Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:32:59Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:32:59Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:32:59Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:32:59Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:32:59Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:32:59Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:33:0
+0Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:33:00Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:33:00Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:33:00Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:33:0
+0Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:33:00Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:33:00Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:33:05Z INFO  r3e_runtime::app] [capture] 绗?
+330 甯ф埅鍥惧畬鎴? 1920x1080 123016 bytes -> E:\re\target\stage2-final\baseline.png |
+ draws=5 instances=5 culled=0 cull_unknown=0 morph=0/0f norm=0 inflate=0.000 ma
+sk=0/0
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:33:05Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:58 字符: 5
++     cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --particle-e ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:33:05Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:33:05Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:33:05Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:33:05Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:33:05Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:33:05Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:33:0
+5Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:33:05Z INFO  r3e_runtime] 绮掑瓙鐗规晥宸茶浇鍏? E:\Particle\assets\effects
+\MagicEnergyBaseline.ron (1 instances)
+[2026-12-04T02:33:05Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:33:05Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:33:05Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x1ebbb88c5e0, name: ?)
+[2026-12-04T02:33:05Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:33:05Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:33:06Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:33:06Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:33:06Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:33:0
+6Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:33:06Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:33:06Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:33:06Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:33:0
+6Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:33:06Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:33:06Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:33:11Z INFO  r3e_runtime::app] [capture] 绗?
+330 甯ф埅鍥惧畬鎴? 1920x1080 172398 bytes -> E:\re\target\stage2-final\emissive_bloom
+.png | draws=5 instances=5 culled=0 cull_unknown=0 morph=0/0f norm=0 inflate=0.
+000 mask=0/0
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:33:12Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:64 字符: 9
++         cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --partic ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:33:12Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:33:12Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:33:12Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:33:12Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:33:12Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:33:12Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:33:1
+2Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:33:12Z INFO  r3e_runtime] 绮掑瓙鐗规晥宸茶浇鍏? E:\re\assets\quality\stage
+2\soft-particle\soft_manual.ron (1 instances)
+[2026-12-04T02:33:12Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:33:12Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:33:12Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x1ea78a60f60, name: ?)
+[2026-12-04T02:33:12Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:33:12Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:33:12Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:33:12Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:33:12Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:33:12Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:33:12Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:33:12Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:33:12Z ERROR r3e_runtime::particle] GPU particle instance 1: 鏃犳硶
+瑙ｇ爜 UI 鍥剧墖 `uv_subuv_tiles.png`
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:33:1
+3Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:33:13Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:33:13Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:33:13Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:33:1
+3Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:33:13Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:33:13Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:33:18Z INFO  r3e_runtime::app] [capture] 绗?
+330 甯ф埅鍥惧畬鎴? 1920x1080 120441 bytes -> E:\re\target\stage2-final\soft_particle.
+png | draws=5 instances=5 culled=0 cull_unknown=0 morph=0/0f norm=0 inflate=0.0
+00 mask=0/0
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:33:18Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:122 字符: 5
++     cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --particle-e ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:33:18Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:33:18Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:33:18Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:33:18Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:33:18Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:33:18Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:33:1
+8Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+Error: cannot load particle effect E:\re\target\stage2-final\missing_texture_ef
+fect.ron: RON parse error: 1:1: Expected opening `(` for struct `EffectAsset`
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:33:56Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:53 字符: 5
++     cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --capture-fr ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:33:56Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:33:56Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:33:56Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:33:56Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:33:56Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:33:56Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:33:5
+6Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:33:56Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:33:56Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:33:56Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x1915d900d90, name: ?)
+[2026-12-04T02:33:56Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:33:57Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:33:57Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:33:57Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:33:57Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:33:5
+7Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:33:57Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:33:57Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:33:57Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:33:5
+7Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:33:57Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:33:57Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:34:02Z INFO  r3e_runtime::app] [capture] 绗?
+330 甯ф埅鍥惧畬鎴? 1920x1080 124397 bytes -> E:\re\target\stage2-final\baseline.png |
+ draws=5 instances=5 culled=0 cull_unknown=0 morph=0/0f norm=0 inflate=0.000 ma
+sk=0/0
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:34:03Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:58 字符: 5
++     cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --particle-e ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:34:03Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:34:03Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:34:03Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:34:03Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:34:03Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:34:03Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:34:0
+3Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:34:03Z INFO  r3e_runtime] 绮掑瓙鐗规晥宸茶浇鍏? E:\Particle\assets\effects
+\MagicEnergyBaseline.ron (1 instances)
+[2026-12-04T02:34:03Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:34:03Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:34:03Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x14f82fbfaf0, name: ?)
+[2026-12-04T02:34:03Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:34:03Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:34:03Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:34:03Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:34:03Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:34:03Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:34:03Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:34:03Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:34:0
+4Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:34:04Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:34:04Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:34:04Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:34:0
+4Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:34:04Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:34:04Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:34:09Z INFO  r3e_runtime::app] [capture] 绗?
+330 甯ф埅鍥惧畬鎴? 1920x1080 179957 bytes -> E:\re\target\stage2-final\emissive_bloom
+.png | draws=5 instances=5 culled=0 cull_unknown=0 morph=0/0f norm=0 inflate=0.
+000 mask=0/0
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:34:09Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:64 字符: 9
++         cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --partic ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:34:09Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:34:09Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:34:09Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:34:09Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:34:09Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:34:09Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:34:0
+9Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:34:09Z INFO  r3e_runtime] 绮掑瓙鐗规晥宸茶浇鍏? E:\re\assets\quality\stage
+2\soft-particle\soft_manual.ron (1 instances)
+[2026-12-04T02:34:09Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:34:09Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:34:09Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x19bdad2cc60, name: ?)
+[2026-12-04T02:34:09Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:34:09Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:34:09Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:34:10Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:34:10Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:34:10Z ERROR r3e_runtime::particle] GPU particle instance 1: 鏃犳硶
+瑙ｇ爜 UI 鍥剧墖 `uv_subuv_tiles.png`
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:34:1
+0Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:34:10Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:34:10Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:34:10Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:34:1
+0Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:34:10Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:34:10Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:34:15Z INFO  r3e_runtime::app] [capture] 绗?
+330 甯ф埅鍥惧畬鎴? 1920x1080 127756 bytes -> E:\re\target\stage2-final\soft_particle.
+png | draws=5 instances=5 culled=0 cull_unknown=0 morph=0/0f norm=0 inflate=0.0
+00 mask=0/0
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:34:15Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:122 字符: 5
++     cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --particle-e ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:34:15Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:34:15Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:34:15Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:34:15Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:34:15Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:34:15Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:34:1
+5Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:34:15Z INFO  r3e_runtime] 绮掑瓙鐗规晥宸茶浇鍏? E:\re\target\stage2-final\
+missing_texture_effect.ron (1 instances)
+[2026-12-04T02:34:15Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:34:16Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:34:16Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x1f902c53100, name: ?)
+[2026-12-04T02:34:16Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:34:16Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:34:16Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:34:16Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:34:16Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:34:16Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:34:16Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:34:16Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:34:16Z ERROR r3e_runtime::particle] GPU particle instance 1: 鏃犳硶
+瑙ｇ爜 UI 鍥剧墖 `definitely/missing/file.png`
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:34:1
+7Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:34:17Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:34:17Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:34:17Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:34:1
+7Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:34:17Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:34:17Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:34:19Z INFO  r3e_runtime::app] 宸茶繍琛?3.01s锛?
+-run-seconds 3.00锛夛紝鎵撳嵃鏀跺熬鎺㈤拡鍚庨€€鍑?[2026-12-04T02:34:19Z INFO  r3e_runtime::app
+] [鏀跺熬] 鏃犲姩鐢诲疄渚?[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 宸茶褰?0 涓楠
+艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 鏃犺挋鐨疄渚?[2026-
+12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 
+0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:34:1
+9Z INFO  r3e_runtime::app] [鏀跺熬] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:34:19Z INFO  r3e_runtime::app] [鏀跺熬] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:34:19Z INFO  r3e_runtime::app
+] [鏀跺熬] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:52:59Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:54 字符: 5
++     cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --capture-fr ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:52:59Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:52:59Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:52:59Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:52:59Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:52:59Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:52:59Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:52:5
+9Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:52:59Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:52:59Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:52:59Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x1968bf124c0, name: ?)
+[2026-12-04T02:52:59Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:53:00Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:53:00Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:53:00Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:53:00Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:53:0
+0Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:53:00Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:53:00Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:53:00Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:53:0
+0Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:53:00Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:53:00Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:53:05Z INFO  r3e_runtime::app] [capture] 绗?
+330 甯ф埅鍥惧畬鎴? 1920x1080 120652 bytes -> E:\re\target\stage2-final\baseline.png |
+ draws=5 instances=5 culled=0 cull_unknown=0 morph=0/0f norm=0 inflate=0.000 ma
+sk=0/0
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:53:06Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:59 字符: 5
++     cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --particle-e ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:53:06Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:53:06Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:53:06Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:53:06Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:53:06Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:53:06Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:53:0
+6Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:53:06Z INFO  r3e_runtime] 绮掑瓙鐗规晥宸茶浇鍏? E:\Particle\assets\effects
+\MagicEnergyBaseline.ron (1 instances)
+[2026-12-04T02:53:06Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:53:06Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:53:06Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x1cc59e01a90, name: ?)
+[2026-12-04T02:53:06Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:53:06Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:53:06Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:53:06Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:53:06Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:53:06Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:53:06Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:53:06Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:53:0
+7Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:53:07Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:53:07Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:53:07Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:53:0
+7Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:53:07Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:53:07Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:53:12Z INFO  r3e_runtime::app] [capture] 绗?
+330 甯ф埅鍥惧畬鎴? 1920x1080 171893 bytes -> E:\re\target\stage2-final\emissive_bloom
+.png | draws=5 instances=5 culled=0 cull_unknown=0 morph=0/0f norm=0 inflate=0.
+000 mask=0/0
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:53:12Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:65 字符: 9
++         cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --partic ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:53:12Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:53:12Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:53:12Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:53:12Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:53:12Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:53:12Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:53:1
+2Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:53:12Z INFO  r3e_runtime] 绮掑瓙鐗规晥宸茶浇鍏? E:\re\assets\quality\stage
+2\soft-particle\soft_manual.ron (1 instances)
+[2026-12-04T02:53:12Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:53:12Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:53:12Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x2a9787f4160, name: ?)
+[2026-12-04T02:53:12Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:53:12Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:53:12Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:53:13Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:53:13Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:53:1
+3Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:53:13Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:53:13Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:53:13Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:53:1
+3Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:53:13Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:53:13Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:53:18Z INFO  r3e_runtime::app] [capture] 绗?
+330 甯ф埅鍥惧畬鎴? 1920x1080 133909 bytes -> E:\re\target\stage2-final\soft_particle.
+png | draws=5 instances=5 culled=0 cull_unknown=0 morph=0/0f norm=0 inflate=0.0
+00 mask=0/0
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?
+cmd : [2026-12-04T02:53:18Z INFO  r3e_runtime] 椤圭洰鏍圭洰褰? E:\re\crates
+所在位置 E:\re\assets\quality\stage2\stage2-final\verify-stage2.ps1:123 字符: 5
++     cmd /c "`"$EngineExecutable`" `"$scene`" `"$camera`" --particle-e ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([2026-12-04T02:...褰? E:\re\crates 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[2026-12-04T02:53:18Z INFO  r3e_runtime] 鍦烘櫙: E:\Particle\assets\quality\stage1
+\magic_energy_scene.json
+[2026-12-04T02:53:18Z INFO  r3e_runtime] 鑴氭湰: E:\Particle\assets\quality\stage1
+\magic_energy_camera.rhai
+[2026-12-04T02:53:18Z INFO  r3e_runtime::app] 鍦烘櫙 `particle-quality-stage1` 杞藉叆
+瀹屾垚锛? 涓墿浠?[2026-12-04T02:53:18Z INFO  r3e_runtime::app] 鐗╃悊: 鍏抽棴 / 鍚庣 null / 
+鑳藉姏 [none] / CCD 榛樿 涓嶆敮鎸?/ 閲嶅姏 [0.0, -9.81, 0.0] / 鍦伴潰 0
+[2026-12-04T02:53:18Z INFO  r3e_audio::backend] 闊抽鍚庣 rodio 宸叉墦寮€榛樿杈撳嚭璁惧
+[2026-12-04T02:53:18Z INFO  r3e_runtime::app] 闊抽: 鍚庣 rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛
+堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛? 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:53:1
+8Z INFO  r3e_runtime::app] 鎵嬫焺瀛愮郴缁熷氨缁?(gamepad ready)
+[2026-12-04T02:53:18Z INFO  r3e_runtime] 绮掑瓙鐗规晥宸茶浇鍏? E:\re\target\stage2-final\
+missing_texture_effect.ron (1 instances)
+[2026-12-04T02:53:18Z INFO  r3e_render::renderer::init] 鍥惧舰 API 閫夋嫨: wgpu (plat
+form)
+[2026-12-04T02:53:18Z WARN  wgpu_hal::vulkan::instance] GENERAL [Loader Message
+ (0x0)]
+    	windows_read_data_files_in_registry: Registry lookup failed to get layer m
+anifest files.
+[2026-12-04T02:53:18Z WARN  wgpu_hal::vulkan::instance] 	objects: (type: INSTAN
+CE, hndl: 0x297abe9c160, name: ?)
+[2026-12-04T02:53:19Z INFO  wgpu_hal::vulkan::adapter] Found 6 cooperative matr
+ix configurations supported by wgpu
+[2026-12-04T02:53:19Z INFO  r3e_render::gfx::backend] GPU: NVIDIA GeForce RTX 4
+070 Ti SUPER (Vulkan, DiscreteGpu)
+[2026-12-04T02:53:19Z INFO  r3e_render::gfx::backend] 鍥惧舰鑳藉姏: API wgpu / 鍚庣 vu
+lkan / 瑕佹眰 any / 鐗规€?timestamp-query|timestamp-in-encoders|polygon-mode-line|po
+lygon-mode-point
+[2026-12-04T02:53:19Z INFO  r3e_core::text] 鏂囨湰锛氫娇鐢ㄧ郴缁熷瓧浣?C:/Windows/Fonts/msyh
+.ttc锛坈harmap 29905 椤癸級
+[2026-12-04T02:53:19Z INFO  r3e_render::text] 鏂囨湰锛氬凡鍔犺浇绯荤粺瀛椾綋 ["msyh.ttc#0"]
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] 娓叉煋鍣ㄥ氨缁? 1920x1080
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] api=wgpu backend=vulkan device=NV
+IDIA GeForce RTX 4070 Ti SUPER (discrete) 鐗规€?timestamp-query|timestamp-in-enco
+ders|polygon-mode-line|polygon-mode-point 瑕佹眰 any
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] 鏂囨湰閫氶亾灏辩华锛堝瓧浣?["msyh.ttc#0"]锛屽浘闆?
+1 椤碉級
+[2026-12-04T02:53:19Z ERROR r3e_runtime::particle] GPU particle instance 1: 鏃犳硶
+瑙ｇ爜 UI 鍥剧墖 `definitely/missing/file.png`
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 鏃犲姩鐢诲疄渚?[2026-12-04T02:53:1
+9Z INFO  r3e_runtime::app] [璧峰] 宸茶褰?0 涓楠艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:53:19Z 
+INFO  r3e_runtime::app] [璧峰] 鏃犺挋鐨疄渚?[2026-12-04T02:53:19Z INFO  r3e_runtime::
+app] [璧峰] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:53:19Z INFO  r3e_runtime::app] [璧峰] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:53:1
+9Z INFO  r3e_runtime::app] [璧峰] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:53:19Z INFO  r3e_runtime::app] [璧峰] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:53:19Z INFO  r3e_runtime::app
+] [璧峰] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?[2026-12-04T02:53:22Z INFO  r3e_runtime::app] 宸茶繍琛?3.01s锛?
+-run-seconds 3.00锛夛紝鎵撳嵃鏀跺熬鎺㈤拡鍚庨€€鍑?[2026-12-04T02:53:22Z INFO  r3e_runtime::app
+] [鏀跺熬] 鏃犲姩鐢诲疄渚?[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 宸茶褰?0 涓楠
+艰妭鐐逛綅缃綔涓哄熀鍑?[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 鏃犺挋鐨疄渚?[2026-
+12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 瑙嗛敟鍓旈櫎锛氬彲瑙佺墿浠?5 / 缁樺埗瀹炰緥 5 / 鍓旈櫎 
+0 / 缂哄寘鍥寸洅 0
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 鐜鎺㈤拡锛氬惎鐢?true / 鎬诲己搴?1.00
+ / 澶槼寮哄害 1.40 / 鐞冭皭閲嶆姇褰?1 娆?[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬
+] HDR 鍙嶅皠鎺㈤拡锛氭鍐?false / 寮€鍏?false / 鏉ユ簮 none / 鐢熸晥 false / 闈㈣竟闀?0虏 / mip 0 / 寮
+哄害 0.00
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 鍚庡鐞嗭細postfx 娈?true / 鏇濆厜 +
+0.35EV / 鑹茶皟鏄犲皠 aces / 娉涘厜 true / FXAA true / HDR 鐩爣 1920脳1080 / 娉涘厜灞傜骇 [(960,
+ 540), (480, 270), (240, 135)] / pass 娉涘厜 5 + composite 1 / 閲嶅缓 2 娆?[2026-12-04
+T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 闃村奖閫氶亾锛氱骇鑱?1 / draw call 5 / 涓婚€氶亾瀹炰緥 
+5 / 閬尅浣撳垽瀹?5 瑁佹帀 0
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 閬尅浣撳眰绾у墧闄わ細鐩掑垽瀹?5 / 鏈垽鍗宠
+ 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 瑙嗛敟灞傜骇鍓旈櫎锛氱洅鍒ゅ畾 5 / 瀹炰緥鍒ゅ畾 
+5 / 鏈垽鍗宠 0 / 鍏朵腑鏁存灊 0 / 寤烘爲娆℃暟 1
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 鍗婇€忔槑涓?MSAA锛氶噰鏍锋暟 4脳 / 閫忔槑 
+draw 1 / 閫忔槑瀹炰緥 1 / 娣卞害棰勯€氶亾 draw 4
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 瀹炰緥涓婁紶锛氳剰娈?0 / 鍐?0 鏉?/ 璺宠繃 
+5 鏉?/ 0.0 KiB锛堝叏閲?0.8 KiB锛岀渷 100.0%锛? 鍏ㄩ噺 false / 鎹唬 0
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 鍏宠妭鐭╅樀涓婁紶锛氳剰娈?0 / 鍐?0 涓?/ 璺
+宠繃 0 涓?/ 0.0 KiB锛堝叏閲?0.0 KiB锛岀渷 0.0%锛? 鍏ㄩ噺 false
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 鏆傚瓨鐜細鍚敤 / 妲?3 / 瀹归噺 64.0 
+KiB / 甯?1 / 鍐?1 娆?/ 鎷疯礉 1 鏉?/ 0.8 KiB / 鐪佸啓 0 娆?/ 閲嶅缓 0 / 閫€鍖?0
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 閬尅鍓旈櫎锛氭鍐呭紑鍏?false / 鐢熸晥 f
+alse / 閲戝瓧濉?0 灞?/ 鏈抚璇诲洖 false / 鍒ゅ畾 0 / 閬尅鍓旈櫎 0锛堣閿ュ墧闄?0锛?[2026-12-04T02:53:2
+2Z INFO  r3e_runtime::app] [鏀跺熬] 閬尅灞傜骇鍓旈櫎锛氬眰绾?false / 鐩掑垽瀹?0 / 鍒ゅ畾 0 / 鏈垽鍗宠 
+0 / 鍏朵腑鏁存灊 0
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 閬斀鎺㈤拡锛氭鍐呭惎鐢?false / GPU 鍚
+敤 false / 鏍锋湰 8/8 / pass 0 / AO 鍥?1920脳1080 / 涓栦唬 3 / 鍗婂緞 0.60 / 鍋忕疆 0.020 / 寮
+哄害 1.00
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 鏂囨湰閫氶亾锛氳妭鐐?0 / 瀛楀舰 0 / draw
+ call 0 / 缂哄瓧 0 / 鍥鹃泦 1 椤?鍗犵敤 0.0% / 寮€鍏?true
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] UI 閫氶亾锛氳妭鐐?0 / 缁樺埗鍏冪礌 0 / 鍥
+涜竟褰?0 / draw call 0 / 璐村浘 0 / 缂哄浘鍥為€€ 0 / 瓒呴檺璺宠繃 0 / 寮€鍏?true / UI 鍦ㄦ枃鏈箣涓?fals
+e / 浜や簰 hover [] active [] 浜嬩欢 0 鎸囬拡鍘?UI false
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 灞€閮ㄥ厜婧愶細鍦烘櫙 0 鐩?/ 涓婁紶 0 鐩?/
+ 寮€鍏?true
+[2026-12-04T02:53:22Z INFO  r3e_runtime::app] [鏀跺熬] 灞€閮ㄩ槾褰憋細鎰忔効 0 鐩?/ 鏈抚鎶曞奖 0 
+鐩忥紙涓婇檺 4锛? 鍗犵敤 0 灞?/ 鍥?512虏 脳 24 灞?[2026-12-04T02:53:22Z INFO  r3e_runtime::app
+] [鏀跺熬] 闊抽锛氬悗绔?rodio / 璁惧 鍙敤 / 鍦ㄦ挱 0锛堝疄渚?0锛?/ 鎬婚煶閲?1.00 / 寮€鍏?寮€ / 绌洪棿鍖?寮€锛?
+ 婧愶級 / 閿欒 0 / 鏈€杩?鏃?
+[script] 杞藉叆 magic_energy_camera.rhai锛?33 瀛楄妭锛?

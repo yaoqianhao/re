@@ -17,6 +17,7 @@ docs/
 ├─ UV_ANIMATION_ACCEPTANCE.md    # 验收报告：UV 动画（sub-UV/滚动）双层验收（Task #16）
 ├─ DISSOLVE_ACCEPTANCE.md        # 验收报告：溶解双层验收（Task #17）
 ├─ EDITOR_ENGINE_PARITY.md       # 对照记录：编辑器（ash）vs 引擎（wgpu）渲染差异与扭曲接入状态（Task #18）
+├─ STAGE2_FINAL_ACCEPTANCE.md    # 验收报告：阶段 2 总验收（实机 HDR/Bloom/软粒子/透明交错/缺资源）（Task #19）
 ├─ AI_ROADMAP.md                 # 活文档：路线图、状态表、看板
 ├─ AI_WORKFLOW.md                # 活文档：M0 之后的标准工作流
 ├─ CI_GPU_RUNNER.md              # 活文档：自建 GPU runner 配置
@@ -40,6 +41,9 @@ docs/
 | `docs/DISSOLVE_ACCEPTANCE.md` | 验收报告 | 溶解双层验收：自动 GPU 测试 + 人工窗口观察，含像素佐证（Task #17） |
 | `assets/quality/stage2/dissolve/` | 验收资产 | Task #17 手动验收脚本、噪点贴图、效果与证据截图（`verify-dissolve.ps1`） |
 | `docs/EDITOR_ENGINE_PARITY.md` | 对照记录 | 编辑器 vs 引擎能力矩阵、差异原因、扭曲接入状态与真实场景工作流（Task #18） |
+| `docs/STAGE2_FINAL_ACCEPTANCE.md` | 验收报告 | 阶段 2 总验收：实机三截图判定 + 缺资源探针 + 透明交错记录（Task #19） |
+| `assets/quality/stage2/stage2-final/` | 验收资产 | Task #19 总验收脚本与运行产物说明（`verify-stage2.ps1`） |
+| `assets/quality/stage2/soft-particle/` | 验收资产 | 软粒子实机验收效果（`soft_manual.ron` + 贴图） |
 | `docs/AI_ROADMAP.md` | 活文档 | 阶段路线图、§0.2 状态表、§八 看板、附录 B 门禁清单 |
 | `docs/AI_WORKFLOW.md` | 活文档 | 开工基线 → 改码闭环 → 判定树 → 记账 → 文档同频 |
 | `docs/CI_GPU_RUNNER.md` | 活文档 | `visual-gpu` 自建 runner 配置方法 |
