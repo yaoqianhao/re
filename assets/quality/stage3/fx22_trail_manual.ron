@@ -1,0 +1,138 @@
+(
+    name: "FX22 Trail Human Verification",
+    seed: 777,
+    user_params: {},
+    curves: {
+        // ① 彗尾粒子尺寸随寿命收缩（配合拖尾 width_curve 的尾端收细）
+        "life_shrink": (
+            points: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.35)],
+        ),
+        // ② 蓝直线粒子更快的收缩节奏（轨迹更细）
+        "blue_fade": (
+            points: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.2)],
+        ),
+    },
+    emitters: [
+        // ---------- ① 主展示：彗尾拖尾（暖金，vortex 圆周 → 连续拐弯轨迹） ----------
+        (
+            id: "comet",
+            name: "Comet",
+            track: Cpu,
+            capacity: 256,
+            source: (
+                kind: Point,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.0,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 1.2}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 2.2, "life": 6.0,
+                  "direction_x": 1.0, "direction_y": 0.0, "direction_z": 0.0,
+                  "cone_angle": 0.0}),
+                (id: "size_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: Some("life_shrink"),
+                 curve_is_absolute: true),
+                // 圆周力：粒子转圈 → 轨迹跟着拐弯（人眼核心看点）
+                (id: "vortex", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
+                  "axis_x": 0.0, "axis_y": 1.0, "axis_z": 0.0,
+                  "strength": 1.6, "radius": 3.5}),
+            ],
+            renderers: [(
+                id: "comet-trail", kind: "sprite", enabled: true,
+                particle_trail: Some((
+                    enabled: true,
+                    lifetime: 1.4,
+                    sample_interval: 0.016,
+                    min_distance: 0.04,
+                    max_samples: 128,
+                    width_curve: (
+                        points: [(time: 0.0, value: 0.9), (time: 1.0, value: 0.05)],
+                    ),
+                    color_gradient: (
+                        points: [
+                            (time: 0.0, color: (1.0, 0.9, 0.5, 0.85)),
+                            (time: 0.55, color: (1.0, 0.45, 0.15, 0.45)),
+                            (time: 1.0, color: (0.9, 0.15, 0.05, 0.0)),
+                        ],
+                    ),
+                )),
+            )],
+            initial_color: (1.0, 0.9, 0.55, 1.0),
+            initial_size: 0.32,
+        ),
+        // ---------- ② 对照组：不拐弯直线粒子（短冷蓝拖尾） ----------
+        (
+            id: "straight",
+            name: "Straight",
+            track: Cpu,
+            capacity: 256,
+            source: (
+                kind: Point,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.0,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 1.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 2.0, "life": 4.0,
+                  "direction_x": -1.0, "direction_y": 0.15, "direction_z": 0.0,
+                  "cone_angle": 0.0}),
+                (id: "size_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: Some("blue_fade"),
+                 curve_is_absolute: true),
+            ],
+            renderers: [(
+                id: "blue-trail", kind: "sprite", enabled: true,
+                particle_trail: Some((
+                    enabled: true,
+                    lifetime: 0.9,
+                    sample_interval: 0.02,
+                    min_distance: 0.05,
+                    max_samples: 80,
+                    width_curve: (
+                        points: [(time: 0.0, value: 0.6), (time: 1.0, value: 0.05)],
+                    ),
+                    color_gradient: (
+                        points: [
+                            (time: 0.0, color: (0.3, 0.8, 1.0, 0.8)),
+                            (time: 1.0, color: (0.1, 0.2, 0.6, 0.0)),
+                        ],
+                    ),
+                )),
+            )],
+            initial_color: (0.35, 0.8, 1.0, 1.0),
+            initial_size: 0.22,
+        ),
+        // ---------- ③ 原点探针：无拖尾普通粒子（对照"拖尾是可选能力"） ----------
+        (
+            id: "plain",
+            name: "Plain",
+            track: Cpu,
+            capacity: 128,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 0.9,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 2.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.6, "life": 2.5}),
+            ],
+            renderers: [(id: "plain-sprite", kind: "sprite", enabled: true)],
+            initial_color: (0.4, 1.0, 0.5, 0.9),
+            initial_size: 0.18,
+        ),
+    ],
+)

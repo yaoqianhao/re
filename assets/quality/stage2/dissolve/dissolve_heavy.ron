@@ -1,0 +1,45 @@
+(
+    name: "Dissolve Manual Acceptance",
+    seed: 4244,
+    user_params: {},
+    emitters: [
+        (
+            id: "dissolve-blob",
+            name: "Dissolve blob",
+            track: Gpu,
+            capacity: 64,
+            source: (
+                kind: Point,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.0,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 0.25}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.0, "life": 4.0}),
+            ],
+            renderers: [(
+                id: "dissolve-sprite", kind: "sprite", enabled: true,
+                sprite_material: Some((
+                    texture_path: Some("dissolve_noise.png"),
+                    tint: (1.0, 1.0, 1.0, 1.0),
+                    blend_mode: "alpha",
+                    emissive_intensity: 1.5,
+                    sub_uv_tiles: (1, 1),
+                    uv_scroll: (0.0, 0.0),
+                    soft_particle: false,
+                    soft_distance: 0.5,
+                    // 手动验收主变量：0.1 轻微孔洞 / 0.25 明显奶酪孔 / 0.4 只剩亮斑
+                    dissolve_amount: 0.4,
+                    // 宽过渡带：溶解边缘呈半透明渐变，肉眼更易分辨
+                    dissolve_edge: 0.25,
+                )),
+            )],
+            initial_color: (1.0, 1.0, 1.0, 1.0),
+            initial_size: 1.2,
+        ),
+    ],
+)

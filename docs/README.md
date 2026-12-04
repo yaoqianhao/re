@@ -19,6 +19,8 @@ docs/
 ├─ EDITOR_ENGINE_PARITY.md       # 对照记录：编辑器（ash）vs 引擎（wgpu）渲染差异与扭曲接入状态（Task #18）
 ├─ STAGE2_FINAL_ACCEPTANCE.md    # 验收报告：阶段 2 总验收（实机 HDR/Bloom/软粒子/透明交错/缺资源）（Task #19）
 ├─ FX21_DESIGN_SPEC.md           # 设计规格：FX-21A/B 参考评审结论、层设计、外部参数与实施顺序（阶段 3 T1）
+├─ FX22_TRAIL_DECISIONS.md      # 行为契约：FX-22 拖尾实施前决策（死亡淡出/预算/隔离/GPU 边界）（T5）
+├─ FX22_MANUAL_VERIFICATION.md  # 人眼验证指南：FX-22 拖尾三 emitter 同场样例的操作与判定（T5）
 ├─ AI_ROADMAP.md                 # 活文档：路线图、状态表、看板
 ├─ AI_WORKFLOW.md                # 活文档：M0 之后的标准工作流
 ├─ CI_GPU_RUNNER.md              # 活文档：自建 GPU runner 配置
