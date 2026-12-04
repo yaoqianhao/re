@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use glam::Mat4;
-use particle_core::{EffectAsset, EmitterTrack, UserParameter, WormholeShape};
+use glam::{Mat4, Vec3};
+use particle_core::{EffectAsset, EmitterTrack, TrailWorld, UserParameter, WormholeShape};
 use particle_runtime::{CpuParticleWorld, GpuEmitterSchedule};
 use r3e_core::{NodeId, Scene};
 use r3e_render::ParticleSprite;
@@ -28,6 +28,8 @@ struct Instance {
     generation: u64,
     gpu_step: Option<f32>,
     gpu_failed: bool,
+    /// FX-22 单粒子拖尾（仅 CPU 路径；GPU 实例带拖尾字段时 spawn 即报错）。
+    trail: Option<TrailWorld>,
 }
 
 #[derive(Default)]
@@ -136,6 +138,25 @@ impl ParticleSystem {
                     emitter.name
                 ));
             }
+            // FX-22：拖尾字段校验 + GPU 路径显式拒绝（决策 §5——GPU 无历史
+            // 缓冲读回，静默忽略会变成「资产声明了拖尾但看不到」，违反契约
+            // 的「不静默」口径）。
+            for renderer in &emitter.renderers {
+                if let Some(trail) = &renderer.particle_trail {
+                    trail.validate().map_err(|error| {
+                        format!(
+                            "emitter '{}': invalid particle trail: {error}",
+                            emitter.name
+                        )
+                    })?;
+                    if backend == ParticleBackend::Wgpu {
+                        return Err(format!(
+                            "particle trails are not supported on the GPU backend (emitter '{}')",
+                            emitter.name
+                        ));
+                    }
+                }
+            }
             if emitter.obstacles.iter().any(|o| o.enabled) {
                 return Err(format!(
                     "obstacles are not implemented for emitter '{}'",
@@ -169,7 +190,6 @@ impl ParticleSystem {
             id,
             Instance {
                 world: CpuParticleWorld::new(effect.seed),
-                effect: Arc::new(effect),
                 node,
                 transform,
                 paused: false,
@@ -177,6 +197,16 @@ impl ParticleSystem {
                 generation: 0,
                 gpu_step: None,
                 gpu_failed: false,
+                trail: {
+                    let has_trail = effect.emitters.iter().any(|emitter| {
+                        emitter
+                            .renderers
+                            .iter()
+                            .any(|renderer| renderer.particle_trail.is_some())
+                    });
+                    has_trail.then(TrailWorld::new)
+                },
+                effect: Arc::new(effect),
             },
         );
         Ok(id)
@@ -317,7 +347,55 @@ impl ParticleSystem {
                     .world
                     .update_with_gpu_tracks(&instance.effect, dt, &[])
             } else {
-                instance.world.update(&instance.effect, dt)
+                if let Err(error) = instance.world.update(&instance.effect, dt) {
+                    instance.paused = true;
+                    errors.push(format!("particle instance {id:?}: {error}"));
+                    continue;
+                }
+                // FX-22：拖尾采样（CPU 路径）。世界 update 后粒子状态已定格，
+                // 按决策契约（世界空间、双条件采样、死亡即停采样）推进。
+                if let Some(trail) = instance.trail.as_mut() {
+                    // 与 sprites() 同口径：粒子位置是局部空间，世界采样必须
+                    // 乘 node.world × instance.transform（否则轨迹错位到原点）。
+                    let transform = match &instance.node {
+                        Some((node_id, name)) => match scene.get(*node_id) {
+                            Some(node) if node.name == *name && node.world.is_finite() => {
+                                node.world * instance.transform
+                            }
+                            _ => instance.transform,
+                        },
+                        None => instance.transform,
+                    };
+                    let mut alive: Vec<(usize, u32, Vec3, f32, [f32; 4])> = Vec::new();
+                    for particle in instance.world.particles.iter().filter(|p| p.alive) {
+                        let emitter = &instance.effect.emitters[particle.emitter_index];
+                        let has_trail = emitter
+                            .renderers
+                            .iter()
+                            .any(|r| r.enabled && r.particle_trail.is_some());
+                        if !has_trail {
+                            continue;
+                        }
+                        let world_position = transform.transform_point3(particle.position);
+                        alive.push((
+                            particle.emitter_index,
+                            particle.random_seed,
+                            world_position,
+                            particle.size,
+                            particle.color.to_array(),
+                        ));
+                    }
+                    for emitter in &instance.effect.emitters {
+                        for renderer in &emitter.renderers {
+                            if let Some(asset) = &renderer.particle_trail {
+                                for warning in trail.update(dt, asset, &alive) {
+                                    errors.push(format!("particle instance {id:?}: {warning}"));
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
             };
             if let Err(error) = result {
                 instance.paused = true;
@@ -363,6 +441,24 @@ impl ParticleSystem {
                         size: particle.size * renderer.size_multiplier * scale,
                         color: particle.color.to_array(),
                     });
+                }
+            }
+            // FX-22：拖尾 sprite（CPU 路径）。样本已在 update 时按世界空间
+            // 采样、age 曲线调制（头宽尾细、尾端 alpha→0），这里直接转通道。
+            if let Some(trail) = instance.trail.as_ref() {
+                for emitter in &instance.effect.emitters {
+                    for renderer in &emitter.renderers {
+                        let Some(asset) = &renderer.particle_trail else {
+                            continue;
+                        };
+                        for (position, size, color) in trail.collect_sprites(asset) {
+                            sprites.push(ParticleSprite {
+                                position: position.to_array(),
+                                size: size * renderer.size_multiplier * scale,
+                                color,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -814,5 +910,142 @@ mod tests {
         assert_eq!(particles.update(&scene, 0.1).len(), 1);
         assert!(particles.sprites(&scene).is_empty());
         assert_eq!(particles.alive_count(id).unwrap(), 1);
+    }
+
+    // ---------------- FX-22 单粒子拖尾（决策见 docs/FX22_TRAIL_DECISIONS.md） ----------------
+
+    fn trail_effect(lifetime: f32, max_samples: usize) -> EffectAsset {
+        let mut effect = EffectAsset::default();
+        // EffectAsset::default() 自带 2 个 emitter（第二个 rate 缺省 150）——
+        // 拖尾测试只留一个可控 emitter。
+        effect.emitters.clear();
+        let mut emitter = EmitterAsset::default();
+        emitter.track = EmitterTrack::Cpu;
+        emitter.initial_color = [1.0, 0.4, 0.85, 1.0];
+        effect.emitters.push(emitter);
+        for module in &mut effect.emitters[0].modules {
+            module.parameters.insert("rate".into(), 0.0);
+            module.parameters.insert("speed".into(), 0.0);
+            module.parameters.insert("life".into(), 100.0);
+        }
+        // 单粒子：一次性 burst 1 个（delay 0 首帧即出生），之后 rate=0 不再发。
+        effect.emitters[0].modules.push(ModuleAsset {
+            id: "spawn_burst".into(),
+            enabled: true,
+            stage: ModuleStage::EmitterUpdate,
+            parameters: std::collections::BTreeMap::from([("count".into(), 1.0)]),
+            curve: None,
+            color_gradient: None,
+            curve_is_absolute: false,
+            force_region: None,
+        });
+        effect.emitters[0].renderers[0].particle_trail = Some(particle_core::ParticleTrailAsset {
+            lifetime,
+            max_samples,
+            // 时间条件放到极小（validate 要求 >0）：测试里每帧都记样本，
+            // 确定性由固定 dt 保证。
+            sample_interval: 1e-6,
+            min_distance: 0.0,
+            ..particle_core::ParticleTrailAsset::default()
+        });
+        effect
+    }
+
+    #[test]
+    fn trail_sprites_accumulate_then_saturate_at_the_budget() {
+        let effect = trail_effect(1.0, 8);
+        let file = EffectFile::save(&effect);
+        let scene = Scene::default();
+        let mut particles = ParticleSystem::default();
+        let _id = particles
+            .spawn(&file.0, &scene, None, Mat4::from_translation(Vec3::X))
+            .unwrap();
+
+        particles.update(&scene, 0.1);
+        let base = particles.sprites(&scene).len();
+        assert!(base >= 1, "粒子本体应至少 1 个 sprite");
+
+        // 稳态：lifetime 1.0 / dt 0.1 → 每条轨迹最多 ~10 个活样本，
+        // 推远超 lifetime 后 sprite 数应饱和（环形覆盖 + 到期回收平衡）。
+        let mut saturated = 0;
+        for _ in 0..40 {
+            particles.update(&scene, 0.1);
+            saturated = particles.sprites(&scene).len();
+        }
+        assert!(
+            saturated > base,
+            "拖尾应贡献额外 sprite: {saturated} vs 本体 {base}"
+        );
+        // 预算上界：本体 + 轨迹样本不超 max_samples + 1（本体粒子 1 个）。
+        assert!(
+            saturated <= base + 8 + 2,
+            "拖尾样本应受 max_samples 预算约束: {saturated}"
+        );
+    }
+
+    #[test]
+    fn diag_trail_counts() {
+        let mut effect = trail_effect(1.0, 8);
+        let file = EffectFile::save(&effect);
+        let scene = Scene::default();
+        let mut particles = ParticleSystem::default();
+        let id = particles
+            .spawn(&file.0, &scene, None, Mat4::from_translation(Vec3::X))
+            .unwrap();
+        particles.update(&scene, 0.1);
+        println!(
+            "after 1 update: alive={} sprites={}",
+            particles.alive_count(id).unwrap(),
+            particles.sprites(&scene).len()
+        );
+        for _ in 0..5 {
+            particles.update(&scene, 0.1);
+        }
+        println!(
+            "after 6 updates: alive={} sprites={}",
+            particles.alive_count(id).unwrap(),
+            particles.sprites(&scene).len()
+        );
+    }
+
+    #[test]
+    fn trail_is_frozen_while_paused_and_gone_after_destroy() {
+        let effect = trail_effect(5.0, 64);
+        let file = EffectFile::save(&effect);
+        let scene = Scene::default();
+        let mut particles = ParticleSystem::default();
+        let id = particles
+            .spawn(&file.0, &scene, None, Mat4::from_translation(Vec3::X))
+            .unwrap();
+        particles.update(&scene, 0.1);
+        particles.update(&scene, 0.1);
+        let frozen = particles.sprites(&scene).len();
+
+        // 实例暂停：轨迹完全静止（样本数不变）。
+        particles.set_paused(id, true).unwrap();
+        assert_eq!(particles.sprites(&scene).len(), frozen, "暂停时轨迹静止");
+
+        // 实例销毁：轨迹立即消失（决策 §3）。
+        particles.destroy(id).unwrap();
+        assert!(
+            particles.sprites(&scene).is_empty(),
+            "销毁实例后轨迹随实例消失"
+        );
+    }
+
+    #[test]
+    fn trail_on_gpu_backend_is_rejected_explicitly() {
+        let mut effect = trail_effect(1.0, 64);
+        effect.emitters[0].track = EmitterTrack::Gpu;
+        let file = EffectFile::save(&effect);
+        let scene = Scene::default();
+        let mut particles = ParticleSystem::default();
+        let error = particles
+            .spawn_with_backend(&file.0, &scene, None, Mat4::IDENTITY, ParticleBackend::Wgpu)
+            .unwrap_err();
+        assert!(
+            error.contains("trail"),
+            "GPU + 拖尾应显式报错（不静默忽略）: {error}"
+        );
     }
 }

@@ -1,0 +1,49 @@
+(
+    name: "Stage3 Trail Manual Acceptance",
+    seed: 4247,
+    user_params: {},
+    emitters: [
+        (
+            id: "trailer",
+            name: "Trailer",
+            track: Cpu,
+            capacity: 64,
+            source: (
+                kind: Point,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.0,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 0.25}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 1.5, "life": 3.0,
+                  "direction_x": 1.0, "direction_y": 0.0, "direction_z": 0.0,
+                  "cone_angle": 0.0}),
+            ],
+            renderers: [(
+                id: "trail-sprite", kind: "sprite", enabled: true,
+                particle_trail: Some((
+                    enabled: true,
+                    lifetime: 1.5,
+                    sample_interval: 0.02,
+                    min_distance: 0.03,
+                    max_samples: 96,
+                    width_curve: (
+                        points: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.1)],
+                    ),
+                    color_gradient: (
+                        points: [
+                            (time: 0.0, color: (1.0, 0.85, 0.4, 0.9)),
+                            (time: 1.0, color: (1.0, 0.3, 0.1, 0.0)),
+                        ],
+                    ),
+                )),
+            )],
+            initial_color: (1.0, 0.85, 0.4, 1.0),
+            initial_size: 0.35,
+        ),
+    ],
+)
