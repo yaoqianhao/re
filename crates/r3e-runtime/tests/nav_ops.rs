@@ -13,6 +13,7 @@
 use glam::Vec3;
 use r3e_core::{ObjectDesc, Scene, TerrainPatch};
 use r3e_runtime::nav_ops;
+use std::path::PathBuf;
 
 fn scene_with_wall() -> Scene {
     let mut scene = Scene::new();

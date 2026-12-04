@@ -234,6 +234,12 @@ pub struct CliOptions {
     /// 这是 M0 的可验证地基：CI 与本地都能在**没有显卡**的机器上验证
     /// 「脚本 → 物理 → 世界矩阵」这条链路真的在推进，而不是只验证「能编译」。
     pub headless_frames: Option<u64>,
+    /// `--time-scale <x>`：模拟时间缩放（0.25 = 四分之一速慢放，2 = 双速）。
+    ///
+    /// 阶段 3 标杆播放要求的慢放/快放实现：缩放的是**模拟推进的 dt**（脚本、
+    /// 物理、粒子全部同步变慢），不缩放墙钟——渲染仍按显示器节奏跑，只是
+    /// 仿真时间流逝变慢。1.0 = 不缩放；≤0 视为无效（回退 1.0）。
+    pub time_scale: Option<f32>,
 }
 
 pub struct EngineApp {
@@ -329,6 +335,8 @@ pub struct EngineApp {
     capture_frame: Option<PathBuf>,
     /// `--capture-after <n>`：第几帧之后截图（已夹到 ≥1）。
     capture_after: u64,
+    /// `--time-scale <x>`：模拟时间缩放（慢放/快放，作用于仿真 dt）。
+    time_scale: f32,
     /// 本帧是否已经截过图（一次进程只截一张，截完就退出）。
     capture_done: bool,
     /// 已上传到渲染器的反射探针配置（扩展二十三）。相等就不重传：
@@ -655,6 +663,7 @@ impl EngineApp {
             window_size: cli.window_size,
             capture_frame: cli.capture_frame.clone(),
             capture_after: u64::from(cli.capture_after.unwrap_or(2).max(1)),
+            time_scale: cli.time_scale.unwrap_or(1.0).max(0.0),
             capture_done: false,
             applied_env_map: None,
             env_map_error: None,
@@ -897,9 +906,11 @@ impl EngineApp {
         self.last_frame = now;
         // 固定步优先：headless / 回归用例要的是「同一输入必然同一输出」，
         // 墙钟 dt 会把机器负载带进物理与动画，同一份基线在不同机器上跑不出同一结果。
+        // `--time-scale` 再对仿真 dt 做缩放（慢放/快放）：渲染仍按墙钟节奏跑，
+        // 脚本/物理/粒子共用这条缩放后的 dt，整条仿真链同步变速。
         let dt = match self.fixed_dt {
-            Some(fixed) => fixed.max(0.0),
-            None => measured.clamp(0.0, 0.1),
+            Some(fixed) => fixed.max(0.0) * self.time_scale,
+            None => measured.clamp(0.0, 0.1) * self.time_scale,
         };
         self.last_dt_ms = dt * 1000.0;
         // P0-4：帧时间样本进环形缓冲。dt 是「上一帧提交到本帧开始」的真实间隔，

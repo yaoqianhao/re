@@ -101,6 +101,7 @@ r3e —— Rust 3D Engine
   --window-size WxH         窗口物理像素尺寸（不乘 DPI 缩放），如 640x360
   --capture-frame PATH      跑到约定帧后截图落盘为 PNG 并退出（基准图 / 实际图都由此产）
   --capture-after N         配合 --capture-frame：第 N 帧之后截图，默认 2
+  --time-scale X            模拟时间缩放：0.25 = 四分之一速慢放（脚本/物理/粒子同步变速）
 
 文本选项（M1 文字渲染）:
   --font PATH               指定文本字体（.ttf/.otf/.ttc，可重复，先给的优先）；不指定则自动找系统中文字体
@@ -356,6 +357,17 @@ pub fn parse(argv: Vec<String>, root: PathBuf) -> Parsed {
                     match v.trim().parse::<u64>() {
                         Ok(n) if n > 0 => cli.headless_frames = Some(n),
                         _ => log::error!("--headless-frames 取值应为正整数帧，收到 `{v}`"),
+                    }
+                }
+                continue;
+            }
+            "--time-scale" => {
+                if let Some(v) = take_value("--time-scale", &mut i) {
+                    match v.trim().parse::<f32>() {
+                        Ok(x) if x > 0.0 => cli.time_scale = Some(x),
+                        _ => log::error!(
+                            "--time-scale 取值应为正数（0.25 = 四分之一速），收到 `{v}`"
+                        ),
                     }
                 }
                 continue;

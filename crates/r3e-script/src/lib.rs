@@ -371,7 +371,18 @@ mod save_script_tests {
             })
             .expect("spawn 应成功");
 
-        let dir = std::env::temp_dir().join(format!("r3e-script-save-{}", std::process::id()));
+        // Scratch under the cargo target dir: the system Temp folder can deny
+        // create/write to the GNU-linked test executables on this machine
+        // (same as the nav_ops scratch-dir fix).
+        // GNU-linked test executables can be denied Temp writes on this
+        // machine; prefer the cargo-provided scratch dir, then fall back
+        // to <manifest>/../../target (unit tests don't get the env var).
+        let dir = std::env::var("CARGO_TARGET_TMPDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target")
+            })
+            .join(format!("r3e-script-save-{}", std::process::id()));
         let path = dir.join("scene_out.json");
         // Rhai 字符串里用正斜杠，避开 Windows 路径反斜杠的转义问题
         let literal = path.display().to_string().replace('\\', "/");
