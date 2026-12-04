@@ -1,18 +1,26 @@
 //! `anim_ik` 测试的共用夹具（`tests/anim_ik_rig/mod.rs`，子目录故不成为独立 test target）。
 //!
 //! 一个髋间距 0.3m、腿长 0.45 + 0.45 的双腿角色，外加台阶 / 25 度坡 / 远离角色的地表构造。
-//! 主文件（`tests/anim_ik.rs`）只写判据，不重复摆场景。
+//! 判据文件（`tests/anim_ik.rs` 通用 IK + `tests/anim_ik_sole.rs` F09 脚底口径）只写判据，
+//! 不重复摆场景。
+//!
+//! 同一份夹具会被两个 test target 各编译一遍，任一份用不到的条目在另一份里就是
+//! dead_code / unused_imports —— 这不是缺陷，故整体放行（同 `r3e-character/tests/common`）。
+
+#![allow(dead_code, unused_imports)]
 
 pub use std::sync::Arc;
 
-pub use glam::{Quat, Vec3};
+pub use glam::{Mat4, Quat, Vec3};
 pub use r3e_core::anim::AnimBinding;
 pub use r3e_core::anim_ik::{
-    ground_height, is_uniform_scale, solve_two_bone, IkChainDecl, IkDecl, LegPose,
+    ground_height, is_uniform_scale, sole_thickness, solve_two_bone, IkChainDecl, IkDecl, LegPose,
     DEFAULT_IK_GROUND_OFFSET, DEFAULT_IK_WEIGHT, IK_FOOT_ERROR_LIMIT, IK_REACH_EPS,
+    IK_SOLE_THICKNESS_MAX,
 };
 pub use r3e_core::{
-    AnimClip, AnimDecl, AnimInstance, AnimKey, AnimTrack, ObjectDesc, Scene, TerrainPatch,
+    AnimClip, AnimDecl, AnimInstance, AnimKey, AnimTrack, ObjectDesc, Scene, SkinInstance,
+    TerrainPatch,
 };
 
 // ---------------------------------------------------------------------------
@@ -52,6 +60,11 @@ pub struct Rig {
     /// M2 起位置权威只有实体，测试自己扮演位移执行层：每帧 `position += advance * DT`。
     /// 这个字段就是解耦之后「谁在推实体」的唯一答案。
     pub advance: Vec3,
+    /// 脚掌厚度基准（米）。目标点是**脚底**（F09），脚踝要高出地表一整个脚掌厚度。
+    ///
+    /// 合成骨架没有蒙皮绑定，运行时推导不出厚度，走兜底常量 [`DEFAULT_IK_GROUND_OFFSET`]
+    /// —— 所以这里的缺省值与运行期走的是同一个常量，对账不会两头各说一套。
+    pub sole: f32,
 }
 
 impl Rig {
@@ -113,6 +126,7 @@ impl Rig {
             left,
             right,
             advance,
+            sole: DEFAULT_IK_GROUND_OFFSET,
         }
     }
 
@@ -152,10 +166,18 @@ impl Rig {
         ground_height(&self.scene.terrain, foot.x, foot.z).expect("脚下应该有地面")
     }
 
-    /// 脚踝与「地表 + 偏移」的竖直误差（米）。
+    /// 脚踝与「地表 + 脚掌厚度 + 偏移」的竖直误差（米）。
+    ///
+    /// F09 起脚踝的落点不再等于地表：脚底才是锚点，脚踝高出地表一整个厚度。
     pub fn foot_error(&self, foot: u64, offset: f32) -> f32 {
         let ground = self.ground_under(foot);
-        (self.foot_world(foot).y - (ground + offset)).abs()
+        (self.foot_world(foot).y - (ground + self.sole + offset)).abs()
+    }
+
+    /// 脚底与「地表 + 偏移」的竖直误差（米）——判据直接对脚底说话。
+    pub fn sole_error(&self, foot: u64, offset: f32) -> f32 {
+        let ground = self.ground_under(foot);
+        (self.foot_world(foot).y - self.sole - (ground + offset)).abs()
     }
 
     pub fn root_position(&self) -> Vec3 {
@@ -287,8 +309,13 @@ pub fn step_terrain() -> TerrainPatch {
 
 /// 25 度坡：沿 `+x` 抬升，`h(x) = tan(25°) · x`。
 pub fn slope_terrain() -> TerrainPatch {
+    slope_terrain_deg(SLOPE_DEG)
+}
+
+/// 任意坡度的坡地：`h(x) = SLOPE_LIFT + tan(deg) · x`（F09 要扫 5°/15°/30°/40°）。
+pub fn slope_terrain_deg(deg: f32) -> TerrainPatch {
     const N: u32 = 33;
-    let deg: f32 = SLOPE_DEG;
+    let deg: f32 = deg;
     let mut patch = TerrainPatch::flat("slope", [-4.0, -4.0], [8.0, 8.0]);
     patch.resolution = [N, 2];
     let mut heights = Vec::with_capacity((N * 2) as usize);

@@ -4,11 +4,11 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 428,
+    "commands": 429,
     "rpc": 90,
-    "script_only": 338,
+    "script_only": 339,
     "domains": 18,
-    "invariants": 46
+    "invariants": 47
   },
   "domains": [
     "scene",
@@ -230,6 +230,19 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M2-F05"
+    },
+    {
+      "name": "anim_ik_sole",
+      "domain": "anim",
+      "rpc": null,
+      "params": [
+        "&str",
+        "i64"
+      ],
+      "returns": "f64",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "M2-F09"
     },
     {
       "name": "anim_ik_stats",
@@ -5305,6 +5318,11 @@
       "code": "anim.event_frame_out_of_range",
       "layer": "refs",
       "severity": "error"
+    },
+    {
+      "code": "anim.ik.sole_anchor",
+      "layer": "refs",
+      "severity": "warn"
     },
     {
       "code": "anim.name.empty",

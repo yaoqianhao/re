@@ -7,6 +7,7 @@
 use r3e_core::{
     anim::AnimInstance,
     anim_event::{event_fps, EventSpan},
+    anim_ik::{DEFAULT_IK_GROUND_OFFSET, IK_SOLE_THICKNESS_MAX},
     Scene,
 };
 
@@ -32,6 +33,7 @@ fn check_animations(scene: &Scene, out: &mut Vec<Issue>) {
             ));
         }
         check_anim_event_frames(anim, i, out);
+        check_anim_ik_sole(anim, i, out);
         for (j, binding) in anim.bindings.iter().enumerate() {
             if scene.get(binding.node).is_none() {
                 out.push(Issue::error(
@@ -80,6 +82,53 @@ fn check_anim_event_frames(anim: &AnimInstance, i: usize, out: &mut Vec<Issue>) 
                     "动画「{}」的事件帧号 {}（{fps} fps）折算为 {start:.3}s，超出片段时长 \
                      {duration:.3}s，运行期永不触发",
                     anim.name, event.frame
+                ),
+            ));
+        }
+    }
+}
+
+/// IK 地面目标必须按**脚底口径**解读（M2 F09）。code：`anim.ik.sole_anchor`。
+///
+/// F09 起脚踝高度 = 「地表 + 脚掌厚度 + `ground_offset`」，厚度由绑定姿态推导、推导不出时
+/// 退回 [`DEFAULT_IK_GROUND_OFFSET`]。于是 `ground_offset` 的语义收窄成「厚度之外的微调」，
+/// 两种写法会把它用回旧口径，静态层直接判可疑：
+///
+/// - **精确抵消兜底厚度**（`ground_offset ≈ -DEFAULT_IK_GROUND_OFFSET`）：等价于把目标按回
+///   脚踝，脚会整只埋进地表，正是 F09 要消灭的那个 bug 的作者手写版；
+/// - **量级越界**（`|ground_offset| > IK_SOLE_THICKNESS_MAX`）：把厚度这一档的数写进了微调
+///   量，真实脚掌厚度是几何事实，不该由场景侧声明。
+///
+/// 判 Warn 而非 Error：两种写法都还能跑（脚埋一点 / 抬高一点），只是物理上不成立；也刻意
+/// **不校验** `foot` 路径能否解析——IK 路径是资产导入期的原始视图，静态层只有场景节点名，
+/// 校验它必然误杀，节点存在性由运行期按资产路径解析兜底。
+fn check_anim_ik_sole(anim: &AnimInstance, i: usize, out: &mut Vec<Issue>) {
+    let Some(decl) = anim.ik.decl() else {
+        return;
+    };
+    for (j, chain) in decl.chains.iter().enumerate() {
+        let offset = chain.ground_offset;
+        if !offset.is_finite() {
+            continue;
+        }
+        if (offset + DEFAULT_IK_GROUND_OFFSET).abs() < 1e-6 {
+            out.push(Issue::warn(
+                "anim.ik.sole_anchor",
+                format!("animations[{i}].ik.chains[{j}].ground_offset"),
+                format!(
+                    "动画「{}」的第 {j} 条腿链把 ground_offset 写成 {offset}，正好抵消兜底脚掌厚度 \
+                     {DEFAULT_IK_GROUND_OFFSET}：目标点退回脚踝高度，脚底会埋进地表",
+                    anim.name
+                ),
+            ));
+        } else if offset.abs() > IK_SOLE_THICKNESS_MAX {
+            out.push(Issue::warn(
+                "anim.ik.sole_anchor",
+                format!("animations[{i}].ik.chains[{j}].ground_offset"),
+                format!(
+                    "动画「{}」的第 {j} 条腿链 ground_offset={offset} 超出脚掌厚度的合理上界 \
+                     {IK_SOLE_THICKNESS_MAX} m：厚度是绑定姿态的几何事实，不该写成场景常量",
+                    anim.name
                 ),
             ));
         }

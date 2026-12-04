@@ -301,10 +301,13 @@ impl PhysicsBackend for RapierBackend {
             return;
         };
         // parry 的 `Array2` 是**列主序**、且约定「行 = Z、列 = X」；本引擎的
-        // `HeightField::heights` 是行主序 `heights[j * cols + i]`（i 沿 X、j 沿 Z）。
+        // `HeightField::heights` 是行主序 `heights[z * cols + x]`（x 沿 X、z 沿 Z）。
         // 用 `from_fn` 显式搬运，别指望两者内存布局碰巧一致。
-        let matrix = rapier3d::geometry::Array2::from_fn(field.rows(), field.cols(), |i, j| {
-            field.heights()[j * field.cols() + i]
+        // `from_fn` 的闭包参数是 `(行, 列)`，即 `(z 索引, x 索引)` —— 行列顺序写反
+        // 时平方网格（terrain_roam 的 11×11）算术上碰巧相同，非方网格（如 128×3）
+        // 会直接越界 panic，所以这里必须按 `row * cols + col` 取。
+        let matrix = rapier3d::geometry::Array2::from_fn(field.rows(), field.cols(), |z, x| {
+            field.heights()[z * field.cols() + x]
         });
         let scale = Vector::new(field.width().max(1e-3), 1.0, field.depth().max(1e-3));
         let center = Vector::new(

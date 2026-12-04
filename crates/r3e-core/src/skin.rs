@@ -121,6 +121,13 @@ pub struct SkinInstance {
     pub entity_bind: Mat4,
     /// M1：绑定时网格节点的世界矩阵，常量。局部网格空间的顶点要靠它回到世界。
     pub mesh_bind: Mat4,
+    /// F09：每个关节名下**实测**的脚掌厚度（米）：绑定姿态下「关节高度 - 该关节
+    /// 权重占优的蒙皮顶点最低高度」。
+    ///
+    /// 只有绑定期能拿到网格顶点，所以这里在绑定时量一次即固定；IK 的脚底口径优先
+    /// 用它，缺项才退回「末端骨高度」启发式（见 `scene::anim_ik`）。骨骼末端关节一般
+    /// 停在踝/跖骨处，比真实鞋底高出一截，只用骨高度会让脚掌按进地表。
+    pub sole_thickness: Vec<(NodeId, f32)>,
 }
 
 impl SkinInstance {
@@ -135,7 +142,29 @@ impl SkinInstance {
             entity: None,
             entity_bind: Mat4::IDENTITY,
             mesh_bind: Mat4::IDENTITY,
+            sole_thickness: Vec::new(),
         }
+    }
+
+    /// F09：登记某关节实测的脚掌厚度（绑定姿态下量的，正值向下）。
+    ///
+    /// 非有限值和负值一律丢弃：厚度只能把脚踝抬高，写坏数据宁可退回启发式。
+    pub fn set_sole(&mut self, node: NodeId, thickness: f32) {
+        if !thickness.is_finite() || thickness <= 0.0 {
+            return;
+        }
+        match self.sole_thickness.iter_mut().find(|(n, _)| *n == node) {
+            Some(slot) => slot.1 = thickness,
+            None => self.sole_thickness.push((node, thickness)),
+        }
+    }
+
+    /// F09：该关节实测的脚掌厚度；没有实测值（或已失效）时返回 `None`。
+    pub fn sole(&self, node: NodeId) -> Option<f32> {
+        self.sole_thickness
+            .iter()
+            .find(|(n, _)| *n == node)
+            .map(|(_, t)| *t)
     }
 
     /// M1：登记「驱动本蒙皮的实体」，绑定姿态取调用当刻的世界矩阵（静止姿态）。

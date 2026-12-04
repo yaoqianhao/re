@@ -206,3 +206,45 @@ fn missing_asset_warns_once_per_asset() {
     assert_eq!(hits[0].id, r3e_core::AssetId::from_path(path).value());
     assert!(missing_asset_count() >= 1, "缺失计数应随登记簿增长（>=1）");
 }
+
+/// F09：脚掌厚度必须**按蒙皮顶点**量，不能只看骨骼末端。
+///
+/// 造一条腿：脚踝关节 y=0.135，跖骨关节 y=0.028，鞋底顶点 y=0。真实厚度是
+/// `0.135 - 0 = 0.135`；如果拿骨骼最低点当脚底，只会得到 `0.135 - 0.028 = 0.107`，
+/// 差出来的 2.8cm 正好是脚掌按进地表的深度。
+#[test]
+fn measured_sole_uses_skinned_vertices_not_bone_tips() {
+    let positions = [
+        [0.0, 0.135, 0.0],  // 脚踝关节本身
+        [0.0, 0.0, 0.02],   // 鞋底，脚踝权重 0.6（占优）
+        [0.0, 0.028, 0.05], // 跖骨关节
+        [0.0, -0.005, 0.1], // 跖骨下的肉垫，权重 0.7
+    ];
+    let joints = [[0, 0, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]];
+    let weights = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.6, 0.4, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.7, 0.0, 0.0, 0.0],
+    ];
+    let ankle = crate::asset_scene::measured_sole(&positions, &joints, &weights, 0, 0.135)
+        .expect("脚踝有占优顶点，能推出厚度");
+    assert!(
+        (ankle - 0.135).abs() < 1e-6,
+        "厚度该按鞋底 y=0 算成 0.135，实际 {ankle}"
+    );
+    let metatarsal = crate::asset_scene::measured_sole(&positions, &joints, &weights, 1, 0.028)
+        .expect("跖骨也有占优顶点");
+    assert!(
+        (metatarsal - 0.033).abs() < 1e-6,
+        "权重不到一半的顶点不算归属：厚度该是 0.028 - (-0.005) = 0.033，实际 {metatarsal}"
+    );
+    assert!(
+        crate::asset_scene::measured_sole(&positions, &joints, &weights, 3, 0.5).is_none(),
+        "没有顶点归属的关节不能凭空得出厚度"
+    );
+    assert!(
+        crate::asset_scene::measured_sole(&positions, &joints, &weights, 0, -0.01).is_none(),
+        "关节比脚底还低说明数据是脏的，必须拒绝而不是给负厚度"
+    );
+}

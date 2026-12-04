@@ -20,6 +20,9 @@
 //! | `half_weight_blends_pose_between_rest_and_ground` | 权重 0.5 落在「原姿态」与「贴地姿态」之间 |
 //! | `ik_is_idempotent_across_frames_without_anim_tracks` | 无轨道输入时第 2 帧起姿态逐位不动（写回不得回灌） |
 //!
+//! F09 的脚底口径判据（脚掌厚度 / 实测优先 / 脏绑定护栏）已拆到 `tests/anim_ik_sole.rs`，
+//! 避免本文件越过 800 行 lint-size 阈值。
+//!
 //! 夹具（双腿角色、台阶 / 坡 / 远离角色的地表）在 `tests/anim_ik_rig/mod.rs`。
 
 #[path = "anim_ik_rig/mod.rs"]
@@ -183,6 +186,7 @@ fn overreach_clamps_to_max_reach_without_nan() {
         assert!(all_finite(&rig), "夹紧时不许出现 NaN / Inf");
     }
 
+    let sole = rig.sole;
     let ik = rig.ik();
     assert_eq!(120, ik.solved(), "2 条链 × 60 帧都该「解出来」");
     assert!(ik.clamped() >= 120, "每条腿每帧都该被判为夹紧");
@@ -197,10 +201,12 @@ fn overreach_clamps_to_max_reach_without_nan() {
         (foot_y - want).abs() < 1e-3,
         "夹紧后脚踝该在 {want}（髋高 - 可达距离），实际 {foot_y}"
     );
-    // 误差被如实记下（1m 的坑是踩不到的）：`error` 是「想去的」与「能到的」之差
+    // 误差被如实记下（1m 的坑是踩不到的）：`error` 是「想去的」与「能到的」之差。
+    // F09 起目标点是脚底，脚踝目标高度 = 坑底 + 脚掌厚度，残差随之变化，按公式核。
+    let want_error = (HIP_Y - (-1.0 + sole)).abs() - LEG_MAX;
     assert!(
-        ik.last_error() > 0.9,
-        "夹紧残差该约 0.96m，实际 {}",
+        (ik.last_error() - want_error).abs() < 1e-3,
+        "夹紧残差该约 {want_error}m，实际 {}",
         ik.last_error()
     );
 }
@@ -421,11 +427,13 @@ fn ground_offset_lifts_target_above_terrain() {
         rig.step();
     }
 
+    // F09 起 `ground_offset` 是「脚底之外」的微调量：脚踝高度 = 地表 + 脚掌厚度 + 0.1
+    let want = rig.sole + 0.1;
     for foot in [rig.left.2, rig.right.2] {
         let y = rig.foot_world(foot).y;
-        assert!((y - 0.1).abs() < 1e-3, "脚踝该抬高到 0.1，实际 {y}");
+        assert!((y - want).abs() < 1e-3, "脚踝该抬高到 {want}，实际 {y}");
     }
-    assert_eq!(0, rig.ik().clamped(), "0.76m 的目标远在可达范围内");
+    assert_eq!(0, rig.ik().clamped(), "0.7m 量级的目标远在可达范围内");
 }
 
 /// 幂等性：没有轨道驱动腿时，第 2 帧起姿态必须**逐位不动**。
@@ -478,17 +486,19 @@ fn half_weight_blends_pose_between_rest_and_ground() {
     }
 
     let y = rig.foot_world(rig.left.2).y;
+    // 全权重时的目标高度：脚底贴地 → 脚踝在「地表 + 脚掌厚度」
+    let target_y = rig.ground_under(rig.left.2) + rig.sole;
     assert!(
         (y - rest_y).abs() > 1e-3,
         "半权重不该原地不动：rest {rest_y} -> {y}"
     );
     assert!(
-        y < -1e-3,
-        "半权重不该一下贴到地面（那等于权重 1）：实际 {y}"
+        y < target_y - 1e-3,
+        "半权重不该一下贴到地面（那等于权重 1）：目标 {target_y}、实际 {y}"
     );
     assert!(
         y > rest_y - 1e-3,
-        "半权重必须真正在中间：rest {rest_y}、贴地 0、实际 {y}"
+        "半权重必须真正在中间：rest {rest_y}、贴地 {target_y}、实际 {y}"
     );
     assert_eq!(16, rig.ik().solved());
 }

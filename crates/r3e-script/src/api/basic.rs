@@ -323,11 +323,10 @@ fn write_entity_position(ctx: &ScriptContext, name: &str, write: PositionWrite) 
         PositionWrite::Delta(d) => d,
     };
     let dt = ctx.clock.borrow().dt;
-    if let Some(state) = ctx.character.nudge(
-        name,
-        [delta.x as f64, delta.y as f64, delta.z as f64],
-        dt,
-    ) {
+    if let Some(state) =
+        ctx.character
+            .nudge(name, [delta.x as f64, delta.y as f64, delta.z as f64], dt)
+    {
         // 写回执行层结算后的脚底位置：DTO 的位置口径就是脚底，也正是
         // `Transform` 对角色节点的口径（见 `CharacterStateDto` 的文档）。
         let p = Vec3::new(

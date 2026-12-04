@@ -20,8 +20,8 @@ use glam::{Mat4, Quat};
 use super::*;
 use crate::anim::AnimBinding;
 use crate::anim_ik::{
-    ground_height, is_uniform_scale, quat_from_matrix, solve_two_bone, IkChainDecl, IkDecl, IkSkip,
-    IkStats, LegPose,
+    ground_height, is_uniform_scale, quat_from_matrix, sole_thickness, solve_two_bone, IkChainDecl,
+    IkDecl, IkSkip, IkStats, LegPose, DEFAULT_IK_GROUND_OFFSET,
 };
 
 impl Scene {
@@ -42,9 +42,13 @@ impl Scene {
             nodes,
             name_index,
             terrain,
+            skins,
             ..
         } = self;
         let mut cache: HashMap<NodeId, Mat4> = HashMap::new();
+        // 脚掌厚度按脚踝节点缓存（同一条腿链每帧只量一次），绑定姿态高度表惰性建
+        let mut sole_cache: HashMap<NodeId, f32> = HashMap::new();
+        let mut rest_heights_cache: Option<HashMap<NodeId, f32>> = None;
         // (节点, 新局部旋转)：解算阶段只读 `nodes`，写回统一放在最后，避免边解边改
         let mut writes: Vec<(NodeId, Quat)> = Vec::new();
 
@@ -112,7 +116,26 @@ impl Scene {
                     inst.ik.record_skip(IkSkip::NoTerrain);
                     continue;
                 };
-                let target = glam::Vec3::new(foot.x, ground + chain.ground_offset, foot.z);
+                // F09：目标点是脚底，不是脚踝。竖直高度 = 地表 + 脚掌厚度 + 声明方微调量
+                let sole = match sole_cache.get(&foot_id) {
+                    Some(v) => *v,
+                    None => {
+                        // 口径优先级：绑定期实测的蒙皮鞋底 > 末端骨高度启发式 > 缺省常量
+                        let measured = skins.iter().find_map(|sk| sk.sole(foot_id));
+                        let v = match measured {
+                            Some(v) => v,
+                            None => {
+                                let rest =
+                                    rest_heights_cache.get_or_insert_with(|| rest_heights(skins));
+                                bind_sole_thickness(nodes, rest, foot_id)
+                                    .unwrap_or(DEFAULT_IK_GROUND_OFFSET)
+                            }
+                        };
+                        sole_cache.insert(foot_id, v);
+                        v
+                    }
+                };
+                let target = glam::Vec3::new(foot.x, ground + sole + chain.ground_offset, foot.z);
                 let pose = LegPose {
                     hip: hip_world.w_axis.truncate(),
                     knee: knee_world.w_axis.truncate(),
@@ -127,6 +150,7 @@ impl Scene {
                 };
                 inst.ik
                     .record_solved(solution.clamped, solution.reach, solution.error);
+                inst.ik.set_sole(index, sole);
 
                 let (Some(hip_node), Some(knee_node)) = (nodes.get(&hip_id), nodes.get(&knee_id))
                 else {
@@ -237,6 +261,14 @@ impl Scene {
     pub fn anim_ik_stats(&self, instance: &str) -> Option<IkStats> {
         Some(self.anim_instance(instance)?.ik.stats())
     }
+
+    /// 读第 `index` 条腿链最近一次解算用的脚掌厚度（米）。
+    ///
+    /// 用于验收与 HUD：F09 起脚踝高度 = 地表 + 厚度 + 声明微调，`foot_y - ground` 不再
+    /// 接近 0；想判断「脚底踩实没有」就必须拿到这条链真正用的厚度，不能假设常量。
+    pub fn anim_ik_sole(&self, instance: &str, index: usize) -> Option<f32> {
+        self.anim_instance(instance)?.ik.sole(index)
+    }
 }
 
 /// 两条声明是不是「同一条腿」：髋 / 膝 / 脚三路径大小写不敏感全等。
@@ -314,4 +346,74 @@ fn world_now(
     };
     cache.insert(id, world);
     Some(world)
+}
+
+/// `descendant` 的父链上是否出现过 `ancestor`（不限层级；最多上溯 `MAX_ANCESTOR_DEPTH` 层防环）。
+fn is_ancestor(nodes: &HashMap<NodeId, Node>, descendant: NodeId, ancestor: NodeId) -> bool {
+    let mut cursor = nodes.get(&descendant).and_then(|n| n.parent);
+    for _ in 0..MAX_ANCESTOR_DEPTH {
+        match cursor {
+            Some(id) if id == ancestor => return true,
+            Some(id) => cursor = nodes.get(&id).and_then(|n| n.parent),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// 父链上溯的层数上限：骨骼链正常不超过几十层，一百层足以判「环」。
+const MAX_ANCESTOR_DEPTH: usize = 100;
+
+/// 绑定姿态下每个关节的世界高度（`SkinBinding::rest_world` 的 `y`）。
+///
+/// 取 `rest_world` 而不是当前 `node.world`：后者随动画每帧变化，拿它量厚度会让目标点
+/// 自己跟着抖（一帧高、一帧低），脚底反而贴不住。
+fn rest_heights(skins: &[SkinInstance]) -> HashMap<NodeId, f32> {
+    let mut out = HashMap::new();
+    for skin in skins {
+        for bind in &skin.bindings {
+            let y = bind.rest_world.w_axis.y;
+            if y.is_finite() {
+                out.insert(bind.node, y);
+            }
+        }
+    }
+    out
+}
+
+/// 从绑定姿态的**骨骼**推脚掌厚度：脚踝高度减它子孙里的最低关节。
+///
+/// 这是**回退口径**：骨骼末端停在踝/跖骨，量不到鞋底，实测（蒙皮顶点，见
+/// `SkinInstance::sole_thickness`）缺失时才用它，否则脚本直接建的蒙皮也能求解。
+///
+/// 先找名字带脚底语义（`toe` / `ball` / `claw` / `sole`）的子孙，找不到就取**所有**子孙里的
+/// 最低点——四足资产的爪底未必叫 toe，但爪子终究长在脚踝下面。
+fn bind_sole_thickness(
+    nodes: &HashMap<NodeId, Node>,
+    rest: &HashMap<NodeId, f32>,
+    foot: NodeId,
+) -> Option<f32> {
+    let ankle_y = *rest.get(&foot)?;
+    let (mut lowest, mut lowest_named): (Option<f32>, Option<f32>) = (None, None);
+    for (id, y) in rest {
+        if *id == foot || !is_ancestor(nodes, *id, foot) {
+            continue;
+        }
+        if lowest.map_or(true, |b| *y < b) {
+            lowest = Some(*y);
+        }
+        let named = nodes.get(id).is_some_and(|n| has_sole_keyword(&n.name));
+        if named && lowest_named.map_or(true, |b| *y < b) {
+            lowest_named = Some(*y);
+        }
+    }
+    sole_thickness(ankle_y, lowest_named.or(lowest)?)
+}
+
+/// 节点名是否带脚底语义（大小写不敏感）。
+fn has_sole_keyword(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["toe", "ball", "claw", "sole"]
+        .iter()
+        .any(|k| lower.contains(k))
 }

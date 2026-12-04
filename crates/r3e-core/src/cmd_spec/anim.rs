@@ -522,4 +522,14 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Cheap,
         since: "M2-F05",
     },
+    CommandSpec {
+        name: "anim_ik_sole",
+        rpc: None,
+        domain: Domain::Anim,
+        params: &["&str", "i64"],
+        returns: "f64",
+        reversible: true,
+        cost: Cost::Cheap,
+        since: "M2-F09",
+    },
 ];

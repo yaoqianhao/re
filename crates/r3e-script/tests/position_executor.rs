@@ -94,9 +94,7 @@ impl CharacterHost for FakeChar {
 
 /// 物理能力面：本用例不碰物理，一律回「没有这项能力」。
 fn no_physics() -> Rc<dyn PhysicsHost> {
-    Rc::new(|req: PhysReq<'_>| match req {
-        _ => PhysRsp::Unit,
-    })
+    Rc::new(|_: PhysReq<'_>| PhysRsp::Unit)
 }
 
 /// 装配宿主：`hero` 在原点，加载给定脚本（`on_start` 立即可跑）。
@@ -107,13 +105,8 @@ fn spawn(script: &str, character: Rc<dyn CharacterHost>) -> (ScriptHost, Rc<RefC
     ));
     let input = Rc::new(RefCell::new(InputState::default()));
     let audio = Rc::new(SilentAudioHost::new("位置执行层用例不接声卡"));
-    let mut host = ScriptHost::new_with_capabilities(
-        doc.clone(),
-        no_physics(),
-        input,
-        audio,
-        character,
-    );
+    let mut host =
+        ScriptHost::new_with_capabilities(doc.clone(), no_physics(), input, audio, character);
     host.load_str(script, "executor.rhai")
         .expect("脚本应当编译通过并跑完 on_start");
     (host, doc)
@@ -211,7 +204,11 @@ fn 不在册节点保留直写语义() {
     host.tick(DT, DT, 1, 50.0);
 
     let p = pos(&doc);
-    assert!((p[0] - 11.0).abs() < 1e-5, "绝对写入后叠加相对写入，实际 {}", p[0]);
+    assert!(
+        (p[0] - 11.0).abs() < 1e-5,
+        "绝对写入后叠加相对写入，实际 {}",
+        p[0]
+    );
     assert!((p[1] - 2.0).abs() < 1e-5, "y 直写，实际 {}", p[1]);
     assert!((p[2] + 3.0).abs() < 1e-5, "z 直写，实际 {}", p[2]);
     assert!(

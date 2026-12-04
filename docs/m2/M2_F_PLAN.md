@@ -797,7 +797,7 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 | 基线对齐 | ✅ `B1` 已闭合（`92734ca`）：`tests_baseline.total` = 实测 **2495** |
 | F01–F06 | ✅ **6 / 6 卡**：F01 ✅（`513c981`，事件轨道数据）、F02 ✅（`d0f85fb`，固定帧触发 + 只读快照）、F03 ✅（`1867476`，根运动提取与不滑步驱动）、F04 ✅（两骨 IK 脚部贴地）、F05 ✅（动画事件与 IK 命令面及不变量）、F06 ✅（`bc24f2d`，地形行走可玩性回归：`assets/labs/anim_terrain/` + core 三条判据 + runtime 音频计数） |
 | F07 追加卡 | ✅ **收口（2026-12-02）**：根位移与实体变换解耦落地，见 §16；旧动画根位移驱动路径退役，改为「实体是位置权威」+ 反向守卫测试 |
-| F08–F15 补齐卡 | ⏳ **已规划未开工（2026-12-02；2026-12-03 补注）**：几何不穿插 8 项补齐已拆成卡表并排定优先级，见 §19（最小肉眼可验证闭环 = F08 + F09；P0 为 F08 / F09）。其中 **F15 的「断言 + HUD 闭环」基座已由 §18.7 M6 先落一半**（阈值常量、`AlignProbe` 统计、`probe.rs` 采样节拍与标题栏峰值行），F15 剩余部分仍等 F13 的穿透计数与 `IK_FOOT_ERROR_LIMIT` 判定接入 |
+| F08–F15 补齐卡 | 🔨 **P0 已交付、P1 未开工（2026-12-02 排定；2026-12-04 更新）**：F08 已提交 `7dfdeba`，F09 已落地（脚底口径 + 脚掌厚度实测，门禁全绿，见 §19 F09 落地记录）：几何不穿插 8 项补齐已拆成卡表并排定优先级，见 §19（最小肉眼可验证闭环 = F08 + F09；P0 为 F08 / F09）。其中 **F15 的「断言 + HUD 闭环」基座已由 §18.7 M6 先落一半**（阈值常量、`AlignProbe` 统计、`probe.rs` 采样节拍与标题栏峰值行），F15 剩余部分仍等 F13 的穿透计数与 `IK_FOOT_ERROR_LIMIT` 判定接入 |
 | F16–F20 四足适配卡 | ✅ **已拍板（2026-12-02）**：`D1=B`（F17 直接 3 骨四站点）/ `D2=B`（F19 `events_by_clip` + `set_anim_events`）/ `D3=N 段胶囊`（F18 默认 3 段 `radius≈0.24`）/ `D4=A`（F16 立刻插做）/ `D5=A`（只入声明、资产不入仓、双轨取证），见 §20 与 §20.7；门禁目标 tests **2617**、invariants **60**、commands/rpc **426/88**、`size_debt` **22** |
 | 当前基线 | tests 实测 **2600**（F07 后 2562，F16 后 2565，M3 收口 **2577**，M6 收口 **2590**，M4 收口 **2600**）、commands **428**、rpc **90**、script_only **338**、domains **18**、invariants **46**、写点台账 **256**、`size_debt` **20**、`dep_debt` **0**、回放金标 `385482eb033d2964` |
 | 目标基线（F 后） | tests **2562**、commands **425**、rpc **87**、script_only **338**、domains **18**、invariants **46**、`size_debt` 20、`dep_debt` 0 |
@@ -979,6 +979,7 @@ span     = [frame(prev_t), frame(cur_t))            // 半开，避免边界双�
 
 - 根节点对齐地面法线：沿 Y 轴向下射线取 `hit.normal`，把角色朝向对齐法线。
 - **Foot IK**：每帧采样脚下真实几何，解析两骨解算（髋 + 膝）把脚落到地面。与位移层互补——位移负责把人挪过地形，Foot IK 负责把脚钉在地形上。
+- **脚底口径（2026-12-04 落定）**：「脚」的唯一锚点是**脚底**，不是脚踝。IK 目标高度写作 `地表 + 脚掌厚度 + ground_offset`，厚度在**资产绑定期**按蒙皮顶点实测（`TwinSword` 实测 0.135 m，见 §19 F09 落地记录），量不到才退回骨骼末端启发式，最后退回常量 `DEFAULT_IK_GROUND_OFFSET`。厚度必须是**资产空间量**：`mesh.positions` 烘焙在资产空间，关节高度要用 `mesh_world.inverse() * joint_world` 折算后再相减，否则实例摆放高度会被算进厚度（实测会虚增到 0.310 m）。
 - **Motion Warping**：一套动画适配不同坡度 / 目标距离，不为地形单独出资源（UE 侧 `URootMotionModifier_Warp`，Unity 侧 General Warp / Scale Warp）。
 
 > 角色实际位移被地形改变后，**镜头跟随与命中盒必须使用校正后的位置**，否则会出现"坡上砍到人、判定落在平面预测位置"的错位。
@@ -1446,7 +1447,7 @@ fn step_entity(entity: &mut Entity, ctrl: &mut Controller, clip: &Clip, prev_t: 
 
 > **依据**：§18.11 条目级核查结论 + 2026-12-02 只读核查（《§18「不穿模」承诺的检出能力核查》，含 §18.7 判据逐条判定、8 项最小补齐项与文件:行号锚点）。本节只给可执行卡，不复制核查证据。
 > **前提判定**：§18 现有判据覆盖的是「实体整体不脱节 + 节点脚底不偏离解析地形 + 胶囊不穿过静态障碍」三类**运动学失配**；仓库内不存在「蒙皮网格 / 骨骼顶点 vs 地形或场景碰撞体」的运行时相交判定，§18.7 的「实体坐标 vs 蒙皮 AABB 中心」在数学上只能检出零阶平移失配。故 **§18 全部落地后仍不能保证不出现穿模**，F08–F15 即为此补齐的 8 项。
-> **状态**：**已规划未开工**（2026-12-02）。字段口径：卡号与标题 / 优先级 / 目标 / 依赖 / 改动落点（文件:行号）/ 验收判据（可自动化或可量化）/ 门禁影响（tests·写点台账·invariants·size_debt）/ 风险与回滚。
+> **状态**：**P0 两项已交付**——F08（2026-12-03，`7dfdeba`）、F09（2026-12-04，见卡内落地记录）；F10–F15 仍为**已规划未开工**（2026-12-02 排定）。字段口径：卡号与标题 / 优先级 / 目标 / 依赖 / 改动落点（文件:行号）/ 验收判据（可自动化或可量化）/ 门禁影响（tests·写点台账·invariants·size_debt）/ 风险与回滚。
 
 ### 19.1 卡表
 
@@ -1490,6 +1491,50 @@ fn step_entity(entity: &mut Entity, ctrl: &mut Controller, clip: &Clip, prev_t: 
 **门禁影响**：tests **+4**（`r3e-core/tests` 4 条：脚底口径 2 cm 包络、缺省 offset 非 0、offset 缺省可由绑定姿态推导、异常绑定姿态回退不 panic）；写点台账 **±0**；invariants **+1**（IK 地面目标必须为脚底口径）；`size_debt` **0**。
 
 **风险与回滚**：厚度推导依赖骨骼命名 / 绑定姿态，命名不规范资产会退回缺省值——须保留显式覆盖入口并记日志；厚度改动会使既有 IK 相关基线数值（含 §16 组 A 质心）整体上移。回滚：offset 回退为单一常量即可，无数据迁移。
+
+**落地记录（2026-12-04，已完成）**
+
+*厚度实测（不臆造，两个独立口径互证）*
+
+| 口径 | 取法 | 结果 |
+| --- | --- | --- |
+| 离线探针 `foot_probe`（`cargo run -p r3e-asset --example foot_probe -- TwinSword_Idle.FBX`） | 绑定姿态，取踝关节权重 > 0.5 的蒙皮顶点最低 y | 踝 y ≈ 0.1347，脚底 y ≈ -0.0004，**厚度 ≈ 0.1350 m** |
+| 运行期绑定实测（`r3e-runtime::asset_scene::measured_sole`） | 同上，但关节高度先折算进网格空间 | `anim_ik_sole()` 输出 **0.13502436876296997 m**（四段坡全程恒定） |
+
+因此 `DEFAULT_IK_GROUND_OFFSET` 由 `0.0` 改为 `0.135`（仅在拿不到任何实测 / 启发式时兜底）。
+
+*厚度取值优先级（三级回退，逐级记日志）*
+1. `SkinInstance::sole(foot)`：**绑定期按蒙皮顶点实测**，唯一可信来源（顶点只在绑定期可见，故在 `bind_asset_skins` 里量一次缓存）；
+2. `bind_sole_thickness()`：绑定姿态下骨骼子孙最低点启发式（优先进 `toe` / `ball` / `claw` / `sole` 命名子孙，否则取全部子孙最低点）；
+3. `DEFAULT_IK_GROUND_OFFSET` 常量。
+
+*实现落点*
+- `crates/r3e-core/src/anim_ik.rs`：`DEFAULT_IK_GROUND_OFFSET = 0.135`、`DEFAULT_IK_EXTRA_OFFSET = 0.0`、`IK_SOLE_THICKNESS_MAX = 0.5`、`sole_thickness()`、`LegPose::{sole, set_sole}`；`foot` / `ground_offset` 注释统一到「脚底」口径。
+- `crates/r3e-core/src/skin.rs`：`SkinInstance` 新增 `sole_thickness` 表与 `set_sole` / `sole`（只接受有限正值，重复节点覆盖）。
+- `crates/r3e-runtime/src/asset_scene.rs`：`measured_sole()` 按权重阈值 `SOLE_WEIGHT_MIN = 0.5` 取最低顶点，厚度 clamp 到 `IK_SOLE_THICKNESS_MAX`。
+- `crates/r3e-core/src/scene/anim_ik.rs`：IK 目标由 `ground + ground_offset` 改为 `ground + sole + ground_offset`；新增 `Scene::anim_ik_sole()` 供脚本 / HUD 读。
+- `crates/r3e-script/src/api/anim_events.rs`：脚本函数 `anim_ik_sole(inst, chain)`（无实例 / 无链 / 未解算时返回 0）+ `anim` 域 `CommandSpec`（`since: "M2-F09"`）；命令总数 428 → 429（script_only 338 → 339）。
+- `crates/r3e-doc/src/validate/{invariants,refs}.rs` + `docs/capabilities.json`：新增不变量 `anim.ik.sole_anchor`（层 `refs`，严重度 `warn`）。
+- 顺带修掉的阻塞缺陷：`crates/r3e-physics/src/rapier_backend.rs` 把 parry `Array2` 的 `(row, col)` 当成 `(x, z)` 用，非方高度场（`resolution = [128, 3]`）越界 panic；改为按 `z * cols + x` 取高度，并补 `terrain_field::ridge()` 回归（内置 / Rapier 双后端 `sample_ground` 与射线高度、解析 `height_at` 三方一致）。
+
+*量化验收（`assets/labs/anim_ik_sole/sole_slope.r3e.json` + `probe.rhai`，Rapier 后端，四段坡各 90 帧）*
+
+| 坡段 | 坡度 | 解算残差最大值 | 判定（< 0.02 m） | 截图 |
+| --- | --- | --- | --- | --- |
+| seg1 | 5° | 4.21e-8 m | 通过 | `output/f09/seg1_5deg.png` |
+| seg2 | 15° | 2.98e-8 m | 通过 | `output/f09/seg2_15deg.png` |
+| seg3 | 30° | 2.98e-8 m | 通过 | `output/f09/seg3_30deg.png` |
+| seg4 | 40° | 2.98e-8 m | 通过 | `output/f09/seg4_40deg.png` |
+
+四段 `clamped = 0`，`skipped_*` / `rejected_nonfinite` 全为 0，`sole` 恒为 0.135024。宽景机位脚本是同目录 `probe.rhai`，脚部特写机位脚本是 `probe_feet.rhai`（相机贴脚踝、视线切在「脚底 / 地表」接缝），特写图 `output/f09/feet_seg3_30deg.png` / `feet_seg4_40deg.png` 即由它产出；按特写判读鞋底与坡面贴合、无埋入。截图与探针输出均为本机产物，不入库（`.gitignore` 已加 `output/`）。
+
+*已知坑（写进注释防止复现）*：脚掌厚度是**资产空间**量，关节高度必须用 `mesh_world.inverse() * joint_world` 折算后再与 `mesh.positions` 相减；直接用世界 y 会把实例摆放高度算进厚度（本卡实现过程中一度量出 0.310 m 的假厚度，脚被抬高 0.175 m）。
+
+*测试增量（crate 单测基线 2617 → 2623，+6）*
+- `r3e-core/tests/anim_ik_sole.rs`（新文件，5 条）：`sole_is_the_anchor_across_slopes`、`sole_thickness_shifts_ankle_by_whole_thickness`、`sole_thickness_rejects_dirty_bind_pose`、`sole_is_derived_from_bind_pose_not_a_constant`、`measured_skin_sole_wins_over_bone_tip`。F09 判据从 `tests/anim_ik.rs` 拆出正是为了守住 lint-size 800 行阈值（原文件已到 826 行，被门禁拦下）；共用夹具 `tests/anim_ik_rig/mod.rs` 因此被两个 test target 各编译一份，模块顶部 `#![allow(dead_code, unused_imports)]` 并注明理由（同 `r3e-character/tests/common`）。
+- `r3e-runtime`：`measured_sole_uses_skinned_vertices_not_bone_tips`（含无顶点归属、关节低于脚底两种回退）。
+- `r3e-script`：`anim_ik_sole_api`；`r3e-doc`：`anim_ik_issues`；`r3e-physics`：`terrain_field::ridge()`。
+- 既有判据同步到脚底口径（不是放宽断言）：`overreach_clamps_to_max_reach_without_nan`、`ground_offset_lifts_target_above_terrain`、`half_weight_blends_pose_between_rest_and_ground` 的期望值改为按「地表 + 厚度 + offset」公式计算。
 
 #### F10 —— 脚掌朝向校正（P1）
 

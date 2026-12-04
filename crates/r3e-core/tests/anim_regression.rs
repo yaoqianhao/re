@@ -323,6 +323,13 @@ impl Lab {
             .position
     }
 
+    /// 第 `leg` 条腿链本帧真正用的脚掌厚度（F09 起脚踝 = 地面 + 厚度 + 声明微调）。
+    fn ik_sole(&self, leg: usize) -> f32 {
+        self.scene
+            .anim_ik_sole(INSTANCE, leg)
+            .unwrap_or(r3e_core::anim_ik::DEFAULT_IK_GROUND_OFFSET)
+    }
+
     fn ik_stats(&self) -> r3e_core::anim_ik::IkStats {
         self.scene
             .anim_instance(INSTANCE)
@@ -423,8 +430,12 @@ fn run(frames: usize) -> Trace {
             let foot = lab.foot_world(leg);
             xs[leg] = foot.x;
             ys[leg] = foot.y;
-            // 判据口径是 `|foot_y - (ground + offset)|`，offset 取资产 `ik.chains[]` 的声明值。
-            gs[leg] = lab.ground_under(leg).expect("脚必须始终踩在试验场地表内") + lab.offsets[leg];
+            // 判据口径是 `|foot_y - (ground + sole + offset)|`：F09 起脚部锚点是脚底，
+            // 脚踝被整份脚掌厚度抬高，`sole` 取 IK 本帧真实用的值、`offset` 取资产
+            // `ik.chains[]` 的声明微调量。少了 `sole` 就等于又拿脚踝当地表目标。
+            gs[leg] = lab.ground_under(leg).expect("脚必须始终踩在试验场地表内")
+                + lab.ik_sole(leg)
+                + lab.offsets[leg];
         }
         trace.foot_x.push(xs);
         trace.foot_y.push(ys);
@@ -517,7 +528,7 @@ fn feet_stay_on_the_ground() {
     );
     assert!(
         airborne == 0,
-        "有 {airborne} 个（帧, 腿）组合的脚踝偏离地面超过 {GROUND_LIMIT}m，最大 {worst:.6}m（第 {} 帧）",
+        "有 {airborne} 个（帧, 腿）组合的脚底离地超过 {GROUND_LIMIT}m，最大 {worst:.6}m（第 {} 帧）",
         worst_at.0
     );
     assert!(

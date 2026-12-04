@@ -317,13 +317,30 @@ pub(crate) fn bind_asset_skins(
         if let Some(entity_world) = scene.get(skel.root).map(|n| n.world) {
             inst.bind_entity(skel.root, entity_world, mesh_world);
         }
-        for joint in &data.joints {
+        for (slot, joint) in data.joints.iter().enumerate() {
             let Some(Some(node)) = skel.ids.get(joint.node_index as usize) else {
                 continue;
             };
             let Some(n) = scene.get(*node) else {
                 continue;
             };
+            // F09：脚掌厚度只能在这里量 —— 网格顶点只在绑定期可见。口径与
+            // `r3e-asset --example foot_probe` 完全一致：关节高度减「该关节权重
+            // 占优的顶点」的最低高度。骨骼末端一般停在踝/跖骨，比鞋底高一截，
+            // 只用骨高度会把脚掌按进地表。
+            // 关节高度必须换算到网格空间再相减：`mesh.positions` 烘焙在资产空间里，
+            // 而 `n.world` 含了实例摆放（例如夹具把角色抬到坡面），直接用世界 y 会把
+            // 摆放偏移算进脚掌厚度（实测 0.135 + 0.175 = 0.31 就是这么来的）。
+            let joint_mesh = mesh_world.inverse() * n.world;
+            if let Some(t) = measured_sole(
+                &mesh.positions,
+                &mesh.joints,
+                &mesh.weights,
+                slot,
+                joint_mesh.w_axis.y,
+            ) {
+                inst.set_sole(*node, t);
+            }
             inst.add_joint(
                 *node,
                 joint.node_index,
@@ -638,4 +655,37 @@ pub(crate) fn spawn_asset_anim(
     );
     let _ = inst_name;
     Some(SkeletonSpawn { prefix, root, ids })
+}
+
+/// F09：顶点归属某关节的权重下限（与 `foot_probe` 同一口径，权重不到一半不算脚底）。
+const SOLE_WEIGHT_MIN: f32 = 0.5;
+
+/// 绑定姿态下的脚掌厚度：`关节高度 - 该关节权重占优顶点的最低高度`（米，向下为正）。
+///
+/// 顶点位置在导入时已烘焙到资产世界空间，关节高度取绑定当刻的世界矩阵，两者同空间
+/// 才可直接相减 —— 资产实例没有额外缩放时成立；有缩放时厚度按未缩放资产口径算，
+/// 这是刻意的：脚掌厚度是资产属性，不该随实例缩放漂移。
+pub(crate) fn measured_sole(
+    positions: &[[f32; 3]],
+    joints: &[[u16; 4]],
+    weights: &[[f32; 4]],
+    slot: usize,
+    joint_y: f32,
+) -> Option<f32> {
+    let mut lowest = f32::INFINITY;
+    for (vi, pos) in positions.iter().enumerate() {
+        let (Some(joints), Some(weights)) = (joints.get(vi), weights.get(vi)) else {
+            continue;
+        };
+        let owned = joints
+            .iter()
+            .zip(weights.iter())
+            .any(|(j, w)| *j as usize == slot && *w > SOLE_WEIGHT_MIN);
+        if owned {
+            lowest = lowest.min(pos[1]);
+        }
+    }
+    let thickness = joint_y - lowest;
+    (thickness.is_finite() && thickness > 0.0)
+        .then(|| thickness.min(r3e_core::anim_ik::IK_SOLE_THICKNESS_MAX))
 }

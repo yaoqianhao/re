@@ -87,6 +87,20 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     engine.register_fn("anim_ik_stats", move |inst: &str| -> Map {
         stats_map(&c.doc.borrow().anim_ik_stats(inst).unwrap_or_default())
     });
+
+    // 读第 N 条腿链本帧实际用的脚掌厚度（米）。F09 起脚踝目标高度是
+    // 「地表 + 厚度 + ground_offset」，判据要拿真实厚度对账，而不是脚本里再抄一份常量；
+    // 实例 / 链不存在或本帧没解算时给 0，与「厚度确实是 0」在 HUD 上同样是 0。
+    let c = ctx.clone();
+    engine.register_fn("anim_ik_sole", move |inst: &str, chain: i64| -> f64 {
+        if chain < 0 {
+            return 0.0;
+        }
+        c.doc
+            .borrow()
+            .anim_ik_sole(inst, chain as usize)
+            .unwrap_or(0.0) as f64
+    });
 }
 
 /// 一条已触发事件 → 脚本 Map（`instance` / `clip` / `frame` / `name` / `payload` / `mode`）。

@@ -48,8 +48,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::terrain::TerrainPatch;
 
-/// `ground_offset` 的缺省值（米）：目标点与地表齐平。
-pub const DEFAULT_IK_GROUND_OFFSET: f32 = 0.0;
+/// 脚掌厚度的兜底值（米）：从绑定姿态推导不出时用它。
+///
+/// M2 F09 之前这个常量是 `ground_offset` 的缺省值 `0.0`，含义是「目标点与地表齐平」
+/// ——而当时的 `foot` 关节指的是**脚踝**，于是脚踝被摆到地表上，建模式脚掌厚度十几
+/// 厘米，实拍就是整只脚埋进地里（`docs/m2/M2_F_PLAN.md` §18.5.4）。
+///
+/// F09 起目标点改成**脚底**：脚踝要高出地表一整个脚掌厚度。厚度优先由绑定姿态实测
+/// （[`sole_thickness`] + `Scene::apply_foot_ik` 的骨架推导），推导不出（没有蒙皮绑定 /
+/// 绑定姿态非有限）才退到本常量。`0.135` 取自 `foot_probe` 对两足资产
+/// `assets/Animation/Inplace/TwinSword_Idle.FBX` 的实测（`foot_l` / `foot_r` 关节到其
+/// 子节点最低点 0.1350 m，复现命令见 §18.5.4）；四足资产（Akita 0.017–0.023 m）不靠
+/// 本常量，靠推导。
+pub const DEFAULT_IK_GROUND_OFFSET: f32 = 0.135;
+
+/// `ground_offset` 的缺省值（米）：脚底贴地之外不再额外抬高。
+///
+/// 与 [`DEFAULT_IK_GROUND_OFFSET`] 分工明确：那个是「脚掌有多厚」（几何事实，由资产
+/// 决定），这个是「声明方还想在脚底之外再抬 / 压多少」（微调量，由人决定）。
+pub const DEFAULT_IK_EXTRA_OFFSET: f32 = 0.0;
+
+/// 脚掌厚度的合理解上限（米）。
+///
+/// 超过它就是「脚踝到脚底比半米还高」，只能是名字标错或绑定姿态脏了，宁可退回
+/// [`DEFAULT_IK_GROUND_OFFSET`] 也不拿一个荒谬的值去拉腿。
+pub const IK_SOLE_THICKNESS_MAX: f32 = 0.5;
 
 /// `weight` 的缺省值：全量应用（1.0）。
 pub const DEFAULT_IK_WEIGHT: f32 = 1.0;
@@ -106,15 +129,22 @@ impl IkDecl {
 ///
 /// 三个字段都是**节点路径**（大小写不敏感），与 [`crate::AnimBinding::path`] 同口径：
 /// 绑定发生在导入期，路径是资产的原始视图；解析不到时退回场景节点名。
+///
+/// 唯一的**脚锚点是脚底**（M2 F09）：`foot` 仍写脚踝关节（IK 就是解这条链），但目标点
+/// 的竖直高度是「地表 + 脚掌厚度 + `ground_offset`」，厚度由绑定姿态推导。
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct IkChainDecl {
     /// 大腿根（髋）节点路径。
     pub hip: String,
     /// 膝盖节点路径。
     pub knee: String,
-    /// 脚踝节点路径——它的世界 `x` / `z` 就是目标点的水平位置。
+    /// 脚踝节点路径——它的世界 `x` / `z` 就是目标点的水平位置，`y` 被替换成脚底贴地的高度。
     pub foot: String,
-    /// 目标点相对地表的偏移（米），缺省 0（脚底与地表齐平）。
+    /// 脚底之外再额外抬高 / 压低的量（米），缺省 0；可负，用于抵消脚掌厚度的兜底值。
+    ///
+    /// 它**不是**脚掌厚度：厚度是几何事实，由绑定姿态推导（推导不出时退回
+    /// [`DEFAULT_IK_GROUND_OFFSET`]）。两场景写同一个 `ground_offset` 而脚掌厚度不同
+    /// 时，脚底照样各自贴地。
     #[serde(
         default = "default_ground_offset",
         skip_serializing_if = "is_default_ground_offset"
@@ -126,11 +156,29 @@ pub struct IkChainDecl {
 }
 
 fn default_ground_offset() -> f32 {
-    DEFAULT_IK_GROUND_OFFSET
+    DEFAULT_IK_EXTRA_OFFSET
 }
 
 fn is_default_ground_offset(v: &f32) -> bool {
-    (*v - DEFAULT_IK_GROUND_OFFSET).abs() < 1e-6
+    (*v - DEFAULT_IK_EXTRA_OFFSET).abs() < 1e-6
+}
+
+/// 由绑定姿态求脚掌厚度：脚踝世界 `y` 减脚底（脚踝子孙里的最低点）世界 `y`。
+///
+/// 这是 F09 的「脚底口径」来源——厚度必须**从资产自己量**，不能全局写死：两足
+/// `TwinSword_Idle` 实测 0.135 m，四足 `Akita` 实测 0.017–0.023 m，一把尺子量不了
+/// 两类骨架。
+///
+/// 返回 `None` 的三种情况都由调用方退回 [`DEFAULT_IK_GROUND_OFFSET`]：
+/// - 输入非有限（绑定姿态里有脏矩阵）；
+/// - 厚度 ≤ 0（脚底不低于脚踝：名字标错，比如 `foot` 其实指向脚趾）；
+/// - 厚度 > [`IK_SOLE_THICKNESS_MAX`]（0.5 m 以上只能是坏数据）。
+pub fn sole_thickness(ankle_y: f32, sole_y: f32) -> Option<f32> {
+    if !ankle_y.is_finite() || !sole_y.is_finite() {
+        return None;
+    }
+    let t = ankle_y - sole_y;
+    (t > 0.0 && t <= IK_SOLE_THICKNESS_MAX).then_some(t)
 }
 
 fn default_weight() -> f32 {
@@ -147,7 +195,7 @@ impl Default for IkChainDecl {
             hip: String::new(),
             knee: String::new(),
             foot: String::new(),
-            ground_offset: DEFAULT_IK_GROUND_OFFSET,
+            ground_offset: DEFAULT_IK_EXTRA_OFFSET,
             weight: DEFAULT_IK_WEIGHT,
         }
     }
@@ -249,6 +297,12 @@ pub struct IkState {
     /// IK 是后处理：写回会污染节点姿态，不还原就会「输入 = 上一帧的输出」，腿被逐帧
     /// 往外拽（实测 600 帧漂 0.15m）。每帧解算前按链下标还原，保证 IK 幂等、不跨帧累积。
     rest: Vec<Option<(u64, Quat, u64, Quat)>>,
+    /// 每条链最近一次解算用的脚掌厚度（米）。
+    ///
+    /// F09 起目标点是脚底，脚踝高度 = 地表 + 厚度 + 声明方微调量；厚度可能来自绑定姿态
+    /// 推导，也可能退回兜底常量。把它记下来，判据与 HUD 才能核「脚底到底踩在哪」而不是
+    /// 拿一个假设值去自证。
+    soles: Vec<f32>,
 }
 
 impl IkState {
@@ -316,6 +370,19 @@ impl IkState {
     /// 最近一次成功解算的实际可达距离（米）：夹紧时恒为 `L1 + L2 - IK_REACH_EPS`。
     pub fn last_reach(&self) -> f32 {
         self.last_reach
+    }
+
+    /// 某条链最近一次解算用的脚掌厚度（米）；该链还没解过返回 `None`。
+    pub fn sole(&self, index: usize) -> Option<f32> {
+        self.soles.get(index).copied()
+    }
+
+    /// 记下某条链本次的脚掌厚度（IK 阶段每帧写，不进序列化）。
+    pub(crate) fn set_sole(&mut self, index: usize, thickness: f32) {
+        if self.soles.len() <= index {
+            self.soles.resize(index + 1, 0.0);
+        }
+        self.soles[index] = thickness;
     }
 
     /// 计数清零（重建实体 / 换地形后对账用），声明保留。
