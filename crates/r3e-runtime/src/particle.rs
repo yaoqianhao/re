@@ -469,8 +469,12 @@ impl ParticleSystem {
                         };
                         let additive =
                             renderer.blend_mode.eq_ignore_ascii_case("additive");
-                        for (position, size, color, direction) in
-                            trail.collect_sprites(&asset)
+                        for (position, size, color, direction) in trail
+                            .collect_sprites(&asset, |(_, seed)| {
+                                // 每粒子相位偏移：random_seed 归一化到 0..1
+                                // （黄金比例常数打散种子相关性）。
+                                (seed as f32 * 0.618_034_0) % 1.0
+                            })
                         {
                             let stretched_size = size * renderer.size_multiplier * scale;
                             // 段长 = 样本光晕直径的 1.6 倍：相邻段首尾搭接

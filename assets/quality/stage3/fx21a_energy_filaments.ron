@@ -82,6 +82,9 @@
                 (id: "outer-body", kind: "sprite", enabled: true, blend_mode: "additive"),
                 (
                     id: "outer-trail", kind: "trail", enabled: true,
+                    trail_pulse_amplitude: 0.7,
+                    trail_pulse_wavelength: 1.8,
+                    trail_pulse_speed: 1.2,
                     trail_lifetime: 2.2,
                     trail_sample_interval: 0.005,
                     trail_min_distance: 0.010,
@@ -145,6 +148,9 @@
                 (id: "mid-body", kind: "sprite", enabled: true, blend_mode: "additive"),
                 (
                     id: "mid-trail", kind: "trail", enabled: true,
+                    trail_pulse_amplitude: 0.65,
+                    trail_pulse_wavelength: 1.5,
+                    trail_pulse_speed: 1.5,
                     trail_lifetime: 1.9,
                     trail_sample_interval: 0.005,
                     trail_min_distance: 0.009,
@@ -208,6 +214,9 @@
                 (id: "inner-body", kind: "sprite", enabled: true, blend_mode: "additive"),
                 (
                     id: "inner-trail", kind: "trail", enabled: true,
+                    trail_pulse_amplitude: 0.6,
+                    trail_pulse_wavelength: 1.0,
+                    trail_pulse_speed: 1.8,
                     trail_lifetime: 1.6,
                     trail_sample_interval: 0.0045,
                     trail_min_distance: 0.008,
