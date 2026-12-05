@@ -44,7 +44,7 @@
             id: "filaments_outer",
             name: "Filaments Outer",
             track: Cpu,
-            capacity: 160,
+            capacity: 320,
             source: (
                 kind: Sphere,
                 mesh_path: None,
@@ -54,7 +54,7 @@
             ),
             modules: [
                 (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
-                 parameters: {"rate": 26.0}),
+                 parameters: {"rate": 52.0}),
                 (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
                  parameters: {"speed": 0.3, "life": 7.0,
                   "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
@@ -82,7 +82,7 @@
                 (id: "outer-body", kind: "sprite", enabled: true, blend_mode: "additive"),
                 (
                     id: "outer-trail", kind: "trail", enabled: true,
-                    trail_pulse_amplitude: 0.7,
+                    trail_pulse_amplitude: 0.38,
                     trail_pulse_wavelength: 1.8,
                     trail_pulse_speed: 1.2,
                     trail_lifetime: 2.2,
@@ -90,12 +90,12 @@
                     trail_min_distance: 0.010,
                     trail_max_samples: 512,
                     trail_width_curve: (
-                        points: [(time: 0.0, value: 3.5), (time: 1.0, value: 0.55)],
+                        points: [(time: 0.0, value: 0.42), (time: 1.0, value: 0.08)],
                     ),
                     trail_color_gradient: (
                         points: [
-                            (time: 0.0, color: (1.0, 0.74, 0.38, 0.7)),
-                            (time: 0.5, color: (0.95, 0.52, 0.2, 0.45)),
+                            (time: 0.0, color: (1.0, 0.74, 0.38, 0.85)),
+                            (time: 0.5, color: (0.95, 0.52, 0.2, 0.55)),
                             (time: 1.0, color: (0.4, 0.12, 0.03, 0.0)),
                         ],
                         absolute_channels: true,
@@ -110,7 +110,7 @@
             id: "filaments_mid",
             name: "Filaments Mid",
             track: Cpu,
-            capacity: 200,
+            capacity: 400,
             source: (
                 kind: Sphere,
                 mesh_path: None,
@@ -120,7 +120,7 @@
             ),
             modules: [
                 (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
-                 parameters: {"rate": 32.0}),
+                 parameters: {"rate": 64.0}),
                 (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
                  parameters: {"speed": 0.3, "life": 6.0,
                   "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
@@ -148,7 +148,7 @@
                 (id: "mid-body", kind: "sprite", enabled: true, blend_mode: "additive"),
                 (
                     id: "mid-trail", kind: "trail", enabled: true,
-                    trail_pulse_amplitude: 0.65,
+                    trail_pulse_amplitude: 0.35,
                     trail_pulse_wavelength: 1.5,
                     trail_pulse_speed: 1.5,
                     trail_lifetime: 1.9,
@@ -156,12 +156,12 @@
                     trail_min_distance: 0.009,
                     trail_max_samples: 448,
                     trail_width_curve: (
-                        points: [(time: 0.0, value: 3.2), (time: 1.0, value: 0.5)],
+                        points: [(time: 0.0, value: 0.38), (time: 1.0, value: 0.07)],
                     ),
                     trail_color_gradient: (
                         points: [
-                            (time: 0.0, color: (1.0, 0.85, 0.5, 0.8)),
-                            (time: 0.5, color: (1.0, 0.65, 0.3, 0.5)),
+                            (time: 0.0, color: (1.0, 0.85, 0.5, 0.95)),
+                            (time: 0.5, color: (1.0, 0.65, 0.3, 0.6)),
                             (time: 1.0, color: (0.5, 0.18, 0.05, 0.0)),
                         ],
                         absolute_channels: true,
@@ -176,7 +176,7 @@
             id: "filaments_inner",
             name: "Filaments Inner",
             track: Cpu,
-            capacity: 140,
+            capacity: 280,
             source: (
                 kind: Sphere,
                 mesh_path: None,
@@ -186,7 +186,7 @@
             ),
             modules: [
                 (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
-                 parameters: {"rate": 32.0}),
+                 parameters: {"rate": 64.0}),
                 (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
                  parameters: {"speed": 0.25, "life": 4.5,
                   "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
@@ -214,7 +214,7 @@
                 (id: "inner-body", kind: "sprite", enabled: true, blend_mode: "additive"),
                 (
                     id: "inner-trail", kind: "trail", enabled: true,
-                    trail_pulse_amplitude: 0.6,
+                    trail_pulse_amplitude: 0.32,
                     trail_pulse_wavelength: 1.0,
                     trail_pulse_speed: 1.8,
                     trail_lifetime: 1.6,
@@ -222,12 +222,12 @@
                     trail_min_distance: 0.008,
                     trail_max_samples: 384,
                     trail_width_curve: (
-                        points: [(time: 0.0, value: 2.8), (time: 1.0, value: 0.5)],
+                        points: [(time: 0.0, value: 0.34), (time: 1.0, value: 0.06)],
                     ),
                     trail_color_gradient: (
                         points: [
-                            (time: 0.0, color: (1.0, 0.9, 0.62, 0.9)),
-                            (time: 0.5, color: (1.0, 0.72, 0.35, 0.55)),
+                            (time: 0.0, color: (1.0, 0.9, 0.62, 1.0)),
+                            (time: 0.5, color: (1.0, 0.72, 0.35, 0.62)),
                             (time: 1.0, color: (0.55, 0.2, 0.05, 0.0)),
                         ],
                         absolute_channels: true,
@@ -281,12 +281,12 @@
                     trail_min_distance: 0.02,
                     trail_max_samples: 64,
                     trail_width_curve: (
-                        points: [(time: 0.0, value: 2.4), (time: 1.0, value: 0.2)],
+                        points: [(time: 0.0, value: 0.4), (time: 1.0, value: 0.06)],
                     ),
                     trail_color_gradient: (
                         points: [
-                            (time: 0.0, color: (1.0, 0.93, 0.7, 0.95)),
-                            (time: 0.7, color: (1.0, 0.8, 0.5, 0.4)),
+                            (time: 0.0, color: (1.0, 0.93, 0.7, 1.0)),
+                            (time: 0.7, color: (1.0, 0.8, 0.5, 0.5)),
                             (time: 1.0, color: (0.8, 0.4, 0.1, 0.0)),
                         ],
                         absolute_channels: true,
@@ -339,9 +339,11 @@
                  force_region: None),
             ],
             renderers: [
-                (id: "gather-body", kind: "sprite", enabled: true),
+                // 验证组渲染默认关闭：向心聚拢会在中心堆出大片亮雾，
+                // 干扰主丝观感调参（需要隔离验证时在编辑器里再启用）。
+                (id: "gather-body", kind: "sprite", enabled: false),
                 (
-                    id: "gather-trail", kind: "trail", enabled: true,
+                    id: "gather-trail", kind: "trail", enabled: false,
                     trail_lifetime: 0.8,
                     trail_sample_interval: 0.016,
                     trail_min_distance: 0.025,

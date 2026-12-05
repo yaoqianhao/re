@@ -477,11 +477,11 @@ impl ParticleSystem {
                             })
                         {
                             let stretched_size = size * renderer.size_multiplier * scale;
-                            // 段长 = 样本光晕直径的 1.6 倍：相邻段首尾搭接
-                            // （长宽比 1.6:1），丝体连成带而不是串珠圆片。
+                            // 段长系数：细丝化后（width_curve ~0.4）单段约 0.05 世界单位，
+                            // 8× 保证相邻段充分搭接（配合 shader 端部衰减 0.9 成连续细线）。
                             // 方向为 ZERO（静止首样本）时长度 0，退化回圆片。
                             let segment_length = if direction != glam::Vec3::ZERO {
-                                stretched_size * 6.0
+                                stretched_size * 8.0
                             } else {
                                 0.0
                             };

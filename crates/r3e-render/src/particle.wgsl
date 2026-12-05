@@ -31,6 +31,10 @@ fn vs_main(
     // 且保持面向性。相邻样本的光晕互相补空，丝体呈连续带状而非串珠。
     // 未拉伸（stretch.w <= 0）时退回标准 billboard 圆片路径。
     var dir_projected = vec3<f32>(0.0);
+    // 横向单位向量：未拉伸时用 right+up 保持原 billboard 行为（退化时
+    // 两种路径像素级等价）；拉伸时改为 dir × to_cam——真正垂直于丝方向、
+    // 仍在相机平面内，避免 right+up 的 45° 斜向膨胀把细丝撑成宽羽毛。
+    var lateral_dir = camera.right.xyz + camera.up.xyz;
     if stretch.w > 0.0 {
         let dir = vec3<f32>(stretch.xyz);
         let to_cam = normalize(camera.position.xyz - position_size.xyz);
@@ -38,14 +42,14 @@ fn vs_main(
         let tangent_length = length(tangential);
         if tangent_length > 1.0e-4 {
             dir_projected = tangential / tangent_length;
+            lateral_dir = cross(dir_projected, to_cam);
         }
     }
     let half_length = stretch.w * 0.5;
     // 端点位移：quad 的 4 个角按 uv.x ∈ {-1,+1} 沿段方向偏移半长。
     let segment_offset = dir_projected * half_length * uv.x;
-    // 横向偏移保持原 billboard 行为（right × uv.y、up × uv.y），
-    // 与未拉伸路径逐顶点一致——退化时两种路径像素级等价。
-    let lateral = (camera.right.xyz + camera.up.xyz) * uv.y * position_size.w;
+    // 横向偏移：拉伸段用垂直方向（细丝），未拉伸用原 billboard 行为。
+    let lateral = lateral_dir * uv.y * position_size.w;
     let position = position_size.xyz + segment_offset + lateral;
     var output: VertexOutput;
     output.position = camera.view_projection * vec4<f32>(position, 1.0);
@@ -61,6 +65,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // 未拉伸（长度 0）时退化回各向同性 exp(-3.5 r²)。
     let rx = input.uv.x * input.uv.x;
     let ry = input.uv.y * input.uv.y;
-    let falloff = exp(-2.2 * rx - 3.5 * ry);
+    // 端部衰减 0.9（段端保留 ~41% 亮度，与相邻段搭接成连续细丝；
+    // 此前 2.2 使段端仅 11%，细丝化后视觉上断成虚线）。
+    let falloff = exp(-0.9 * rx - 3.5 * ry);
     return vec4<f32>(input.color.rgb, input.color.a * falloff);
 }
