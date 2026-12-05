@@ -90,7 +90,9 @@ impl Renderer {
         self.prepare_materials(&groups);
         // M2-C03b：地形通道的上传与 uniform。没有地形时这一步零动作。
         self.prepare_terrain(scene);
-        if !self.particle_sprites.is_empty() && self.particle_pass.is_none() {
+        if (!self.particle_sprites.is_empty() || !self.particle_additive_sprites.is_empty())
+            && self.particle_pass.is_none()
+        {
             self.particle_pass = Some(crate::particle::ParticlePass::new(&self.device));
         }
         if let Some(particles) = &mut self.particle_pass {
@@ -101,6 +103,7 @@ impl Renderer {
                 &self.queue,
                 &camera,
                 &mut self.particle_sprites,
+                &mut self.particle_additive_sprites,
             );
         }
         // 阶段 D：先把本帧的阴影贴图渲好，主通道再采样它

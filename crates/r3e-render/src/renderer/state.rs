@@ -15,6 +15,7 @@ use super::*;
 
 pub struct Renderer {
     pub(crate) particle_sprites: Vec<crate::particle::ParticleSprite>,
+    pub(crate) particle_additive_sprites: Vec<crate::particle::ParticleSprite>,
     pub(crate) particle_pass: Option<crate::particle::ParticlePass>,
     pub(crate) gpu_particle_pass: Option<crate::gpu_particle::GpuParticlePass>,
     pub(crate) gpu_particle_errors: Vec<(u64, String)>,
@@ -194,6 +195,13 @@ pub struct Renderer {
 impl Renderer {
     pub fn set_particle_sprites(&mut self, sprites: Vec<crate::particle::ParticleSprite>) {
         self.particle_sprites = sprites;
+    }
+
+    pub fn set_particle_additive_sprites(
+        &mut self,
+        sprites: Vec<crate::particle::ParticleSprite>,
+    ) {
+        self.particle_additive_sprites = sprites;
     }
 
     pub fn set_gpu_particle_frames(

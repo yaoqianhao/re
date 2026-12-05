@@ -42,6 +42,7 @@ E:/re/target/x86_64-pc-windows-gnu/debug/r3e.exe fx21_baseline_scene.json fx22_t
 - 现方案：rhai 脚本每帧 `set_pos("energy_anchor", …)` 让**发射源**沿 r=1.4 圆周平移；粒子以 0.25 低速 + 8s 长寿命出生后几乎静止，"源走到哪粒子在哪出生"→ 静止粒子链自然构成圆弧。
 - vortex 模块保留（strength 0.5）仅作轻微扰动，让弧带不死板。
 - **颜色保真**：CPU 路径内置老化色会把绿/蓝分量随寿命衰减（蓝粒子末期变橙红）。两枚 emitter 均已挂显式 `color_over_life` 模块引用 effect 级渐变（`gold_stay` / `blue_stay`，白色 + alpha 衰减，与 `initial_color` 相乘 → 底色不漂移）。
+- **v6 结构修订（2026-12-05）**：拖尾已从 sprite 渲染器的 `particle_trail` 附属字段升级为独立 `kind: "trail"` 渲染器。资产里每个拖尾 emitter 都是双渲染器结构（`comet-body` sprite 本体 + `comet-trail` trail 拖尾；蓝粒同理）。拖尾参数全部落在 trail 渲染器上：`trail_lifetime` / `trail_sample_interval` / `trail_min_distance` / `trail_max_samples` / `trail_width_curve` / `trail_color_gradient`。编辑器 renderer kind 下拉同样可选 trail 并提供采样参数 + 宽度/颜色曲线面板；旧格式资产加载时自动拆分迁移（见决策文档 §4/§7）。
 
 ## 三、人眼验证清单（对照决策 §6，每条 10 秒内可判）
 
@@ -84,14 +85,15 @@ E:/re/target/x86_64-pc-windows-gnu/debug/r3e.exe fx21_baseline_scene.json fx22_t
 - ③ 绿雾点的对照作用是"同场景无拖尾渲染正常"，本身设计为低调。
 - 相机仰角低于 ~15° 时水平圆环**侧视投影成直线**——这是几何投影不是粒子缺陷；弧线判定请用俯视相机或 38° 主相机。
 
-## 五、快查表（参数都在 ron 顶部/渲染器/相机脚本里）
+## 五、快查表（参数都在 ron 的 trail 渲染器/模块/相机脚本里）
 
 | 想调整的观感 | 改哪里 |
 |---|---|
-| 尾巴更长 | comet `lifetime: 1.4` → 2.5 |
-| 轨迹更粗 | `width_curve` 首点 value 0.9 → 1.4；或 `initial_size` |
+| 尾巴更长 | `comet-trail` 渲染器 `trail_lifetime: 1.4` → 2.5 |
+| 轨迹更粗 | `comet-trail` 的 `trail_width_curve` 首点 value 0.9 → 1.4；或本体 `initial_size` |
 | 圆圈更大/更快 | 相机脚本 `r`（半径）/ `w`（角速度 rad/s） |
 | 弧带扰动更强 | vortex `strength: 0.5` → 1.0（纯切向力，只添乱不主导） |
 | 粒子更贴源 | `speed: 0.25` → 0.1（越低越静止，弧越干净） |
-| 颜色 | `color_gradients` 表各点 color；本体 `initial_color`（注意相乘语义） |
-| 采样密度 | `sample_interval` / `min_distance`（越小越密，消耗越高） |
+| 颜色 | trail 渲染器 `trail_color_gradient` 各点 color；本体 `initial_color` 与 `color_over_life` 渐变（注意相乘语义） |
+| 采样密度 | `trail_sample_interval` / `trail_min_distance`（越小越密，消耗越高） |
+| 轨迹点数上限 | `trail_max_samples`（环形覆盖最老样本；蓝尾 80 / 金尾 128） |

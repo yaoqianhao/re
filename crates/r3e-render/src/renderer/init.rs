@@ -539,6 +539,7 @@ impl Renderer {
 
         Ok(Self {
             particle_sprites: Vec::new(),
+            particle_additive_sprites: Vec::new(),
             particle_pass: None,
             gpu_particle_pass: None,
             gpu_particle_errors: Vec::new(),

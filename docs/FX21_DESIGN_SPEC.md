@@ -43,10 +43,18 @@
 
 | 依赖 | 状态 | 影响 |
 |---|---|---|
-| FX-22 单粒子拖尾（丝的载体） | ❌ 未实现（T5） | **硬阻塞**——A 的丝形态必须有连续轨迹；无拖尾时 A 降级为「点串螺旋」，不通过验收 |
-| RND-V5 历史位置缓冲 | ❌ 同上 | 同上 |
+| FX-22 单粒子拖尾（丝的载体） | ✅ 已实现（T5，trail renderer kind） | 已解除——A 的丝形态由 `kind: "trail"` 渲染器承载 |
+| RND-V5 历史位置缓冲 | ✅ 同上 | 同上 |
 | SYS-09 外部参数实时改写 | 部分实现（GpuEmitterSchedule rate/burst 可改；颜色/强度改写待确认） | 首版可用静态参数验收动态形态，实时改写在 T6 档位验收时补 |
-| 向心/螺旋轨道驱动 | 部分（attractor/vortex 力场已有；轨道感需调参验证） | T3 内解决 |
+| 向心/螺旋轨道驱动 | ✅ 已验证（v3~v6 迭代，见下） | 已解除 |
+
+**T3 首版落地（2026-12-05）**：资产 `assets/quality/stage3/fx21a_energy_filaments.ron` + 相机 `fx21a_filaments_camera.rhai`（38° 主视角）/`fx21a_filaments_camera_top.rhai`（俯视）。三层球壳 emitter（外 r=1.6 / 中 r=1.0 / 内 r=0.55）+ 游走亮点层，均以 `kind: "trail"` 渲染器承载丝形态；以 `MagicEnergyBaseline.ron`（单层能量环绕基线）为底继承 vortex + 暖金色带设计。
+
+关键调参结论（六轮截图迭代）：
+- **vortex 双分量口径**：`strength` 切向主导（3.0~4.0），`radial_strength` 只配微量（0.28~0.35）——径向分量在 d→0 处最强（attenuation = 1 - d/radius），配大了直接坍缩成团（v1 教训）；
+- **丝的粗细由 trail_width_curve 值放大**（首值 3.0~3.6），粒子本体 size 压小（0.028~0.035）只当丝头亮点——本体大了会盖成光团（v2 教训）；
+- **速率与采样密度需匹配**：spawn rate 8~12/s、trail_lifetime 1.5~2.2s、sample_interval 0.014~0.016，丝才可辨；
+- **首版已知差距**：分布偏水平盘状（球壳感不足，涡旋绕 Y 轴把粒子压向赤道面）——留编辑器实时调参与 T6 处理。
 
 ## 2. FX-21B：青蓝流动光带 + 细碎光点（参考 2.mp4，5.35 s）
 
@@ -86,7 +94,7 @@
 
 | 依赖 | 状态 | 影响 |
 |---|---|---|
-| FX-22 拖尾（光带的丝感） | ❌（T5） | **同 A 硬阻塞**——无拖尾时 B 退化为雾团+光点，不通过 |
+| FX-22 拖尾（光带的丝感） | ✅（T5，trail renderer kind） | 已解除——B 可直接用 `kind: "trail"` 渲染器做光带丝感 |
 | turbulence / directional_force / vortex | ✅ 已有 | — |
 | SYS-09 外部参数 | 同 A | 同 A |
 

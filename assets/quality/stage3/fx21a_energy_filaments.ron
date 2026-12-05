@@ -14,6 +14,12 @@
 //   不存在平衡轨道；径向只配微量，让粒子在寿命内从外缘缓慢卷到内缘。
 //   v2 教训：本体 sprite 过大（0.055~0.07）会把细拖尾盖成光团——
 //   本体缩到 0.028~0.035 只当丝头亮点，丝的粗细由 trail_width_curve 负责。
+// v6（velocity_field 预烘焙体积流场，路径 B）：
+//   参考 Houdini Volume Wrangle 架构——烘焙阶段在 N³ 体素上算一次 curl-of-fbm
+//   （多倍频叠加），粒子按位置三线性插值 + 趋近式拖拽力（以力施加，避免速度突变）。
+//   外层 3 倍频低频做大尺度卷绕包裹，内层 2 倍频高频做细丝——
+//   丝内分叉/汇合的多尺度结构是多倍频 fbm 的观感来源（单倍频实时 curl 达不到）。
+//   设计文档：E:\Particle\docs\velocity_field体积流场模块设计方案.md
 // 颜色：沿用基线 energy_fade 色带（暗金→亮金→橙红→暗红消散，绝对通道）。
 // 首版边界（spec §1.2/§1.3）：均匀亮度（底部弧偏亮留后续）、
 //   charge_progress 外部参数驱动留 T6 SYS-09。
@@ -60,36 +66,40 @@
                   "radius": 3.0}),
                 (id: "drag", enabled: true, stage: ParticleUpdate,
                  parameters: {"amount": 1.6}),
-                (id: "curl_noise", enabled: true, stage: ParticleUpdate,
-                 parameters: {"strength": 2.6, "scale": 0.45, "time_scale": 0.5,
-                  "speed_scale": 1.5, "seed": 11.0}),
+                (id: "velocity_field", enabled: true, stage: ParticleUpdate,
+                 parameters: {"resolution": 32.0,
+                  "bounds_min_x": -2.4, "bounds_min_y": -0.4, "bounds_min_z": -2.4,
+                  "bounds_max_x": 2.4, "bounds_max_y": 3.2, "bounds_max_z": 2.4,
+                  "base_scale": 0.35, "octaves": 3.0, "speed_scale": 2.8,
+                  "strength": 1.6, "follow_strength": 2.0, "time_scale": 0.8,
+                  "seed": 11.0}),
                 (id: "color_over_life", enabled: true, stage: ParticleUpdate,
                  parameters: {}, curve: None,
                  color_gradient: Some("gold_stay"), curve_is_absolute: false,
                  force_region: None),
             ],
             renderers: [
-                (id: "outer-body", kind: "sprite", enabled: true),
+                (id: "outer-body", kind: "sprite", enabled: true, blend_mode: "additive"),
                 (
                     id: "outer-trail", kind: "trail", enabled: true,
-                    trail_lifetime: 2.8,
-                    trail_sample_interval: 0.008,
-                    trail_min_distance: 0.018,
+                    trail_lifetime: 2.2,
+                    trail_sample_interval: 0.005,
+                    trail_min_distance: 0.010,
                     trail_max_samples: 512,
                     trail_width_curve: (
-                        points: [(time: 0.0, value: 5.5), (time: 1.0, value: 0.8)],
+                        points: [(time: 0.0, value: 3.5), (time: 1.0, value: 0.55)],
                     ),
                     trail_color_gradient: (
                         points: [
-                            (time: 0.0, color: (1.0, 0.8, 0.45, 0.75)),
-                            (time: 0.5, color: (1.0, 0.62, 0.28, 0.5)),
-                            (time: 1.0, color: (0.45, 0.16, 0.04, 0.0)),
+                            (time: 0.0, color: (1.0, 0.74, 0.38, 0.7)),
+                            (time: 0.5, color: (0.95, 0.52, 0.2, 0.45)),
+                            (time: 1.0, color: (0.4, 0.12, 0.03, 0.0)),
                         ],
                         absolute_channels: true,
                     ),
                 ),
             ],
-            initial_color: (0.85, 0.58, 0.3, 0.5),
+            initial_color: (0.9, 0.52, 0.22, 0.5),
             initial_size: 0.022,
         ),
         // ---------- 中层：密集短丝（丝束主体） ----------
@@ -119,24 +129,28 @@
                   "radius": 3.0}),
                 (id: "drag", enabled: true, stage: ParticleUpdate,
                  parameters: {"amount": 1.5}),
-                (id: "curl_noise", enabled: true, stage: ParticleUpdate,
-                 parameters: {"strength": 2.2, "scale": 0.6, "time_scale": 0.5,
-                  "speed_scale": 1.4, "seed": 23.0}),
+                (id: "velocity_field", enabled: true, stage: ParticleUpdate,
+                 parameters: {"resolution": 32.0,
+                  "bounds_min_x": -1.8, "bounds_min_y": -0.2, "bounds_min_z": -1.8,
+                  "bounds_max_x": 1.8, "bounds_max_y": 2.8, "bounds_max_z": 1.8,
+                  "base_scale": 0.5, "octaves": 2.0, "speed_scale": 2.4,
+                  "strength": 1.6, "follow_strength": 2.0, "time_scale": 0.8,
+                  "seed": 23.0}),
                 (id: "color_over_life", enabled: true, stage: ParticleUpdate,
                  parameters: {}, curve: None,
                  color_gradient: Some("gold_stay"), curve_is_absolute: false,
                  force_region: None),
             ],
             renderers: [
-                (id: "mid-body", kind: "sprite", enabled: true),
+                (id: "mid-body", kind: "sprite", enabled: true, blend_mode: "additive"),
                 (
                     id: "mid-trail", kind: "trail", enabled: true,
-                    trail_lifetime: 2.4,
-                    trail_sample_interval: 0.008,
-                    trail_min_distance: 0.016,
+                    trail_lifetime: 1.9,
+                    trail_sample_interval: 0.005,
+                    trail_min_distance: 0.009,
                     trail_max_samples: 448,
                     trail_width_curve: (
-                        points: [(time: 0.0, value: 5.0), (time: 1.0, value: 0.7)],
+                        points: [(time: 0.0, value: 3.2), (time: 1.0, value: 0.5)],
                     ),
                     trail_color_gradient: (
                         points: [
@@ -148,7 +162,7 @@
                     ),
                 ),
             ],
-            initial_color: (0.95, 0.66, 0.36, 0.55),
+            initial_color: (0.95, 0.6, 0.28, 0.5),
             initial_size: 0.02,
         ),
         // ---------- 内层：最亮短丝（贴核环绕，中心仍留空） ----------
@@ -178,24 +192,28 @@
                   "radius": 2.0}),
                 (id: "drag", enabled: true, stage: ParticleUpdate,
                  parameters: {"amount": 1.4}),
-                (id: "curl_noise", enabled: true, stage: ParticleUpdate,
-                 parameters: {"strength": 1.8, "scale": 0.9, "time_scale": 0.5,
-                  "speed_scale": 1.3, "seed": 37.0}),
+                (id: "velocity_field", enabled: true, stage: ParticleUpdate,
+                 parameters: {"resolution": 32.0,
+                  "bounds_min_x": -1.2, "bounds_min_y": 0.0, "bounds_min_z": -1.2,
+                  "bounds_max_x": 1.2, "bounds_max_y": 2.4, "bounds_max_z": 1.2,
+                  "base_scale": 0.75, "octaves": 2.0, "speed_scale": 2.6,
+                  "strength": 1.6, "follow_strength": 2.0, "time_scale": 0.8,
+                  "seed": 37.0}),
                 (id: "color_over_life", enabled: true, stage: ParticleUpdate,
                  parameters: {}, curve: None,
                  color_gradient: Some("gold_stay"), curve_is_absolute: false,
                  force_region: None),
             ],
             renderers: [
-                (id: "inner-body", kind: "sprite", enabled: true),
+                (id: "inner-body", kind: "sprite", enabled: true, blend_mode: "additive"),
                 (
                     id: "inner-trail", kind: "trail", enabled: true,
-                    trail_lifetime: 2.0,
-                    trail_sample_interval: 0.007,
-                    trail_min_distance: 0.014,
+                    trail_lifetime: 1.6,
+                    trail_sample_interval: 0.0045,
+                    trail_min_distance: 0.008,
                     trail_max_samples: 384,
                     trail_width_curve: (
-                        points: [(time: 0.0, value: 4.6), (time: 1.0, value: 0.7)],
+                        points: [(time: 0.0, value: 2.8), (time: 1.0, value: 0.5)],
                     ),
                     trail_color_gradient: (
                         points: [
@@ -207,7 +225,7 @@
                     ),
                 ),
             ],
-            initial_color: (1.0, 0.78, 0.48, 0.6),
+            initial_color: (1.0, 0.72, 0.4, 0.55),
             initial_size: 0.018,
         ),
         // ---------- 游走亮点（FX-01）：无向心分量 + 强湍流 → 轨道不收敛 ----------
@@ -266,8 +284,8 @@
                     ),
                 ),
             ],
-            initial_color: (1.0, 0.9, 0.62, 1.0),
-            initial_size: 0.06,
+            initial_color: (1.0, 0.9, 0.62, 0.35),
+            initial_size: 0.045,
         ),
         // ---------- 验证组：球面出生 → 向心聚拢（attractor + drag） ----------
         // 用途：验证编辑器已有模块的"球发射器表面粒子向中心聚拢"能力。
@@ -331,8 +349,8 @@
                     ),
                 ),
             ],
-            initial_color: (1.0, 0.82, 0.52, 1.0),
-            initial_size: 0.04,
+            initial_color: (1.0, 0.82, 0.52, 0.35),
+            initial_size: 0.03,
         ),
     ],
 )

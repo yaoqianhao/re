@@ -410,8 +410,14 @@ impl ParticleSystem {
         errors
     }
 
-    pub fn sprites(&self, scene: &Scene) -> Vec<ParticleSprite> {
+    /// CPU 粒子 sprite 收集，按 renderer 的 `blend_mode` 分成两个通道桶：
+    ///
+    /// - 返回值第一项：alpha 混合（`blend_mode == "alpha"`，默认）；
+    /// - 返回值第二项：自发光叠加（`blend_mode == "additive"`）——能量丝/火花
+    ///   等 HDR 发光体，相邻 sprite 光晕相互融合成连续介质并把亮度送进 bloom。
+    pub fn sprites(&self, scene: &Scene) -> (Vec<ParticleSprite>, Vec<ParticleSprite>) {
         let mut sprites = Vec::new();
+        let mut additive_sprites = Vec::new();
         for instance in self.instances.values() {
             if instance.backend == ParticleBackend::Wgpu {
                 continue;
@@ -439,11 +445,17 @@ impl ParticleSystem {
                     .iter()
                     .filter(|r| r.enabled && r.kind == "sprite")
                 {
-                    sprites.push(ParticleSprite {
+                    let sprite = ParticleSprite {
                         position: transform.transform_point3(particle.position).to_array(),
                         size: particle.size * renderer.size_multiplier * scale,
                         color: particle.color.to_array(),
-                    });
+                        stretch: [0.0, 0.0, 0.0, 0.0],
+                    };
+                    if renderer.blend_mode.eq_ignore_ascii_case("additive") {
+                        additive_sprites.push(sprite);
+                    } else {
+                        sprites.push(sprite);
+                    }
                 }
             }
             // FX-22：拖尾 sprite（CPU 路径，kind=="trail" 独立渲染器）。样本已在
@@ -455,18 +467,42 @@ impl ParticleSystem {
                         let Some(asset) = renderer.trail_asset() else {
                             continue;
                         };
-                        for (position, size, color) in trail.collect_sprites(&asset) {
-                            sprites.push(ParticleSprite {
+                        let additive =
+                            renderer.blend_mode.eq_ignore_ascii_case("additive");
+                        for (position, size, color, direction) in
+                            trail.collect_sprites(&asset)
+                        {
+                            let stretched_size = size * renderer.size_multiplier * scale;
+                            // 段长 = 样本光晕直径的 1.6 倍：相邻段首尾搭接
+                            // （长宽比 1.6:1），丝体连成带而不是串珠圆片。
+                            // 方向为 ZERO（静止首样本）时长度 0，退化回圆片。
+                            let segment_length = if direction != glam::Vec3::ZERO {
+                                stretched_size * 6.0
+                            } else {
+                                0.0
+                            };
+                            let sprite = ParticleSprite {
                                 position: position.to_array(),
-                                size: size * renderer.size_multiplier * scale,
+                                size: stretched_size,
                                 color,
-                            });
+                                stretch: [
+                                    direction.x,
+                                    direction.y,
+                                    direction.z,
+                                    segment_length,
+                                ],
+                            };
+                            if additive {
+                                additive_sprites.push(sprite);
+                            } else {
+                                sprites.push(sprite);
+                            }
                         }
                     }
                 }
             }
         }
-        sprites
+        (sprites, additive_sprites)
     }
 
     pub(crate) fn gpu_frames(
@@ -603,7 +639,7 @@ mod tests {
             .unwrap();
         assert!(particles.update(&scene, 0.1).is_empty());
         assert_eq!(particles.alive_count(id).unwrap(), 2);
-        let sprites = particles.sprites(&scene);
+        let sprites = (particles.sprites(&scene).0);
         assert_eq!(sprites.len(), 2);
         assert!((sprites[0].position[0] - 1.0).abs() < 1e-5);
         assert!((sprites[0].size - 1.9).abs() < 1e-5);
@@ -686,17 +722,17 @@ mod tests {
             .unwrap();
         assert!(particles.update(&scene, 0.1).is_empty());
         assert_eq!(particles.alive_count(id).unwrap(), 1);
-        let before = particles.sprites(&scene);
+        let before = (particles.sprites(&scene).0);
         assert_eq!(before.len(), 1);
         assert!(before[0].position[0] > 0.9);
         particles.set_paused(id, true).unwrap();
         assert!(particles.update(&scene, 0.1).is_empty());
-        assert_eq!(particles.sprites(&scene), before);
+        assert_eq!((particles.sprites(&scene).0), before);
         particles
             .set_transform(id, Mat4::from_translation(Vec3::X * 2.0))
             .unwrap();
         assert!(
-            (particles.sprites(&scene)[0].position[0] - before[0].position[0] - 1.0).abs() < 1e-5
+            ((particles.sprites(&scene).0)[0].position[0] - before[0].position[0] - 1.0).abs() < 1e-5
         );
         particles.stop(id).unwrap();
         assert_eq!(particles.alive_count(id).unwrap(), 0);
@@ -704,7 +740,7 @@ mod tests {
         assert!(particles.update(&scene, 0.1).is_empty());
         assert_eq!(particles.alive_count(id).unwrap(), 1);
         particles.destroy(id).unwrap();
-        assert!(particles.sprites(&scene).is_empty());
+        assert!((particles.sprites(&scene).0).is_empty());
         assert!(particles.alive_count(id).is_err());
     }
 
@@ -905,14 +941,14 @@ mod tests {
             .spawn_effect(effect, &scene, Some(node), Mat4::IDENTITY)
             .unwrap();
         assert!(particles.update(&scene, 0.1).is_empty());
-        let before = particles.sprites(&scene)[0].position;
+        let before = (particles.sprites(&scene).0)[0].position;
         scene.get_mut(node).unwrap().transform.position.x += 3.0;
         scene.update_world_transforms();
-        let after = particles.sprites(&scene)[0].position;
+        let after = (particles.sprites(&scene).0)[0].position;
         assert!((after[0] - before[0] - 3.0).abs() < 1e-5);
         scene.despawn_id(node);
         assert_eq!(particles.update(&scene, 0.1).len(), 1);
-        assert!(particles.sprites(&scene).is_empty());
+        assert!((particles.sprites(&scene).0).is_empty());
         assert_eq!(particles.alive_count(id).unwrap(), 1);
     }
 
@@ -970,7 +1006,7 @@ mod tests {
             .unwrap();
 
         particles.update(&scene, 0.1);
-        let base = particles.sprites(&scene).len();
+        let base = (particles.sprites(&scene).0).len();
         assert!(base >= 1, "粒子本体应至少 1 个 sprite");
 
         // 稳态：lifetime 1.0 / dt 0.1 → 每条轨迹最多 ~10 个活样本，
@@ -978,7 +1014,7 @@ mod tests {
         let mut saturated = 0;
         for _ in 0..40 {
             particles.update(&scene, 0.1);
-            saturated = particles.sprites(&scene).len();
+            saturated = (particles.sprites(&scene).0).len();
         }
         assert!(
             saturated > base,
@@ -1036,13 +1072,13 @@ mod tests {
         let before = particles.alive_count(id).unwrap();
         // 记录初始速度方向（用两个连续帧的位置差近似）
         particles.update(&scene, 1.0 / 60.0);
-        let p_a = particles.sprites(&scene)[0].position;
+        let p_a = (particles.sprites(&scene).0)[0].position;
         particles.update(&scene, 1.0 / 60.0);
-        let p_b = particles.sprites(&scene)[0].position;
+        let p_b = (particles.sprites(&scene).0)[0].position;
         for _ in 0..60 {
             particles.update(&scene, 1.0 / 60.0);
         }
-        let p_c = particles.sprites(&scene)[0].position;
+        let p_c = (particles.sprites(&scene).0)[0].position;
         let dx1 = p_b[0] - p_a[0];
         let dz1 = p_b[2] - p_a[2];
         let dx2 = p_c[0] - p_a[0];
@@ -1063,16 +1099,16 @@ mod tests {
             .unwrap();
         particles.update(&scene, 0.1);
         particles.update(&scene, 0.1);
-        let frozen = particles.sprites(&scene).len();
+        let frozen = (particles.sprites(&scene).0).len();
 
         // 实例暂停：轨迹完全静止（样本数不变）。
         particles.set_paused(id, true).unwrap();
-        assert_eq!(particles.sprites(&scene).len(), frozen, "暂停时轨迹静止");
+        assert_eq!((particles.sprites(&scene).0).len(), frozen, "暂停时轨迹静止");
 
         // 实例销毁：轨迹立即消失（决策 §3）。
         particles.destroy(id).unwrap();
         assert!(
-            particles.sprites(&scene).is_empty(),
+            (particles.sprites(&scene).0).is_empty(),
             "销毁实例后轨迹随实例消失"
         );
     }

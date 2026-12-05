@@ -1021,7 +1021,10 @@ impl EngineApp {
         let mut quality_render_error = None;
         let mut render_call_ms = 0.0;
         if let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.window.as_ref()) {
-            renderer.set_particle_sprites(self.particles.sprites(&self.scene.borrow()));
+            let (sprites, additive_sprites) =
+                self.particles.sprites(&self.scene.borrow());
+            renderer.set_particle_sprites(sprites);
+            renderer.set_particle_additive_sprites(additive_sprites);
             let gpu_frames = self.particles.gpu_frames(&self.scene.borrow());
             for (id, error) in renderer.set_gpu_particle_frames(gpu_frames) {
                 self.particles.report_gpu_error(id, &error);
