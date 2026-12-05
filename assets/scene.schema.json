@@ -60,6 +60,33 @@
             "null"
           ]
         },
+        "events": {
+          "description": "场景级事件声明（整数帧号，**保声明序**，不按帧号排序）。\n\n空时不输出该键：既有场景重存后逐字节不变（判据③）。",
+          "items": {
+            "$ref": "#/$defs/AnimEventDecl"
+          },
+          "type": "array"
+        },
+        "fps": {
+          "description": "事件轨道的帧率，缺省 30（D21 FP2=A）。显式写 0 被拒。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ik": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IkDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "两骨骼 IK 声明（M2 F04，D21 FP5=链 B：显式声明腿链）。\n\n每条链点名「髋 / 膝 / 脚踝」三节骨骼路径 + 地面偏移 + 权重，语义见\n[`crate::anim_ik`]。省略即不启用 IK，该实例逐帧姿态与 F02 / F03 完全一致（判据④）。\n空时不输出该键，既有场景重存后逐字节不变。"
+        },
         "looping": {
           "description": "是否循环，缺省 true。",
           "type": [
@@ -73,6 +100,17 @@
             "boolean",
             "null"
           ]
+        },
+        "root_motion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RootMotionDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "根运动声明（M2 F03，D21 FP4=来源 B）。\n\n显式点名「哪条轨道算根、位移缩放多少、是否只取偏航」。省略即不启用根运动，\n该实例逐帧姿态与 F02 完全一致（判据③）。空时不输出该键，既有场景重存后\n逐字节不变。"
         },
         "speed": {
           "description": "播放速度，缺省 1.0；负值为倒放。",
@@ -91,6 +129,47 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "AnimEventDecl": {
+      "description": "一条场景级动画事件声明（落盘结构）。\n\n字段顺序即落盘顺序，**保持声明序**：数组不按帧号排序（判据⑥），这样 undo /\n重存不会因为「顺序被引擎改过」而对不上字节。排序是采样侧的事，不是落盘侧的事。",
+      "properties": {
+        "clip": {
+          "description": "事件所属片段名（大小写不敏感）；省略表示取所在 `AnimDecl` 的 `clip`。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame": {
+          "description": "触发帧号（整数、非负）。`12` 合法；`12.0` 与 `-1` 一律反序列化失败。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "description": "可选运动模式通知：本事件触发时把角色的运动模式切到该值（M4 · P2=A）。\n\n为什么挂在事件上而不是单独开一条「模式轨」：起降时机的权威来源是**动画本身**\n——「起飞动作播到第 12 帧离地」这件事只有动画知道，脚本再猜一遍必然和美术\n对不上。挂在事件上还能白拿已有的触发语义（(from, to] 判定、循环回绕拆段、\n倒放跳过），不必为模式切换重写一套时间窗逻辑。\n\n取值交给消费方解析（`walking` / `flying` 及若干同义词），此处只存文本：\ncore 不认识角色 crate 的枚举，反向依赖会把分层打破。\n\n省略即「本事件不是模式通知」，既有场景重存后字节不变。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "事件名（消费方按它区分事件类型，F06 接音效）。",
+          "type": "string"
+        },
+        "payload": {
+          "description": "可选字符串载荷（音效名 / 参数等），不参与状态哈希。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "frame",
+        "name"
+      ],
       "type": "object"
     },
     "AssetDecl": {
@@ -439,6 +518,52 @@
         "string",
         "null"
       ]
+    },
+    "IkChainDecl": {
+      "description": "一条腿链：大腿（髋）→ 小腿（膝）→ 脚踝（脚）。\n\n三个字段都是**节点路径**（大小写不敏感），与 [`crate::AnimBinding::path`] 同口径：\n绑定发生在导入期，路径是资产的原始视图；解析不到时退回场景节点名。\n\n唯一的**脚锚点是脚底**（M2 F09）：`foot` 仍写脚踝关节（IK 就是解这条链），但目标点\n的竖直高度是「地表 + 脚掌厚度 + `ground_offset`」，厚度由绑定姿态推导。",
+      "properties": {
+        "foot": {
+          "description": "脚踝节点路径——它的世界 `x` / `z` 就是目标点的水平位置，`y` 被替换成脚底贴地的高度。",
+          "type": "string"
+        },
+        "ground_offset": {
+          "description": "脚底之外再额外抬高 / 压低的量（米），缺省 0；可负，用于抵消脚掌厚度的兜底值。\n\n它**不是**脚掌厚度：厚度是几何事实，由绑定姿态推导（推导不出时退回\n[`DEFAULT_IK_GROUND_OFFSET`]）。两场景写同一个 `ground_offset` 而脚掌厚度不同\n时，脚底照样各自贴地。",
+          "format": "float",
+          "type": "number"
+        },
+        "hip": {
+          "description": "大腿根（髋）节点路径。",
+          "type": "string"
+        },
+        "knee": {
+          "description": "膝盖节点路径。",
+          "type": "string"
+        },
+        "weight": {
+          "description": "权重（0 到 1），缺省 1（全量应用）。取 0 时姿态逐位不变，可用于斜坡过渡。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "hip",
+        "knee",
+        "foot"
+      ],
+      "type": "object"
+    },
+    "IkDecl": {
+      "description": "场景侧声明的两骨骼 IK（`assets[].anim.ik`）。\n\n字段顺序即落盘顺序：`chains` 为空时不输出该键，故既有场景重存后逐字节不变（判据④）。",
+      "properties": {
+        "chains": {
+          "description": "腿链声明，**保声明序**（同一条腿重复声明按出现顺序各解一次）。",
+          "items": {
+            "$ref": "#/$defs/IkChainDecl"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
     },
     "LightDesc": {
       "properties": {
@@ -1084,6 +1209,28 @@
       "required": [
         "name",
         "template"
+      ],
+      "type": "object"
+    },
+    "RootMotionDecl": {
+      "description": "场景侧声明的根运动（`assets[].anim.root_motion`）—— **仅数据形状，运行期不解析**。\n\n字段顺序即落盘顺序：`path` 必填，`scale` / `yaw_only` 取缺省时不输出，\n因此既有场景重存后逐字节不变（M2 之前定下的落盘契约照旧成立）。",
+      "properties": {
+        "path": {
+          "description": "根轨道的节点路径（大小写不敏感，与 `AnimClip::track_index` 同口径）。\n\n必须是**轨道路径**而不是场景节点名：绑定发生在导入期，轨道是资产的原始视图。",
+          "type": "string"
+        },
+        "scale": {
+          "description": "位移缩放，缺省 1.0。FBX 以厘米建模时填 0.01 即可换回米。\n\n弃用后无消费者：M1 起根平移恒置零，位移由实体承担（缩放请写在实体变换上）。",
+          "format": "float",
+          "type": "number"
+        },
+        "yaw_only": {
+          "description": "是否只取绕 Y 的偏航（丢弃俯仰 / 滚转），缺省 false。\n\n弃用后无消费者，仅保留字段使旧场景不报错。",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
       ],
       "type": "object"
     },

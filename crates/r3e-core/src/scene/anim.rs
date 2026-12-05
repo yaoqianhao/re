@@ -8,15 +8,38 @@ impl Scene {
     /// 必须在 `update_world_transforms` 之前调用：动画改的是局部 TRS，世界矩阵由
     /// 场景图统一合成。已销毁节点的绑定会被就地剔除，避免每帧都做无效查找。
     pub fn update_animations(&mut self, dt: f32) {
-        if self.animations.is_empty() {
+        // M1：先把「谁是骨架根」就地定下来（只在前几帧算，结果回填到实例，之后零开销）。
+        // 放在拆字段借用之前，是因为推断要读节点父链。
+        if self
+            .animations
+            .iter()
+            .any(|a| a.root_nodes.is_empty() && !a.bindings.is_empty())
+        {
+            self.resolve_anim_root_nodes();
+        }
+        // M2 F02：帧内只读快照。**帧首先清空**，且必须在下面两个提前返回之前——
+        // 实例全删掉之后，上一帧的快照不能继续对外可见（判据⑦）。
+        // 拆字段借用以便在 `iter_mut` 期间同时写队列（`Scene` 与 `AnimEventQueue` 无别名）。
+        let Scene {
+            animations,
+            anim_event_queue,
+            ..
+        } = self;
+        anim_event_queue.clear();
+        if animations.is_empty() {
             return;
         }
 
         // 先算出所有待写回项，再统一落到节点上，避免同时可变借用 animations 与 nodes
-        let mut writes: Vec<(NodeId, Transform)> = Vec::new();
-        for inst in self.animations.iter_mut() {
+        let mut writes: Vec<(NodeId, Transform, bool)> = Vec::new();
+        // M1 守卫读数：本帧被强制清零平移的根绑定条数（逐帧全 0 才是正常态）
+        let mut zeroed_roots = 0usize;
+        for inst in animations.iter_mut() {
+            // 事件判定要「推进前 → 推进后」两端时刻，故先取 `sample_time()` 再 advance
+            let prev_time = inst.sample_time();
             inst.advance(dt);
             let time = inst.sample_time();
+            crate::anim_event_fire::collect_fired(inst, prev_time, time, anim_event_queue);
             let weight = inst.fade_weight();
             let fade_time = inst.fade_sample_time();
 
@@ -118,21 +141,111 @@ impl Scene {
                 }
             }
 
+            // M1：骨架根的平移**恒置零**（方案 v2.0 §4.1）。
+            //
+            // 这里没有条件分支，也不看 `movement_mode`：任何「飞行时保留根位移」的写法
+            // 都是给混合态留的后门。根轨道只剩旋转 / 缩放有意义，位置一律由实体给。
+            // 写回时根绑定走「只写旋转与缩放」那条路（`strip_position`），静态基准位不动。
             for (i, b) in inst.bindings.iter().enumerate() {
-                if let Some(transform) = poses[i] {
-                    writes.push((b.node, transform));
+                if let Some(mut transform) = poses[i] {
+                    let is_root = inst.root_nodes.contains(&b.node);
+                    if is_root {
+                        transform.position = Vec3::ZERO;
+                        // M2 守卫：采样后立刻断言根平移为零，且与 `strip_position`
+                        // 必须同时成立 —— 两者分叉就是「姿态里走一遍、实体再走一遍」。
+                        debug_assert!(
+                            transform.position.length() < 1e-6,
+                            "M1 守卫：根绑定 node={} 的采样平移未被清零（{:?}）",
+                            b.node,
+                            transform.position
+                        );
+                        zeroed_roots += 1;
+                    }
+                    writes.push((b.node, transform, is_root));
                 }
             }
         }
 
-        if writes.is_empty() {
-            return;
+        if zeroed_roots > 0 {
+            log::trace!("M1：本帧清零 {zeroed_roots} 条根绑定平移（实体为唯一位置来源）");
         }
-        for (id, transform) in writes {
+
+        for (id, transform, strip_position) in writes {
             if let Some(node) = self.nodes.get_mut(&id) {
-                node.transform = transform;
+                if strip_position {
+                    // 骨架根：位置保持静态基准位，非零位移一律由实体承担（M1）
+                    node.transform.rotation = transform.rotation;
+                    node.transform.scale = transform.scale;
+                } else {
+                    node.transform = transform;
+                }
             }
         }
+
+        // M2 F04（D21 FP6=A）：先根运动后 IK（D9）。挂在写回之后闭环，`app.rs` 零改动；
+        // 没有实例声明 `ik` 时这里在首次扫描后就返回，逐帧姿态与 F02 逐位一致（判据④）。
+        self.apply_foot_ik();
+    }
+
+    /// M1：给 `root_nodes` 还没标注的实例推断「骨架根」并回填。
+    ///
+    /// 判定口径：某个绑定节点沿父链上溯，**没有撞见同实例的其它绑定节点**，它就是根。
+    /// 记的是节点 id（`node_index` 在手工骨架里不唯一，不能做身份判定）。
+    /// 这样多根骨架（拆成几段导入的资产）也能全数认出来，而挂在根下的髋 / 脊椎
+    /// 不会被误判成根（否则整个姿态的相对基准会被连根削掉）。
+    ///
+    /// 注意：**没有「扁平摆放所以不算骨架」的例外**。合集里只有一个绑定（如只有 `hero`），
+    /// 或几条绑定互不为父子（双手 / 双腿分段导入），它就是这套骨架的根，平移照样置零——
+    /// 结构上看不出「这条平移是根位移还是骨骼摆动」，方案 v2.0 §4.1 的立场是位置权威只归
+    /// 实体，因此一律按根处理。夹具若想验证骨骼的平移，必须像真实骨架那样把骨骼挂在
+    /// 静止根下面，并显式声明 `root_nodes`。
+    ///
+    /// 返回值：本次真正回填的实例数。结果写进 [`crate::AnimInstance::root_nodes`]，
+    /// 后续帧不再重复推断。
+    pub fn resolve_anim_root_nodes(&mut self) -> usize {
+        // 先收集再写：`self.nodes` 与 `self.animations` 不能同时可变借用
+        let mut pending: Vec<(usize, Vec<NodeId>)> = Vec::new();
+        for (i, inst) in self.animations.iter().enumerate() {
+            if !inst.root_nodes.is_empty() || inst.bindings.is_empty() {
+                continue;
+            }
+            pending.push((i, inst.bindings.iter().map(|b| b.node).collect()));
+        }
+        let mut resolved = 0usize;
+        for (index, binds) in pending {
+            let own: std::collections::HashSet<NodeId> = binds.iter().copied().collect();
+            let mut roots: Vec<NodeId> = Vec::new();
+            for node in &binds {
+                let mut cur = *node;
+                let mut is_root = true;
+                for _ in 0..64 {
+                    let Some(n) = self.nodes.get(&cur) else {
+                        break;
+                    };
+                    match n.parent {
+                        Some(p) if p != cur => {
+                            if own.contains(&p) {
+                                is_root = false;
+                                break;
+                            }
+                            cur = p;
+                        }
+                        _ => break,
+                    }
+                }
+                if is_root {
+                    roots.push(*node);
+                }
+            }
+            if roots.is_empty() {
+                continue;
+            }
+            if let Some(inst) = self.animations.get_mut(index) {
+                inst.root_nodes = roots;
+                resolved += 1;
+            }
+        }
+        resolved
     }
 
     /// 移除绑定了已销毁节点的死绑定（销毁节点后调用，保持实例表干净）。

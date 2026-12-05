@@ -6,6 +6,10 @@ pub mod aabb;
 pub mod air;
 pub mod anim;
 pub mod anim_blend;
+pub mod anim_event;
+pub mod anim_event_fire;
+pub mod anim_ik;
+pub mod anim_root_motion;
 pub mod blend_space;
 pub mod camera;
 pub mod character;
@@ -36,6 +40,7 @@ pub mod scene_stack;
 pub mod scene_tables;
 pub mod shadow_cull;
 pub mod skin;
+pub mod skin_align;
 pub mod spawn;
 pub mod ssao;
 pub mod tangent;
@@ -55,6 +60,10 @@ pub use anim_blend::{
     sample_layer_pose_synced, sync_probe, AnimLayer, BoneMask, ClipPlayback, LayerClip, LayerFade,
     LayerMode, LayerSample, LayerSync, MAX_ANIM_LAYERS, MAX_LAYER_CLIPS,
 };
+pub use anim_event::{event_fps, events_in_span, AnimEventDecl, EventSpan, DEFAULT_EVENT_FPS};
+pub use anim_event_fire::{AnimEventQueue, FiredEvent, ANIM_EVENT_FRAME_CAP};
+// M2：只导出**数据声明**，运行期提取 / 累积 / 剥离路径已整段删除（方案 §4.2）。
+pub use anim_root_motion::{is_ignored_at_runtime, RootMotionDecl, DEFAULT_ROOT_SCALE};
 pub use blend_space::{BlendDim, BlendSample, BlendSpace, MAX_BLEND_SAMPLES};
 pub use camera::Camera;
 pub use character::{
@@ -157,6 +166,10 @@ pub use shadow_cull::{
 };
 pub use skin::{
     SkinBinding, SkinData, SkinInstance, SkinJoint, MAX_JOINTS_PER_VERTEX, MAX_JOINT_MATRICES,
+};
+pub use skin_align::{
+    world_aabb_center, AlignAnchor, AlignProbe, AlignStats, AlignVerdict, LocomotionKind,
+    ALIGN_FLYING_THRESHOLD, ALIGN_GROUND_THRESHOLD, ALIGN_SAMPLE_EVERY,
 };
 pub use spawn::{SpawnDecl, SPAWN_MAX, SPAWN_NAME_MAX_LEN};
 pub use ssao::{

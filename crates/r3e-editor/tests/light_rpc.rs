@@ -8,8 +8,8 @@
 //! 由 `r3e-core` / `r3e-app` 的单测覆盖；本层不做、也不该做这些判断。
 
 use r3e_editor::{
-    dispatch, EngineApi, EngineInfo, LightPatch, NavApi, PhysicsInfo, PrefabApi, Request, Response,
-    RpcFailure, INVALID_PARAMS, METHOD_NOT_FOUND,
+    dispatch, AnimApi, EngineApi, EngineInfo, LightPatch, NavApi, PhysicsInfo, PrefabApi, Request,
+    Response, RpcFailure, INVALID_PARAMS, METHOD_NOT_FOUND,
 };
 use serde_json::{json, Value};
 
@@ -74,6 +74,7 @@ impl EngineApi for Mock {
 
 impl NavApi for Mock {}
 impl PrefabApi for Mock {}
+impl AnimApi for Mock {}
 
 fn call(api: &mut Mock, method: &str, params: Value) -> Response {
     let req = Request {
@@ -328,6 +329,7 @@ fn unimplemented_light_methods_report_method_not_found() {
 
     impl NavApi for Bare {}
     impl PrefabApi for Bare {}
+    impl AnimApi for Bare {}
     let mut api = Bare;
     let cases = [
         ("light.list", json!({})),

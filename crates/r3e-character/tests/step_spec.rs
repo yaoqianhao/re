@@ -71,6 +71,7 @@ fn step(
         MoveIntent {
             wish_dir: wish,
             jump: false,
+            external: Vec3::ZERO,
         },
         dt,
         port,
@@ -339,6 +340,7 @@ fn zero_step_height_blocks(kind: PhysicsKind) {
             MoveIntent {
                 wish_dir: Vec3::X,
                 jump: false,
+                external: Vec3::ZERO,
             },
             FIXED_DT,
             &physics,

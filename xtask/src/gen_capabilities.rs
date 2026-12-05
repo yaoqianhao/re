@@ -48,7 +48,17 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// `Domain::Scene`**：RPC 83 → 85（只有 `prefab.spawn` / `prefab.info` 两条，
 /// `P5` = B），`script_only` 330 → 334（`define` / `spawn_many` / `set_override` /
 /// `clear_override` 四条**确有** `register_fn` 注册点），域数 18 不变）。
-const EXPECTED_COMMANDS: usize = 419;
+/// M2-F05：419 → 425（`anim_events` / `anim_event_overflow` / `anim_ik_chains` /
+/// `anim_ik_set_chain` / `anim_ik_clear` / `anim_ik_stats` 六条**全归
+/// `Domain::Anim`**：RPC 85 → 87（只有 `anim.events` / `anim.ik` 两条跨进程，额度按
+/// 「事件队列一读、IK 一读」分配），`script_only` 334 → 338（另四条**确有**
+/// `register_fn` 注册点，属「脚本可用、无 RPC」的真实能力面），域数 18 不变）。
+/// M4：425 → 428（`character_mode` / `character_hover` / `character_flight` 三条
+/// **全归 `Domain::Physics`**：与既有六条 `character.*` 同域，模式与悬停是运动学参数
+/// 而不是动画参数）。RPC 87 → 90——三条都跨进程，P2=A+C 与 P3 开放命令面都要求脚本
+/// 与编辑器面板看到**同一份**运行态；`script_only` 338 不变（三条确有 `register_fn`
+/// 注册点，属「脚本 + RPC 双面」）；域数 18 不变。
+const EXPECTED_COMMANDS: usize = 429;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[

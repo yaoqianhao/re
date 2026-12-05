@@ -38,12 +38,39 @@ pub struct CharacterConfig {
     pub step_height: f32,
     /// 落地吸附距离（米）。下楼梯 / 走下缓坡时向下补探的最大距离。
     pub snap_distance: f32,
+    /// 碰撞皮肤宽度（米）：**查询胶囊比几何尺寸横向收缩**这么多。
+    ///
+    /// 方案 §18.5.3 的口径是「约为碰撞半径的 10%」，用途是让贴墙 / 沿墙滑行时
+    /// 胶囊与几何之间始终留一线余量，减少贴面抖动与「起点重叠」型误判。
+    ///
+    /// 默认 **0**：现有一整套台阶 / 斜坡 / 吸附判据全是按零皮肤调准的，
+    /// 默认一开会让既有断言整体漂移（`step_height` 与 `snap_distance` 都贴着
+    /// 默认半径取值）。要玩法级贴墙手感时显式开，见 [`Self::with_skin_ratio`]。
+    ///
+    /// 收缩只发生在横向：圆柱段半高同量加长，胶囊**总高不变**，
+    /// 因此脚底 / 头顶口径与 [`Self::feet`] / [`Self::center`] 完全一致。
+    pub skin_width: f32,
     /// 期望水平速度（米/秒）。控制器把「方向 × dt」换算成扫掠距离。
     pub move_speed: f32,
     /// 起跳初速度（米/秒，竖直向上）。
     pub jump_speed: f32,
     /// 重力加速度（米/秒²，负值向下）。
     pub gravity: f32,
+    /// 运动模式（M4 · P1=B：**运行时注入**，不进场景 schema / `state_hash` / 不变量）。
+    ///
+    /// 场景里那份 [`CharacterSpec`] 只有几何参数，没有也不该有模式位：模式是
+    /// 「这一刻这个角色该怎么解算」的执行层事实，写进场景会让每次起降都改文档、
+    /// 都要进哈希，回放与存档随之失去可比性。所以真值放在这里，由宿主按命令
+    /// （P2 的 A/C 两条轨）写入。
+    pub movement_mode: MovementMode,
+    /// 悬停参数（M4 · P3=开放命令面的落点）。
+    pub hover: HoverConfig,
+    /// 模式切换的过渡时长（秒）：`0` 表示一帧硬切。
+    ///
+    /// §18.6 要求「起飞 / 降落不能一帧翻转」，这里给的是过渡包络时长：
+    /// 竖直解算在这段时间内从纯重力线性混到纯悬停（见 `step`），
+    /// 因此切换当帧既不改位置、也不改速度，只是改了「接下来往哪收敛」。
+    pub mode_transition: f32,
 }
 
 impl Default for CharacterConfig {
@@ -58,9 +85,13 @@ impl Default for CharacterConfig {
             max_slope_deg: 45.0,
             step_height: 0.35,
             snap_distance: 0.4,
+            skin_width: 0.0,
             move_speed: 4.5,
             jump_speed: 6.0,
             gravity: -20.0,
+            movement_mode: MovementMode::Walking,
+            hover: HoverConfig::default(),
+            mode_transition: 0.35,
         }
     }
 }
@@ -80,6 +111,15 @@ pub enum ConfigError {
     SlopeOutOfRange { deg: f32 },
     /// 重力为零或向上：控制器不处理「失重 / 反重力」，那是另一个玩法。
     GravityNotDownward { value: f32 },
+    /// 皮肤宽度不小于半径：查询胶囊会退化成零半径。
+    SkinTooLarge { value: f32, radius: f32 },
+    /// 悬停窗口非法：上下界颠倒、目标高度落在窗口外，或容差 / 刚度 / 速率非正。
+    HoverWindow {
+        target: f32,
+        min: f32,
+        max: f32,
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -99,6 +139,19 @@ impl fmt::Display for ConfigError {
             Self::GravityNotDownward { value } => {
                 write!(f, "角色重力必须为负值（向下），实际为 {value}")
             }
+            Self::SkinTooLarge { value, radius } => write!(
+                f,
+                "角色皮肤宽度 {value} 必须小于胶囊半径 {radius}（否则查询胶囊退化）"
+            ),
+            Self::HoverWindow {
+                target,
+                min,
+                max,
+                reason,
+            } => write!(
+                f,
+                "角色悬停窗口非法（{reason}）：min = {min}，max = {max}，target = {target}"
+            ),
         }
     }
 }
@@ -116,9 +169,17 @@ impl CharacterConfig {
             ("max_slope_deg", self.max_slope_deg),
             ("step_height", self.step_height),
             ("snap_distance", self.snap_distance),
+            ("skin_width", self.skin_width),
             ("move_speed", self.move_speed),
             ("jump_speed", self.jump_speed),
             ("gravity", self.gravity),
+            ("hover.target_height", self.hover.target_height),
+            ("hover.tolerance", self.hover.tolerance),
+            ("hover.min_height", self.hover.min_height),
+            ("hover.max_height", self.hover.max_height),
+            ("hover.stiff", self.hover.stiff),
+            ("hover.max_rate", self.hover.max_rate),
+            ("mode_transition", self.mode_transition),
         ] {
             if !value.is_finite() {
                 return Err(ConfigError::NonFinite { field });
@@ -138,10 +199,19 @@ impl CharacterConfig {
         for (field, value) in [
             ("step_height", self.step_height),
             ("snap_distance", self.snap_distance),
+            ("skin_width", self.skin_width),
         ] {
             if value < 0.0 {
                 return Err(ConfigError::NonPositive { field, value });
             }
+        }
+        // 皮肤宽度必须给胶囊留出正半径：等于或超过半径时查询胶囊退化成点 / 反向，
+        // 扫掠与重叠判定会全部失真，宁可在配置校验这一步就拒。
+        if self.skin_width >= self.radius {
+            return Err(ConfigError::SkinTooLarge {
+                value: self.skin_width,
+                radius: self.radius,
+            });
         }
         if self.jump_speed < 0.0 {
             return Err(ConfigError::NonPositive {
@@ -166,6 +236,14 @@ impl CharacterConfig {
                 min: min_height,
             });
         }
+        // 过渡时长允许为 0（硬切），只拦负数。
+        if self.mode_transition < 0.0 {
+            return Err(ConfigError::NonPositive {
+                field: "mode_transition",
+                value: self.mode_transition,
+            });
+        }
+        self.hover.validate()?;
         Ok(())
     }
 
@@ -188,8 +266,37 @@ impl CharacterConfig {
     }
 
     /// 以中心点构造查询胶囊。
+    ///
+    /// 与几何尺寸的差别只有**皮肤宽度**：横向半径减 `skin_width`，圆柱段半高同量
+    /// 加长，总高不变（脚底 / 头顶口径不受影响）。`skin_width = 0` 时与
+    /// `Capsule::new(center, half_height(), radius)` 逐位相同。
     pub fn capsule(&self, center: Vec3) -> Capsule {
-        Capsule::new(center, self.half_height(), self.radius)
+        Capsule::new(center, self.query_half_height(), self.query_radius())
+    }
+
+    /// 查询胶囊的半径（已扣掉皮肤宽度）。
+    ///
+    /// 下限不取 0：零半径胶囊在 `is_degenerate()` 里被判无效，整帧位移会被吃掉。
+    /// 未校验的配置（`skin_width >= radius`）在这里被夹到一个极小正数，
+    /// 真正的拒绝发生在 [`Self::validate`]。
+    pub fn query_radius(&self) -> f32 {
+        (self.radius - self.skin_width).max(1e-4)
+    }
+
+    /// 查询胶囊的圆柱段半高：把横向让出的皮肤宽度补回竖直方向，保证总高不变。
+    pub fn query_half_height(&self) -> f32 {
+        self.half_height() + (self.radius - self.query_radius()).max(0.0)
+    }
+
+    /// 按半径比例设皮肤宽度（方案 §18.5.3 推荐 10%）。
+    ///
+    /// 规格化在这里做一次：负数按 0 处理，`ratio` 非有限时不动原值 ——
+    /// 这两个边界都是「配置里写错一个数」，不该让角色当场退化。
+    pub fn with_skin_ratio(mut self, ratio: f32) -> Self {
+        if ratio.is_finite() {
+            self.skin_width = self.radius * ratio.max(0.0);
+        }
+        self
     }
 
     /// 可站立判据的 `normal.y` 阈值（即 `cos(max_slope_deg)`）。
@@ -203,5 +310,182 @@ impl CharacterConfig {
     pub fn is_walkable(&self, normal: Vec3) -> bool {
         let n = normal.normalize_or_zero();
         n.length_squared() > 0.0 && n.y >= self.min_up_dot()
+    }
+}
+
+// ======================================================================
+// 运动模式（M4 · P1=B）
+// ======================================================================
+
+/// 角色这一刻按哪套力学解算。
+///
+/// **不进场景、不进哈希**：它是执行层事实，真值是宿主持有的 [`CharacterConfig`]。
+/// 两条写入途径（P2 的 A / C）最终都落到同一个字段，解算层只认这一个真值，
+/// 因此「动画通知切」与「脚本命令切」不会打架 —— 谁最后写，谁生效。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MovementMode {
+    /// 步行：重力常开，踩地才跨台阶，越走越低就落下去。
+    #[default]
+    Walking,
+    /// 飞行：重力关闭，竖直方向由 [`HoverConfig`] 的悬停带接管，不跨台阶。
+    Flying,
+}
+
+impl MovementMode {
+    /// 对外文本（命令返回值、`state` 回读、HUD 都用这一份）。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Walking => "walking",
+            Self::Flying => "flying",
+        }
+    }
+
+    /// 文本 → 模式。大小写不敏感，接受若干常见同义词。
+    ///
+    /// 返回 `None` 而不是兜底成 `Walking`：命令面写错一个值必须是**报错**，
+    /// 静默兜底会让「设了却没生效」变成最难查的一类缺陷。
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "walk" | "walking" | "ground" | "grounded" => Some(Self::Walking),
+            "fly" | "flying" | "hover" | "hovering" | "air" => Some(Self::Flying),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for MovementMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+// ======================================================================
+// 悬停参数（M4 · P3=开放命令面）
+// ======================================================================
+
+/// 飞行单位的悬停带：目标高度 + 容差 + 上下界 + 贴合速率。
+///
+/// 全部高度都是**脚底离地高度**（米），不是世界坐标、也不是胶囊中心：
+/// 关卡作者量的是「这个怪浮在地面上方多少」，写世界高度会在换地形后整体失效。
+///
+/// 为什么这些值要开放成命令（P3）而不是写死常量：同一个引擎里，蝙蝠要 0.4 米
+/// 低空掠过、浮空法阵要 2.5 米高悬，硬编码一份常量必然被第二个用例推翻，
+/// 而这套参数不含任何几何判定逻辑，开放出来也没有破坏不变量的风险。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HoverConfig {
+    /// 目标离地高度（米）。
+    pub target_height: f32,
+    /// 容差带半径（米）：偏差落在这条带内就不施加竖直修正，避免逐帧抖动。
+    ///
+    /// §18.6 的验收口径「悬停高度漂移 < 0.01 m」直接拿它当断言阈值，
+    /// 所以默认值必须小于 0.01，否则断言永远成立、等于没验。
+    pub tolerance: f32,
+    /// 离地下界（米）：目标高度被夹到不低于它，防止贴地飞行。
+    pub min_height: f32,
+    /// 离地上界（米）：防止悬停把它顶到天花板里（顶棚仍由竖直扫掠兜底）。
+    pub max_height: f32,
+    /// 弹簧刚度（1/秒）：偏差 → 期望竖直速度的比例系数。
+    pub stiff: f32,
+    /// 竖直贴合速率上限（米/秒）：起降最大爬升 / 下降速度，也是过渡的陡度上限。
+    pub max_rate: f32,
+}
+
+impl Default for HoverConfig {
+    /// 一个「悬浮怪站在地面上方 0.9 米」的默认值。
+    ///
+    /// `stiff = 8` 对应约 0.125 秒的时间常数：一秒内把 1 米偏差收敛到亚毫米，
+    /// 既够快（不会看起来在飘）又不会过冲（纯 P 控制无超调）。
+    fn default() -> Self {
+        Self {
+            target_height: 0.9,
+            tolerance: 0.005,
+            min_height: 0.2,
+            max_height: 3.0,
+            stiff: 8.0,
+            max_rate: 3.0,
+        }
+    }
+}
+
+impl HoverConfig {
+    /// 校验悬停窗口；非法组合在这里拒，`step` 里不再重复判。
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        for (field, value) in [
+            ("hover.target_height", self.target_height),
+            ("hover.tolerance", self.tolerance),
+            ("hover.min_height", self.min_height),
+            ("hover.max_height", self.max_height),
+            ("hover.stiff", self.stiff),
+            ("hover.max_rate", self.max_rate),
+        ] {
+            if !value.is_finite() {
+                return Err(ConfigError::NonFinite { field });
+            }
+        }
+        if self.tolerance <= 0.0 {
+            return Err(ConfigError::NonPositive {
+                field: "hover.tolerance",
+                value: self.tolerance,
+            });
+        }
+        if self.stiff <= 0.0 {
+            return Err(ConfigError::NonPositive {
+                field: "hover.stiff",
+                value: self.stiff,
+            });
+        }
+        if self.max_rate <= 0.0 {
+            return Err(ConfigError::NonPositive {
+                field: "hover.max_rate",
+                value: self.max_rate,
+            });
+        }
+        if self.min_height < 0.0 {
+            return Err(ConfigError::NonPositive {
+                field: "hover.min_height",
+                value: self.min_height,
+            });
+        }
+        let reason = if self.max_height <= self.min_height {
+            Some("上界必须大于下界")
+        } else if self.target_height < self.min_height || self.target_height > self.max_height {
+            Some("目标高度必须落在上下界之间")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(ConfigError::HoverWindow {
+                target: self.target_height,
+                min: self.min_height,
+                max: self.max_height,
+                reason,
+            });
+        }
+        Ok(())
+    }
+
+    /// 把「想去的离地高度」夹进窗口。窗口已校验，`min <= max` 可直用。
+    pub fn clamp_height(&self, height: f32) -> f32 {
+        if height.is_finite() {
+            height.clamp(self.min_height, self.max_height)
+        } else {
+            self.target_height
+        }
+    }
+
+    /// 离地高度偏差 → 期望竖直速度（米/秒）。
+    ///
+    /// 纯 P 控制的理由：带积分的写法会记住「历史偏差」，扑翼循环里动画起伏
+    /// 一旦漏进实体 y，误差会攒成整体爬升；纯 P 无稳态误差累积，且零超调，
+    /// 正好对上 §18.6 「N 圈后漂移 < 0.01 m」这条验收。
+    pub fn velocity_for(&self, error: f32) -> f32 {
+        if !error.is_finite() {
+            return 0.0;
+        }
+        if error.abs() <= self.tolerance {
+            0.0
+        } else {
+            (error * self.stiff).clamp(-self.max_rate, self.max_rate)
+        }
     }
 }

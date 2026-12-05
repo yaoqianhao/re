@@ -8,7 +8,8 @@
 //!
 //! 四条判据的口径（`M2_E_PLAN` §7.3）：
 //!
-//! 1. `commands == 419`（E03 的 413 + prefab 六条），且六条 `since` 均为 `M2-E`。
+//! 1. `commands == 429`（E03 的 413 + prefab 六条 + M2-F05 动画诊断六条 + M4 三条
+//!    + M2-F09 的 `anim_ik_sole`），且六条 prefab 的 `since` 均为 `M2-E`。
 //! 2. 六条**全部归 `Domain::Scene`**：prefab 改的是场景装配结果，不新增域，
 //!    `domains` 计数保持 18。
 //! 3. `rpc` 恰为 `prefab.spawn` + `prefab.info` 两条（`P5` = B），`prefab.define`
@@ -40,12 +41,14 @@ fn prefab_specs() -> Vec<&'static CommandSpec> {
 
 /// 判据 ①：总量配平 + 六条齐全 + 归属里程碑正确。
 #[test]
-fn commands_are_419_and_prefab_has_six_entries() {
+fn commands_are_425_and_prefab_has_six_entries() {
     assert_eq!(
         cmd_spec::all().count(),
-        419,
-        "commands 应为 419（E03 的 413 + prefab 六条）；改本数等于改门禁口径，须同步 \
-         M2_E_PLAN §11.2 与 xtask 的 EXPECTED_COMMANDS"
+        429,
+        "commands 应为 429（E03 的 413 + prefab 六条 + M2-F05 动画诊断六条 + M4 的 \
+         character_mode / character_hover / character_flight 三条 + M2-F09 的 \
+         anim_ik_sole）；改本数等于 \
+         改门禁口径，须同步 M2_E_PLAN §11.2 / M2_F_PLAN 与 xtask 的 EXPECTED_COMMANDS"
     );
 
     let specs = prefab_specs();

@@ -16,6 +16,7 @@ use r3e_core::cmd_spec;
 /// 域文件 → 源码（顺序与 `crates/r3e-script/src/api/` 一致，新增域文件必须加进来）。
 const SOURCES: &[(&str, &str)] = &[
     ("anim_blend", include_str!("../src/api/anim_blend.rs")),
+    ("anim_events", include_str!("../src/api/anim_events.rs")),
     ("anim_morph", include_str!("../src/api/anim_morph.rs")),
     ("anim_sync", include_str!("../src/api/anim_sync.rs")),
     ("audio", include_str!("../src/api/audio.rs")),
@@ -100,17 +101,22 @@ fn 统计与测绘口径一致() {
     // 测绘结论：19 个域文件共 383 次注册、372 个唯一名字（11 处重载）。
     // M2-B01 起 `character` 域并入（+6 唯一名 / +6 次注册），M2-C06 起 `terrain` 域并入
     // （+7 唯一名 / +7 次注册，`terrain.mesh` 只在 RPC 侧、不进脚本），M2-E04 起
-    // `prefab` 域并入（+6 唯一名 / +6 次注册，六条全进脚本、两条带 rpc）。数字变了说明
-    // 有人加了命令却没更新 `docs/m0/M0S2_API_SPLIT.md` 的口径表。
+    // `prefab` 域并入（+6 唯一名 / +6 次注册，六条全进脚本、两条带 rpc）。M2-F05 起
+    // `anim_events` 域并入（+6 唯一名 / +7 次注册，`anim_events` 自带一处重载：
+    // 无参与单实例两版；六条里两条带 rpc）。M4 起 `character_mode` / `character_hover`
+    // / `character_flight` 三条并入（+3 唯一名 / +3 次注册，三条带 rpc）。M2-F09 起
+    // `anim_ik_sole` 并入 `anim` 域（+1 唯一名 / +1 次注册）。数字变了说明有人加了命令却没更新
+    // `docs/m0/M0S2_API_SPLIT.md` 的口径表。
     assert_eq!(
         counts.len(),
-        372,
-        "唯一命令数应为 372（M0 测绘口径 + M2-B01 六条 + M2-C06 七条 + M2-E04 六条）"
+        382,
+        "唯一命令数应为 382（M0 测绘口径 + M2-B01 六条 + M2-C06 七条 + M2-E04 六条 \
+         + M2-F05 六条 + M4 的 character_mode/hover/flight 三条 + M2-F09 的 anim_ik_sole）"
     );
-    assert_eq!(total, 383, "注册次数应为 383（含 11 处重载）");
+    assert_eq!(total, 394, "注册次数应为 394（含 12 处重载）");
     assert_eq!(
         cmd_spec::script_names().count(),
-        372,
+        382,
         "命令表脚本条目数应与注册唯一名一致"
     );
 }

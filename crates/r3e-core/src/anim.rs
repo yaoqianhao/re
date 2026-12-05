@@ -248,6 +248,29 @@ pub struct AnimInstance {
     /// 而层是同时进行的分层动作（上半身攻击、呼吸叠加），合成由
     /// [`crate::Scene::update_animations`] 统一完成。
     pub layers: Vec<crate::anim_blend::AnimLayer>,
+    /// 事件轨道（M2 F02）：从场景 `assets[].anim.events` 拷来的运行期缓存。
+    ///
+    /// 存在**实例**上而不是「按片段查」：同一片段可被多个实例复用，而事件是场景级的
+    /// （D21 FP1=B），不同实例的事件表本来就可以不一样；实例换成另一段片段后，
+    /// 声明里带 `clip` 的事件按名字过滤（见 [`crate::anim_event_fire`]）。
+    pub events: Vec<crate::anim_event::AnimEventDecl>,
+    /// 事件帧率（同 `AnimDecl.fps`）：`None` 按 [`crate::anim_event::DEFAULT_EVENT_FPS`] 折算。
+    pub event_fps: Option<u32>,
+    /// M1：骨架根绑定（`bindings` 里 `node` 落在这些节点上的，平移在采样阶段恒置零）。
+    ///
+    /// 存的是**节点 id** 而不是 `node_index`：`node_index` 是骨架内序号，
+    /// 手工搭骨架 / 测试夹具里常常整列填 0（多个不同节点同号），拿它做身份判定
+    /// 会把根绑定的清零误伤到兄弟节点上。节点 id 在场景内唯一，才是可靠口径。
+    ///
+    /// 为空时 [`crate::Scene::update_animations`] 会按场景层级自动推断一次并回填
+    /// （见 `Scene::resolve_anim_root_nodes`）：层级上再没有其它绑定节点做祖先的那些
+    /// 就是根。显式写死优先，用于脚本手工造的骨架。
+    pub root_nodes: Vec<crate::NodeId>,
+    /// 两骨骼 IK 运行期状态（M2 F04）：声明 + 每帧计数。
+    ///
+    /// 未声明 `ik` 时 `update_animations` 尾部那次 `apply_foot_ik` 在首次扫描后就返回，
+    /// 逐帧姿态与 F02 / F03 一致（判据④）。
+    pub ik: crate::anim_ik::IkState,
 }
 
 impl AnimInstance {
@@ -262,6 +285,10 @@ impl AnimInstance {
             playing: true,
             fade: None,
             layers: Vec::new(),
+            events: Vec::new(),
+            event_fps: None,
+            root_nodes: Vec::new(),
+            ik: Default::default(),
         }
     }
 

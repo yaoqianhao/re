@@ -176,6 +176,49 @@ fn 两套后端对同一场地给出同一答案() {
     assert!(near(a.2, b.2), "命中距离应一致：{} vs {}", a.2, b.2);
 }
 
+/// 非方网格：`cols = 9`（X）、`rows = 4`（Z），高度同时随 X 和 Z 变化。
+///
+/// 存在意义：把 `heights` 搬进 parry 的 `Array2` 时行列写反，平方网格（既有夹具与
+/// 用例几乎都是 21×21）算术上碰巧相同，只有非方网格能揭出来——写反轻则越界 panic，
+/// 重则把 X/Z 轴对调，让射线打到一条不对的坡上。
+fn ridge() -> HeightField {
+    let (cols, rows) = (9usize, 4usize);
+    let mut heights = Vec::with_capacity(cols * rows);
+    for z in 0..rows {
+        for x in 0..cols {
+            heights.push(6.0 + 0.5 * x as f32 + 2.0 * z as f32);
+        }
+    }
+    HeightField::new(-4.0, -1.5, 1.0, cols, rows, heights).expect("非方网格应合法")
+}
+
+#[test]
+fn 非方网格_两套后端都按原x_z顺序建面() {
+    let field = ridge();
+    assert_ne!(field.cols(), field.rows(), "本用例必须是非方网格");
+    let probes = [(-3.0, -1.0), (0.0, 0.0), (3.5, 1.0), (-4.0, 1.5)];
+    for kind in selectable() {
+        let mut physics = empty(kind);
+        physics.set_heightfield(Some(field.clone()));
+        for (x, z) in probes {
+            let want = field.height_at(x, z).expect("场内应有解析值");
+            let got = physics.sample_ground(x, z).expect("应有地面").height;
+            assert!(
+                near(got, want),
+                "{kind:?} ({x}, {z}) 地面高度 {got} vs 解析 {want}"
+            );
+            let hit = physics
+                .cast_ray(&CastRay::new(Vec3::new(x, 20.0, z), Vec3::NEG_Y, 40.0))
+                .expect("应命中非方网格地形");
+            assert!(
+                near(20.0 - hit.distance, want),
+                "{kind:?} ({x}, {z}) 射线命中 y {} vs 解析 {want}",
+                20.0 - hit.distance
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------- 地面采样合成
 
 #[test]

@@ -97,6 +97,7 @@ fn walk_track(kind: PhysicsKind, frames: usize) -> Vec<[u32; 3]> {
     let intent = MoveIntent {
         wish_dir: Vec3::ZERO,
         jump: false,
+        external: Vec3::ZERO,
     };
     for _ in 0..60 {
         solver().step(&config(), &mut state, intent, FIXED_DT, port.as_ref());
@@ -107,6 +108,7 @@ fn walk_track(kind: PhysicsKind, frames: usize) -> Vec<[u32; 3]> {
     let forward = MoveIntent {
         wish_dir: Vec3::X,
         jump: false,
+        external: Vec3::ZERO,
     };
     for _ in 0..frames {
         solver().step(&config(), &mut state, forward, FIXED_DT, port.as_ref());

@@ -8,7 +8,7 @@ use std::time::{Instant, SystemTime};
 
 use crate::asset_scene::*;
 use gilrs::{Axis, Button};
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use r3e_asset::AssetLibrary;
 use r3e_audio::{Audio, ListenerPose};
 use r3e_core::envmap::{self, EnvironmentMapSettings, HdrImage};
@@ -19,8 +19,8 @@ use r3e_core::input::{
 };
 use r3e_core::mesh::TextureImage;
 use r3e_core::{
-    AnimDecl, MeshAabbCache, MeshData, MeshProvider, MeshRef, NodeId, Scene, SceneArchive,
-    SceneCommand, SceneStack, StackEntry, UiInteraction,
+    AlignProbe, AnimDecl, LocomotionKind, MeshAabbCache, MeshData, MeshProvider, MeshRef, NodeId,
+    Scene, SceneArchive, SceneCommand, SceneStack, StackEntry, UiInteraction,
 };
 use r3e_doc::{mix_u64, Document, FNV_OFFSET};
 use r3e_physics::{Physics, PhysicsConfig};
@@ -312,6 +312,11 @@ pub struct EngineApp {
     probe_snapshot: Vec<(String, Vec3)>,
     /// 蒙皮质心底账（名称 → 质心），与 `probe_snapshot` 同理用于算位移。
     probe_skin_snapshot: Vec<(String, Vec3)>,
+    /// §18.7 一致性断言探针（M6）：每 [`r3e_core::ALIGN_SAMPLE_EVERY`] 帧比对一次
+    /// 「实体世界坐标」与「蒙皮网格 AABB 中心世界坐标」的漂移，记账 + 峰值进 HUD。
+    align_probe: AlignProbe,
+    /// 最近一次 HUD 输出的帧号，用于周期性刷 HUD（不回放日志热循环）。
+    align_hud_frame: u64,
     /// 请求在本次事件处理结束后退出事件循环。
     exit_pending: bool,
     /// 编辑器请求服务端；`--rpc-port` 未指定（或绑定失败）时为 `None`。
@@ -655,6 +660,8 @@ impl EngineApp {
             probe_logged: false,
             probe_snapshot: Vec::new(),
             probe_skin_snapshot: Vec::new(),
+            align_probe: AlignProbe::new(LocomotionKind::Ground),
+            align_hud_frame: 0,
             exit_pending: false,
             editor,
             fixed_dt: None,
@@ -985,6 +992,7 @@ impl EngineApp {
             self.scene
                 .borrow_mut()
                 .write(|s| s.update_world_transforms());
+            // 4.5) 粒子：世界矩阵当帧有效后再推进模拟，绑定节点的位置不会慢一帧。
             let particle_start = self.quality_capture.as_ref().map(|_| Instant::now());
             let particle_errors = self.particles.update(&self.scene.borrow(), dt);
             if let Some(start) = particle_start {
@@ -997,6 +1005,9 @@ impl EngineApp {
             if self.quality_error.is_some() {
                 return;
             }
+
+            // 4.6) §18.7 一致性断言（M6）：世界矩阵刚定稿，此刻量「实体 × 网格」漂移才准。
+            self.sample_skin_align();
         }
 
         // 音频空间化（§12 第十项）：听者跟着活动相机走、声源位置从绑定节点灌，
@@ -1067,8 +1078,16 @@ impl EngineApp {
                     "音频静默".to_string()
                 }
             };
+            // §18.7 HUD：标题栏常驻「对齐峰值 / 阈值」与违约次数，肉眼就能判命中。
+            let align_tag = {
+                let s = self.align_probe.stats();
+                format!(
+                    "对齐 {:.3}m / 阈值 {:.3}m / 违约 {}",
+                    s.peak, s.threshold, s.violations
+                )
+            };
             window.set_title(&format!(
-                "r3e — Rust 3D Engine  |  {} 物件 / {} draw / {:.1} ms  |  {}  |  {}  |  {}  |  {}",
+                "r3e — Rust 3D Engine  |  {} 物件 / {} draw / {:.1} ms  |  {}  |  {}  |  {}  |  {}  |  {}",
                 stats.instances,
                 stats.draw_calls,
                 self.last_dt_ms,
@@ -1079,7 +1098,8 @@ impl EngineApp {
                 },
                 pad_tag,
                 phys_tag,
-                audio_tag
+                audio_tag,
+                align_tag
             ));
         } else if self.quality_capture.is_some() {
             quality_render_error = Some("window or renderer unavailable".to_owned());
@@ -1601,77 +1621,24 @@ impl EngineApp {
         self.log_skin_probe(tag);
     }
 
-    /// 蒙皮探针：用关节矩阵在 CPU 上重算一遍顶点质心。
-    ///
-    /// 这是「网格真的在形变」的数值证据 —— 骨骼位移非零只说明节点在动，
-    /// 质心跟着动才说明 joints/weights 与 skinning 矩阵链路通了。
-    fn log_skin_probe(&mut self, tag: &str) {
-        let mut centroids: Vec<(String, Vec3)> = Vec::new();
-        {
-            let scene = self.scene.borrow();
-            if scene.skins.is_empty() {
-                log::info!("[{tag}] 无蒙皮实例");
-                return;
-            }
-            for skin in &scene.skins {
-                let Some(node) = scene.get(skin.mesh_node) else {
-                    continue;
-                };
-                let model = node.world;
-                let library = self.assets.borrow();
-                let Some(data) = library.mesh_data(node.mesh) else {
-                    continue;
-                };
-                let mut sum = Vec3::ZERO;
-                let mut count = 0usize;
-                for v in &data.vertices {
-                    if !v.is_skinned() {
-                        continue;
-                    }
-                    let mut blended = Mat4::ZERO;
-                    for k in 0..r3e_core::MAX_JOINTS_PER_VERTEX {
-                        let w = v.weights[k];
-                        let j = v.joints[k] as usize;
-                        if w <= 0.0 || j >= skin.joint_matrices.len() {
-                            continue;
-                        }
-                        blended += skin.joint_matrices[j] * w;
-                    }
-                    sum += model.transform_point3(blended.transform_point3(v.position()));
-                    count += 1;
-                }
-                if count == 0 {
-                    continue;
-                }
-                let centroid = sum / count as f32;
-                log::info!(
-                    "[{tag}] 蒙皮 `{}`：{} 关节 / {count} 顶点参与，质心 ({:.4}, {:.4}, {:.4})，最大偏差 {:.4}",
-                    skin.name,
-                    skin.joint_count(),
-                    centroid.x,
-                    centroid.y,
-                    centroid.z,
-                    skin.max_deviation()
-                );
-                centroids.push((skin.name.clone(), centroid));
-            }
-        }
+    /// §18.7 / M6 一致性断言：把「实体 × 网格」的漂移量交给探针记账（实现见 [`crate::probe`]）。
+    fn sample_skin_align(&mut self) {
+        let scene = self.scene.borrow();
+        let library = self.assets.borrow();
+        crate::probe::tick_align_probe(
+            &mut self.align_probe,
+            &mut self.align_hud_frame,
+            self.frame_index,
+            &scene,
+            &library,
+        );
+    }
 
-        if self.probe_skin_snapshot.is_empty() {
-            self.probe_skin_snapshot = centroids;
-        } else {
-            for (name, now) in &centroids {
-                let Some((_, base)) = self.probe_skin_snapshot.iter().find(|(n, _)| n == name)
-                else {
-                    continue;
-                };
-                log::info!(
-                    "[{tag}] 蒙皮质心位移 `{}`：{:.4}（对比基准帧）",
-                    name,
-                    (*now - *base).length()
-                );
-            }
-        }
+    /// 蒙皮探针：用关节矩阵重算顶点质心（实现见 [`crate::probe`]）。
+    fn log_skin_probe(&mut self, tag: &str) {
+        let scene = self.scene.borrow();
+        let library = self.assets.borrow();
+        crate::probe::log_skin_probe(tag, &scene, &library, &mut self.probe_skin_snapshot);
     }
 
     /// 把场景里声明了 `physics` 段的物件绑成刚体（世代或结构变化时才真绑）。

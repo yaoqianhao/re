@@ -510,6 +510,49 @@ pub(super) fn dispatch_scene(
                 Err(f) => Response::fail(id, f),
             }
         }
+        // ---------------- M2-F05：动画诊断面 ----------------
+        // 两条都是只读采样：读事件快照不消费队列、读 IK 计数不推进解算。参数键统一
+        // 用 `instance`（不是 `node`）——诊断的对象是动画实例而不是节点，混用会让
+        // 「实例名当节点名传」看起来能用、实际永远查不到。
+        "anim.events" => {
+            let instance = match opt_str(params, "instance") {
+                Ok(v) => v.map(|s| s.to_string()),
+                Err(f) => return Response::fail(id, f),
+            };
+            let limit = match param(params, "limit") {
+                None | Some(Value::Null) => None,
+                Some(v) => match v.as_u64() {
+                    Some(n) => Some(n as usize),
+                    None => {
+                        return Response::fail(
+                            id,
+                            RpcFailure::invalid_params("参数 `limit` 应为非负整数"),
+                        )
+                    }
+                },
+            };
+            match api.anim_events(instance.as_deref(), limit) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
+        // `instance` 必填：IK 链是「某个实例的腿」，没有「全部实例」这个有意义的默认。
+        "anim.ik" => {
+            let instance = match require_str(params, "instance") {
+                Ok(s) if !s.trim().is_empty() => s,
+                Ok(_) => {
+                    return Response::fail(
+                        id,
+                        RpcFailure::invalid_params("参数 `instance` 不能为空"),
+                    )
+                }
+                Err(f) => return Response::fail(id, f),
+            };
+            match api.anim_ik(instance) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
         _ => media::dispatch_media(api, id, params, method, raw),
     }
 }

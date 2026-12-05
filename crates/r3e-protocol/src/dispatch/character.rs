@@ -117,8 +117,63 @@ pub(super) fn dispatch_character(
             Ok(r) => Response::ok(id, r),
             Err(f) => Response::fail(id, f),
         },
+        // ── M4 飞行专项 ────────────────────────────────────────────────
+        "character.mode" => {
+            let node = match require_str(params, "node") {
+                Ok(v) => v.to_string(),
+                Err(f) => return Response::fail(id, f),
+            };
+            let mode = match require_str(params, "mode") {
+                Ok(v) => v.to_string(),
+                Err(f) => return Response::fail(id, f),
+            };
+            match api.character_mode(CharacterModeQuery { node, mode }) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
+        "character.hover" => {
+            let node = match require_str(params, "node") {
+                Ok(v) => v.to_string(),
+                Err(f) => return Response::fail(id, f),
+            };
+            let hover = match hover_params(params) {
+                Ok(v) => v,
+                Err(f) => return Response::fail(id, f),
+            };
+            match api.character_hover(CharacterHoverQuery { node, hover }) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
+        "character.flight" => {
+            let node = match require_str(params, "node") {
+                Ok(v) => v.to_string(),
+                Err(f) => return Response::fail(id, f),
+            };
+            match api.character_flight(CharacterNameQuery { node }) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
         _ => terrain::dispatch_terrain(api, id, params, method, raw),
     }
+}
+
+/// 解析七个悬停参数：全部必填。
+///
+/// 缺一个就报缺哪个——不填缺省值，理由见 `CharacterHoverParams` 的文档：
+/// 悬停窗口是一个互相约束的整体，缺省补值只会把「少传了」伪装成「就是这样」。
+fn hover_params(params: &Value) -> Result<CharacterHoverParams, RpcFailure> {
+    Ok(CharacterHoverParams {
+        target_height: require_f32(params, "targetHeight")?,
+        tolerance: require_f32(params, "tolerance")?,
+        min_height: require_f32(params, "minHeight")?,
+        max_height: require_f32(params, "maxHeight")?,
+        stiff: require_f32(params, "stiff")?,
+        max_rate: require_f32(params, "maxRate")?,
+        transition: require_f32(params, "transition")?,
+    })
 }
 
 /// 解析五个几何参数：全缺省是合法的（`create` 走缺省、`config` 等于不改）。

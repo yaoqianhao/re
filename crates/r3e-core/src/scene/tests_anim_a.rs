@@ -34,12 +34,8 @@ fn clip_with_move() -> AnimClip {
 #[test]
 fn instance_advances_and_writes_node_transform() {
     let mut scene = Scene::new();
-    let id = scene
-        .spawn(ObjectDesc {
-            name: "arm".to_string(),
-            ..Default::default()
-        })
-        .unwrap();
+    // M1：arm 挂在静止骨架根下 —— 它不是根，平移照旧按片段写回（断言口径不变）
+    let (root, id) = rooted_bone!(&mut scene, "arm");
     let mut inst = AnimInstance::new("demo/walk", std::sync::Arc::new(clip_with_move()));
     inst.bindings = vec![crate::anim::AnimBinding {
         node: id,
@@ -47,6 +43,7 @@ fn instance_advances_and_writes_node_transform() {
         path: "root/arm".to_string(),
         track: 0,
     }];
+    inst.root_nodes = vec![root];
     scene.add_anim_instance(inst);
 
     scene.update_animations(0.25);
@@ -63,12 +60,8 @@ fn instance_advances_and_writes_node_transform() {
 #[test]
 fn stop_keeps_pose_and_speed_scales_time() {
     let mut scene = Scene::new();
-    let id = scene
-        .spawn(ObjectDesc {
-            name: "arm".to_string(),
-            ..Default::default()
-        })
-        .unwrap();
+    // M1：arm 挂在静止骨架根下 —— 它不是根，平移照旧按片段写回（断言口径不变）
+    let (root, id) = rooted_bone!(&mut scene, "arm");
     let mut inst = AnimInstance::new("demo/walk", std::sync::Arc::new(clip_with_move()));
     inst.bindings = vec![crate::anim::AnimBinding {
         node: id,
@@ -77,6 +70,7 @@ fn stop_keeps_pose_and_speed_scales_time() {
         track: 0,
     }];
     inst.looping = false;
+    inst.root_nodes = vec![root];
     scene.add_anim_instance(inst);
 
     assert!(scene.set_anim_speed("demo/walk", 2.0));
@@ -92,12 +86,8 @@ fn stop_keeps_pose_and_speed_scales_time() {
 #[test]
 fn non_looping_stops_at_end() {
     let mut scene = Scene::new();
-    let id = scene
-        .spawn(ObjectDesc {
-            name: "arm".to_string(),
-            ..Default::default()
-        })
-        .unwrap();
+    // M1：arm 挂在静止骨架根下 —— 它不是根，平移照旧按片段写回（断言口径不变）
+    let (root, id) = rooted_bone!(&mut scene, "arm");
     let mut inst = AnimInstance::new("demo/walk", std::sync::Arc::new(clip_with_move()));
     inst.bindings = vec![crate::anim::AnimBinding {
         node: id,
@@ -106,6 +96,7 @@ fn non_looping_stops_at_end() {
         track: 0,
     }];
     inst.looping = false;
+    inst.root_nodes = vec![root];
     scene.add_anim_instance(inst);
 
     scene.update_animations(3.0);
@@ -117,12 +108,8 @@ fn non_looping_stops_at_end() {
 #[test]
 fn switching_clip_rebinds_tracks() {
     let mut scene = Scene::new();
-    let id = scene
-        .spawn(ObjectDesc {
-            name: "arm".to_string(),
-            ..Default::default()
-        })
-        .unwrap();
+    // M1：arm 挂在静止骨架根下 —— 它不是根，平移照旧按片段写回（断言口径不变）
+    let (root, id) = rooted_bone!(&mut scene, "arm");
 
     // 两个片段共用同一节点（下标 1 / 路径 root/arm），但终点位移不同
     let mut run = clip_with_move();
@@ -140,6 +127,7 @@ fn switching_clip_rebinds_tracks() {
         path: "root/arm".to_string(),
         track: 0,
     }];
+    inst.root_nodes = vec![root];
     scene.add_anim_instance(inst);
 
     assert_eq!(scene.anim_clip_names("demo"), vec!["run", "walk"]);
@@ -160,12 +148,8 @@ fn switching_clip_rebinds_tracks() {
 /// walk（x: 0→10）与 run（x: 0→20）共用同一节点，用于交叉淡入断言。
 fn fade_scene() -> (Scene, NodeId) {
     let mut scene = Scene::new();
-    let id = scene
-        .spawn(ObjectDesc {
-            name: "arm".to_string(),
-            ..Default::default()
-        })
-        .unwrap();
+    // M1：arm 挂在静止骨架根下 —— 它不是根，平移照旧按片段写回（断言口径不变）
+    let (root, id) = rooted_bone!(&mut scene, "arm");
 
     let walk = clip_with_move();
     let mut run = clip_with_move();
@@ -182,6 +166,7 @@ fn fade_scene() -> (Scene, NodeId) {
         path: "root/arm".to_string(),
         track: 0,
     }];
+    inst.root_nodes = vec![root];
     scene.add_anim_instance(inst);
     (scene, id)
 }
@@ -255,12 +240,8 @@ fn cross_fade_keeps_old_track_when_new_clip_lacks_it() {
 #[test]
 fn dead_node_bindings_are_pruned() {
     let mut scene = Scene::new();
-    let id = scene
-        .spawn(ObjectDesc {
-            name: "arm".to_string(),
-            ..Default::default()
-        })
-        .unwrap();
+    // M1：arm 挂在静止骨架根下 —— 它不是根，平移照旧按片段写回（断言口径不变）
+    let (_root, id) = rooted_bone!(&mut scene, "arm");
     let mut inst = AnimInstance::new("demo/walk", std::sync::Arc::new(clip_with_move()));
     inst.bindings = vec![crate::anim::AnimBinding {
         node: id,

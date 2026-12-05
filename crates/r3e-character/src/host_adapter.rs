@@ -23,17 +23,28 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use glam::Vec3;
-use r3e_core::host::{CharReq, CharRsp, CharacterHost, CharacterStateDto, CharacterStatsDto};
+use r3e_core::host::{
+    CharReq, CharRsp, CharacterFlightDto, CharacterHost, CharacterStateDto, CharacterStatsDto,
+    HoverDto,
+};
 use r3e_core::{CharacterSpec, Node};
-use r3e_physics::port::{MoveIntent, PhysicsQueryPort};
+use r3e_physics::port::{Capsule, CharacterPort, MoveIntent, MoveOutcome, PhysicsQueryPort};
 
-use crate::config::CharacterConfig;
+use crate::config::{CharacterConfig, HoverConfig, MovementMode};
 use crate::contract::CharacterSolver;
 use crate::state::CharacterState;
-use crate::step::KinematicSolver;
+use crate::step::{KinematicSolver, EXTERNAL_MAX_STEP};
 
 /// 后端名：如实告诉调用方「接的是运动学求解器」。
 const BACKEND: &str = "kinematic";
+
+/// 查询胶囊的皮肤宽度占半径的比例（方案 §18.5.3 给的经验值 10%）。
+///
+/// 为什么不写进 [`CharacterConfig::default`]：默认值是**所有**调用方（含几十条
+/// 几何判据）的基准，一处改动会让贴墙距离、起点重叠判定整体漂移 0.03 米，
+/// 排查成本远大于收益。运行态需要这份余量（贴墙不抖、起点不误判成卡住），
+/// 所以在「场景配置 → 求解器配置」这一层显式打开，改动范围只到真宿主。
+const SKIN_RATIO: f32 = 0.1;
 
 /// 场景配置 → 求解器配置。
 ///
@@ -49,6 +60,7 @@ fn config_of(spec: &CharacterSpec) -> CharacterConfig {
         snap_distance: spec.snap_distance,
         ..CharacterConfig::default()
     }
+    .with_skin_ratio(SKIN_RATIO)
 }
 
 /// 节点的出生脚底坐标。
@@ -75,10 +87,45 @@ struct Ctrl {
     state: CharacterState,
 }
 
+/// 公共契约里的悬停参数 → 求解器配置。
+///
+/// 两层结构不是重复：`HoverDto` 住 `r3e-core`（脚本 / RPC 只认识它），
+/// `HoverConfig` 住本 crate（求解器只认识它），中间这一跳是分层代价，
+/// 换来 `r3e-script` 不必依赖 `r3e-character`。
+fn hover_of(dto: HoverDto) -> HoverConfig {
+    HoverConfig {
+        target_height: dto.target_height as f32,
+        tolerance: dto.tolerance as f32,
+        min_height: dto.min_height as f32,
+        max_height: dto.max_height as f32,
+        stiff: dto.stiff as f32,
+        max_rate: dto.max_rate as f32,
+    }
+}
+
+/// 求解器配置 → 公共契约里的悬停参数（回读用）。
+fn hover_dto_of(cfg: &HoverConfig, transition: f32) -> HoverDto {
+    HoverDto {
+        target_height: cfg.target_height as f64,
+        tolerance: cfg.tolerance as f64,
+        min_height: cfg.min_height as f64,
+        max_height: cfg.max_height as f64,
+        stiff: cfg.stiff as f64,
+        max_rate: cfg.max_rate as f64,
+        transition: transition as f64,
+    }
+}
+
 /// 累计统计与全部控制器。
 #[derive(Default)]
 struct Inner {
     ctrls: BTreeMap<String, Ctrl>,
+    /// 待消费的外力位移（按节点名），每帧取走一次。
+    ///
+    /// 用「累积 + 取走」而不是「每帧由调用方直接传」：击退 / 风 / 载具拖带的
+    /// 生产者散落在脚本、战斗、物理多个子系统，它们手里不该有 `MoveIntent`；
+    /// 攒到一次求解里叠加，也避免同一帧多次推动被扫掠重复裁剪。
+    pending_external: BTreeMap<String, Vec3>,
     steps: u64,
     blocked: u64,
     step_ups: u64,
@@ -138,6 +185,24 @@ impl CharacterRuntime {
         self.inner.borrow().ctrls.len()
     }
 
+    /// 给某个角色追加一次外力位移（世界空间，米），下一帧求解时消费。
+    ///
+    /// 累积语义：同一帧多次调用会相加；竖直分量同样走竖直结算，所以「向上击飞」
+    /// 也会被顶棚挡住，不会穿出屋顶。返回 `false` 表示该名字没有控制器，
+    /// 调用方（战斗 / 环境系统）据此判断是否算错了对象，而不是静默丢弃。
+    pub fn push_external(&self, name: &str, delta: Vec3) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if !inner.ctrls.contains_key(name) {
+            return false;
+        }
+        let slot = inner
+            .pending_external
+            .entry(name.to_string())
+            .or_insert(Vec3::ZERO);
+        *slot += delta;
+        true
+    }
+
     /// 按节点配置建立/刷新控制器。返回是否成功建立。
     fn bind(&self, node: &Node) -> bool {
         let Some(spec) = node.character else {
@@ -175,6 +240,12 @@ impl CharacterRuntime {
     fn step(&self, node: &Node, wish: [f64; 2], jump: bool, dt: f64) -> Option<CharacterStateDto> {
         let mut inner = self.inner.borrow_mut();
 
+        // 外力每帧取走一次：留在表里会变成「越滚越快」的隐形推力。
+        let external = inner
+            .pending_external
+            .remove(&node.name)
+            .unwrap_or(Vec3::ZERO);
+
         // 控制器只在这一块里可变借用：借完就把快照拿出来，统计字段才能再借一次。
         let (snapshot, blocked, step_up) = {
             let ctrl = inner.ctrls.get_mut(&node.name)?;
@@ -190,6 +261,7 @@ impl CharacterRuntime {
             let intent = MoveIntent {
                 wish_dir: Vec3::new(wish[0] as f32, 0.0, wish[1] as f32),
                 jump,
+                external,
             };
             let port: &dyn PhysicsQueryPort = &*self.physics;
             // TEMP-DIAG（定位真窗口不贴地，定位后删除）
@@ -227,6 +299,113 @@ impl CharacterRuntime {
         }
         Some(snapshot)
     }
+
+    /// 按给定位移推进一次（§19 F08）：走与 [`Self::step`] 同一套水平扫掠与竖直结算，
+    /// 但**不碰**竖直速度、运动模式包络与外力队列。
+    ///
+    /// 为什么不能直接复用 `step`（把位移塞进 `external`）：`step` 的竖直分支会先做
+    /// 重力积分再结算，脚本 `set_pos(x, y, z)` 就会「落到 y 之后立刻再掉一截」；
+    /// 而且 `external` 会被 [`EXTERNAL_MAX_STEP`] 截断成 8 米，`set_pos` 到 20 米外的
+    /// 用法会静默变成只挪 8 米。这里的处理办法是**分段**推进（每段 ≤ 8 米），
+    /// 段与段之间不积速度，位移总量因此完整，而穿墙概率仍按单段距离控制。
+    ///
+    /// 三个刻意关掉的能力，每个都对应一次具体症状：
+    /// * **不跨台阶**（`max_step = 0`）：台阶是「脚下有实面时主动抬升」，格定位移没有
+    ///   这个语义；放开会让贴墙的一帧位移莫名抬高一个台阶高度。
+    /// * **不吸附**（`snap = 0`）：`move_by(y = -0.5)` 会被吸附吃掉，「想下沉却不下沉」。
+    /// * **不写 `velocity_y`**：`set_pos` 不是「从这儿继续掉」，速度留给后续 `step` 解算。
+    fn nudge(&self, name: &str, delta: Vec3, dt: f32) -> Option<CharacterStateDto> {
+        let mut inner = self.inner.borrow_mut();
+        let (snapshot, blocked_any, step_up_any) = {
+            let ctrl = inner.ctrls.get_mut(name)?;
+            let port: &dyn PhysicsQueryPort = &*self.physics;
+            let dt = if dt.is_finite() && dt > 0.0 {
+                dt.min(crate::MAX_DT)
+            } else {
+                crate::FIXED_DT
+            };
+            // 非有限位移整段丢弃：一帧 NaN 会把脚底坐标污染成永久 NaN，
+            // 之后所有胶囊查询都回「不可站」，症状离调用点很远。
+            let mut remaining = if delta.is_finite() { delta } else { Vec3::ZERO };
+            let mut center = ctrl.state.center(&ctrl.config);
+            let mut grounded = ctrl.state.grounded;
+            let mut normal = ctrl.state.ground_normal;
+            let mut blocked_any = false;
+            let mut step_up_any = 0.0f32;
+
+            while remaining.length_squared() > 0.0 {
+                let len = remaining.length();
+                let chunk = if len > EXTERNAL_MAX_STEP {
+                    remaining * (EXTERNAL_MAX_STEP / len)
+                } else {
+                    remaining
+                };
+                remaining -= chunk;
+
+                let capsule = ctrl.config.capsule(center);
+                let horiz = Vec3::new(chunk.x, 0.0, chunk.z);
+                let mut after_h = capsule;
+                if horiz.length_squared() > 0.0 {
+                    let (next, blocked, step_up) = port.move_horizontal(
+                        &capsule,
+                        horiz.normalize_or_zero(),
+                        horiz.length(),
+                        0.0,
+                        ctrl.config.min_up_dot(),
+                    );
+                    after_h = Capsule::new(next, capsule.half_height, capsule.radius);
+                    blocked_any |= blocked;
+                    step_up_any = step_up_any.max(step_up);
+                    // 贴墙即停：脚本挪 10 米撞墙就该停在墙面，不能把剩余位移
+                    // 交给下一段「沿着墙滑」——那等于给脚本偷偷加了滑动语义。
+                    if blocked {
+                        center = next;
+                        break;
+                    }
+                }
+                if chunk.y == 0.0 {
+                    // 竖直分量为 0 只做一次落地探测：位置不变，`grounded` 刷新到当下，
+                    // 免得「脚本挪完角色还拿着 3 帧前的落地状态」。
+                    let (next, g, n) = port.settle_vertical(&after_h, 0.0, dt, 0.0);
+                    center = next;
+                    grounded = g;
+                    normal = n;
+                } else {
+                    // 手里是位移、端口要速度：`chunk.y / dt` 换算后 `settle_vertical`
+                    // 内部再做 `速度 * dt` 正好还原成本段位移。
+                    let speed = chunk.y / dt;
+                    let (next, g, n) = port.settle_vertical(&after_h, speed, dt, 0.0);
+                    center = next;
+                    grounded = g;
+                    normal = n;
+                }
+            }
+
+            let grounded = grounded && ctrl.config.is_walkable(normal);
+            ctrl.state.apply(
+                &ctrl.config,
+                &MoveOutcome {
+                    position: center,
+                    grounded,
+                    ground_normal: if grounded { normal } else { Vec3::ZERO },
+                    blocked: blocked_any,
+                    step_up: step_up_any,
+                },
+            );
+            (Inner::snapshot(ctrl), blocked_any, step_up_any)
+        };
+
+        // 统计口径：`nudge` **不计** `steps`（那不是一帧物理推进，把它算进去会让
+        // 「每秒步数」这条断言凭空变高），但被挡与台阶抬升如实记账 ——
+        // 「脚本挪不动」要靠 `blocked` 计数才查得出来。
+        if blocked_any {
+            inner.blocked += 1;
+        }
+        if step_up_any > 0.0 {
+            inner.step_ups += 1;
+        }
+        Some(snapshot)
+    }
 }
 
 impl CharacterHost for CharacterRuntime {
@@ -234,7 +413,11 @@ impl CharacterHost for CharacterRuntime {
         match req {
             CharReq::Bind { node } => CharRsp::Bool(self.bind(node)),
             CharReq::Unbind { name } => {
-                CharRsp::Bool(self.inner.borrow_mut().ctrls.remove(name).is_some())
+                let mut inner = self.inner.borrow_mut();
+                // 外力跟着控制器一起走：解绑后留着，同名新角色一上场就被上一轮
+                // 的击退推一下，属于最难查的那种「只在复活瞬间出现」的位移。
+                inner.pending_external.remove(name);
+                CharRsp::Bool(inner.ctrls.remove(name).is_some())
             }
             CharReq::Step {
                 node,
@@ -246,6 +429,11 @@ impl CharacterHost for CharacterRuntime {
                 let inner = self.inner.borrow();
                 CharRsp::State(inner.ctrls.get(name).map(Inner::snapshot))
             }
+            CharReq::Nudge { name, delta, dt } => CharRsp::State(self.nudge(
+                name,
+                Vec3::new(delta[0] as f32, delta[1] as f32, delta[2] as f32),
+                dt as f32,
+            )),
             CharReq::Teleport { name, position } => {
                 let mut inner = self.inner.borrow_mut();
                 match inner.ctrls.get_mut(name) {
@@ -270,6 +458,56 @@ impl CharacterHost for CharacterRuntime {
                     blocked: inner.blocked,
                     step_ups: inner.step_ups,
                 })
+            }
+            CharReq::SetMode { name, mode } => {
+                // 解析失败与控制器不存在都回 `false`：词表是编译期常量，
+                // 写错属于脚本 bug，不需要运行期另一种应答形态（见 trait 文档）。
+                match MovementMode::parse(mode) {
+                    Some(want) => {
+                        let mut inner = self.inner.borrow_mut();
+                        match inner.ctrls.get_mut(name) {
+                            Some(ctrl) => {
+                                // 只改终态，**不动** `state.mode_blend`：
+                                // 包络从当前值出发推进，切回步行时不会一帧掉回地面。
+                                ctrl.config.movement_mode = want;
+                                CharRsp::Bool(true)
+                            }
+                            None => CharRsp::Bool(false),
+                        }
+                    }
+                    None => CharRsp::Bool(false),
+                }
+            }
+            CharReq::SetHover { name, hover } => {
+                let cfg = hover_of(hover);
+                let transition = hover.transition as f32;
+                let mut inner = self.inner.borrow_mut();
+                match inner.ctrls.get_mut(name) {
+                    Some(ctrl) => {
+                        // 先在副本上整体校验再落地：只让「本次参数非法」挡住本次设置，
+                        // 不与控制器里其它历史字段连坐，也不会留下半生效的配置。
+                        let mut probe = ctrl.config;
+                        probe.hover = cfg;
+                        probe.mode_transition = transition;
+                        if probe.validate().is_err() {
+                            CharRsp::Bool(false)
+                        } else {
+                            ctrl.config = probe;
+                            CharRsp::Bool(true)
+                        }
+                    }
+                    None => CharRsp::Bool(false),
+                }
+            }
+            CharReq::Flight { name } => {
+                let inner = self.inner.borrow();
+                CharRsp::Flight(inner.ctrls.get(name).map(|ctrl| CharacterFlightDto {
+                    mode: ctrl.config.movement_mode.as_str().to_string(),
+                    blend: ctrl.state.mode_blend as f64,
+                    hover: hover_dto_of(&ctrl.config.hover, ctrl.config.mode_transition),
+                    hover_target_y: ctrl.state.hover_target_y.map(|y| y as f64),
+                    hover_error: ctrl.state.hover_error as f64,
+                }))
             }
             CharReq::Backend => CharRsp::Text(BACKEND.to_string()),
         }
@@ -415,5 +653,66 @@ mod tests {
         let rt = runtime();
         assert_eq!(rt.backend(), "kinematic");
         assert_eq!(rt.stats().controllers, 0);
+    }
+
+    /// 外力：只认已注册角色、同帧累加、只消费一帧、解绑即丢弃。
+    #[test]
+    fn external_is_accumulated_consumed_once_and_dropped() {
+        let rt = runtime();
+        let node = hero(CharacterSpec::new());
+        assert!(
+            !rt.push_external("hero", glam::Vec3::new(1.0, 0.0, 0.0)),
+            "没有控制器时必须返回 false，让调用方发现对象写错了"
+        );
+        assert!(rt.bind(&node));
+
+        assert!(rt.push_external("hero", glam::Vec3::new(0.1, 0.0, 0.0)));
+        assert!(rt.push_external("hero", glam::Vec3::new(0.1, 0.0, 0.0)));
+        let s1 = rt
+            .step(&node, [0.0, 0.0], false, 1.0 / 60.0)
+            .expect("已 bind");
+        assert!(
+            (s1.position[0] - 0.2).abs() < 1e-4,
+            "同帧两次推送应累加成 0.2，实得 {}",
+            s1.position[0]
+        );
+
+        let s2 = rt
+            .step(&node, [0.0, 0.0], false, 1.0 / 60.0)
+            .expect("已 bind");
+        assert!(
+            (s2.position[0] - s1.position[0]).abs() < 1e-4,
+            "外力只消费一帧，第二帧不该继续被推"
+        );
+
+        assert!(rt.push_external("hero", glam::Vec3::new(0.5, 0.0, 0.0)));
+        assert!(rt.unbind("hero"));
+        assert!(rt.bind(&node));
+        let s3 = rt
+            .step(&node, [0.0, 0.0], false, 1.0 / 60.0)
+            .expect("已重绑");
+        assert!(
+            s3.position[0].abs() < 1e-4,
+            "解绑应连未消费的外力一起丢掉，重生不该继承上一轮的击退"
+        );
+    }
+
+    /// 宿主配置带皮肤宽度：胶囊比碰撞半径略细，总高不变（§18.5.3 的 10%）。
+    #[test]
+    fn host_config_enables_skin_width() {
+        let spec = CharacterSpec::new();
+        let cfg = config_of(&spec);
+        assert!(
+            cfg.query_radius() < cfg.radius,
+            "宿主配置必须收缩查询半径，否则贴墙时会误判成起点重叠"
+        );
+        assert!(
+            (cfg.radius - cfg.query_radius() - spec.radius * SKIN_RATIO).abs() < 1e-6,
+            "皮肤宽度应为半径的 10%"
+        );
+        assert!(
+            (cfg.height - spec.height).abs() < 1e-6,
+            "横向收缩必须由竖直补偿，脚底与头顶口径不变"
+        );
     }
 }

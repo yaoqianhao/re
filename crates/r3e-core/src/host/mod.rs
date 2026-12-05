@@ -21,7 +21,8 @@ mod terrain;
 
 pub use audio::{AudioHost, AudioReq, AudioRsp, NullAudioHost, SilentAudioHost};
 pub use character::{
-    CharReq, CharRsp, CharacterHost, CharacterStateDto, CharacterStatsDto, NullCharacterHost,
+    CharReq, CharRsp, CharacterFlightDto, CharacterHost, CharacterStateDto, CharacterStatsDto,
+    HoverDto, NullCharacterHost,
 };
 pub use physics::{HitDto, NullPhysicsHost, PhysReq, PhysRsp, PhysicsHost};
 pub use terrain::{

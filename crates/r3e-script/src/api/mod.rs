@@ -291,6 +291,7 @@ fn non_empty_path(path: &str) -> Option<String> {
 }
 
 mod anim_blend;
+mod anim_events;
 mod anim_morph;
 mod anim_sync;
 mod audio;
@@ -320,6 +321,7 @@ pub fn bind_all(engine: &mut Engine, ctx: &ScriptContext) {
     anim_morph::register(engine, ctx);
     anim_blend::register(engine, ctx);
     anim_sync::register(engine, ctx);
+    anim_events::register(engine, ctx);
     env::register(engine, ctx);
     postfx::register(engine, ctx);
     shadow::register(engine, ctx);

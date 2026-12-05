@@ -169,6 +169,7 @@ fn step_once(
         MoveIntent {
             wish_dir: wish,
             jump: false,
+            external: Vec3::ZERO,
         },
         FIXED_DT,
         port,

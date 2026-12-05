@@ -36,12 +36,12 @@ mod host_adapter;
 mod state;
 mod step;
 
-pub use config::{CharacterConfig, ConfigError};
+pub use config::{CharacterConfig, ConfigError, HoverConfig, MovementMode};
 pub use contract::CharacterSolver;
 pub use host_adapter::CharacterRuntime;
 pub use r3e_physics::port::{MoveIntent, MoveOutcome, PhysicsQueryPort};
 pub use state::CharacterState;
-pub use step::KinematicSolver;
+pub use step::{KinematicSolver, EXTERNAL_MAX_STEP};
 
 /// 控制器的额定步长：60 Hz 固定步（与宿主主循环同频）。
 ///

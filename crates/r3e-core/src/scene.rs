@@ -18,6 +18,7 @@ use crate::prefab::{PrefabInstance, PrefabTable, PrefabTemplate};
 use crate::text::ScreenText;
 use crate::ui::UiElement;
 
+use crate::anim_event::AnimEventDecl;
 use crate::scene_material::{self, SceneMaterialDecl};
 use crate::skin::SkinInstance;
 use crate::spawn::{self, SpawnDecl};
@@ -133,6 +134,32 @@ pub struct AnimDecl {
     /// 是否立即播放，缺省 true。false 时实例存在但处于暂停状态。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play: Option<bool>,
+    /// 事件轨道的帧率，缺省 30（D21 FP2=A）。显式写 0 被拒。
+    #[serde(
+        default,
+        deserialize_with = "crate::anim_event::deserialize_fps",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fps: Option<u32>,
+    /// 场景级事件声明（整数帧号，**保声明序**，不按帧号排序）。
+    ///
+    /// 空时不输出该键：既有场景重存后逐字节不变（判据③）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<AnimEventDecl>,
+    /// 根运动声明（M2 F03，D21 FP4=来源 B）。
+    ///
+    /// 显式点名「哪条轨道算根、位移缩放多少、是否只取偏航」。省略即不启用根运动，
+    /// 该实例逐帧姿态与 F02 完全一致（判据③）。空时不输出该键，既有场景重存后
+    /// 逐字节不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_motion: Option<crate::anim_root_motion::RootMotionDecl>,
+    /// 两骨骼 IK 声明（M2 F04，D21 FP5=链 B：显式声明腿链）。
+    ///
+    /// 每条链点名「髋 / 膝 / 脚踝」三节骨骼路径 + 地面偏移 + 权重，语义见
+    /// [`crate::anim_ik`]。省略即不启用 IK，该实例逐帧姿态与 F02 / F03 完全一致（判据④）。
+    /// 空时不输出该键，既有场景重存后逐字节不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ik: Option<crate::anim_ik::IkDecl>,
 }
 
 /// 场景文件里声明的外部资产（P2 起）。路径相对场景文件所在目录解析。
@@ -262,6 +289,13 @@ pub struct Scene {
     pub prefabs: PrefabTable,
     /// 场景内的动画实例（P3 起）。每个资产实例（或脚本手动挂载的播放器）一条。
     pub animations: Vec<AnimInstance>,
+    /// 帧内动画事件快照（M2 F02，D21 FP3=A）。
+    ///
+    /// `update_animations` 每帧开头清空、帧内逐实例判定填充，对外只经
+    /// [`Scene::anim_events`] / [`Scene::anim_event_overflow`] 两个只读访问器暴露。
+    /// **不进序列化、不进 `state_hash`**：它是每帧求值产物（与 `animations` 的播放进度
+    /// 同性质），落盘或进哈希等于把「这一帧跑没跑事件」写进文档状态，回放与 undo 都会漂。
+    pub(crate) anim_event_queue: crate::anim_event_fire::AnimEventQueue,
     /// 可切换的片段目录（P3 起）：键为 `"<资产名>/<片段名>"`，值与其他实例共享同一份
     /// `Arc<AnimClip>`。应用层导入资产后登记，脚本用 `set_anim_clip` 按名字切片段。
     pub anim_clips: HashMap<String, std::sync::Arc<AnimClip>>,
@@ -353,6 +387,7 @@ impl Scene {
             prefab_handles: HashMap::new(),
             prefabs: PrefabTable::new(),
             animations: Vec::new(),
+            anim_event_queue: crate::anim_event_fire::AnimEventQueue::new(),
             anim_clips: HashMap::new(),
             skins: Vec::new(),
             morphs: Vec::new(),
@@ -614,6 +649,7 @@ impl Scene {
 // ── 域子模块：impl Scene 按职责拆分（M2-A04），字段仍归本文件 ──
 mod anim;
 mod anim_blendspace;
+mod anim_ik;
 mod anim_layer;
 mod hierarchy;
 mod io;

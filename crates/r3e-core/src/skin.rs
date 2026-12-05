@@ -109,6 +109,25 @@ pub struct SkinInstance {
     /// 它是常量，所以整体刚体运动（`X` 变化但骨骼不动）不会让它变动，
     /// 关节矩阵的位级稳定性因此不受实例变换影响。
     pub frame_local: Mat4,
+    /// M1：驱动本蒙皮的**实体**节点（资产实例根 = 位置唯一权威）。
+    ///
+    /// `None` 表示没有实体概念（脚本直接建的蒙皮 / 手工构造的测试实例），
+    /// 渲染层此时回落到「网格节点自己的世界矩阵」，行为与 M1 之前逐位一致。
+    pub entity: Option<NodeId>,
+    /// M1：绑定时实体的世界矩阵，常量。
+    ///
+    /// 渲染层用 `entity_now · entity_bind⁻¹ · mesh_bind` 组装实例变换：
+    /// 实体不动时它退化成 `mesh_bind`（与旧行为逐位相同），实体一动网格整体跟随。
+    pub entity_bind: Mat4,
+    /// M1：绑定时网格节点的世界矩阵，常量。局部网格空间的顶点要靠它回到世界。
+    pub mesh_bind: Mat4,
+    /// F09：每个关节名下**实测**的脚掌厚度（米）：绑定姿态下「关节高度 - 该关节
+    /// 权重占优的蒙皮顶点最低高度」。
+    ///
+    /// 只有绑定期能拿到网格顶点，所以这里在绑定时量一次即固定；IK 的脚底口径优先
+    /// 用它，缺项才退回「末端骨高度」启发式（见 `scene::anim_ik`）。骨骼末端关节一般
+    /// 停在踝/跖骨处，比真实鞋底高出一截，只用骨高度会让脚掌按进地表。
+    pub sole_thickness: Vec<(NodeId, f32)>,
 }
 
 impl SkinInstance {
@@ -120,6 +139,62 @@ impl SkinInstance {
             joint_matrices: Vec::new(),
             frame_anchor: None,
             frame_local: Mat4::IDENTITY,
+            entity: None,
+            entity_bind: Mat4::IDENTITY,
+            mesh_bind: Mat4::IDENTITY,
+            sole_thickness: Vec::new(),
+        }
+    }
+
+    /// F09：登记某关节实测的脚掌厚度（绑定姿态下量的，正值向下）。
+    ///
+    /// 非有限值和负值一律丢弃：厚度只能把脚踝抬高，写坏数据宁可退回启发式。
+    pub fn set_sole(&mut self, node: NodeId, thickness: f32) {
+        if !thickness.is_finite() || thickness <= 0.0 {
+            return;
+        }
+        match self.sole_thickness.iter_mut().find(|(n, _)| *n == node) {
+            Some(slot) => slot.1 = thickness,
+            None => self.sole_thickness.push((node, thickness)),
+        }
+    }
+
+    /// F09：该关节实测的脚掌厚度；没有实测值（或已失效）时返回 `None`。
+    pub fn sole(&self, node: NodeId) -> Option<f32> {
+        self.sole_thickness
+            .iter()
+            .find(|(n, _)| *n == node)
+            .map(|(_, t)| *t)
+    }
+
+    /// M1：登记「驱动本蒙皮的实体」，绑定姿态取调用当刻的世界矩阵（静止姿态）。
+    ///
+    /// 必须在动画推进前调用（与 [`Self::add_joint`] / [`Self::bind_frame`] 同一时刻），
+    /// 之后两个矩阵都是常量：实体移动不重算，网格靠
+    /// [`Self::model_world`] 整体跟随。
+    pub fn bind_entity(&mut self, entity: NodeId, entity_world: Mat4, mesh_world: Mat4) {
+        self.entity = Some(entity);
+        self.entity_bind = entity_world;
+        self.mesh_bind = mesh_world;
+    }
+
+    /// M1：本帧的实例变换。
+    ///
+    /// ```text
+    /// model = entity_now · entity_bind⁻¹ · mesh_bind
+    /// ```
+    ///
+    /// * 实体没绑（`None`）或实体节点已销毁 → 回落到 `mesh_world`（旧行为）；
+    /// * 实体没动 → `entity_now = entity_bind`，退化成 `mesh_bind`，位级不变。
+    ///
+    /// 这里**不接受**「动画根位移」参与：位置权威只有实体（方案 v2.0 §2.1）。
+    pub fn model_world(&self, entity_now: Option<Mat4>, mesh_world: Mat4) -> Mat4 {
+        if self.entity.is_none() {
+            return mesh_world;
+        }
+        match entity_now {
+            Some(now) => now * self.entity_bind.inverse() * self.mesh_bind,
+            None => mesh_world,
         }
     }
 

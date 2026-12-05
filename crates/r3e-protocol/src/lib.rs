@@ -23,6 +23,7 @@
 //! | `patch.rs` | 14 个 `*Patch`（只给要改的字段，其余保持原值） |
 //! | `api.rs` | `trait EngineApi`（73 方法，全部在主线程调用；`nav.*` 十条在 `api/nav.rs`） |
 //! | `api/nav.rs` | `trait NavApi`：`nav.*` 十条的协议面（M2-D04 拆出，`EngineApi` 继承） |
+//! | `api/anim.rs` | `trait AnimApi`：`anim.events` / `anim.ik` 两条的协议面（M2-F05 拆出，`EngineApi` 继承） |
 //! | `dispatch/mod.rs` | 派发骨架 + 参数解码 + 元命令（`ping` / `engine.*` / `script.*` / `capture.*`） |
 //! | `dispatch/tx.rs` | `tx.*` 事务臂（M1-S1：begin / apply / preview / commit / rollback） |
 //! | `dispatch/scene.rs` | `scene.*` / `anim.*` 臂 |
@@ -55,7 +56,7 @@ pub use self::character::*;
 pub use self::client::*;
 pub use self::dispatch::{canonical_method, dispatch};
 pub use self::terrain::*;
-pub use api::{EngineApi, NavApi, PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
+pub use api::{AnimApi, EngineApi, NavApi, PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
 pub use inspect::*;
 pub use material::*;
 pub use msg::*;
@@ -144,12 +145,21 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// `prefab_define` / `spawn_many` / `set_override` / `clear_override` 四条**故意不进本表**：
 /// 模板建库与批量操作只走脚本或宿主本地调用，代价与补口触发条件见 `M2_E_PLAN` §13 `R7`。
 ///
+/// M2-F05 增 2 条（85 → 87）：动画诊断面。`anim.events`（事件队列快照，跨进程读）
+/// 与 `anim.ik`（脚部 IK 声明与计数，跨进程读）**两条带 RPC**；另外四条
+/// （`anim_event_overflow` / `anim_ik_set_chain` / `anim_ik_clear` / `anim_ik_stats`）
+/// 故意不进本表——它们是逐帧诊断流与脚本内调味口，编辑器面板不需要，进表只会让
+/// 「跨进程能力面」为一张诊断卡虚增两条。两条都挂 `Domain::Anim`（既有域），
+/// 故本表增员而 `domains` 仍为 18。
+///
 /// 命名铁律：本表里的名字必须是 `dispatch::canonical_method()` 归一后的形态——只含小写
 /// 字母、数字和点，**不能带下划线**（归一化会把下划线直接删掉，`tx.apply_intent`
 /// 会被请求端归一成 `tx.applyintent` 而永远匹配不上；`cmd_spec` 的
 /// `rpc名唯一且是点分小写` 也会红）。所以意图那条叫 `tx.intent`，Rust 侧方法名
 /// 仍是 `tx_intent`。
 pub const RPC_METHODS: &[&str] = &[
+    "anim.events",
+    "anim.ik",
     "audio.spatial.clear",
     "audio.spatial.list",
     "audio.spatial.listener",
@@ -159,6 +169,9 @@ pub const RPC_METHODS: &[&str] = &[
     "capture.frame",
     "character.config",
     "character.create",
+    "character.flight",
+    "character.hover",
+    "character.mode",
     "character.state",
     "character.stats",
     "character.step",

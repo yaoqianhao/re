@@ -4,14 +4,85 @@
 //! 这里的函数都接收 `&mut Scene`，是 S3 doc 改造后的**受控出口**之一——
 //! 调用方必须处于 `Document::write` 闭包内，`cargo xtask doc-gate` 规则 2 白名单已登记。
 
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use r3e_asset::AssetLibrary;
 use r3e_core::anim::{AnimBinding, AnimInstance};
 use r3e_core::{MeshRef, NodeId, ObjectDesc, Scene, SkinInstance};
 
 use crate::app::AssetSpec;
+
+/// 一个「场景里声明了、资产库里却没有」的资产（M2 F16，D5=A 取证口径）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MissingAsset {
+    /// `AssetId::value()`，HUD / 日志按数值对齐。
+    pub(crate) id: u32,
+    /// 声明里的资产路径（原样，便于直接回去改场景）。
+    pub(crate) path: String,
+}
+
+/// 缺失资产登记簿。
+///
+/// D5=A 决定四足资产**本体不入仓**，于是「缺资产」是预期状态而不是异常——但预期
+/// 不等于可以静默：一旦 [`spawn_asset_nodes`] 在 `AssetLibrary::get` 失败时无声
+/// `continue`，场景会退化成一堆缺节点的空壳，取证时会被误读成「加载成功」。
+/// 这里按 **资产 id 每资产只登记一次**（热重载 / F5 会反复调装配函数，重复刷同一条
+/// 告警只会把日志淹掉），计数由 [`missing_asset_count`] 暴露给日志与 HUD。
+static MISSING_ASSETS: OnceLock<Mutex<Vec<MissingAsset>>> = OnceLock::new();
+
+fn missing_assets_guard() -> std::sync::MutexGuard<'static, Vec<MissingAsset>> {
+    let cell = MISSING_ASSETS.get_or_init(|| Mutex::new(Vec::new()));
+    match cell.lock() {
+        Ok(guard) => guard,
+        // 登记簿只做取证计数：毒化了也照常读写，不把一条日志升级成 panic
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// 登记一次「声明了但库里没有」的资产；**首次**登记返回 `true`。
+///
+/// 返回 `false` 表示这个资产已经记过——调用方据此只打一条 `warn!`。
+pub(crate) fn note_missing_asset(id: r3e_core::AssetId, path: &str) -> bool {
+    let mut guard = missing_assets_guard();
+    if guard.iter().any(|m| m.id == id.value()) {
+        return false;
+    }
+    guard.push(MissingAsset {
+        id: id.value(),
+        path: path.to_string(),
+    });
+    true
+}
+
+/// 当前已登记的缺失资产（每资产一条，热重载不重复累加）。
+pub(crate) fn missing_assets() -> Vec<MissingAsset> {
+    missing_assets_guard().clone()
+}
+
+/// 缺失资产计数（**每资产一次**，不随热重载增长）。
+pub(crate) fn missing_asset_count() -> usize {
+    missing_assets_guard().len()
+}
+
+/// 声明的等价键：路径 + 变换位模式。
+///
+/// `f32` 不能直接 `Hash`，用 `to_bits` 做按位等价即可——本函数只用于判断
+/// 「是不是同一条声明」，不做数值容差比较。
+type SpecKey = (String, Option<[u32; 3]>, Option<[u32; 3]>, Option<[u32; 3]>);
+
+fn spec_key(spec: &AssetSpec, path_str: &str) -> SpecKey {
+    fn bits(v: Option<[f32; 3]>) -> Option<[u32; 3]> {
+        v.map(|a| [a[0].to_bits(), a[1].to_bits(), a[2].to_bits()])
+    }
+    (
+        path_str.to_string(),
+        bits(spec.position),
+        bits(spec.rotation),
+        bits(spec.scale),
+    )
+}
 
 /// 按资产内节点路径把一个 FBX 的每个网格 spawn 成场景物件。
 ///
@@ -28,13 +99,34 @@ pub(crate) fn spawn_asset_nodes(
     show_bones: bool,
 ) -> usize {
     let mut spawned = 0usize;
+    // 单实例口径（§20.2 F16 判据③）：**同路径 + 同变换**被声明两次时只装配一次。
+    // 同一 FBX 的**不同**变换仍是既有的多实例语义（`stem#N`），本处不动。
+    let mut seen: HashSet<SpecKey> = HashSet::new();
+    let mut skipped_dup = 0usize;
+    let mut missing_now: Vec<String> = Vec::new();
     for spec in specs {
         if !spec.spawn {
             continue;
         }
         let path_str = spec.path.display().to_string();
+        if !seen.insert(spec_key(spec, &path_str)) {
+            skipped_dup += 1;
+            continue;
+        }
         let id = r3e_core::AssetId::from_path(&path_str);
         let Some(entry) = library.get(id) else {
+            // D5=A：资产本体不入仓，缺资产是**预期状态**，但绝不能静默 continue ——
+            // 那会让场景退化成缺节点的空壳，取证时被误读成「加载成功」。
+            // 每资产只告警一次（热重载会反复走到这里）。
+            if note_missing_asset(id, &path_str) {
+                log::warn!(
+                    "资产缺失：`{path_str}`（id={}）不在资产库里，其节点不装配；\
+                     资产本体不入仓（D5=A），需要它请把文件放回该路径，\
+                     或用 `--asset` 指向本地副本。缺失计数见 `missing_asset_count()`",
+                    id.value()
+                );
+            }
+            missing_now.push(path_str);
             continue;
         };
         // 网格节点按资产内 mesh 下标对齐（P4 蒙皮要拿它当被驱动对象）
@@ -95,6 +187,28 @@ pub(crate) fn spawn_asset_nodes(
                 bind_asset_skins(scene, entry, &path_str, &skel, &mesh_nodes);
             }
         }
+    }
+    if skipped_dup > 0 {
+        log::info!(
+            "资产声明去重：{skipped_dup} 条「同路径 + 同变换」重复声明按单实例口径跳过\
+             （不建 `#N` 副本、不重复加载资产）"
+        );
+    }
+    if !missing_now.is_empty() {
+        // 一次装配一条汇总：逐条已在上面的 `warn!` 里按资产各打过一次；
+        // 计数走 `missing_asset_count()`（HUD / 远端日志取的是同一份登记簿）
+        let all = missing_assets();
+        let list: Vec<String> = all
+            .iter()
+            .map(|m| format!("{}（id={}）", m.path, m.id))
+            .collect();
+        log::warn!(
+            "本次装配跳过 {} 条缺失资产声明（`{}`）；缺失资产累计 {} 个：{}",
+            missing_now.len(),
+            missing_now.join("`、`"),
+            missing_asset_count(),
+            list.join("、")
+        );
     }
     spawned
 }
@@ -165,6 +279,8 @@ pub(crate) fn attach_morph_bindings_with(
 /// 一个资产实例建出来的骨架句柄：节点下标 → 场景节点，供蒙皮按 `node_index` 对齐。
 pub(crate) struct SkeletonSpawn {
     prefix: String,
+    /// M1：资产实例根（= 实体，位置唯一权威）。蒙皮绑定它，网格整体跟随它移动。
+    root: NodeId,
     ids: Vec<Option<NodeId>>,
 }
 
@@ -194,13 +310,37 @@ pub(crate) fn bind_asset_skins(
             continue;
         };
         let mut inst = SkinInstance::new(format!("{}/skin#{mi}", skel.prefix), mesh_node);
-        for joint in &data.joints {
+        // M1：把资产实例根登记成这层蒙皮的「实体」——之后位置唯一权威就是它。
+        // 网格节点是独立根、自己已经带了实例变换，所以绑定时两者世界矩阵都算基准：
+        // 实体不动时 `entity_now · entity_bind⁻¹ · mesh_bind` 退化成 `mesh_bind`
+        // （与 M1 之前逐位相同），实体一动网格整体跟随（修复画面的那一环）。
+        if let Some(entity_world) = scene.get(skel.root).map(|n| n.world) {
+            inst.bind_entity(skel.root, entity_world, mesh_world);
+        }
+        for (slot, joint) in data.joints.iter().enumerate() {
             let Some(Some(node)) = skel.ids.get(joint.node_index as usize) else {
                 continue;
             };
             let Some(n) = scene.get(*node) else {
                 continue;
             };
+            // F09：脚掌厚度只能在这里量 —— 网格顶点只在绑定期可见。口径与
+            // `r3e-asset --example foot_probe` 完全一致：关节高度减「该关节权重
+            // 占优的顶点」的最低高度。骨骼末端一般停在踝/跖骨，比鞋底高一截，
+            // 只用骨高度会把脚掌按进地表。
+            // 关节高度必须换算到网格空间再相减：`mesh.positions` 烘焙在资产空间里，
+            // 而 `n.world` 含了实例摆放（例如夹具把角色抬到坡面），直接用世界 y 会把
+            // 摆放偏移算进脚掌厚度（实测 0.135 + 0.175 = 0.31 就是这么来的）。
+            let joint_mesh = mesh_world.inverse() * n.world;
+            if let Some(t) = measured_sole(
+                &mesh.positions,
+                &mesh.joints,
+                &mesh.weights,
+                slot,
+                joint_mesh.w_axis.y,
+            ) {
+                inst.set_sole(*node, t);
+            }
             inst.add_joint(
                 *node,
                 joint.node_index,
@@ -272,7 +412,7 @@ pub(crate) fn spawn_asset_anim(
 
     // 资产实例根：承载 `assets[].position/rotation/scale`，骨架各根节点挂在它下面
     let root_name = prefix.clone();
-    if let Err(e) = scene.spawn(ObjectDesc {
+    let root = match scene.spawn(ObjectDesc {
         name: root_name.clone(),
         mesh: None,
         position: spec.position,
@@ -285,9 +425,12 @@ pub(crate) fn spawn_asset_anim(
         material: None,
         ..ObjectDesc::default()
     }) {
-        log::warn!("资产实例根 `{root_name}` 创建失败: {e}");
-        return None;
-    }
+        Ok(id) => id,
+        Err(e) => {
+            log::warn!("资产实例根 `{root_name}` 创建失败: {e}");
+            return None;
+        }
+    };
 
     // 建节点：父节点先建，父下标缺失时挂到实例根
     let mut ids: Vec<Option<NodeId>> = vec![None; entry.nodes.len()];
@@ -451,6 +594,7 @@ pub(crate) fn spawn_asset_anim(
         );
         return Some(SkeletonSpawn {
             prefix: prefix.clone(),
+            root,
             ids,
         });
     };
@@ -478,6 +622,20 @@ pub(crate) fn spawn_asset_anim(
     inst.looping = decl.looping.unwrap_or(true);
     inst.time = decl.time.unwrap_or(0.0);
     inst.playing = decl.play.unwrap_or(true);
+    // M2 F02：事件声明与帧率随实例走（运行期缓存，不进场景文件——真源仍是 `assets[].anim`）
+    inst.events = decl.events.clone();
+    inst.event_fps = decl.fps;
+    // M2：`assets[].anim.root_motion` **不再解析成运行期行为**（方案 v2.0 §0 / §4.2）。
+    // 位置权威已收敛为实体，根平移在采样阶段恒置零；声明留着只为让旧场景能读进来。
+    // 这里只留一条可检索的日志，避免「字段还在 → 以为开关还能打开」的复发。
+    if r3e_core::is_ignored_at_runtime(&decl.root_motion) {
+        log::warn!(
+            "动画实例 `{inst_name}` 声明了 `root_motion`，M2 起已弃用并忽略：位移由实体承担，\
+             需要动画自带位移请按方案 §4.5① 把曲线导出成 clip 元数据交给位移执行层"
+        );
+    }
+    // M2 F04：脚部 IK 声明随实例走（真源仍是 `assets[].anim.ik`）。
+    inst.ik.set_decl(decl.ik.clone());
     let tracks = inst.track_count();
     let duration = inst.clip.duration;
     scene.add_anim_instance(inst);
@@ -496,5 +654,38 @@ pub(crate) fn spawn_asset_anim(
         }
     );
     let _ = inst_name;
-    Some(SkeletonSpawn { prefix, ids })
+    Some(SkeletonSpawn { prefix, root, ids })
+}
+
+/// F09：顶点归属某关节的权重下限（与 `foot_probe` 同一口径，权重不到一半不算脚底）。
+const SOLE_WEIGHT_MIN: f32 = 0.5;
+
+/// 绑定姿态下的脚掌厚度：`关节高度 - 该关节权重占优顶点的最低高度`（米，向下为正）。
+///
+/// 顶点位置在导入时已烘焙到资产世界空间，关节高度取绑定当刻的世界矩阵，两者同空间
+/// 才可直接相减 —— 资产实例没有额外缩放时成立；有缩放时厚度按未缩放资产口径算，
+/// 这是刻意的：脚掌厚度是资产属性，不该随实例缩放漂移。
+pub(crate) fn measured_sole(
+    positions: &[[f32; 3]],
+    joints: &[[u16; 4]],
+    weights: &[[f32; 4]],
+    slot: usize,
+    joint_y: f32,
+) -> Option<f32> {
+    let mut lowest = f32::INFINITY;
+    for (vi, pos) in positions.iter().enumerate() {
+        let (Some(joints), Some(weights)) = (joints.get(vi), weights.get(vi)) else {
+            continue;
+        };
+        let owned = joints
+            .iter()
+            .zip(weights.iter())
+            .any(|(j, w)| *j as usize == slot && *w > SOLE_WEIGHT_MIN);
+        if owned {
+            lowest = lowest.min(pos[1]);
+        }
+    }
+    let thickness = joint_y - lowest;
+    (thickness.is_finite() && thickness > 0.0)
+        .then(|| thickness.min(r3e_core::anim_ik::IK_SOLE_THICKNESS_MAX))
 }

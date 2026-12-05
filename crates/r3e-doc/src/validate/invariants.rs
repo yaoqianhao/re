@@ -129,6 +129,17 @@ pub const ISSUE_CODES: &[IssueCode] = &[
         layer: "refs",
         severity: Severity::Error,
     },
+    // M2-F05：事件帧号折算出的时刻必须落在片段时长内，否则运行期永不触发。
+    IssueCode {
+        code: "anim.event_frame_out_of_range",
+        layer: "refs",
+        severity: Severity::Error,
+    },
+    IssueCode {
+        code: "anim.ik.sole_anchor",
+        layer: "refs",
+        severity: Severity::Warn,
+    },
     IssueCode {
         code: "skin.name.empty",
         layer: "refs",
@@ -346,6 +357,8 @@ mod tests {
                     | "nav.region_split"
                     // 空洞可以是设计（天坑 / 井口），只提示不判死
                     | "terrain.block_gap"
+                    // 两种 ground_offset 写法都还能跑（脚埋一点 / 抬高一点），只是物理上不成立
+                    | "anim.ik.sole_anchor"
             );
             assert_eq!(
                 ic.severity == Severity::Warn,

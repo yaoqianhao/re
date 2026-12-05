@@ -60,6 +60,7 @@ fn step(
         MoveIntent {
             wish_dir: wish,
             jump: false,
+            external: Vec3::ZERO,
         },
         dt,
         port,

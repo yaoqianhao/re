@@ -1,4 +1,4 @@
-//! 契约：宿主侧 `impl EngineApi for LocalEngineApi` 的 62 个方法 ↔ 命令表 RPC 条目。
+//! 契约：宿主侧 `impl EngineApi` / `NavApi` / `PrefabApi` / `AnimApi` 的 90 个方法 ↔ 命令表 RPC 条目。
 //!
 //! 前三处契约管的是「脚本注册 ↔ 表」和「dispatch ↔ 表」；这里管第三边：宿主到底把
 //! 哪些 RPC 方法实出来了。少实现一个方法，线上就是 `unsupported`；多实现一个没人认的
@@ -52,6 +52,7 @@ fn host_methods() -> Vec<&'static str> {
     let mut methods = block_methods("impl EngineApi");
     methods.extend(block_methods("impl NavApi"));
     methods.extend(block_methods("impl PrefabApi"));
+    methods.extend(block_methods("impl AnimApi"));
     methods
 }
 
@@ -90,6 +91,9 @@ fn rpc_of(method: &str) -> Option<String> {
                 "terrain_",
                 // `prefab_*` 折成 `prefab.*`（M2-E04）。
                 "prefab_",
+                // `anim_*` 折成 `anim.*`（M2-F05）。放在最后：`scene_anim_layers`
+                // 必须先被 `scene_` 摘走，不能被这里抢先折成 `anim.layers`。
+                "anim_",
             ] {
                 if let Some(tail) = method.strip_prefix(prefix) {
                     let ns = match prefix {
@@ -107,6 +111,7 @@ fn rpc_of(method: &str) -> Option<String> {
                         "character_" => "character",
                         "terrain_" => "terrain",
                         "prefab_" => "prefab",
+                        "anim_" => "anim",
                         _ => unreachable!(),
                     };
                     return Some(format!("{ns}.{}", flat(tail)));
@@ -123,8 +128,8 @@ fn 宿主实现的每个方法都能在表里找到rpc() {
     let methods = host_methods();
     assert_eq!(
         methods.len(),
-        85,
-        "宿主实现方法数应为 85（M1-S1-D 起 `scene.snapshot` / `mesh.stats` / `scene.validate` / `physics.simulate` 也在内；M2-B01 加 `character.*` 六条；M2-C06 加 `terrain.*` 八条；M2-D04 加 `nav.*` 七条；M2-E04 加 `prefab.spawn` / `prefab.info` 两条，另四条只有脚本侧入口），实际 {}",
+        90,
+        "宿主实现方法数应为 90（M1-S1-D 起 `scene.snapshot` / `mesh.stats` / `scene.validate` / `physics.simulate` 也在内；M2-B01 加 `character.*` 六条；M2-C06 加 `terrain.*` 八条；M2-D04 加 `nav.*` 七条；M2-E04 加 `prefab.spawn` / `prefab.info` 两条，另四条只有脚本侧入口；M2-F05 加 `anim.events` / `anim.ik` 两条，另四条动画诊断命令只有脚本侧入口；M4 加 `character_mode` / `character_hover` / `character_flight` 三条，带 RPC），实际 {}",
         methods.len()
     );
 

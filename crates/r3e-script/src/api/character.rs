@@ -16,6 +16,7 @@
 //!    与其发明一套「传 -1 表示不改」的隐式约定，不如让脚本显式写全。
 
 use super::*;
+use r3e_core::host::{CharacterFlightDto, HoverDto};
 use r3e_core::{CharacterSpec, CharacterSpecError};
 
 /// 六个几何参数 → 校验过的 [`CharacterSpec`]。
@@ -87,7 +88,58 @@ fn state_map(name: &str, st: Option<CharacterStateDto>) -> Map {
     m
 }
 
-/// 注册「角色控制器」域的脚本函数（六条，与命令面一一对应）。
+/// 悬停参数 → 脚本 Map。
+fn hover_map(h: &HoverDto) -> Map {
+    let mut m = Map::new();
+    m.insert("target_height".into(), Dynamic::from(h.target_height));
+    m.insert("tolerance".into(), Dynamic::from(h.tolerance));
+    m.insert("min_height".into(), Dynamic::from(h.min_height));
+    m.insert("max_height".into(), Dynamic::from(h.max_height));
+    m.insert("stiff".into(), Dynamic::from(h.stiff));
+    m.insert("max_rate".into(), Dynamic::from(h.max_rate));
+    m.insert("transition".into(), Dynamic::from(h.transition));
+    m
+}
+
+/// 飞行运行态 → 脚本 Map；`None` 时字段齐备（`found = false`）。
+///
+/// `mode` 与 `blend` 一起给是刻意的：只看 `mode` 会漏掉「已经切成 flying、
+/// 但包络还在 0.3」这一帧；§18.6 断言起降无跳变，看的就是 `blend` 的推进。
+/// `hover_target_y` 用 `f64` + `has_target` 两个字段表达，而不是塞一个哨兵值：
+/// 悬停锚点可以是任意高度（含负值），哨兵总会被某个真实高度撞上。
+fn flight_map(name: &str, f: Option<CharacterFlightDto>) -> Map {
+    let mut m = Map::new();
+    m.insert("node".into(), Dynamic::from(name.to_string()));
+    let found = f.is_some();
+    let (mode, blend, has_target, target_y, error, hover) = match f {
+        Some(f) => (
+            f.mode.clone(),
+            f.blend,
+            f.hover_target_y.is_some(),
+            f.hover_target_y.unwrap_or(0.0),
+            f.hover_error,
+            hover_map(&f.hover),
+        ),
+        None => (
+            String::new(),
+            0.0,
+            false,
+            0.0,
+            0.0,
+            hover_map(&HoverDto::default()),
+        ),
+    };
+    m.insert("found".into(), Dynamic::from(found));
+    m.insert("mode".into(), Dynamic::from(mode));
+    m.insert("blend".into(), Dynamic::from(blend));
+    m.insert("has_target".into(), Dynamic::from(has_target));
+    m.insert("hover_target_y".into(), Dynamic::from(target_y));
+    m.insert("hover_error".into(), Dynamic::from(error));
+    m.insert("hover".into(), Dynamic::from(hover));
+    m
+}
+
+/// 注册「角色控制器」域的脚本函数（九条，与命令面一一对应）。
 pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     // 建控制器：先校验 → 写场景 → 让宿主建。返回「配置是否已落场景」。
     let c = ctx.clone();
@@ -197,5 +249,60 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         m.insert("blocked".into(), Dynamic::from(s.blocked as i64));
         m.insert("step_ups".into(), Dynamic::from(s.step_ups as i64));
         m
+    });
+
+    // ── M4 飞行专项 ──────────────────────────────────────────────────
+    //
+    // 这三条**不写场景**：模式与悬停参数是运行态（见文件头第 1 条），
+    // 脚本里调它们不该让 `character_config` 写下的几何配置变脏，
+    // 也不该让回放金标因为「多调了一次 character_hover」而漂移。
+
+    // 显式切模式。起飞/降落也用这一条：脚本里通常写成
+    // `play("takeoff"); on_notify(切 flying); play("fly")` 的两段式。
+    let c = ctx.clone();
+    engine.register_fn("character_mode", move |name: &str, mode: &str| -> bool {
+        if !c.character.set_mode(name, mode) {
+            println!(
+                "[script] character_mode `{name}`: 切到 `{mode}` 失败（模式非法或没有控制器）"
+            );
+            return false;
+        }
+        true
+    });
+
+    // 覆盖悬停参数：七个数字一次给全（与 RPC 侧同口径）。
+    let c = ctx.clone();
+    engine.register_fn(
+        "character_hover",
+        move |name: &str,
+              target_height: f64,
+              tolerance: f64,
+              min_height: f64,
+              max_height: f64,
+              stiff: f64,
+              max_rate: f64,
+              transition: f64|
+              -> bool {
+            let dto = HoverDto {
+                target_height,
+                tolerance,
+                min_height,
+                max_height,
+                stiff,
+                max_rate,
+                transition,
+            };
+            if !c.character.set_hover(name, dto) {
+                println!("[script] character_hover `{name}`: 参数非法或没有控制器，保持原值");
+                return false;
+            }
+            true
+        },
+    );
+
+    // 读飞行运行态（只读，不推进）。
+    let c = ctx.clone();
+    engine.register_fn("character_flight", move |name: &str| -> Map {
+        flight_map(name, c.character.flight(name))
     });
 }
