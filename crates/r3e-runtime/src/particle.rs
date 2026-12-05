@@ -131,18 +131,21 @@ impl ParticleSystem {
             if emitter
                 .renderers
                 .iter()
-                .any(|r| r.enabled && r.kind != "sprite")
+                .any(|r| r.enabled && r.kind != "sprite" && r.kind != "trail")
             {
                 return Err(format!(
-                    "only sprite renderers are supported for emitter '{}'",
+                    "only sprite and trail renderers are supported for emitter '{}'",
                     emitter.name
                 ));
             }
             // FX-22：拖尾字段校验 + GPU 路径显式拒绝（决策 §5——GPU 无历史
             // 缓冲读回，静默忽略会变成「资产声明了拖尾但看不到」，违反契约
-            // 的「不静默」口径）。
+            // 的「不静默」口径）。trail 是独立 renderer kind，校验其字段组。
             for renderer in &emitter.renderers {
-                if let Some(trail) = &renderer.particle_trail {
+                if renderer.kind != "trail" {
+                    continue;
+                }
+                if let Some(trail) = renderer.trail_asset() {
                     trail.validate().map_err(|error| {
                         format!(
                             "emitter '{}': invalid particle trail: {error}",
@@ -202,7 +205,7 @@ impl ParticleSystem {
                         emitter
                             .renderers
                             .iter()
-                            .any(|renderer| renderer.particle_trail.is_some())
+                            .any(|renderer| renderer.kind == "trail")
                     });
                     has_trail.then(TrailWorld::new)
                 },
@@ -372,7 +375,7 @@ impl ParticleSystem {
                         let has_trail = emitter
                             .renderers
                             .iter()
-                            .any(|r| r.enabled && r.particle_trail.is_some());
+                            .any(|r| r.enabled && r.kind == "trail");
                         if !has_trail {
                             continue;
                         }
@@ -387,8 +390,8 @@ impl ParticleSystem {
                     }
                     for emitter in &instance.effect.emitters {
                         for renderer in &emitter.renderers {
-                            if let Some(asset) = &renderer.particle_trail {
-                                for warning in trail.update(dt, asset, &alive) {
+                            if let Some(asset) = renderer.trail_asset() {
+                                for warning in trail.update(dt, &asset, &alive) {
                                     errors.push(format!("particle instance {id:?}: {warning}"));
                                 }
                             }
@@ -443,15 +446,16 @@ impl ParticleSystem {
                     });
                 }
             }
-            // FX-22：拖尾 sprite（CPU 路径）。样本已在 update 时按世界空间
-            // 采样、age 曲线调制（头宽尾细、尾端 alpha→0），这里直接转通道。
+            // FX-22：拖尾 sprite（CPU 路径，kind=="trail" 独立渲染器）。样本已在
+            // update 时按世界空间采样、age 曲线调制（头宽尾细、尾端 alpha→0），
+            // 这里直接转通道。
             if let Some(trail) = instance.trail.as_ref() {
                 for emitter in &instance.effect.emitters {
                     for renderer in &emitter.renderers {
-                        let Some(asset) = &renderer.particle_trail else {
+                        let Some(asset) = renderer.trail_asset() else {
                             continue;
                         };
-                        for (position, size, color) in trail.collect_sprites(asset) {
+                        for (position, size, color) in trail.collect_sprites(&asset) {
                             sprites.push(ParticleSprite {
                                 position: position.to_array(),
                                 size: size * renderer.size_multiplier * scale,
@@ -939,14 +943,18 @@ mod tests {
             curve_is_absolute: false,
             force_region: None,
         });
-        effect.emitters[0].renderers[0].particle_trail = Some(particle_core::ParticleTrailAsset {
-            lifetime,
-            max_samples,
+        // 拖尾是独立 renderer kind（FX-22 新格式）：默认 renderer 是 sprite
+        // 本体，另加一个 kind=="trail" 的 renderer 承载拖尾配置。
+        effect.emitters[0].renderers.push({
+            let mut trail_renderer = particle_core::RendererAsset::default();
+            trail_renderer.kind = "trail".to_owned();
+            trail_renderer.trail_lifetime = lifetime;
+            trail_renderer.trail_max_samples = max_samples;
             // 时间条件放到极小（validate 要求 >0）：测试里每帧都记样本，
             // 确定性由固定 dt 保证。
-            sample_interval: 1e-6,
-            min_distance: 0.0,
-            ..particle_core::ParticleTrailAsset::default()
+            trail_renderer.trail_sample_interval = 1e-6;
+            trail_renderer.trail_min_distance = 0.0;
+            trail_renderer
         });
         effect
     }
@@ -992,8 +1000,10 @@ mod tests {
         use particle_runtime::CpuParticleWorld;
 
         let mut effect = trail_effect(8.0, 128);
-        // 弱化拖尾干扰，专注 vortex：去掉 trail（None 渲染器即可）
-        effect.emitters[0].renderers[0].particle_trail = None;
+        // 弱化拖尾干扰，专注 vortex：移除 trail renderer。
+        effect.emitters[0]
+            .renderers
+            .retain(|renderer| renderer.kind != "trail");
         effect.emitters[0].modules.clear();
         effect.emitters[0].modules.push(ModuleAsset {
             id: "spawn_burst".into(), enabled: true, stage: ModuleStage::EmitterUpdate,

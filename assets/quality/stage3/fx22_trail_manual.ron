@@ -28,7 +28,7 @@
         ),
     },
     emitters: [
-        // ---------- ① 主展示：彗尾拖尾（暖金，vortex 圆周 → 连续拐弯轨迹） ----------
+        // ---------- ① 主展示：彗尾拖尾（暖金，源圆周运动 → 连续弧形轨迹） ----------
         (
             id: "comet",
             name: "Comet",
@@ -51,7 +51,8 @@
                 (id: "size_over_life", enabled: true, stage: ParticleUpdate,
                  parameters: {}, curve: Some("life_shrink"),
                  curve_is_absolute: true),
-                // 圆周力：粒子转圈 → 轨迹跟着拐弯（人眼核心看点）
+                // 圆周力：仅轻微扰动（纯切向力无法维持圆轨道，圆弧由
+                // fx22_trail_camera.rhai 的源运动保证）
                 (id: "vortex", enabled: true, stage: ParticleUpdate,
                  parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
                   "axis_x": 0.0, "axis_y": 1.0, "axis_z": 0.0,
@@ -61,26 +62,30 @@
                  color_gradient: Some("gold_stay"), curve_is_absolute: false,
                  force_region: None),
             ],
-            renderers: [(
-                id: "comet-trail", kind: "sprite", enabled: true,
-                particle_trail: Some((
-                    enabled: true,
-                    lifetime: 1.4,
-                    sample_interval: 0.016,
-                    min_distance: 0.04,
-                    max_samples: 128,
-                    width_curve: (
+            renderers: [
+                (
+                    id: "comet-body", kind: "sprite", enabled: true,
+                ),
+                // FX-22 新格式：拖尾是独立 trail renderer（与 sprite 并列）。
+                (
+                    id: "comet-trail", kind: "trail", enabled: true,
+                    trail_lifetime: 1.4,
+                    trail_sample_interval: 0.016,
+                    trail_min_distance: 0.04,
+                    trail_max_samples: 128,
+                    trail_width_curve: (
                         points: [(time: 0.0, value: 0.9), (time: 1.0, value: 0.05)],
                     ),
-                    color_gradient: (
+                    trail_color_gradient: (
                         points: [
                             (time: 0.0, color: (1.0, 0.9, 0.5, 0.85)),
                             (time: 0.55, color: (1.0, 0.45, 0.15, 0.45)),
                             (time: 1.0, color: (0.9, 0.15, 0.05, 0.0)),
                         ],
+                        absolute_channels: true,
                     ),
-                )),
-            )],
+                ),
+            ],
             initial_color: (1.0, 0.9, 0.55, 1.0),
             initial_size: 0.32,
         ),
@@ -114,25 +119,28 @@
                  color_gradient: Some("blue_stay"), curve_is_absolute: false,
                  force_region: None),
             ],
-            renderers: [(
-                id: "blue-trail", kind: "sprite", enabled: true,
-                particle_trail: Some((
-                    enabled: true,
-                    lifetime: 0.9,
-                    sample_interval: 0.02,
-                    min_distance: 0.05,
-                    max_samples: 80,
-                    width_curve: (
+            renderers: [
+                (
+                    id: "blue-body", kind: "sprite", enabled: true,
+                ),
+                (
+                    id: "blue-trail", kind: "trail", enabled: true,
+                    trail_lifetime: 0.9,
+                    trail_sample_interval: 0.02,
+                    trail_min_distance: 0.05,
+                    trail_max_samples: 80,
+                    trail_width_curve: (
                         points: [(time: 0.0, value: 0.6), (time: 1.0, value: 0.05)],
                     ),
-                    color_gradient: (
+                    trail_color_gradient: (
                         points: [
                             (time: 0.0, color: (0.3, 0.8, 1.0, 0.8)),
                             (time: 1.0, color: (0.1, 0.2, 0.6, 0.0)),
                         ],
+                        absolute_channels: true,
                     ),
-                )),
-            )],
+                ),
+            ],
             initial_color: (0.35, 0.8, 1.0, 1.0),
             initial_size: 0.22,
         ),

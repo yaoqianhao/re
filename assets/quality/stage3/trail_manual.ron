@@ -23,25 +23,28 @@
                   "direction_x": 1.0, "direction_y": 0.0, "direction_z": 0.0,
                   "cone_angle": 0.0}),
             ],
-            renderers: [(
-                id: "trail-sprite", kind: "sprite", enabled: true,
-                particle_trail: Some((
-                    enabled: true,
-                    lifetime: 1.5,
-                    sample_interval: 0.02,
-                    min_distance: 0.03,
-                    max_samples: 96,
-                    width_curve: (
+            renderers: [
+                (
+                    id: "trail-sprite", kind: "sprite", enabled: true,
+                ),
+                (
+                    id: "trail", kind: "trail", enabled: true,
+                    trail_lifetime: 1.5,
+                    trail_sample_interval: 0.02,
+                    trail_min_distance: 0.03,
+                    trail_max_samples: 96,
+                    trail_width_curve: (
                         points: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.1)],
                     ),
-                    color_gradient: (
+                    trail_color_gradient: (
                         points: [
                             (time: 0.0, color: (1.0, 0.85, 0.4, 0.9)),
                             (time: 1.0, color: (1.0, 0.3, 0.1, 0.0)),
                         ],
+                        absolute_channels: true,
                     ),
-                )),
-            )],
+                ),
+            ],
             initial_color: (1.0, 0.85, 0.4, 1.0),
             initial_size: 0.35,
         ),
