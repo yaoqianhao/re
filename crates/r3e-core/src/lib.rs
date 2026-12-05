@@ -53,7 +53,7 @@ pub mod ui_text;
 
 pub use aabb::Aabb;
 pub use air::{AirIssue, AirIssueKind};
-pub use anim::{AnimClip, AnimInstance, AnimKey, AnimTrack};
+pub use anim::{AnimClip, AnimInstance, AnimKey, AnimTrack, MorphClip, MorphTrack, };
 pub use anim_blend::{
     apply_additive, blend_override, layer_report, normalize_weights, path_matches,
     sample_layer_pose, sample_layer_pose_additive, sample_layer_pose_additive_synced,

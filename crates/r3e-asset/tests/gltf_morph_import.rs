@@ -15,6 +15,13 @@
 //! 4. `TANGENT` 增量通道要与位置增量同源过换轴，且**只给部分形状**切线时
 //!    其余形状不得凭空长出切线通道（避免 flatten 时多算一段无意义数据）。
 
+fn w32(vals: [f32; 12]) -> [f32; r3e_core::MAX_MORPH_TARGETS] {
+    let mut out = [0.0f32; r3e_core::MAX_MORPH_TARGETS];
+    out[..12].copy_from_slice(&vals);
+    out
+}
+
+
 use std::path::{Path, PathBuf};
 
 use r3e_asset::import_glb;
@@ -288,7 +295,7 @@ fn morph_survives_to_mesh_data_and_validates() {
     // 权重 1：形状 0 的位移必须整段落在第一个顶点上（z 为负，已换轴）。
     let one = data.morph.apply(
         &data,
-        &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        &w32([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
     );
     let base = data.vertices[0].position;
     assert!(
@@ -300,7 +307,7 @@ fn morph_survives_to_mesh_data_and_validates() {
     // 权重 1 只开形状 1：切线 xyz 要吃到 -0.5 的 z 增量，手性 w 不动。
     let tan_only = data.morph.apply(
         &data,
-        &[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        &w32([0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
     );
     let tan_before = data.vertices[0].tangent;
     let tan_after = tan_only.vertices[0].tangent;

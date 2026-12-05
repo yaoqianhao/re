@@ -278,6 +278,7 @@ mod tests {
             textures: Vec::new(),
             nodes: Vec::new(),
             animations: Vec::new(),
+            morph_animations: Vec::new(),
             skins: Vec::new(),
         }
     }

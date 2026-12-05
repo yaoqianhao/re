@@ -50,7 +50,7 @@ use crate::{
 /// AIR JSON 的 `format` 标记。
 pub const AIR_FORMAT_TAG: &str = "air";
 /// AIR 结构版本（插件 `air::AIR_VERSION`）。
-pub const AIR_VERSION: u32 = 1;
+pub const AIR_VERSION: u32 = 2;
 /// AIRB 的 `format` 标记（meta 内的双保险）。
 pub const AIRB_FORMAT_TAG: &str = "airb";
 /// AIRB 容器 magic（插件 `air_bin::MAGIC`）。
@@ -133,9 +133,56 @@ pub struct AirDoc {
     pub skins: Vec<AirSkin>,
     #[serde(default)]
     pub animations: Vec<AirAnimation>,
+    /// AIR v2: morph targets keyed by mesh index.
+    #[serde(default)]
+    pub morph_sets: Vec<AirMorphSet>,
+    /// AIR v2: morph weight animations (separate from node TRS clips).
+    #[serde(default)]
+    pub morph_animations: Vec<AirMorphAnimation>,
     pub stats: AirStats,
     #[serde(default)]
     pub issues: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirMorphAnimation {
+    pub name: String,
+    #[serde(default)]
+    pub duration: f32,
+    #[serde(default)]
+    pub tracks: Vec<AirMorphTrack>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirMorphTrack {
+    pub mesh: u32,
+    pub target: u32,
+    #[serde(default)]
+    pub times: Vec<f32>,
+    #[serde(default)]
+    pub weights: Vec<f32>,
+    #[serde(default)]
+    pub interpolation: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirMorphSet {
+    pub mesh: u32,
+    #[serde(default)]
+    pub targets: Vec<AirMorphTarget>,
+    #[serde(default)]
+    pub default_weights: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirMorphTarget {
+    pub name: String,
+    #[serde(default)]
+    pub positions: Vec<[f32; 3]>,
+    #[serde(default)]
+    pub normals: Option<Vec<[f32; 3]>>,
+    #[serde(default)]
+    pub tangents: Option<Vec<[f32; 4]>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -669,7 +716,7 @@ pub fn check_header(doc: &AirDoc) -> Result<(), AirLoadError> {
             doc.format
         )));
     }
-    if doc.air_version != AIR_VERSION {
+    if doc.air_version == 0 || doc.air_version > AIR_VERSION {
         return Err(AirLoadError::UnsupportedVersion {
             kind: "AIR",
             found: doc.air_version,
@@ -872,6 +919,7 @@ pub fn to_asset_entry(
     let nodes = convert_nodes(doc);
     let skins = convert_skins(doc, &nodes);
     let animations = convert_animations(doc, &nodes);
+    let morph_animations = convert_morph_animations(doc);
 
     if !doc.issues.is_empty() {
         for issue in &doc.issues {
@@ -887,8 +935,30 @@ pub fn to_asset_entry(
         textures,
         nodes,
         animations,
+        morph_animations,
         skins,
     }
+}
+
+fn convert_morph_animations(doc: &AirDoc) -> Vec<r3e_core::MorphClip> {
+    doc.morph_animations
+        .iter()
+        .map(|clip| r3e_core::MorphClip {
+            name: clip.name.clone(),
+            duration: clip.duration,
+            tracks: clip
+                .tracks
+                .iter()
+                .map(|track| r3e_core::MorphTrack {
+                    mesh: track.mesh,
+                    target: track.target,
+                    times: track.times.clone(),
+                    weights: track.weights.clone(),
+                    step: track.interpolation.eq_ignore_ascii_case("step"),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 fn convert_textures(doc: &AirDoc, base_dir: Option<&Path>) -> Vec<TextureInfo> {
@@ -1035,7 +1105,28 @@ fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
             weights: mesh.weights.clone(),
             skin: mesh.skin,
             // AIR v1 尚未定义形变目标字段：读取侧留空集，等 ai_ide 侧写出后再补。
-            morph: r3e_core::morph::MorphSet::default(),
+            morph: doc
+                .morph_sets
+                .iter()
+                .find(|set| set.mesh == mi as u32)
+                .map(|set| {
+                    r3e_core::morph::MorphSet::new(
+                        set.targets
+                            .iter()
+                            .map(|target| {
+                                let mut morph = r3e_core::morph::MorphTarget::new(
+                                    target.name.clone(),
+                                    target.positions.clone(),
+                                );
+                                if let Some(normals) = &target.normals {
+                                    morph = morph.with_normals(normals.clone());
+                                }
+                                morph
+                            })
+                            .collect(),
+                    )
+                })
+                .unwrap_or_default(),
             source_vertex_count: mesh.source_vertex_count as usize,
             source_face_count: mesh.source_face_count as usize,
             source_triangle_count: mesh.source_triangle_count as usize,
@@ -1499,7 +1590,7 @@ mod tests {
     fn air_json_real_fixture_parses_and_converts() {
         let doc = parse_json_doc(CUBE_JSON).expect("cube.air.json 必须能解析");
         assert_eq!(doc.format, AIR_FORMAT_TAG);
-        assert_eq!(doc.air_version, AIR_VERSION);
+        assert!(doc.air_version <= AIR_VERSION);
         assert_eq!(doc.meshes.len(), 1);
         assert_eq!(doc.nodes.len(), 2);
         assert_eq!(doc.materials.len(), 1);
@@ -1751,12 +1842,12 @@ mod tests {
     fn airb_rejects_unsupported_air_version_in_meta() {
         let blob = minimal_blob();
         let mut meta = minimal_meta(blob.len() as u64);
-        meta["air"]["air_version"] = serde_json::json!(2);
+        meta["air"]["air_version"] = serde_json::json!(3);
         let bytes = build_airb(&serde_json::to_string(&meta).unwrap(), &blob);
         match parse_airb(&bytes) {
             Err(AirLoadError::UnsupportedVersion { kind, found, .. }) => {
                 assert_eq!(kind, "AIR");
-                assert_eq!(found, 2);
+                assert_eq!(found, 3);
             }
             other => panic!("AIR 版本不符必须报错，实际 {other:?}"),
         }
@@ -1803,11 +1894,11 @@ mod tests {
     #[test]
     fn air_json_rejects_unsupported_version() {
         let mut doc = minimal_doc();
-        doc["air_version"] = serde_json::json!(2);
+        doc["air_version"] = serde_json::json!(3);
         match parse_json_doc(&doc_json_bytes(&doc)) {
             Err(AirLoadError::UnsupportedVersion { kind, found, .. }) => {
                 assert_eq!(kind, "AIR");
-                assert_eq!(found, 2);
+                assert_eq!(found, 3);
             }
             other => panic!("版本不符必须报错，实际 {other:?}"),
         }
@@ -2007,4 +2098,29 @@ mod tests {
         assert_eq!(AIRB_HEADER_LEN, 20);
         assert_eq!(AIRB_MAGIC, *b"AIRB");
     }
+
+    #[test]
+    fn air_v2_morph_animation_is_converted_and_samples() {
+        let mut doc = minimal_doc();
+        doc["morph_animations"] = serde_json::json!([{
+            "name": "blink",
+            "duration": 1.0,
+            "tracks": [{
+                "mesh": 0,
+                "target": 0,
+                "times": [0.0, 1.0],
+                "weights": [0.0, 1.0],
+                "interpolation": "linear"
+            }]
+        }]);
+        let parsed = parse_json_doc(&doc_json_bytes(&doc)).expect("AIR v2 must parse");
+        let entry = to_asset_entry(&parsed, AssetId::from_path("blink"), "blink.air.json", None);
+        assert_eq!(entry.morph_animations.len(), 1);
+        let clip = &entry.morph_animations[0];
+        assert_eq!(clip.name, "blink");
+        let sampled = clip.sample_all(0.5);
+        assert_eq!(sampled.len(), 1);
+        assert!((sampled[0].2 - 0.5).abs() < 1e-5, "{sampled:?}");
+    }
+
 }

@@ -146,6 +146,69 @@ impl AnimClip {
     }
 }
 
+/// 一条 morph 权重轨：某个网格的某个形状随时间变化。
+#[derive(Debug, Clone, Default)]
+pub struct MorphTrack {
+    pub mesh: u32,
+    pub target: u32,
+    pub times: Vec<f32>,
+    pub weights: Vec<f32>,
+    /// `true` = 保持前一帧（glTF STEP），否则线性。
+    pub step: bool,
+}
+
+impl MorphTrack {
+    /// 按时间采样权重；空轨返回 `None`。端点按首/末关键帧钳制。
+    pub fn sample(&self, time: f32) -> Option<f32> {
+        if self.times.is_empty() || self.weights.len() != self.times.len() {
+            return None;
+        }
+        if time <= self.times[0] {
+            return Some(self.weights[0]);
+        }
+        let last = self.times.len() - 1;
+        if time >= self.times[last] {
+            return Some(self.weights[last]);
+        }
+        let mut i = 0usize;
+        while i + 1 < self.times.len() && self.times[i + 1] <= time {
+            i += 1;
+        }
+        if self.step {
+            return Some(self.weights[i]);
+        }
+        let span = (self.times[i + 1] - self.times[i]).max(1e-6);
+        let t = ((time - self.times[i]) / span).clamp(0.0, 1.0);
+        Some(self.weights[i] + (self.weights[i + 1] - self.weights[i]) * t)
+    }
+}
+
+/// 一段 morph 权重动画（与节点 TRS 动画分开）。
+#[derive(Debug, Clone, Default)]
+pub struct MorphClip {
+    pub name: String,
+    pub duration: f32,
+    pub tracks: Vec<MorphTrack>,
+}
+
+impl MorphClip {
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty()
+    }
+
+    /// 采样整段：返回 `(mesh, target, weight)`。
+    pub fn sample_all(&self, time: f32) -> Vec<(u32, u32, f32)> {
+        self.tracks
+            .iter()
+            .filter_map(|track| {
+                track
+                    .sample(time)
+                    .map(|weight| (track.mesh, track.target, weight))
+            })
+            .collect()
+    }
+}
+
 /// 一条「片段轨道 → 场景节点」的绑定。
 ///
 /// 同时记录资产内节点下标与节点路径：切片段时优先按下标找轨道（最稳），

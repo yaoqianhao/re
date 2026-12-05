@@ -224,6 +224,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         textures,
         nodes,
         animations,
+        morph_animations: Vec::new(),
         skins,
     })
 }

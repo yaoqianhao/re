@@ -317,6 +317,8 @@ pub struct AssetEntry {
     pub nodes: Vec<NodeAsset>,
     /// 烘焙后的动画片段（P3 起）；为空表示该资产没有可播放的节点动画。
     pub animations: Vec<AnimClip>,
+    /// AIR v2：morph 权重动画（与节点 TRS 分开）。
+    pub morph_animations: Vec<r3e_core::MorphClip>,
     /// 骨骼表（P4 起）：`MeshAsset::skin` 指向这里，关节记录 FBX 节点下标与逆绑定矩阵。
     pub skins: Vec<SkinData>,
 }
@@ -710,6 +712,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         textures,
         nodes,
         animations,
+        morph_animations: Vec::new(),
         skins,
     })
 }

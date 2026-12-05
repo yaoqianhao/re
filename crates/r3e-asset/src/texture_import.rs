@@ -112,6 +112,7 @@ pub fn import_texture(
         textures: vec![info],
         nodes: Vec::new(),
         animations: Vec::new(),
+        morph_animations: Vec::new(),
         skins: Vec::new(),
     };
     lib.insert(entry);
