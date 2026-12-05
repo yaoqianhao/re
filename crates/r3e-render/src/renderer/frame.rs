@@ -77,6 +77,19 @@ impl Renderer {
         // 扩展三十六：形变表有变动（新网格带形状 / 换资产库）就整表重写一次
         self.upload_morph_table();
         let plan = self.prepare_instances(scene);
+        // P5：每帧上传 morph 实例表（权重 32 f32 + 槽序号 8 u32 / 实例）
+        if !self.morph_instance_weights.is_empty() {
+            self.queue.write_buffer(
+                &self.morph_weight_buffer,
+                0,
+                bytemuck::cast_slice(&self.morph_instance_weights),
+            );
+            self.queue.write_buffer(
+                &self.morph_slot_buffer,
+                0,
+                bytemuck::cast_slice(&self.morph_instance_slots),
+            );
+        }
         let groups = plan.groups;
         let transparent_start = plan.transparent_start;
         let (culled, cull_unknown) = (plan.culled, plan.cull_unknown);

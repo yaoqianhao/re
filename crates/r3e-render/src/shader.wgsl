@@ -98,6 +98,12 @@ var<storage, read> u_joints: array<mat4x4<f32>>;
 @group(2) @binding(1)
 var<storage, read> morph_table: array<f32>;
 
+// P5: per-instance 32 slot weights (flat f32) and 8 slot-index words.
+@group(2) @binding(2)
+var<storage, read> morph_weights: array<f32>;
+@group(2) @binding(3)
+var<storage, read> morph_slots: array<u32>;
+
 /// 形变结果：位置 / 法线 / 切线三组增量（法线在乘完模型伴随矩阵后统一 normalize）。
 struct MorphDelta {
     position: vec3<f32>,
@@ -122,7 +128,7 @@ const MORPH_VERTEX_FLOATS: u32 = 9u;
 /// 属性上摊成 3 个 `u32`：webgpu 的顶点属性 location 只有 0..=15 共 16 个，
 /// 顶点侧已占 6 个、实例侧 model / 色 / 元数据 / 三组权重占 9 个，只剩 1 格。
 /// 打成一个 `vec4` 既省 location，又允许槽容量靠 `MORPH_SLOT_CAPACITY` 单独涨到 16。
-const MORPH_SLOTS: u32 = 12u;
+const MORPH_SLOTS: u32 = 32u;
 
 /// 累加单个形状的增量。`at` = 该形状在本顶点上的浮点起点，`w` = 权重。
 ///
@@ -284,15 +290,11 @@ struct VsIn {
     @location(11) tangent: vec4<f32>,
     // 扩展三十六 / 三十九：各形状权重，每组一个 `vec4`
     // （形状 g*4+i 取第 g 组的第 i 个分量；morph_count 之外的分量无意义）
-    @location(12) morph_w0: vec4<f32>,
-    @location(13) morph_w1: vec4<f32>,
     // 扩展四十一：第三组权重（形状 8..12）
-    @location(14) morph_w2: vec4<f32>,
     // 扩展四十二：逐实例形状序号，每字 4 个 u8（小端），与权重同组对齐；
     // 扩展四十二：形状序号列表，第 g 个分量装槽 g*4..g*4+4 的 u8 序号
     //（有效长度 = morph_count 个槽，0 = 整段无形变）。3 个字压进一个 vec4，
     //  因为 webgpu 的顶点 location 只有 16 个，摊成 3 格会把管线撑爆。
-    @location(15) morph_slots: vec4<u32>,
 };
 
 struct VsOut {
@@ -329,6 +331,31 @@ fn skin_matrix(base: u32, joints: vec4<u32>, weights: vec4<f32>) -> mat4x4<f32> 
     return m;
 }
 
+fn morph_offset_p5(imeta: vec4<u32>, offset: u32, vi: u32) -> MorphDelta {
+    var delta: MorphDelta;
+    delta.position = vec3<f32>(0.0);
+    delta.normal = vec3<f32>(0.0);
+    delta.tangent = vec3<f32>(0.0);
+    let count = min(imeta.w, MORPH_SLOTS);
+    if count == 0u || imeta.z == 0u {
+        return delta;
+    }
+    let head = imeta.y + vi * MORPH_VERTEX_FLOATS;
+    let stride = imeta.z;
+    let wbase = offset * MORPH_SLOTS;
+    let sbase = offset * (MORPH_SLOTS / 4u);
+    for (var slot = 0u; slot < count; slot = slot + 1u) {
+        let w = morph_weights[wbase + slot];
+        if w == 0.0 {
+            continue;
+        }
+        let word = morph_slots[sbase + slot / 4u];
+        let shape = (word >> ((slot % 4u) * 8u)) & 0xFFu;
+        morph_accumulate(&delta, head + stride * shape, w);
+    }
+    return delta;
+}
+
 @vertex
 fn vs_main(in: VsIn) -> VsOut {
     let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
@@ -341,15 +368,10 @@ fn vs_main(in: VsIn) -> VsOut {
     // 扩展三十六：先做形变，再做蒙皮（顺序与 core 侧文档一致）。
     // 没有形状的实例 instance_meta.w = 0，整段被跳过 —— 顶点坐标与扩展三十五逐位相同，
     // 像素基线与零差异要求因此不需要额外容忍度。
+    let joint_base = in.instance_meta.x & 0xFFFFu;
+    let morph_off = in.instance_meta.x >> 16u;
     if in.instance_meta.w != 0u {
-        let shape = morph_offset(
-            in.instance_meta,
-            in.morph_w0,
-            in.morph_w1,
-            in.morph_w2,
-            in.morph_slots,
-            in.vertex_index,
-        );
+        let shape = morph_offset_p5(in.instance_meta, morph_off, in.vertex_index);
         local_position += shape.position;
         local_normal += shape.normal;
         // 扩展三十七：切线同样参与形变。形状没给切线通道时这里是 0，
@@ -358,7 +380,7 @@ fn vs_main(in: VsIn) -> VsOut {
     }
 
     if in.weights.x + in.weights.y + in.weights.z + in.weights.w > 0.0 {
-        let skinned = skin_matrix(in.instance_meta.x, in.joints, in.weights);
+        let skinned = skin_matrix(joint_base, in.joints, in.weights);
         local_position = (skinned * vec4<f32>(local_position, 1.0)).xyz;
         // 蒙皮矩阵含非均匀缩放时法线要逆转置；这里用伴随矩阵近似，与下方模型矩阵一致
         let skin_adjugate = mat3x3<f32>(
@@ -414,12 +436,8 @@ struct ShadowVsIn {
     @location(8) m3: vec4<f32>,
     @location(10) instance_meta: vec4<u32>,
     // 扩展三十九：形变权重两组，口径与主通道的 `VsIn` 完全一致
-    @location(12) morph_w0: vec4<f32>,
-    @location(13) morph_w1: vec4<f32>,
     // 扩展四十一：第三组权重，口径与主通道一致
-    @location(14) morph_w2: vec4<f32>,
     // 扩展四十：口径与主通道一致
-    @location(15) morph_slots: vec4<u32>,
 };
 
 // 深度 pass 专用：只含光源正交矩阵，故意不复用阴影贴图那一组绑定，
@@ -664,19 +682,14 @@ fn vs_shadow(in: ShadowVsIn) -> @builtin(position) vec4<f32> {
     let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
     // 与主通道同序：先形变，再蒙皮（没有形状时整段跳过，结果逐位不变）
     var local_position = in.position;
+    let joint_base = in.instance_meta.x & 0xFFFFu;
+    let morph_off = in.instance_meta.x >> 16u;
     if in.instance_meta.w != 0u {
-        let shape = morph_offset(
-            in.instance_meta,
-            in.morph_w0,
-            in.morph_w1,
-            in.morph_w2,
-            in.morph_slots,
-            in.vertex_index,
-        );
+        let shape = morph_offset_p5(in.instance_meta, morph_off, in.vertex_index);
         local_position += shape.position;
     }
     if in.weights.x + in.weights.y + in.weights.z + in.weights.w > 0.0 {
-        let skinned = skin_matrix(in.instance_meta.x, in.joints, in.weights);
+        let skinned = skin_matrix(joint_base, in.joints, in.weights);
         local_position = (skinned * vec4<f32>(local_position, 1.0)).xyz;
     }
     return u_shadow_pass.light_view_proj * (model * vec4<f32>(local_position, 1.0));

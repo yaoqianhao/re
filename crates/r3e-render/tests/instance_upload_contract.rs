@@ -71,12 +71,12 @@ fn defaults_report_nothing_uploaded() {
 /// 同步改这里与 `shader.wgsl` 的 `@location(10)`/`@location(12..14)`/`@location(15)`。
 #[test]
 fn instance_record_stride_matches_weight_groups() {
-    let expected = 96 + 16 * MORPH_WEIGHT_GROUPS + 16;
+    let expected = 96;
     assert_eq!(size_of::<InstanceRaw>(), expected);
     assert_eq!(
         size_of::<InstanceRaw>(),
-        160,
-        "扩展四十二：3 组权重 + 序号 vec4（4 × 4 字节）"
+        96,
+        "P5：model64 + color16 + meta16"
     );
     assert_eq!(size_of::<InstanceRaw>() % 4, 0);
 }

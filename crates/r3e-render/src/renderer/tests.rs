@@ -11,6 +11,13 @@ mod morph_table_tests {
     use super::*;
     use r3e_core::morph::{MorphSet, MorphTarget, MORPH_VERTEX_FLOATS};
 
+    fn w32(vals: [f32; 12]) -> [f32; r3e_core::MAX_MORPH_TARGETS] {
+        let mut out = [0.0f32; r3e_core::MAX_MORPH_TARGETS];
+        out[..12].copy_from_slice(&vals);
+        out
+    }
+
+
     /// 造一个 `vertices` 个顶点的网格数据，挂 `targets` 个形状（形状增量全为 +1）。
     pub(crate) fn mesh_with(vertices: usize, targets: usize) -> MeshData {
         let verts = vec![r3e_core::Vertex::default(); vertices];
@@ -152,7 +159,7 @@ mod morph_table_tests {
             stride: 18,
             count: 1,
             max_displacement: 2.0,
-            max_displacements: [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            max_displacements: w32([2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         };
         assert_eq!(morph.cull_inflate(0.0, 1.0), 0.0, "权重 0 不外扩");
         assert_eq!(morph.cull_inflate(1.0, 1.0), 2.0);
@@ -199,11 +206,11 @@ mod morph_table_tests {
             stride: 36,
             count: 2,
             max_displacement: 0.15,
-            max_displacements: [0.02, 0.15, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            max_displacements: w32([0.02, 0.15, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         };
         // 只眨眼：余量 0.02，粗界口径会算成 0.15（大 7.5 倍）
         let only_blink = morph.cull_inflate_weights(
-            &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &w32([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
             1.0,
         );
         assert!((only_blink - 0.02).abs() < 1e-6, "实际 {only_blink}");
@@ -213,20 +220,20 @@ mod morph_table_tests {
         );
         // 两个一起动 = 各自贡献之和（互斥归一化后通常落在 1.0 预算内）
         let both = morph.cull_inflate_weights(
-            &[0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &w32([0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
             1.0,
         );
         assert!((both - 0.085).abs() < 1e-6, "实际 {both}");
         // 负权重按绝对值计：反向形变同样把顶点推出静止盒
         let negative = morph.cull_inflate_weights(
-            &[-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &w32([-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
             1.0,
         );
         assert!((negative - 0.02).abs() < 1e-6);
         // 缩放线性放大、零权重严格为 0
         assert!(
             (morph.cull_inflate_weights(
-                &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                &w32([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
                 3.0
             ) - 0.06)
                 .abs()
@@ -238,7 +245,7 @@ mod morph_table_tests {
         );
         assert_eq!(
             morph.cull_inflate_weights(
-                &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                &w32([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
                 0.0
             ),
             0.0
@@ -246,27 +253,14 @@ mod morph_table_tests {
         // NaN 权重 / NaN 缩放按 0 处理，绝不让 NaN 泄进包围盒
         assert_eq!(
             morph.cull_inflate_weights(
-                &[
-                    f32::NAN,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0
-                ],
+                &w32([f32::NAN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
                 1.0
             ),
             0.0
         );
         assert_eq!(
             morph.cull_inflate_weights(
-                &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                &w32([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
                 f32::NAN
             ),
             0.0
@@ -274,20 +268,7 @@ mod morph_table_tests {
         // 溢出时 fail-open 到无穷：宁可多画，不能把本该可见的实例剔除掉
         assert_eq!(
             morph.cull_inflate_weights(
-                &[
-                    f32::MAX,
-                    f32::MAX,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0
-                ],
+                &w32([f32::MAX, f32::MAX, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
                 f32::MAX
             ),
             f32::MAX
@@ -302,10 +283,10 @@ mod morph_table_tests {
             stride: 18,
             count: 1,
             max_displacement: 0.5,
-            max_displacements: [0.5, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            max_displacements: w32([0.5, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         };
         let inflate = morph.cull_inflate_weights(
-            &[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &w32([0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
             1.0,
         );
         assert_eq!(inflate, 0.0, "第二个槽位不在 count 内，不该产生余量");
@@ -321,11 +302,11 @@ mod morph_table_tests {
             stride: 18,
             count: 8,
             max_displacement: 0.4,
-            max_displacements: [0.0, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            max_displacements: w32([0.0, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         };
         // 只有形状 4（第 2 组第 1 分量）有位移，其余全 0
         let inflate = morph.cull_inflate_weights(
-            &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &w32([0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
             2.0,
         );
         assert!(
@@ -339,7 +320,7 @@ mod morph_table_tests {
         );
         // 最后一个形状（下标 7）同理，防「循环少跑一格」
         let last = morph.cull_inflate_weights(
-            &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            &w32([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
             1.0,
         );
         assert_eq!(last, 0.0, "形状 7 没有登记位移，余量为 0");
@@ -370,8 +351,8 @@ mod morph_upload_tests {
         assert_eq!(upload.slots[0], 1 | (3 << 8), "序号按字节小端打包");
         assert_eq!(
             &upload.slots[1..],
-            &[0, 0, 0],
-            "未用槽（含 vec4 的第 4 个占位字）必须留 0"
+            &[0, 0, 0, 0, 0, 0, 0],
+            "未用槽必须留 0"
         );
         assert_eq!(upload.weights[2], 0.0, "未用槽的权重不得残留");
     }

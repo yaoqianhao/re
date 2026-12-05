@@ -42,7 +42,7 @@ use crate::NodeId;
 /// 的实际用量会到 10~12 个，8 个槽位装不下时只能靠「换网格」绕开；12 个槽位
 /// 一次装下，付的仍是每实例 16 字节。再加组（16 形状）的容量收益已低于表与属性开销，
 /// 见 ARCHITECTURE §4.20 的容量表。
-pub const MORPH_WEIGHT_GROUPS: usize = 3;
+pub const MORPH_WEIGHT_GROUPS: usize = 8;
 
 /// 单个实例可同时启用的形状数上限 = [`MORPH_WEIGHT_GROUPS`] 组 × 每组 4 个。
 ///
@@ -1324,7 +1324,7 @@ mod tests {
     /// 着色器按下标 `g * 4 + 分量` 取权重，组数一旦不是「每组 4 个」就会整体串位。
     #[test]
     fn target_limit_is_groups_times_four() {
-        assert_eq!(MORPH_WEIGHT_GROUPS, 3, "扩展四十一取 3 组 = 12 个形状");
+        assert_eq!(MORPH_WEIGHT_GROUPS, 8, "P5 取 8 组 = 32 个形状");
         assert_eq!(MAX_MORPH_TARGETS, MORPH_WEIGHT_GROUPS * 4);
         assert_eq!(MAX_MORPH_TARGETS % 4, 0, "每组固定 4 个分量");
         assert_eq!(MAX_EXCLUSIVE_GROUP_MEMBERS, MAX_MORPH_TARGETS);

@@ -4,7 +4,7 @@
 //! 伪测试。地形真正的观感由 C07 的人工截图（`evidence/`）负责，本文件只钉住那些
 //! 「改错了不会有编译错误、但一定会出事」的接缝。
 
-use r3e_render::mesh::{vertex_layout, InstanceRaw, MORPH_SLOT_LOCATION_BASE};
+use r3e_render::mesh::{vertex_layout, InstanceRaw};
 use r3e_render::terrain::{
     layer_index, mix_layers, needs_u32_indices, normalise_weights, pack_camera, pack_vertices,
     terrain_vertex_layout, TerrainDrawItem, TerrainLayersUniform, TerrainVertex,
@@ -55,7 +55,6 @@ fn 地形布局与_pbr_实例布局互不复用() {
         );
     }
     // 实例侧形变槽从 15 起（PBR 顶点占满外加实例 4 格后的最后一格）
-    const { assert!(MORPH_SLOT_LOCATION_BASE >= 4) };
 
     // 属性表常量与布局函数必须同源（防有人在两处各写一份）
     assert_eq!(terrain.attributes, &TERRAIN_ATTRIBUTES[..]);

@@ -98,6 +98,26 @@ impl Renderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -115,6 +135,18 @@ impl Renderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let morph_weight_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("r3e-morph-weight-buffer"),
+            size: (crate::mesh::MAX_MORPH_INSTANCES * 32 * std::mem::size_of::<f32>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let morph_slot_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("r3e-morph-slot-buffer"),
+            size: (crate::mesh::MAX_MORPH_INSTANCES * 8 * std::mem::size_of::<u32>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         let joint_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("r3e-joint-bg"),
@@ -127,6 +159,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: morph_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: morph_weight_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: morph_slot_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -573,6 +613,10 @@ impl Renderer {
             joint_buffer,
             joint_bind_group,
             morph_buffer,
+            morph_weight_buffer,
+            morph_slot_buffer,
+            morph_instance_weights: Vec::new(),
+            morph_instance_slots: Vec::new(),
             // 0 = 与空缓存同版本：首帧没有形变表可传，等第一个带 morph 的网格出现再传
             morph_uploaded_version: 0,
             morph_scratch: Vec::new(),

@@ -75,6 +75,12 @@ pub struct Renderer {
     /// 扩展三十六：全体网格共用的形变增量表（与关节同组，binding 1）。
     /// 容量固定（[`MAX_MORPH_TABLE_FLOATS`]），内容随 `MeshCache::morph_version` 变化重写。
     pub(crate) morph_buffer: wgpu::Buffer,
+    /// P5：每实例 morph 权重（32 f32）与槽序号（8 u32）的 storage buffer。
+    pub(crate) morph_weight_buffer: wgpu::Buffer,
+    pub(crate) morph_slot_buffer: wgpu::Buffer,
+    /// 每帧收集的 morph 实例数据（按下标对应实例 meta_x 高 16 位）。
+    pub(crate) morph_instance_weights: Vec<f32>,
+    pub(crate) morph_instance_slots: Vec<u32>,
     /// 已传上 GPU 的表版本。与缓存版本不等才重写 —— 静态场景下这里一帧零开销。
     pub(crate) morph_uploaded_version: u64,
     /// 重写中转：先拷进这里再 `write_buffer`，避免每次借用冲突与临时分配。

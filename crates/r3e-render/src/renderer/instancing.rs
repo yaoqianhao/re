@@ -39,6 +39,9 @@ impl Renderer {
     pub(crate) fn prepare_instances(&mut self, scene: &Scene) -> InstancePlan {
         // 更新相机 / 光照 uniform
         let mut camera = scene.camera;
+        // P5：每帧重新收集 morph 实例表（权重 32 f32 + 槽序号 8 u32）
+        self.morph_instance_weights.clear();
+        self.morph_instance_slots.clear();
         camera.aspect = self.aspect();
         let light = scene.light;
         // 环境探针：场景里写了 `environment` 才启用；球谐只在配置真变了时重投影
@@ -485,22 +488,31 @@ impl Renderer {
             if upload.count > 0 && upload.weights.iter().any(|w| *w != 0.0) {
                 morph_instances += 1;
             }
+            // P5：把该实例的 32 个槽权重与 8 个序号字追加到 storage 表；
+            // 表满或没有形变时 count 归 0（着色器整段跳过）。
+            let mut morph_count = 0u32;
+            let mut morph_offset = 0u32;
+            if upload.count > 0 {
+                let offset = (self.morph_instance_weights.len() / 32) as u32;
+                if offset < mesh::MAX_MORPH_INSTANCES as u32 {
+                    self.morph_instance_weights.extend_from_slice(&upload.weights);
+                    self.morph_instance_slots.extend_from_slice(&upload.slots);
+                    morph_offset = offset;
+                    morph_count = upload.count;
+                }
+            }
+            debug_assert!(joint_base < 0x1_0000, "joint_base 超出 16 位打包范围");
+            let meta_x = (morph_offset << 16) | (joint_base & 0xFFFF);
             let instance = InstanceRaw {
                 model: item.model_matrix.to_cols_array_2d(),
                 color: color.to_array(),
-                joint_base,
+                meta_x,
                 // 扩展三十六：形变登记（无形状时全 0，着色器看 morph_count = 0 直接跳过）
                 morph_base: morph.map_or(0, |m| m.base),
                 morph_stride: morph.map_or(0, |m| m.stride),
                 // 扩展四十二：`morph_count` 现在是**槽数**（≤ 网格形状数），
                 // 不是网格共有几个形状 —— 循环上界与槽列表长度必须一致。
-                morph_count: upload.count,
-                // 扩展三十九：扁平权重按 4 个一组切进 `vec4` 槽位；场景没登记形变时全 0
-                morph_weights: mesh::group_morph_weights(&upload.weights),
-                // 扩展四十二：形状序号字。第一遍已按网格形状数裁剪，
-                // 且与 `morph_count == 0` 绑定 —— 槽清空的实例这里全是 0，
-                // 着色器读到 `imeta.w == 0` 就先短路，序号字根本不会被拆。
-                morph_slots: upload.slots,
+                morph_count,
             };
             // 平移列就是实例的世界位置；用它到相机的距离平方当半透明排序键
             let depth =
