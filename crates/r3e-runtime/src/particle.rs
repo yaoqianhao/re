@@ -984,28 +984,62 @@ mod tests {
     }
 
     #[test]
-    fn diag_trail_counts() {
-        let mut effect = trail_effect(1.0, 8);
+    fn vortex_bends_velocity_tangentially() {
+        // 物理结论固化：vortex 是纯切向力，只拐弯速度方向、不提供向心
+        // 分量——单靠它无法维持圆轨道（FX-22 人眼验证结论）。圆周观感
+        // 由源运动保证，此测试只断言"速度方向确实被拐弯"。
+        use particle_core::{ModuleAsset, ModuleStage};
+        use particle_runtime::CpuParticleWorld;
+
+        let mut effect = trail_effect(8.0, 128);
+        // 弱化拖尾干扰，专注 vortex：去掉 trail（None 渲染器即可）
+        effect.emitters[0].renderers[0].particle_trail = None;
+        effect.emitters[0].modules.clear();
+        effect.emitters[0].modules.push(ModuleAsset {
+            id: "spawn_burst".into(), enabled: true, stage: ModuleStage::EmitterUpdate,
+            parameters: [("count".into(), 1.0)].into_iter().collect(),
+            curve: None, color_gradient: None, curve_is_absolute: false, force_region: None,
+        });
+        effect.emitters[0].modules.push(ModuleAsset {
+            id: "initialize_particle".into(), enabled: true, stage: ModuleStage::ParticleSpawn,
+            parameters: [
+                ("speed".into(), 1.1f32), ("life".into(), 8.0),
+                ("direction_x".into(), 1.0), ("direction_y".into(), 0.0), ("direction_z".into(), 0.0),
+                ("cone_angle".into(), 0.0),
+            ].into_iter().collect(),
+            curve: None, color_gradient: None, curve_is_absolute: false, force_region: None,
+        });
+        effect.emitters[0].modules.push(ModuleAsset {
+            id: "vortex".into(), enabled: true, stage: ModuleStage::ParticleUpdate,
+            parameters: [
+                ("center_x".into(), 0.0f32), ("center_y".into(), 1.4), ("center_z".into(), 0.0),
+                ("axis_x".into(), 0.0), ("axis_y".into(), 1.0), ("axis_z".into(), 0.0),
+                ("strength".into(), 6.5), ("radius".into(), 4.0),
+            ].into_iter().collect(),
+            curve: None, color_gradient: None, curve_is_absolute: false, force_region: None,
+        });
         let file = EffectFile::save(&effect);
         let scene = Scene::default();
         let mut particles = ParticleSystem::default();
-        let id = particles
-            .spawn(&file.0, &scene, None, Mat4::from_translation(Vec3::X))
-            .unwrap();
-        particles.update(&scene, 0.1);
-        println!(
-            "after 1 update: alive={} sprites={}",
-            particles.alive_count(id).unwrap(),
-            particles.sprites(&scene).len()
-        );
-        for _ in 0..5 {
-            particles.update(&scene, 0.1);
+        let id = particles.spawn(&file.0, &scene, None, Mat4::from_translation(Vec3::new(0.0, 1.4, 0.0))).unwrap();
+        particles.update(&scene, 1.0 / 60.0);
+        let before = particles.alive_count(id).unwrap();
+        // 记录初始速度方向（用两个连续帧的位置差近似）
+        particles.update(&scene, 1.0 / 60.0);
+        let p_a = particles.sprites(&scene)[0].position;
+        particles.update(&scene, 1.0 / 60.0);
+        let p_b = particles.sprites(&scene)[0].position;
+        for _ in 0..60 {
+            particles.update(&scene, 1.0 / 60.0);
         }
-        println!(
-            "after 6 updates: alive={} sprites={}",
-            particles.alive_count(id).unwrap(),
-            particles.sprites(&scene).len()
-        );
+        let p_c = particles.sprites(&scene)[0].position;
+        let dx1 = p_b[0] - p_a[0];
+        let dz1 = p_b[2] - p_a[2];
+        let dx2 = p_c[0] - p_a[0];
+        let dz2 = p_c[2] - p_a[2];
+        println!("[vortex-diag] alive={before} early_dir=({dx1:.3},{dz1:.3}) late_dir=({dx2:.3},{dz2:.3})");
+        let turned = (dx1 * dz2 - dz1 * dx2).abs() > 0.01;
+        assert!(turned, "vortex 应拐弯速度方向（切向力生效）");
     }
 
     #[test]
