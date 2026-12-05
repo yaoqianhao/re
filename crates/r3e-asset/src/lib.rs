@@ -304,6 +304,47 @@ pub struct NodeAsset {
     pub mesh: Option<u32>,
 }
 
+/// AIR v2：发束 / 裙摆 / 衣摆软链。
+#[derive(Debug, Clone, Default)]
+pub struct SoftChain {
+    pub wearable: String,
+    pub group: u32,
+    pub segments: u32,
+    pub bones: Vec<u32>,
+    pub stiffness: f32,
+    pub damping: f32,
+    pub gravity: f32,
+    pub collider_groups: Vec<u32>,
+}
+
+/// AIR v2：物理碰撞胶囊 / 球。
+#[derive(Debug, Clone, Default)]
+pub struct PhysicsCollider {
+    pub bone: u32,
+    pub shape: String,
+    pub radius: f32,
+    pub tail: [f32; 3],
+    pub group: String,
+}
+
+/// AIR v2：换装分组（材质名前缀的结构化投影）。
+#[derive(Debug, Clone, Default)]
+pub struct GarmentGroup {
+    pub name: String,
+    pub materials: Vec<u32>,
+    pub default_worn: bool,
+    pub category: String,
+}
+
+/// AIR v2：生成器 / 口径 / 溯源。
+#[derive(Debug, Clone, Default)]
+pub struct AssetMeta {
+    pub generator: String,
+    pub source_hash: Option<String>,
+    pub morph_calibration: Option<String>,
+    pub notes: Vec<String>,
+}
+
 /// 一个资产文件（FBX）的导入结果。
 #[derive(Debug, Clone)]
 pub struct AssetEntry {
@@ -319,6 +360,14 @@ pub struct AssetEntry {
     pub animations: Vec<AnimClip>,
     /// AIR v2：morph 权重动画（与节点 TRS 分开）。
     pub morph_animations: Vec<r3e_core::MorphClip>,
+    /// AIR v2：软链（发束 / 裙摆 / 衣摆）。
+    pub soft_chains: Vec<SoftChain>,
+    /// AIR v2：物理碰撞体。
+    pub colliders: Vec<PhysicsCollider>,
+    /// AIR v2：换装分组。
+    pub garment_groups: Vec<GarmentGroup>,
+    /// AIR v2：生成器 / 口径 / 溯源。
+    pub meta: Option<AssetMeta>,
     /// 骨骼表（P4 起）：`MeshAsset::skin` 指向这里，关节记录 FBX 节点下标与逆绑定矩阵。
     pub skins: Vec<SkinData>,
 }
@@ -713,6 +762,10 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         nodes,
         animations,
         morph_animations: Vec::new(),
+        soft_chains: Vec::new(),
+        colliders: Vec::new(),
+        garment_groups: Vec::new(),
+        meta: None,
         skins,
     })
 }

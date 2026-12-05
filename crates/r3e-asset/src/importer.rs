@@ -279,6 +279,10 @@ mod tests {
             nodes: Vec::new(),
             animations: Vec::new(),
             morph_animations: Vec::new(),
+        soft_chains: Vec::new(),
+        colliders: Vec::new(),
+        garment_groups: Vec::new(),
+        meta: None,
             skins: Vec::new(),
         }
     }

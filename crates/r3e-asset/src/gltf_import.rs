@@ -225,6 +225,10 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         nodes,
         animations,
         morph_animations: Vec::new(),
+        soft_chains: Vec::new(),
+        colliders: Vec::new(),
+        garment_groups: Vec::new(),
+        meta: None,
         skins,
     })
 }

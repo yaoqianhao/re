@@ -39,8 +39,8 @@ use thiserror::Error;
 
 use crate::importer::AssetImporter;
 use crate::{
-    decode_image_bytes, AssetEntry, AssetError, MaterialInfo, MaterialPart, MeshAsset, NodeAsset,
-    TextureInfo,
+    decode_image_bytes, AssetEntry, AssetError, AssetMeta, GarmentGroup, MaterialInfo,
+    MaterialPart, MeshAsset, NodeAsset, PhysicsCollider, SoftChain, TextureInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -139,9 +139,76 @@ pub struct AirDoc {
     /// AIR v2: morph weight animations (separate from node TRS clips).
     #[serde(default)]
     pub morph_animations: Vec<AirMorphAnimation>,
+    /// AIR v2: soft chains / colliders / garment groups / meta.
+    #[serde(default)]
+    pub soft_chains: Vec<AirSoftChain>,
+    #[serde(default)]
+    pub colliders: Vec<AirCollider>,
+    #[serde(default)]
+    pub garment_groups: Vec<AirGarmentGroup>,
+    #[serde(default)]
+    pub meta: Option<AirMeta>,
     pub stats: AirStats,
     #[serde(default)]
     pub issues: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirSoftChain {
+    #[serde(default)]
+    pub wearable: String,
+    #[serde(default)]
+    pub group: u32,
+    #[serde(default)]
+    pub segments: u32,
+    #[serde(default)]
+    pub bones: Vec<u32>,
+    #[serde(default)]
+    pub stiffness: f32,
+    #[serde(default)]
+    pub damping: f32,
+    #[serde(default)]
+    pub gravity: f32,
+    #[serde(default)]
+    pub collider_groups: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirCollider {
+    #[serde(default)]
+    pub bone: u32,
+    #[serde(default)]
+    pub shape: String,
+    #[serde(default)]
+    pub radius: f32,
+    #[serde(default)]
+    pub tail: [f32; 3],
+    #[serde(default)]
+    pub group: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirGarmentGroup {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub materials: Vec<u32>,
+    #[serde(default)]
+    pub default_worn: bool,
+    #[serde(default)]
+    pub category: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirMeta {
+    #[serde(default)]
+    pub generator: String,
+    #[serde(default)]
+    pub source_hash: Option<String>,
+    #[serde(default)]
+    pub morph_calibration: Option<String>,
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -920,6 +987,10 @@ pub fn to_asset_entry(
     let skins = convert_skins(doc, &nodes);
     let animations = convert_animations(doc, &nodes);
     let morph_animations = convert_morph_animations(doc);
+    let soft_chains = convert_soft_chains(doc);
+    let colliders = convert_colliders(doc);
+    let garment_groups = convert_garment_groups(doc);
+    let meta = convert_meta(doc);
 
     if !doc.issues.is_empty() {
         for issue in &doc.issues {
@@ -936,8 +1007,62 @@ pub fn to_asset_entry(
         nodes,
         animations,
         morph_animations,
+        soft_chains,
+        colliders,
+        garment_groups,
+        meta,
         skins,
     }
+}
+
+fn convert_soft_chains(doc: &AirDoc) -> Vec<SoftChain> {
+    doc.soft_chains
+        .iter()
+        .map(|chain| SoftChain {
+            wearable: chain.wearable.clone(),
+            group: chain.group,
+            segments: chain.segments,
+            bones: chain.bones.clone(),
+            stiffness: chain.stiffness,
+            damping: chain.damping,
+            gravity: chain.gravity,
+            collider_groups: chain.collider_groups.clone(),
+        })
+        .collect()
+}
+
+fn convert_colliders(doc: &AirDoc) -> Vec<PhysicsCollider> {
+    doc.colliders
+        .iter()
+        .map(|collider| PhysicsCollider {
+            bone: collider.bone,
+            shape: collider.shape.clone(),
+            radius: collider.radius,
+            tail: collider.tail,
+            group: collider.group.clone(),
+        })
+        .collect()
+}
+
+fn convert_garment_groups(doc: &AirDoc) -> Vec<GarmentGroup> {
+    doc.garment_groups
+        .iter()
+        .map(|group| GarmentGroup {
+            name: group.name.clone(),
+            materials: group.materials.clone(),
+            default_worn: group.default_worn,
+            category: group.category.clone(),
+        })
+        .collect()
+}
+
+fn convert_meta(doc: &AirDoc) -> Option<AssetMeta> {
+    doc.meta.as_ref().map(|meta| AssetMeta {
+        generator: meta.generator.clone(),
+        source_hash: meta.source_hash.clone(),
+        morph_calibration: meta.morph_calibration.clone(),
+        notes: meta.notes.clone(),
+    })
 }
 
 fn convert_morph_animations(doc: &AirDoc) -> Vec<r3e_core::MorphClip> {
@@ -2121,6 +2246,54 @@ mod tests {
         let sampled = clip.sample_all(0.5);
         assert_eq!(sampled.len(), 1);
         assert!((sampled[0].2 - 0.5).abs() < 1e-5, "{sampled:?}");
+    }
+
+
+    #[test]
+    fn air_v2_soft_physics_and_garment_groups_are_converted() {
+        let mut doc = minimal_doc();
+        doc["soft_chains"] = serde_json::json!([{
+            "wearable": "hair_long",
+            "group": 0,
+            "segments": 2,
+            "bones": [1, 2],
+            "stiffness": 0.55,
+            "damping": 0.45,
+            "gravity": 1.0,
+            "collider_groups": [0]
+        }]);
+        doc["colliders"] = serde_json::json!([{
+            "bone": 1,
+            "shape": "capsule",
+            "radius": 0.1,
+            "tail": [0.0, 0.2, 0.0],
+            "group": "head"
+        }]);
+        doc["garment_groups"] = serde_json::json!([{
+            "name": "Wardrobe|Test",
+            "materials": [0],
+            "default_worn": true,
+            "category": "wardrobe"
+        }]);
+        doc["meta"] = serde_json::json!({
+            "generator": "neohuman",
+            "notes": ["sidecar"]
+        });
+        let parsed = parse_json_doc(&doc_json_bytes(&doc)).expect("AIR v2 must parse");
+        let entry = to_asset_entry(&parsed, AssetId::from_path("p2"), "p2.air.json", None);
+        assert_eq!(entry.soft_chains.len(), 1);
+        assert_eq!(entry.soft_chains[0].wearable, "hair_long");
+        assert_eq!(entry.soft_chains[0].bones, vec![1, 2]);
+        assert_eq!(entry.colliders.len(), 1);
+        assert_eq!(entry.colliders[0].shape, "capsule");
+        assert_eq!(entry.colliders[0].group, "head");
+        assert_eq!(entry.garment_groups.len(), 1);
+        assert_eq!(entry.garment_groups[0].name, "Wardrobe|Test");
+        assert!(entry.garment_groups[0].default_worn);
+        assert_eq!(
+            entry.meta.as_ref().map(|m| m.generator.as_str()),
+            Some("neohuman")
+        );
     }
 
 }
