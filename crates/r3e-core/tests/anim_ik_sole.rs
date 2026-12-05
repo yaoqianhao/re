@@ -1,4 +1,5 @@
-//! M2 F09：脚部的唯一锚点是脚底（脚踝高度 = 地表 + 脚掌厚度 + `ground_offset`）。
+//! M2 F09：脚部的唯一锚点是脚底（脚踝高度 = 地表 + 脚掌厚度 + `ground_offset`；
+//! F10 起坡度上按 `脚掌厚度 / n.y` 抬高，抵消最低鞋底顶点的采样偏移）。
 //!
 //! 从 `tests/anim_ik.rs` 拆出（本文件与被拆文件共用 `tests/anim_ik_rig/mod.rs` 夹具）：
 //! 前者钉 IK 的通用判据，本文件只钉「脚底口径」这一组，各自都留在 lint-size 阈值内。
@@ -36,11 +37,13 @@ fn sole_is_the_anchor_across_slopes() {
             None,
         );
         rig.scene.update_world_transforms();
+        let normal = ground_normal(&rig.scene.terrain, 0.0, 0.0).expect("坡中心有法线");
+        let slope_lift = rig.sole / normal.y - rig.sole;
         let mut worst: f32 = 0.0;
         for _ in 0..60 {
             rig.step();
             for foot in [rig.left.2, rig.right.2] {
-                worst = worst.max(rig.sole_error(foot, 0.0));
+                worst = worst.max(rig.sole_error(foot, slope_lift));
             }
         }
         assert_eq!(120, rig.ik().solved(), "{deg}° 坡上该解出 2 条链 × 60 帧");

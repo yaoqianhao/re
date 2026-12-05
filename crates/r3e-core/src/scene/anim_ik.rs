@@ -20,8 +20,9 @@ use glam::{Mat4, Quat};
 use super::*;
 use crate::anim::AnimBinding;
 use crate::anim_ik::{
-    ground_height, is_uniform_scale, quat_from_matrix, sole_thickness, solve_two_bone, IkChainDecl,
-    IkDecl, IkSkip, IkStats, LegPose, DEFAULT_IK_GROUND_OFFSET,
+    foot_align_rotation, foot_flat_local, ground_height, ground_normal, is_uniform_scale,
+    quat_from_matrix, sole_thickness, solve_two_bone, ChainRest, IkChainDecl, IkDecl, IkSkip,
+    IkStats, LegPose, DEFAULT_IK_GROUND_OFFSET, IK_FOOT_AIRBORNE_EPS,
 };
 
 impl Scene {
@@ -68,18 +69,15 @@ impl Scene {
                 // IK 是后处理：写回会污染节点姿态。没有轨道驱动的关节，当前旋转就是
                 // 上一帧 IK 的输出，解算前必须先还原成「IK 之前」的姿态，否则输入 =
                 // 输出、腿会被逐帧往外拽（实测 600 帧漂 0.15m）。
-                if let Some((r_hip, r_hip_rot, r_knee, r_knee_rot)) = inst.ik.rest(index) {
-                    if !driven.contains(&r_hip) {
-                        if let Some(node) = nodes.get_mut(&r_hip) {
-                            node.transform.rotation = r_hip_rot;
+                if let Some(rest) = inst.ik.rest(index) {
+                    for (id, rotation) in rest.joints() {
+                        if driven.contains(&id) {
+                            continue;
                         }
-                        cache.remove(&r_hip);
-                    }
-                    if !driven.contains(&r_knee) {
-                        if let Some(node) = nodes.get_mut(&r_knee) {
-                            node.transform.rotation = r_knee_rot;
+                        if let Some(node) = nodes.get_mut(&id) {
+                            node.transform.rotation = rotation;
                         }
-                        cache.remove(&r_knee);
+                        cache.remove(&id);
                     }
                 }
                 inst.ik.set_rest(index, None);
@@ -116,6 +114,14 @@ impl Scene {
                     inst.ik.record_skip(IkSkip::NoTerrain);
                     continue;
                 };
+                // F10：踝目标高度不能只按 `h·n.y` 折减。F09 的脚掌厚度是在**绑定姿态**
+                // 量到的竖直距离，而坡上最低的鞋底顶点并不在踝正下方：它沿坡向上偏几厘米，
+                // 脚下地表比踝处更高；折减厚度会让这点扎进坡里。TwinSword 四段坡实测
+                // （`sole_slope.r3e.json` + `probe.rhai`）：折减档埋深 0.001/0.009/0.051/0.100 m，
+                // 按 `h/n.y` 抬高后 0.000/0.000/0.000/0.047 m。平地 `n.y = 1`，与 F09 逐位一致；
+                // `n.y` 封底 0.5（最大 2×）防止陡坡/脏法线把踝抬到离谱高度。
+                let normal = ground_normal(terrain, foot.x, foot.z);
+                let lift = normal.map_or(1.0, |n| 1.0 / n.y.max(0.5));
                 // F09：目标点是脚底，不是脚踝。竖直高度 = 地表 + 脚掌厚度 + 声明方微调量
                 let sole = match sole_cache.get(&foot_id) {
                     Some(v) => *v,
@@ -135,7 +141,8 @@ impl Scene {
                         v
                     }
                 };
-                let target = glam::Vec3::new(foot.x, ground + sole + chain.ground_offset, foot.z);
+                let target =
+                    glam::Vec3::new(foot.x, ground + sole * lift + chain.ground_offset, foot.z);
                 let pose = LegPose {
                     hip: hip_world.w_axis.truncate(),
                     knee: knee_world.w_axis.truncate(),
@@ -152,14 +159,18 @@ impl Scene {
                     .record_solved(solution.clamped, solution.reach, solution.error);
                 inst.ik.set_sole(index, sole);
 
-                let (Some(hip_node), Some(knee_node)) = (nodes.get(&hip_id), nodes.get(&knee_id))
+                let (Some(hip_node), Some(knee_node), Some(foot_node)) =
+                    (nodes.get(&hip_id), nodes.get(&knee_id), nodes.get(&foot_id))
                 else {
                     continue;
                 };
                 // 记下解算前的局部旋转，供下一帧还原（判据②要的是「脚跟着实体走」，
                 // 不还原就会自己往一侧飘）
-                let (hip_rest, knee_rest) =
-                    (hip_node.transform.rotation, knee_node.transform.rotation);
+                let (hip_rest, knee_rest, foot_rest) = (
+                    hip_node.transform.rotation,
+                    knee_node.transform.rotation,
+                    foot_node.transform.rotation,
+                );
                 let hip_local = blend_rotation(
                     hip_node.transform.rotation,
                     solution.hip_local_rotation,
@@ -170,15 +181,37 @@ impl Scene {
                     solution.knee_local_rotation,
                     weight,
                 );
+                // F10：脚掌朝向。位置由上面两骨骼解负责，朝向原本全归动画——坡上脚掌
+                // 保持水平就必然把脚跟/脚尖插进坡里，蹬地相动画本身的前倾还会再叠一层。
+                // 接地时把鞋底摆成与地表平行（覆盖动画 pitch，不是叠加），脚踝高出目标
+                // 超过余量就是在抬脚，这时扭平会更假，所以按 `contact` 在余量内软切换，
+                // 避免支撑相→摆动相瞬间瞬跳。
+                let contact = (1.0 - (foot.y - target.y) / IK_FOOT_AIRBORNE_EPS).clamp(0.0, 1.0);
+                let foot_local = match (normal, bind_rotation(skins, foot_id)) {
+                    (Some(n), Some(bind)) if weight * contact > 0.0 => {
+                        let knee_world = pose.hip_parent_rotation * hip_local * knee_local;
+                        foot_flat_local(bind, foot_align_rotation(n), knee_world)
+                            .map(|want| blend_rotation(foot_rest, want, weight * contact))
+                            .unwrap_or(foot_rest)
+                    }
+                    _ => foot_rest,
+                };
                 // 判据③：非有限值绝不写回（混合权重与上层数据都可能带进 NaN）
-                if !hip_local.is_finite() || !knee_local.is_finite() {
+                if !hip_local.is_finite() || !knee_local.is_finite() || !foot_local.is_finite() {
                     inst.ik.record_rejected();
                     continue;
                 }
                 writes.push((hip_id, hip_local));
                 writes.push((knee_id, knee_local));
-                inst.ik
-                    .set_rest(index, Some((hip_id, hip_rest, knee_id, knee_rest)));
+                writes.push((foot_id, foot_local));
+                inst.ik.set_rest(
+                    index,
+                    Some(ChainRest {
+                        hip: (hip_id, hip_rest),
+                        knee: (knee_id, knee_rest),
+                        foot: (foot_id, foot_rest),
+                    }),
+                );
             }
         }
 
@@ -188,6 +221,23 @@ impl Scene {
             }
         }
     }
+}
+
+/// 脚掌的绑定姿态世界旋转：从蒙皮绑定表里取 `foot` 关节的 `rest_world` 提旋转。
+///
+/// F10 要的是「鞋底与坡面平行」的**绝对**朝向。绑定姿态的鞋底是水平的（资产按绑定位
+/// 摆脚，F09 也正是按这个位姿量竖直厚度），所以拿它当基准左乘坡面法线对齐量，得到的
+/// 就是目标世界朝向；反过来在动画姿态上叠加坡面增量，会把蹬地相动画本身的前倾一起
+/// 带进去，实测仍在埋。
+///
+/// 缩放已由 [`quat_from_matrix`] 归一化三轴剥掉；同节点在多个蒙皮里重复绑定时取首个。
+/// 找不到该节点的绑定返回 `None`，调用方退回纯动画姿态（判据⑤：不做近似）。
+fn bind_rotation(skins: &[SkinInstance], foot: NodeId) -> Option<Quat> {
+    skins
+        .iter()
+        .flat_map(|skin| skin.bindings.iter())
+        .find(|bind| bind.node == foot)
+        .map(|bind| quat_from_matrix(bind.rest_world))
 }
 
 /// 按权重在旧局部旋转上混合目标旋转：`0` 原样返回（逐位不变），`1` 直接取目标。

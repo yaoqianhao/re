@@ -4,7 +4,7 @@
 //!
 //! | 测试 | 判据 |
 //! | --- | --- |
-//! | [`feet_stay_on_the_ground`] | ① 贴地：双脚 `|foot_y - (ground + offset)|` 最大值 < 0.02m，悬空帧 0 |
+//! | [`feet_stay_on_the_ground`] | ① 贴地：双脚 `|foot_y - (ground + sole/n.y + offset)|` 最大值 < 0.02m，悬空帧 0 |
 //! | [`event_frames_land_on_the_footfall_frames`] | ② 帧对齐：事件帧序列与足部触地极值帧逐项对齐，容差 ≤ 1 帧 |
 //! | [`same_dt_is_bit_identical`] | ③ 确定性：同 dt 两个独立 `Scene` 各跑 600 帧，事件与 `foot_y` 轨迹逐位相等 |
 //!
@@ -36,7 +36,7 @@ use std::sync::Arc;
 
 use r3e_core::anim::{AnimBinding, AnimClip};
 use r3e_core::anim_event_fire::FiredEvent;
-use r3e_core::anim_ik::ground_height;
+use r3e_core::anim_ik::{ground_height, ground_normal};
 use r3e_core::{
     AnimDecl, AnimInstance, AnimKey, AnimTrack, ObjectDesc, Quat, Scene, TerrainPatch, Vec3,
 };
@@ -430,11 +430,15 @@ fn run(frames: usize) -> Trace {
             let foot = lab.foot_world(leg);
             xs[leg] = foot.x;
             ys[leg] = foot.y;
-            // 判据口径是 `|foot_y - (ground + sole + offset)|`：F09 起脚部锚点是脚底，
-            // 脚踝被整份脚掌厚度抬高，`sole` 取 IK 本帧真实用的值、`offset` 取资产
-            // `ik.chains[]` 的声明微调量。少了 `sole` 就等于又拿脚踝当地表目标。
+            // 判据口径是 `|foot_y - (ground + sole/n.y + offset)|`：F09 起脚部锚点是脚底，
+            // F10 起坡度上按 `sole/n.y` 抬高（最低鞋底顶点沿坡上偏，脚下地表更高），
+            // `sole` 取 IK 本帧真实用的值、`offset` 取资产 `ik.chains[]` 的声明微调量。
+            // 少了 `sole` 就等于又拿脚踝当地表目标；不除 `n.y` 就是把 F10 的高度链当旧口径。
+            let normal_y = ground_normal(&lab.scene.terrain, foot.x, foot.z)
+                .map(|n| n.y)
+                .unwrap_or(1.0);
             gs[leg] = lab.ground_under(leg).expect("脚必须始终踩在试验场地表内")
-                + lab.ik_sole(leg)
+                + lab.ik_sole(leg) / normal_y
                 + lab.offsets[leg];
         }
         trace.foot_x.push(xs);

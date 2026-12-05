@@ -3,7 +3,10 @@
 //
 // 分工与 probe.rhai 完全一致：位移只走 set_pos（执行层结算），贴地只由
 // assets[].anim.ik 的两条腿链在 update_animations 尾部解算，本脚本不碰任何几何。
-// 判据仍是 anim_ik_stats.last_error（脚底到「地表 + 脚掌厚度 + ground_offset」的残差）。
+// 【判据口径订正】`anim_ik_stats.last_error` 是「踝目标可达性残差」，不是脚底埋深 ——
+// 目标点算对它恒近零，无法证伪「脚底入地」。脚底贴地的真判据在引擎侧
+// `r3e_runtime::probe::log_foot_sole_probe`（蒙皮脚底最低顶点 vs 脚下地表，5 mm 阈值），
+// 本脚本只负责出图与摆位，贴地结论以运行时「脚底判据」日志行为准。
 
 let HERO = "TwinSword_Walk";
 let INST = "TwinSword_Walk/Unreal Take";
@@ -40,7 +43,7 @@ fn on_update(dt) {
     let s1 = "段 " + (i + 1).to_string() + "/4 · " + seg_deg(i).to_string() + "° 脚部特写";
     text_set("hud_seg", s1);
 
-    let s2 = "脚底误差 " + err.to_string() + " m （判据 < 0.02）";
+    let s2 = "踝目标残差 " + err.to_string() + " m（非贴地判据）";
     s2 += " · sole " + sole.to_string();
     text_set("hud_err", s2);
 

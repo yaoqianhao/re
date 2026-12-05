@@ -43,7 +43,7 @@
 //! 按 F03 先例**不入哈希**，落盘口径由 `AnimDecl.ik` 的 serde 用例守（缺省不输出键 →
 //! 既有场景重存后逐字节不变）。
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 
 use crate::terrain::TerrainPatch;
@@ -97,6 +97,21 @@ const IK_CLAMP_EPS: f32 = 1e-6;
 
 /// 判定「腿长为零 / 方向退化」的阈值（米）。
 const IK_DEGENERATE_EPS: f32 = 1e-5;
+
+/// F10 脚踝 pitch 校正的最大角度（弧度）：40°。
+///
+/// 限幅的理由是「宁可背一点也不要翻脚腕」：地表法线估计在块边界上会跳变，无限制地
+/// 跟着法线转会让脚掌在接缝处瞬间翻到坡面角，看起来比原来的水平脚掌更糟。
+pub const IK_MAX_FOOT_PITCH: f32 = 0.698_131_7;
+
+/// 判「这只脚已经离地」的余量（米）。
+///
+/// 脚踝高出「地表 + 脚掌厚度」超过它就按摆动相处理、不做 pitch 校正——半空中的脚
+/// 也被扭平，走路会像踩空气。
+pub const IK_FOOT_AIRBORNE_EPS: f32 = 0.02;
+
+/// 估计地表法线时的差分步长（米）。
+pub const GROUND_NORMAL_STEP: f32 = 0.05;
 
 /// 场景侧声明的两骨骼 IK（`assets[].anim.ik`）。
 ///
@@ -296,7 +311,8 @@ pub struct IkState {
     ///
     /// IK 是后处理：写回会污染节点姿态，不还原就会「输入 = 上一帧的输出」，腿被逐帧
     /// 往外拽（实测 600 帧漂 0.15m）。每帧解算前按链下标还原，保证 IK 幂等、不跨帧累积。
-    rest: Vec<Option<(u64, Quat, u64, Quat)>>,
+    /// F10 起脚踝也进写回集合（pitch 校正），快照因此带三个关节。
+    rest: Vec<Option<ChainRest>>,
     /// 每条链最近一次解算用的脚掌厚度（米）。
     ///
     /// F09 起目标点是脚底，脚踝高度 = 地表 + 厚度 + 声明方微调量；厚度可能来自绑定姿态
@@ -416,12 +432,12 @@ impl IkState {
     }
 
     /// 第 `index` 条链「IK 之前」的局部旋转快照（场景侧解算前还原用）。
-    pub(crate) fn rest(&self, index: usize) -> Option<(u64, Quat, u64, Quat)> {
+    pub(crate) fn rest(&self, index: usize) -> Option<ChainRest> {
         self.rest.get(index).copied().flatten()
     }
 
     /// 记下第 `index` 条链解算前的局部旋转（`None` 表示本帧没有可还原的姿态）。
-    pub(crate) fn set_rest(&mut self, index: usize, value: Option<(u64, Quat, u64, Quat)>) {
+    pub(crate) fn set_rest(&mut self, index: usize, value: Option<ChainRest>) {
         if self.rest.len() <= index {
             self.rest.resize(index + 1, None);
         }
@@ -460,6 +476,27 @@ impl IkState {
     /// 记一次「写回被非有限值拦下」。
     pub(crate) fn record_rejected(&mut self) {
         self.rejected_nonfinite += 1;
+    }
+}
+
+/// 一条腿链「IK 之前」的局部旋转快照（节点 id + 局部旋转）。
+///
+/// 三个关节都要记：F10 起脚踝也进写回集合，只还原髋膝会让脚踝的 pitch 校正逐帧叠加
+/// （输入 = 上一帧输出），坡上越走越歪。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ChainRest {
+    /// 髋：`(节点 id, 局部旋转)`。
+    pub hip: (u64, Quat),
+    /// 膝：`(节点 id, 局部旋转)`。
+    pub knee: (u64, Quat),
+    /// 脚踝：`(节点 id, 局部旋转)`。
+    pub foot: (u64, Quat),
+}
+
+impl ChainRest {
+    /// 三个关节依次展开，供场景侧「逐关节还原」循环使用。
+    pub fn joints(&self) -> [(u64, Quat); 3] {
+        [self.hip, self.knee, self.foot]
     }
 }
 
@@ -599,6 +636,74 @@ pub fn ground_height(terrain: &[TerrainPatch], x: f32, z: f32) -> Option<f32> {
     terrain.iter().find_map(|patch| patch.sample_height(x, z))
 }
 
+/// 取脚下地表法线（世界空间、已归一化、`y > 0`）；无地表覆盖时返回 `None`。
+///
+/// core 侧没有 physics 的接触法线（依赖方向不允许），所以按高度场中心差分估：
+/// `n = normalize(h(x-e,z) - h(x+e,z), 2e, h(x,z-e) - h(x,z+e))`。差分步长
+/// [`GROUND_NORMAL_STEP`] 取 5cm —— 与脚掌半跨同量级，既不会被单格锯齿带偏，也不至于
+/// 把坡道两端的过渡段抹平。
+///
+/// 采样点落在块外时按中心点高度兜底（相当于该方向平坦），法线朝下（数据脏）返回
+/// `None`：这条口径只服务 F10 的脚踝 pitch，出错时宁可不校正。
+pub fn ground_normal(terrain: &[TerrainPatch], x: f32, z: f32) -> Option<Vec3> {
+    let center = ground_height(terrain, x, z)?;
+    let e = GROUND_NORMAL_STEP;
+    let sample = |dx: f32, dz: f32| ground_height(terrain, x + dx, z + dz).unwrap_or(center);
+    let (hx0, hx1) = (sample(-e, 0.0), sample(e, 0.0));
+    let (hz0, hz1) = (sample(0.0, -e), sample(0.0, e));
+    let normal = Vec3::new(hx0 - hx1, 2.0 * e, hz0 - hz1);
+    if !is_finite(normal) || normal.length() <= IK_DEGENERATE_EPS || normal.y <= 0.0 {
+        return None;
+    }
+    Some(normal.normalize())
+}
+
+/// 把「脚掌竖直朝上」摆到地表法线上的最小旋转，按 [`IK_MAX_FOOT_PITCH`] 限幅。
+///
+/// 返回的是**世界空间**的增量旋转：调用方把它左乘到脚踝当前世界旋转上，再换算回局部。
+/// 法线朝下 / 非有限 / 退化一律返回 [`Quat::IDENTITY`]（不校正，绝不返回 NaN）。
+pub fn foot_align_rotation(normal: Vec3) -> Quat {
+    if !is_finite(normal) || normal.y <= 0.0 || normal.length() <= IK_DEGENERATE_EPS {
+        return Quat::IDENTITY;
+    }
+    let rotation = rotation_from_to(Vec3::Y, normal);
+    if !rotation.is_finite() {
+        return Quat::IDENTITY;
+    }
+    let (axis, angle) = rotation.to_axis_angle();
+    if angle <= IK_MAX_FOOT_PITCH {
+        return rotation;
+    }
+    if !is_finite(axis) || axis.length() <= IK_DEGENERATE_EPS {
+        return Quat::IDENTITY;
+    }
+    Quat::from_axis_angle(axis.normalize(), IK_MAX_FOOT_PITCH)
+}
+
+/// 脚掌「平贴地表」所需的脚踝局部旋转。
+///
+/// `bind_world` 是脚踝在绑定姿态下的世界旋转，`align` 是把世界 `+Y` 摆到地表法线上的
+/// 增量。绑定姿态下鞋底平面水平（F09 正是按竖直厚度锚定脚底的），所以「绑定世界旋转
+/// 整体左乘 align」给出的就是鞋底与坡面平行的**绝对**朝向；再换算回膝坐标系得到局部
+/// 旋转，`parent_world` 是脚踝父节点（膝）的新世界旋转。
+///
+/// 与「在动画朝向之上再叠一个 align」的区别：这里**覆盖**动画的脚掌 pitch，而不是叠加。
+/// 走路动画蹬地相的脚掌本来就前倾 30° 以上，叠加一个 5° 的坡面增量只会让脚尖继续插进
+/// 地里（F10 首版实测埋深几乎不变，见 M2_F_PLAN 记录）。
+///
+/// 输入非有限时返回 `None`（调用方保持动画朝向），绝不返回 NaN。
+pub fn foot_flat_local(bind_world: Quat, align: Quat, parent_world: Quat) -> Option<Quat> {
+    if !bind_world.is_finite() || !align.is_finite() || !parent_world.is_finite() {
+        return None;
+    }
+    let want_world = (align * bind_world).normalize();
+    let want_local = (parent_world.inverse() * want_world).normalize();
+    if !want_local.is_finite() {
+        return None;
+    }
+    Some(want_local)
+}
+
 /// 世界矩阵三轴的长度（缩放）。
 pub fn world_scale(matrix: Mat4) -> Vec3 {
     Vec3::new(
@@ -622,8 +727,25 @@ pub fn is_uniform_scale(matrix: Mat4) -> bool {
 }
 
 /// 从（等比缩放的）世界矩阵取旋转四元数，已归一化。
+///
+/// 不能直接交给 [`Quat::from_mat4`]：它要求正交矩阵，父链带缩放时（本资产根节点缩放
+/// 0.1）提出来的四元数会整体失真，`世界旋转 → 局部旋转` 的换算随之出错，IK 解出的
+/// 局部旋转写回后脚踝会落到错误高度（F09 返工根因，见 M2_F_PLAN 记录）。
+/// 等比缩放只是把三个基轴乘了同一个因子，按轴长归一化即还原纯旋转。
+///
+/// 退化（零长轴 / 非有限值）返回单位四元数，避免把 NaN 带进求解。
 pub fn quat_from_matrix(matrix: Mat4) -> Quat {
-    Quat::from_mat4(&matrix).normalize()
+    let scale = world_scale(matrix);
+    if !is_finite(scale) || scale.min_element() <= IK_DEGENERATE_EPS {
+        return Quat::IDENTITY;
+    }
+    let orthogonal = Mat4::from_cols(
+        matrix.x_axis / scale.x,
+        matrix.y_axis / scale.y,
+        matrix.z_axis / scale.z,
+        Vec4::W,
+    );
+    Quat::from_mat4(&orthogonal).normalize()
 }
 
 fn rotation_from_to(from: Vec3, to: Vec3) -> Quat {

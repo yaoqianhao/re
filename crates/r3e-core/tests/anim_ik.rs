@@ -19,6 +19,7 @@
 //! | `solve_two_bone_puts_foot_exactly_on_reachable_target` | 几何正确性：解出的旋转回代 FK 落点即目标 |
 //! | `half_weight_blends_pose_between_rest_and_ground` | 权重 0.5 落在「原姿态」与「贴地姿态」之间 |
 //! | `ik_is_idempotent_across_frames_without_anim_tracks` | 无轨道输入时第 2 帧起姿态逐位不动（写回不得回灌） |
+//! | `quat_from_matrix_strips_uniform_scale` | 世界→局部：父链带等比缩放时提取的旋转与换算后的局部旋转都必须成立 |
 //!
 //! F09 的脚底口径判据（脚掌厚度 / 实测优先 / 脏绑定护栏）已拆到 `tests/anim_ik_sole.rs`，
 //! 避免本文件越过 800 行 lint-size 阈值。
@@ -590,4 +591,43 @@ fn ik_decl_serializes_without_default_keys_and_roundtrips() {
     assert!(bare.ik.is_none(), "缺省该是 None");
     let text = serde_json::to_string(&bare).expect("可序列化");
     assert!(!text.contains("\"ik\""), "未声明 ik 不该写键：{text}");
+}
+
+// ---------------------------------------------------------------------------
+// F09 返工：世界 -> 局部旋转必须先把等比缩放剥掉
+// ---------------------------------------------------------------------------
+
+/// 判据：`quat_from_matrix` 提取的是纯旋转，不是「旋转 + 缩放」的混合。
+///
+/// 返工前的写法直接 `Quat::from_mat4`，而它要求正交矩阵。本资产根节点带 0.1 缩放，
+/// 父链乘上去后基轴被拉长，提出来的四元数整体失真：IK 用
+/// `父级世界旋转.inverse() * 自身世界旋转` 得到的局部旋转是错的，写回后脚踝掉到地表
+/// 以下，而 `last_error` 仍是 0 —— 求解对、落点错。这里把该行为钉死。
+#[test]
+fn quat_from_matrix_strips_uniform_scale() {
+    let rot =
+        Quat::from_rotation_z(0.7) * Quat::from_rotation_x(-0.4) * Quat::from_rotation_y(0.25);
+    let base = Mat4::from_rotation_translation(rot, Vec3::new(1.5, -0.8, 3.2));
+
+    // 1) 缩放只改基轴长度，提出来的旋转必须与真值一致（q 与 -q 同解，用 |dot| 判）
+    for scale in [1.0f32, 0.1, 7.5] {
+        let scaled = base * Mat4::from_scale(Vec3::splat(scale));
+        let dot = quat_from_matrix(scaled).dot(rot.normalize()).abs();
+        assert!(
+            (dot - 1.0).abs() < 1e-5,
+            "scale={scale} 时提取的旋转偏离真值：dot={dot}"
+        );
+    }
+
+    // 2) IK 的换算路径：局部 = 父级世界旋转的逆 * 自身世界旋转，带缩放父链也要闭合
+    let parent = base * Mat4::from_scale(Vec3::splat(0.1));
+    let child_local = Quat::from_rotation_y(0.9);
+    let child = parent * Mat4::from_quat(child_local);
+    let want = quat_from_matrix(child);
+    let got = quat_from_matrix(parent).inverse() * want;
+    let dot = got.dot(child_local).abs();
+    assert!(
+        (dot - 1.0).abs() < 1e-5,
+        "带缩放父链算出的局部旋转偏离声明值：dot={dot}"
+    );
 }

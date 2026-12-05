@@ -14,8 +14,9 @@ pub use std::sync::Arc;
 pub use glam::{Mat4, Quat, Vec3};
 pub use r3e_core::anim::AnimBinding;
 pub use r3e_core::anim_ik::{
-    ground_height, is_uniform_scale, sole_thickness, solve_two_bone, IkChainDecl, IkDecl, LegPose,
-    DEFAULT_IK_GROUND_OFFSET, DEFAULT_IK_WEIGHT, IK_FOOT_ERROR_LIMIT, IK_REACH_EPS,
+    foot_align_rotation, ground_height, ground_normal, is_uniform_scale, quat_from_matrix,
+    sole_thickness, solve_two_bone, IkChainDecl, IkDecl, LegPose, DEFAULT_IK_GROUND_OFFSET,
+    DEFAULT_IK_WEIGHT, IK_FOOT_AIRBORNE_EPS, IK_FOOT_ERROR_LIMIT, IK_MAX_FOOT_PITCH, IK_REACH_EPS,
     IK_SOLE_THICKNESS_MAX,
 };
 pub use r3e_core::{
