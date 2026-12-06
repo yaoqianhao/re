@@ -68,8 +68,10 @@ struct DrawParams {
     material: [f32; 4],
     uv_anim: [f32; 4],
     depth_flags: [f32; 4],
-    // x = FogMode index, y/z = fog_axis, w = reserved
+    // x = FogMode index, y/z = fog_axis, w = fog_exponent
     fog: [f32; 4],
+    // x = fog_aspect, y = fog_inner_radius, zw = distance_fade (near, far)
+    fog2: [f32; 4],
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -479,7 +481,13 @@ impl GpuParticlePass {
                         fog_mode.as_index() as f32,
                         mat.fog_axis[0],
                         mat.fog_axis[1],
-                        0.0,
+                        mat.fog_exponent,
+                    ],
+                    fog2: [
+                        mat.fog_aspect,
+                        mat.fog_inner_radius,
+                        mat.distance_fade[0],
+                        mat.distance_fade[1],
                     ],
                     emitter_index: emitter_index as u32,
                     emitter_count: effect.emitters.len() as u32,
@@ -726,6 +734,10 @@ mod tests {
             soft_particle: true,
             fog_mode: FogMode::Soft,
             fog_axis: [0.0, 1.0],
+            fog_aspect: 1.0,
+            fog_inner_radius: 0.5,
+            fog_exponent: 2.0,
+            distance_fade: [0.0, 0.0],
             emissive_intensity: 3.0,
             soft_distance: 0.75,
             sub_uv_tiles: [2, 2],
