@@ -273,6 +273,35 @@ impl ParticleSystem {
         Ok(())
     }
 
+    /// FX-21B runtime 通道：读取实例首个 sprite 材质的溶解阈值。
+    pub fn dissolve_amount(&self, id: ParticleInstanceId) -> Result<f32, String> {
+        self.instances
+            .get(&id)
+            .ok_or_else(|| "unknown particle instance".to_owned())?
+            .effect
+            .sprite_dissolve_amount()
+            .ok_or_else(|| "particle instance has no sprite renderer".to_owned())
+    }
+
+    /// FX-21B runtime 通道：改写实例所有 sprite 材质的溶解参数。
+    ///
+    /// `edge=None` 保留 RON 里的 `dissolve_edge`。改写走 `Arc::make_mut`，
+    /// 下一帧 `gpu_frames()` 送出的 `effect` 即带新材质，GPU draw 在
+    /// `encode()` 时重新解析，无需重建 simulator / 重 spawn。
+    pub fn set_dissolve(
+        &mut self,
+        id: ParticleInstanceId,
+        amount: f32,
+        edge: Option<f32>,
+    ) -> Result<(), String> {
+        let instance = self
+            .instances
+            .get_mut(&id)
+            .ok_or("unknown particle instance")?;
+        Arc::make_mut(&mut instance.effect).set_sprite_dissolve(amount, edge)?;
+        Ok(())
+    }
+
     pub fn stop(&mut self, id: ParticleInstanceId) -> Result<(), String> {
         let instance = self
             .instances
@@ -866,6 +895,48 @@ mod tests {
         assert_eq!(particles.alive_count(id).unwrap(), 3);
         assert!(particles.update(&scene, 0.1).is_empty());
         assert_eq!(particles.alive_count(id).unwrap(), 3);
+    }
+
+    #[test]
+    fn dissolve_amount_runtime_channel_updates_next_gpu_frame() {
+        let scene = Scene::default();
+        let mut particles = ParticleSystem::default();
+        let mut effect = EffectAsset::default();
+        effect.emitters[0].renderers[0].sprite_material = Some(particle_core::MaterialAsset {
+            dissolve_amount: 0.0,
+            dissolve_edge: 0.2,
+            ..Default::default()
+        });
+        let id = particles
+            .spawn_effect_with_backend(
+                effect,
+                &scene,
+                None,
+                Mat4::IDENTITY,
+                ParticleBackend::Wgpu,
+            )
+            .unwrap();
+        assert_eq!(particles.dissolve_amount(id).unwrap(), 0.0);
+
+        particles.set_dissolve(id, 0.6, None).unwrap();
+        let frames = particles.gpu_frames(&scene);
+        let material = frames[0].effect.resolve_material(&frames[0].effect.emitters[0].renderers[0]);
+        assert_eq!(material.dissolve_amount, 0.6);
+        // edge=None 不动过渡带。
+        assert_eq!(material.dissolve_edge, 0.2);
+
+        particles.set_dissolve(id, 0.8, Some(0.05)).unwrap();
+        let frames = particles.gpu_frames(&scene);
+        let material = frames[0].effect.resolve_material(&frames[0].effect.emitters[0].renderers[0]);
+        assert_eq!(material.dissolve_amount, 0.8);
+        assert_eq!(material.dissolve_edge, 0.05);
+
+        for (amount, edge) in [(f32::NAN, None), (1.1, None), (0.5, Some(-1.0))] {
+            assert!(particles.set_dissolve(id, amount, edge).is_err());
+        }
+        assert_eq!(particles.dissolve_amount(id).unwrap(), 0.8);
+        particles.destroy(id).unwrap();
+        assert!(particles.set_dissolve(id, 0.3, None).is_err());
     }
 
     #[test]

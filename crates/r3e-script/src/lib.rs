@@ -1973,6 +1973,48 @@ mod scene_binding_tests {
     }
 
     #[test]
+    fn particle_dissolve_queue_cleanly() {
+        let mut h = host();
+        assert!(eval_bool(&mut h, "set_particle_dissolve(1, 0.4)"));
+        match h.take_scene_command() {
+            Some(SceneCommand::ParticleSetDissolve {
+                index,
+                amount,
+                edge,
+            }) => {
+                assert_eq!(index, 1);
+                assert!((amount - 0.4).abs() < 1e-6);
+                assert!(edge.is_none());
+            }
+            other => panic!("应排入 ParticleSetDissolve，实际: {other:?}"),
+        }
+
+        assert!(eval_bool(&mut h, "set_particle_dissolve_with_edge(2, 0.7, 0.05)"));
+        match h.take_scene_command() {
+            Some(SceneCommand::ParticleSetDissolve {
+                index,
+                amount,
+                edge: Some(edge),
+            }) => {
+                assert_eq!(index, 2);
+                assert!((amount - 0.7).abs() < 1e-6);
+                assert!((edge - 0.05).abs() < 1e-6);
+            }
+            other => panic!("应排入带 edge 的 ParticleSetDissolve，实际: {other:?}"),
+        }
+
+        // 非法值在脚本边界拒绝、不占命令槽。
+        for expr in [
+            "set_particle_dissolve(-1, 0.5)",
+            "set_particle_dissolve(0, 1.2)",
+            "set_particle_dissolve_with_edge(0, 0.5, -0.1)",
+        ] {
+            assert!(!eval_bool(&mut h, expr), "{expr} 应失败");
+            assert!(!h.scene_command_pending());
+        }
+    }
+
+    #[test]
     fn simulation_pause_and_step_frame_queue_cleanly() {
         let mut h = host();
         // 循环播放与逐帧观察的脚本侧组合：

@@ -546,6 +546,13 @@ pub enum SceneCommand {
     ParticleDestroy { index: u32 },
     /// 外部参数（SYS-09）：整体强度倍率实时改写。
     ParticleSetIntensity { index: u32, value: f32 },
+    /// FX-21B runtime 通道：实时改写实例所有 sprite 材质的溶解阈值。
+    /// `edge=None` 保留 RON 里的过渡带宽度；`Some` 则一并改写。
+    ParticleSetDissolve {
+        index: u32,
+        amount: f32,
+        edge: Option<f32>,
+    },
     /// 单实例暂停/恢复（模拟冻结，渲染照常）。
     ParticleSetPaused { index: u32, paused: bool },
     /// 全局仿真暂停/恢复（脚本侧的逐帧观察入口；手柄 START 键同效）。
@@ -595,6 +602,14 @@ impl SceneCommand {
         Self::ParticleSetIntensity { index, value }
     }
 
+    pub fn particle_set_dissolve(index: u32, amount: f32, edge: Option<f32>) -> Self {
+        Self::ParticleSetDissolve {
+            index,
+            amount,
+            edge,
+        }
+    }
+
     pub fn particle_set_paused(index: u32, paused: bool) -> Self {
         Self::ParticleSetPaused { index, paused }
     }
@@ -614,6 +629,7 @@ impl SceneCommand {
             Self::ParticleStop { .. } => "particle.stop",
             Self::ParticleDestroy { .. } => "particle.destroy",
             Self::ParticleSetIntensity { .. } => "particle.set_intensity",
+            Self::ParticleSetDissolve { .. } => "particle.set_dissolve",
             Self::ParticleSetPaused { .. } => "particle.set_paused",
             Self::SimulationSetPaused { .. } => "simulation.set_paused",
             Self::StepFrame => "step_frame",
@@ -963,6 +979,23 @@ mod tests {
             SceneCommand::load_archive("slot.json").label(),
             "scene.archive.load"
         );
+        assert_eq!(
+            SceneCommand::particle_set_dissolve(2, 0.4, None).label(),
+            "particle.set_dissolve"
+        );
+    }
+
+    #[test]
+    fn particle_dissolve_command_is_a_verbatim_envelope() {
+        assert_eq!(
+            SceneCommand::particle_set_dissolve(3, 0.75, Some(0.12)),
+            SceneCommand::ParticleSetDissolve {
+                index: 3,
+                amount: 0.75,
+                edge: Some(0.12)
+            }
+        );
+        assert!(SceneCommand::particle_set_dissolve(0, 0.5, None).is_world_change());
     }
 
     #[test]

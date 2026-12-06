@@ -1,0 +1,46 @@
+// FX-21B dissolve_amount runtime 通道样例（引擎归档副本）。
+// 与 Particle/assets/effects/dissolve_runtime.ron 同源；静态 amount=0，
+// 由 fx21_dissolve_runtime.rhai 逐帧 set_particle_dissolve 驱动。
+(
+    name: "Dissolve Runtime Channel",
+    seed: 4244,
+    user_params: {},
+    emitters: [
+        (
+            id: "dissolve-blob",
+            name: "Dissolve blob",
+            track: Gpu,
+            capacity: 256,
+            source: (
+                kind: Point,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.0,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 12.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.0, "life": 12.0}),
+            ],
+            renderers: [(
+                id: "dissolve-sprite", kind: "sprite", enabled: true,
+                sprite_material: Some((
+                    texture_path: Some("E:/re/assets/quality/stage3/dissolve_noise.png"),
+                    tint: (1.0, 1.0, 1.0, 1.0),
+                    blend_mode: "alpha",
+                    emissive_intensity: 1.5,
+                    sub_uv_tiles: (1, 1),
+                    uv_scroll: (0.0, 0.0),
+                    soft_particle: false,
+                    soft_distance: 0.5,
+                    dissolve_amount: 0.0,
+                    dissolve_edge: 0.25,
+                )),
+            )],
+            initial_color: (1.0, 1.0, 1.0, 1.0),
+            initial_size: 1.4,
+        ),
+    ],
+)

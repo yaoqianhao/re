@@ -71,6 +71,44 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         },
     );
 
+    // FX-21B runtime 通道：溶解阈值实时改写（"雾被驱散"演出）。
+    // 两参数版保留 RON 里的 dissolve_edge；三参数版连过渡带一起改。
+    let c = ctx.clone();
+    engine.register_fn(
+        "set_particle_dissolve",
+        move |index: i64, amount: f64| -> bool {
+            if index < 0 || !amount.is_finite() || !(0.0..=1.0).contains(&amount) {
+                return false;
+            }
+            queue_scene_cmd(
+                &c,
+                SceneCommand::particle_set_dissolve(index as u32, amount as f32, None),
+            )
+        },
+    );
+    let c = ctx.clone();
+    engine.register_fn(
+        "set_particle_dissolve_with_edge",
+        move |index: i64, amount: f64, edge: f64| -> bool {
+            if index < 0
+                || !amount.is_finite()
+                || !(0.0..=1.0).contains(&amount)
+                || !edge.is_finite()
+                || edge < 0.0
+            {
+                return false;
+            }
+            queue_scene_cmd(
+                &c,
+                SceneCommand::particle_set_dissolve(
+                    index as u32,
+                    amount as f32,
+                    Some(edge as f32),
+                ),
+            )
+        },
+    );
+
     let c = ctx.clone();
     engine.register_fn(
         "set_particle_paused",

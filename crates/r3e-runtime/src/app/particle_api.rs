@@ -72,6 +72,17 @@ impl EngineApp {
         self.particles.set_intensity(id, value)
     }
 
+    /// FX-21B runtime 通道：改写指定序号实例的溶解阈值（edge=None 保留原值）。
+    pub fn set_particle_dissolve_at(
+        &mut self,
+        index: u32,
+        amount: f32,
+        edge: Option<f32>,
+    ) -> Result<(), String> {
+        let id = self.particle_id_by_index(index)?;
+        self.particles.set_dissolve(id, amount, edge)
+    }
+
     /// 暂停/恢复指定序号实例。
     pub fn set_particle_paused_at(&mut self, index: u32, paused: bool) -> Result<(), String> {
         let id = self.particle_id_by_index(index)?;
@@ -127,6 +138,17 @@ impl EngineApp {
                 }
                 self.set_particle_intensity_at(*index, *value)?;
                 Ok(format!("实例 {index} intensity = {value}"))
+            }
+            SceneCommand::ParticleSetDissolve {
+                index,
+                amount,
+                edge,
+            } => {
+                self.set_particle_dissolve_at(*index, *amount, *edge)?;
+                Ok(match edge {
+                    Some(edge) => format!("实例 {index} dissolve = {amount} / edge = {edge}"),
+                    None => format!("实例 {index} dissolve = {amount}"),
+                })
             }
             SceneCommand::ParticleSetPaused { index, paused } => {
                 self.set_particle_paused_at(*index, *paused)?;

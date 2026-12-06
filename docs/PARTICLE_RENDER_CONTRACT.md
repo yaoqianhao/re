@@ -84,7 +84,7 @@ sRGB surface → 文本/UI（composite 之后，不受曝光/色调映射影响�
 | `blend_mode` | ✅ 管线选择 | 见 §4 |
 | `texture_path` | ✅ provider 解析 | **仅 png/jpg/tga/bmp**（`r3e-asset::load_texture_image`）；**DDS 不支持**（粒子库编辑器支持 DDS——两侧差异，见 §7）|
 | `soft_distance` | ✅ `material.y` | 深度驱动的软粒子淡出距离 |
-| `dissolve_amount` / `dissolve_edge` | ✅ `material.z/w` | 噪声遮罩溶解 + 边缘（`gpu_particle.wgsl:100-107`）|
+| `dissolve_amount` / `dissolve_edge` | ✅ `material.z/w` | 噪声遮罩溶解 + 边缘（`gpu_particle.wgsl:100-107`）；runtime 可由 `set_particle_dissolve` / `set_particle_dissolve_with_edge` 逐帧改写实例材质（下一帧 draw 生效，不重 spawn）|
 | `uv_scroll` | ✅ `uv_anim.xy` | UV 滚动 |
 | `sub_uv_tiles` | ✅ `uv_anim.zw` | 序列帧分格 |
 

@@ -2124,6 +2124,7 @@ impl EngineApp {
             | SceneCommand::ParticleStop { .. }
             | SceneCommand::ParticleDestroy { .. }
             | SceneCommand::ParticleSetIntensity { .. }
+            | SceneCommand::ParticleSetDissolve { .. }
             | SceneCommand::ParticleSetPaused { .. } => self.apply_particle_command(cmd),
             SceneCommand::SimulationSetPaused { paused } => {
                 self.paused = *paused;
