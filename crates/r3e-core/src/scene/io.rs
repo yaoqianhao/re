@@ -104,6 +104,11 @@ impl Scene {
             .map(|v| v.sanitized())
             .filter(|v| !v.is_neutral())
             .collect();
+        // B7a L4 体积雾场：缺段 = None（关闭），有段收敛；density=0 归一回 None。
+        scene.volumetric_fog = file
+            .volumetric_fog
+            .map(|v| v.sanitized())
+            .filter(|v| !v.is_neutral());
         // 遮挡剔除：缺段 = 缺省（关闭），有段则收敛到合法区间
         scene.occlusion = file.occlusion.unwrap_or_default().sanitized();
         // HDR 反射探针：缺段 = None（沿用解析 IBL），有段则收敛路径与旋钮
@@ -174,6 +179,11 @@ impl Scene {
                 .map(|v| v.sanitized())
                 .filter(|v| !v.is_neutral())
                 .collect(),
+            // B7a L4：关闭态不写段，旧场景 roundtrip 不长出 volumetric_fog。
+            volumetric_fog: self
+                .volumetric_fog
+                .map(|v| v.sanitized())
+                .filter(|v| !v.is_neutral()),
             lights: self.lights.clone(),
             // 全是缺省值时不写这一段：旧场景 roundtrip 不该凭空长出 occlusion 字段
             occlusion: if self.occlusion == OcclusionSettings::default() {

@@ -33,6 +33,9 @@ impl Renderer {
         // 遮蔽图与深度图同尺寸，必须跟着一起换
         self.ssao
             .resize(&self.device, width, height, &self.depth_view);
+        // B7a：散射图是半分辨率，深度绑定组也握着旧视图，必须一起重建
+        self.volfog
+            .resize(&self.device, width, height, &self.depth_view);
         log::debug!("窗口尺寸变化: {width}x{height}");
     }
 }

@@ -2,6 +2,7 @@ use crate::envprobe::EnvProbeStats;
 use crate::occlusion::OcclusionStats;
 use crate::postfx::PostFxStats;
 use crate::ssao::SsaoStats;
+use crate::volfog::VolFogStats;
 
 /// 一帧的离屏读回结果（P0-4 截图）。
 ///
@@ -145,6 +146,8 @@ pub struct RenderStats {
     pub postfx: PostFxStats,
     /// 本帧屏幕空间遮蔽的统计（扩展十七）。`passes = 0` 表示整条跳过。
     pub ssao: SsaoStats,
+    /// 本帧 B7a L4 体积雾场的统计。`passes = 0` 表示整段跳过。
+    pub volumetric_fog: VolFogStats,
     /// 本帧真正上传并参与计算的局部光源数（扩展十五）。0 = 场景没有灯 / 总开关关闭。
     pub local_lights: u32,
     /// 本帧投影的局部光源数（扩展十八 C，最多 `MAX_LOCAL_SHADOW_CASTERS`）。

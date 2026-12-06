@@ -26,6 +26,7 @@ use crate::terrain::{self, TerrainPatch};
 use crate::{
     AnimClip, AnimInstance, Camera, EnvironmentMapSettings, EnvironmentSettings, FogVolume, Light,
     MeshRef, Node, NodeId, OcclusionSettings, PostFxSettings, SceneFogSettings, Transform,
+    VolumetricFogSettings,
 };
 
 pub use crate::scene_desc::{ObjectDesc, PhysicsDesc, PhysicsSceneDesc};
@@ -211,6 +212,10 @@ pub struct SceneFile {
     /// B6 L3 雾体积（Box / Sphere 局部雾）。空表示没有体积，旧场景零迁移。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fog_volumes: Vec<FogVolume>,
+    /// B7a L4 程序噪声密度场（半分辨率 raymarch）。缺省 / `density = 0` 表示关闭，
+    /// 画面与旧场景逐像素一致；这是全屏 pass 级效果，不进粒子系统。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volumetric_fog: Option<VolumetricFogSettings>,
     /// 局部光源表（扩展十五：点光 / 聚光）。空表示场景只有方向光，画面与旧场景一致。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lights: Vec<LocalLight>,
@@ -279,6 +284,8 @@ pub struct Scene {
     pub fog: Option<SceneFogSettings>,
     /// B6 L3 雾体积表。空表时渲染层整段跳过，旧场景零迁移。
     pub fog_volumes: Vec<FogVolume>,
+    /// B7a L4 程序噪声雾场。`None` / `density = 0` 时渲染层整段跳过，旧场景零迁移。
+    pub volumetric_fog: Option<VolumetricFogSettings>,
     pub background: Vec4,
     /// 场景级物理配置，随场景一起热重载。
     pub physics: PhysicsSceneDesc,
@@ -393,6 +400,7 @@ impl Scene {
             postfx: None,
             fog: None,
             fog_volumes: Vec::new(),
+            volumetric_fog: None,
             background: Vec4::new(0.05, 0.06, 0.08, 1.0),
             physics: PhysicsSceneDesc::default(),
             assets: Vec::new(),

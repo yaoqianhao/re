@@ -2076,6 +2076,76 @@
         "unit"
       ],
       "type": "object"
+    },
+    "VolumetricFogSettings": {
+      "description": "场景 `volumetric_fog` 段参数，全部带缺省值。",
+      "properties": {
+        "absorption": {
+          "default": 1.0,
+          "description": "吸收系数：`alpha = 1 - exp(-density·absorption·step_len)`。",
+          "format": "float",
+          "type": "number"
+        },
+        "density": {
+          "default": 0.0,
+          "description": "基础密度。0 = 关闭（缺省），旧场景零迁移。",
+          "format": "float",
+          "type": "number"
+        },
+        "height_falloff": {
+          "default": 2.0,
+          "description": "高度羽化带厚度：雾顶往下这么厚的区间里线性渐浓。",
+          "format": "float",
+          "type": "number"
+        },
+        "height_top": {
+          "default": 3.0,
+          "description": "雾顶世界高度：高于它密度归零。",
+          "format": "float",
+          "type": "number"
+        },
+        "max_distance": {
+          "default": 30.0,
+          "description": "视线最大行进距离（世界单位），同时是深度终止后的射线上限。",
+          "format": "float",
+          "type": "number"
+        },
+        "noise_scale": {
+          "default": 0.3499999940395355,
+          "description": "噪声空间频率：世界单位 → 噪声格点。越大团块越细。",
+          "format": "float",
+          "type": "number"
+        },
+        "scatter_color": {
+          "default": [
+            0.550000011920929,
+            0.699999988079071,
+            0.8500000238418579
+          ],
+          "description": "散射色（线性 RGB）。raymarch 里每步按 `transmittance·alpha` 累加。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "steps": {
+          "default": 24,
+          "description": "步进数，收敛到 `[1, 32]`。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "time_scale": {
+          "default": 0.07999999821186066,
+          "description": "噪声沿时间轴漂移速度（与 B3 的 uv_scroll 同语义，单位为噪声格/秒）。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
     }
   },
   "$id": "https://r3e.dev/schema/scene.schema.json",
@@ -2253,6 +2323,17 @@
         "$ref": "#/$defs/UiElement"
       },
       "type": "array"
+    },
+    "volumetric_fog": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VolumetricFogSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "B7a L4 程序噪声密度场（半分辨率 raymarch）。缺省 / `density = 0` 表示关闭，\n画面与旧场景逐像素一致；这是全屏 pass 级效果，不进粒子系统。"
     }
   },
   "title": "r3e 场景文件（assets/scene*.json）",

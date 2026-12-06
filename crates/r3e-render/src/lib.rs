@@ -20,6 +20,7 @@ pub mod text;
 pub mod transparency;
 pub mod ui;
 pub mod upload_staging;
+pub mod volfog;
 
 pub use envprobe::{
     encode_faces, f16_to_f32, f32_to_f16, mip_lod, EnvProbeFaceUpload, EnvProbeSource,

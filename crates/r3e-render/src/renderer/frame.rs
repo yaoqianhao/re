@@ -326,6 +326,7 @@ impl Renderer {
                 ui_draws: 0,
                 postfx: PostFxStats::default(),
                 ssao: SsaoStats::default(),
+                volumetric_fog: crate::volfog::VolFogStats::default(),
                 local_lights,
                 local_shadow_casters,
                 local_shadow_layers: local_shadow_layers.len() as u32,
@@ -358,6 +359,20 @@ impl Renderer {
         // 顺序很关键——composite 是唯一写 surface 的通道，文本与 UI 随后往它上面
         // 用 LoadOp::Load 叠加，这样 HUD 的颜色不会被曝光与色调映射二次调色。
         let postfx_settings = scene.postfx.unwrap_or_default();
+        // B7a L4：体积雾场夹在「主通道画完」与「composite 写 surface」之间。
+        // 半分辨率 raymarch 读深度，散射图 alpha 混合进 HDR（tonemap 之前）。
+        // 关闭时整段跳过、零 GPU 命令，HDR 与旧场景逐像素一致。
+        let volfog_settings = scene.volumetric_fog.unwrap_or_default();
+        self.volfog.render(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            self.postfx.hdr_view(),
+            &scene.camera,
+            scene.time,
+            &volfog_settings,
+        );
+        self.stats.volumetric_fog = self.volfog.stats();
         // 扩展十七：遮蔽夹在「主通道画完」与「composite 写 surface」之间。
         // 早一步深度还没写满，晚一步就没有第二个通道能把它乘回颜色了。
         self.ssao.render(

@@ -52,6 +52,7 @@ pub mod texture_slot;
 pub mod transform;
 pub mod ui;
 pub mod ui_text;
+pub mod volumetric_fog;
 
 pub use aabb::Aabb;
 pub use air::{AirIssue, AirIssueKind};
@@ -151,6 +152,10 @@ pub use scene::{
     AnimDecl, AssetDecl, ObjectDesc, PhysicsDesc, PhysicsSceneDesc, Scene, SceneFile, ShadowDesc,
 };
 pub use scene_fog::{scene_fog_factor, SceneFogMode, SceneFogSettings};
+pub use volumetric_fog::{
+    fbm3, fog_density_at, hash3, raymarch_fog, value_noise3, VolumetricFogSample,
+    VolumetricFogSettings, DEFAULT_VOLFOG_STEPS, MAX_VOLFOG_STEPS, VOLFOG_OCTAVES,
+};
 // 「模板未注册」报错前缀：上层（runtime / script / editor-host）要按它分流
 // Conflict 与 Invalid，不能自己去 contains 中文字面量。定义在 `scene::prefab`，
 // 那里是 `Scene` 的实例化实现，前缀由它签出（E02 判据⑪），这里只是转出来。

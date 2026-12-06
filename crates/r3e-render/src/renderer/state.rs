@@ -10,6 +10,7 @@ use crate::postfx::PostFxPass;
 use crate::ssao::SsaoPass;
 use crate::text::{TextPass, TextStats};
 use crate::ui::{UiImageProvider, UiPass, UiStats};
+use crate::volfog::VolFogPass;
 
 use super::*;
 
@@ -139,6 +140,9 @@ pub struct Renderer {
     /// 屏幕空间环境光遮蔽（扩展十七）：吃主通道的深度，产出 AO 图给 composite。
     /// 常驻但只在场景开了 `postfx.ssao` 时提交命令。
     pub(crate) ssao: SsaoPass,
+    /// B7a L4 程序噪声雾场：半分辨率 raymarch → 散射图 → 混合进 HDR。
+    /// 常驻但只在场景开了 `volumetric_fog` 时提交命令。
+    pub(crate) volfog: VolFogPass,
     /// 环境探针（扩展十二）的球谐缓存。`Sh9::project` 要做 2048 次天空采样，
     /// 每帧重算是纯浪费——只在场景 `environment` 段真的变了才重投影。
     pub(crate) env_cache: Option<EnvironmentSettings>,
@@ -246,6 +250,11 @@ impl Renderer {
     /// 屏幕空间遮蔽通道（扩展十七）：遮蔽图尺寸、本帧统计、最近一帧生效的设置。
     pub fn ssao(&self) -> &SsaoPass {
         &self.ssao
+    }
+
+    /// B7a L4 体积雾场：半分辨率尺寸、本帧统计、最近一帧生效的设置。
+    pub fn volfog(&self) -> &VolFogPass {
+        &self.volfog
     }
 
     pub fn size(&self) -> (u32, u32) {

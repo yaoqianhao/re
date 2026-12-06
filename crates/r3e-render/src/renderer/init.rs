@@ -12,6 +12,7 @@ use crate::postfx::PostFxPass;
 use crate::ssao::SsaoPass;
 use crate::text::TextPass;
 use crate::ui::UiPass;
+use crate::volfog::VolFogPass;
 
 use super::*;
 
@@ -573,6 +574,8 @@ impl Renderer {
         let postfx = PostFxPass::new(&device, &queue, config.format, (width, height));
         // 遮蔽吃主通道深度、产出与 HDR 同尺寸的 AO 图，所以与窗口同级创建
         let ssao = SsaoPass::new(&device, (width, height), &depth_view);
+        // B7a L4：体积雾场吃同一张深度，产出半分辨率散射图混合进 HDR，与窗口同级创建
+        let volfog = VolFogPass::new(&device, &queue, (width, height), &depth_view);
 
         // 扩展三十五：暂存环要在 `device` 被 move 进结构体之前建好
         let staging = UploadStaging::new(&device, staging_enabled_from_env());
@@ -650,6 +653,7 @@ impl Renderer {
             ui,
             postfx,
             ssao,
+            volfog,
             env_cache: None,
             env_sh: Sh9::default(),
             env_builds: 0,
