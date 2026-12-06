@@ -1,0 +1,229 @@
+// FX-21B 青蓝流动光带 + 细碎光点（T4 样例，2026-12-06）
+// ============================================================
+// 参考 2.mp4 的设计转译，见 E:\re\docs\FX21_DESIGN_SPEC.md §2：
+//   - 左右两处光带团错峰出现 → left_band / right_band 两个独立 emitter
+//   - 横向铺展、左→右流动 → directional_force x 正值
+//   - 宽窄剧烈变化 → trail_width_curve 多节点 + curl_noise 湍流
+//   - 中部涡旋小结 → vortex 局部半径力场（radial_strength 微量）
+//   - 细碎光点短拖尾 → sparks emitter
+// 纯 CPU 粒子 + trail renderer；颜色为青蓝单色相，加法混合。
+// 零迁移：独立新资产，不改动 FX-21A 样例。
+// ============================================================
+(
+    name: "FX21B Cyan Flow Band",
+    seed: 912,
+    user_params: {},
+    color_gradients: {
+        "cyan_stay": (
+            points: [
+                (time: 0.0, color: (1.0, 1.0, 1.0, 1.0)),
+                (time: 0.65, color: (0.85, 1.0, 1.0, 0.8)),
+                (time: 1.0, color: (0.35, 1.0, 1.0, 0.0)),
+            ],
+            absolute_channels: false,
+        ),
+    },
+    emitters: [
+        // ---------- 左侧光带团：先向左甩出，在左涡结卷成丝 ----------
+        (
+            id: "left_band",
+            name: "Left Flow Band",
+            track: Cpu,
+            capacity: 220,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 0.55,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 28.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 1.45, "life": 4.8,
+                  "direction_x": -1.0, "direction_y": 0.2, "direction_z": 0.0,
+                  "cone_angle": 50.0}),
+                // 左涡结：切向主导 + 向心微量，只卷小结不坍缩
+                (id: "vortex", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": -1.35, "center_y": 0.22, "center_z": 0.0,
+                  "axis_x": 0.0, "axis_y": 0.0, "axis_z": 1.0,
+                  "strength": 2.6, "radial_strength": 0.2, "axial_strength": 0.0,
+                  "radius": 1.15}),
+                (id: "directional_force", enabled: true, stage: ParticleUpdate,
+                 parameters: {"x": 0.9, "y": 0.1, "z": 0.0}),
+                (id: "curl_noise", enabled: true, stage: ParticleUpdate,
+                 parameters: {"strength": 1.25, "scale": 1.45,
+                  "time_scale": 0.9, "speed_scale": 1.0, "seed": 71.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 0.85}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("cyan_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [
+                (id: "left-body", kind: "sprite", enabled: true, blend_mode: "additive"),
+                (
+                    id: "left-band", kind: "trail", enabled: true,
+                    blend_mode: "additive",
+                    trail_pulse_amplitude: 0.26,
+                    trail_pulse_wavelength: 1.1,
+                    trail_pulse_speed: 1.8,
+                    trail_lifetime: 3.4,
+                    trail_sample_interval: 0.008,
+                    trail_min_distance: 0.012,
+                    trail_max_samples: 512,
+                    // 宽窄摆动：同一条带内 2px 细线 ↔ 宽雾团
+                    trail_width_curve: (
+                        points: [
+                            (time: 0.0, value: 0.5),
+                            (time: 0.18, value: 4.2),
+                            (time: 0.36, value: 0.35),
+                            (time: 0.55, value: 5.0),
+                            (time: 0.74, value: 0.5),
+                            (time: 1.0, value: 0.1),
+                        ],
+                    ),
+                    trail_color_gradient: (
+                        points: [
+                            (time: 0.0, color: (0.32, 0.9, 0.92, 0.24)),
+                            (time: 0.5, color: (0.06, 0.55, 0.62, 0.15)),
+                            (time: 1.0, color: (0.02, 0.22, 0.3, 0.0)),
+                        ],
+                        absolute_channels: true,
+                    ),
+                ),
+            ],
+            initial_color: (0.14, 0.62, 0.7, 0.18),
+            initial_size: 0.024,
+        ),
+        // ---------- 右下光带团：起点偏右下，亮团持续最亮 ----------
+        (
+            id: "right_band",
+            name: "Right Flow Band",
+            track: Cpu,
+            capacity: 240,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 0.42,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 30.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 1.75, "life": 4.2,
+                  "direction_x": 1.2, "direction_y": -0.2, "direction_z": 0.0,
+                  "cone_angle": 55.0}),
+                // 右涡结：更紧的半径 + 更强切向，形成最亮团
+                (id: "vortex", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 1.6, "center_y": -0.28, "center_z": 0.0,
+                  "axis_x": 0.0, "axis_y": 0.0, "axis_z": 1.0,
+                  "strength": 3.1, "radial_strength": 0.24, "axial_strength": 0.0,
+                  "radius": 1.2}),
+                (id: "directional_force", enabled: true, stage: ParticleUpdate,
+                 parameters: {"x": 1.05, "y": 0.06, "z": 0.0}),
+                (id: "curl_noise", enabled: true, stage: ParticleUpdate,
+                 parameters: {"strength": 1.6, "scale": 1.8,
+                  "time_scale": 1.1, "speed_scale": 1.0, "seed": 133.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 0.9}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("cyan_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [
+                (id: "right-body", kind: "sprite", enabled: true, blend_mode: "additive"),
+                (
+                    id: "right-band", kind: "trail", enabled: true,
+                    blend_mode: "additive",
+                    trail_pulse_amplitude: 0.3,
+                    trail_pulse_wavelength: 0.95,
+                    trail_pulse_speed: 2.0,
+                    trail_lifetime: 3.0,
+                    trail_sample_interval: 0.007,
+                    trail_min_distance: 0.011,
+                    trail_max_samples: 512,
+                    trail_width_curve: (
+                        points: [
+                            (time: 0.0, value: 0.6),
+                            (time: 0.22, value: 5.4),
+                            (time: 0.42, value: 0.4),
+                            (time: 0.62, value: 3.8),
+                            (time: 0.8, value: 0.5),
+                            (time: 1.0, value: 0.1),
+                        ],
+                    ),
+                    trail_color_gradient: (
+                        points: [
+                            (time: 0.0, color: (0.42, 0.96, 1.0, 0.28)),
+                            (time: 0.45, color: (0.08, 0.62, 0.7, 0.18)),
+                            (time: 1.0, color: (0.02, 0.24, 0.32, 0.0)),
+                        ],
+                        absolute_channels: true,
+                    ),
+                ),
+            ],
+            initial_color: (0.22, 0.72, 0.8, 0.24),
+            initial_size: 0.026,
+        ),
+        // ---------- 细碎光点：高数量、短寿命、短拖线（运动模糊感） ----------
+        (
+            id: "sparks",
+            name: "Cyan Sparks",
+            track: Cpu,
+            capacity: 180,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.5,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 44.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 2.4, "life": 1.15,
+                  "direction_x": 0.92, "direction_y": 0.1, "direction_z": 0.0,
+                  "cone_angle": 85.0}),
+                (id: "turbulence", enabled: true, stage: ParticleUpdate,
+                 parameters: {"strength": 0.95}),
+                (id: "directional_force", enabled: true, stage: ParticleUpdate,
+                 parameters: {"x": 1.1, "y": 0.0, "z": 0.0}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("cyan_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [
+                (id: "spark-body", kind: "sprite", enabled: true, blend_mode: "additive"),
+                (
+                    id: "spark-trail", kind: "trail", enabled: true,
+                    blend_mode: "additive",
+                    trail_lifetime: 0.28,
+                    trail_sample_interval: 0.012,
+                    trail_min_distance: 0.02,
+                    trail_max_samples: 48,
+                    trail_width_curve: (
+                        points: [(time: 0.0, value: 0.42), (time: 1.0, value: 0.06)],
+                    ),
+                    trail_color_gradient: (
+                        points: [
+                            (time: 0.0, color: (0.55, 1.0, 1.0, 0.6)),
+                            (time: 0.6, color: (0.16, 0.7, 0.85, 0.3)),
+                            (time: 1.0, color: (0.05, 0.4, 0.5, 0.0)),
+                        ],
+                        absolute_channels: true,
+                    ),
+                ),
+            ],
+            initial_color: (0.35, 0.9, 1.0, 0.42),
+            initial_size: 0.045,
+        ),
+    ],
+)

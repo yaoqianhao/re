@@ -96,7 +96,41 @@
 |---|---|---|
 | FX-22 拖尾（光带的丝感） | ✅（T5，trail renderer kind） | 已解除——B 可直接用 `kind: "trail"` 渲染器做光带丝感 |
 | turbulence / directional_force / vortex | ✅ 已有 | — |
-| SYS-09 外部参数 | 同 A | 同 A |
+| SYS-09 外部参数 | ✅ 已用 `set_particle_intensity` 驱动 B 的发射包络 | 已解除 |
+
+### 2.4 T4 端到端落地（2026-12-06）
+
+**交付资产**
+
+| 文件 | 用途 |
+|---|---|
+| `E:\Particle\assets\effects\fx21b_flow_band.ron` | 粒子资产（样例库收录版）：`left_band` / `right_band` 双光带团 + `sparks` 细碎光点，三层均 CPU track + `kind: "trail"` |
+| `E:\re\assets\quality\stage3\fx21b_flow_band.ron` | 引擎验收副本 |
+| `E:\re\assets\quality\stage3\fx21b_flow_scene.json` | 固定相机、黑底、ACES + 低强度 bloom 场景；粒子锚点 `energy_anchor` 缩放必须为 1（缩放会连带缩放粒子位置与尺寸） |
+| `E:\re\assets\quality\stage3\fx21b_flow_timeline.rhai` | SYS-09 `set_particle_intensity(0, …)` 四阶段发射包络 |
+| `E:\re\assets\quality\stage3\fx21b_accept\f{20,120,240,360,480}.png` | 五阶段 1280×720 截图验收 |
+
+**复现命令**
+
+```bat
+E:\re\target\debug\r3e.exe ^
+  E:\re\assets\quality\stage3\fx21b_flow_scene.json ^
+  E:\re\assets\quality\stage3\fx21b_flow_timeline.rhai ^
+  --particle-effect E:\re\assets\quality\stage3\fx21b_flow_band.ron ^
+  --particle-node energy_anchor ^
+  --window-size 1280x720 --capture-after 240 ^
+  --capture-frame E:\re\assets\quality\stage3\fx21b_accept\f240.png
+```
+
+**截图验收结论**
+
+- `f20`：淡入期只有零散短丝，画面大面积黑（参考 0–0.3s 全黑、0.6s 出现两团）；
+- `f120`：左右两团已铺开，宽窄差异明显，青蓝色相保留；
+- `f240`：峰值帧，横向覆盖约 80% 画幅，右侧亮团 + 中部涡结 + 左→右流向，未白爆；
+- `f360`：衰减期发射减弱，丝开始断裂成短段；
+- `f480`：尾帧接近全黑，仅剩零星短亮段（参考末帧零星光点）。
+
+**边界与差异**：参考为 30fps / 5.35s，本验收以 60fps 帧号近似，`time()` 驱动包络；宽幅形态由 trail 宽度曲线 + curl_noise/双涡结组合近似，非真实流体。局部涡结为矢量场近似，未做网格级湍流；`hue_shift` 仍为预留参数。编辑器能加载、调参并保存该 RON（资产已在样例库），但视觉验收以引擎固定相机截图为准。
 
 ## 3. 实施顺序结论（T2–T6 排布依据）
 
