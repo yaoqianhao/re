@@ -86,6 +86,8 @@ struct DrawParams {
     light_tint: [f32; 4],
     // B7b: x = gobo_strength (0 = off), y = gobo_scale, zw = gobo_scroll
     gobo: [f32; 4],
+    // B12: x = fog_density, y = fog_overlap_suppression
+    density: [f32; 4],
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -669,6 +671,12 @@ impl GpuParticlePass {
                         mat.fog_gobo_scroll[0],
                         mat.fog_gobo_scroll[1],
                     ],
+                    density: [
+                        mat.fog_density,
+                        mat.fog_overlap_suppression,
+                        0.0,
+                        0.0,
+                    ],
                     emitter_index: emitter_index as u32,
                     emitter_count: effect.emitters.len() as u32,
                     size_multiplier,
@@ -901,6 +909,31 @@ mod tests {
     }
 
     #[test]
+    fn b12_shader_has_density_budget_and_overlap_suppression() {
+        let src = include_str!("gpu_particle.wgsl");
+        for token in [
+            "density: vec4<f32>",
+            "fn fog_density_alpha(alpha: f32, density: f32, suppression: f32) -> f32",
+            "let raw = clamp(alpha, 0.0, 1.0) * max(density, 0.0);",
+            "return clamp(raw / (1.0 + s * raw), 0.0, 1.0);",
+            "fog_density_alpha(base_alpha, params.density.x, params.density.y)",
+        ] {
+            assert!(src.contains(token), "WGSL 缺少 B12 密度预算标记: {token}");
+        }
+        // 公式必须作用在最终 alpha 上，不能误挂到 rgb。
+        let alpha_line = src
+            .lines()
+            .find(|l| l.contains("fog_density_alpha(base_alpha"))
+            .expect("alpha 应用行");
+        assert!(!alpha_line.contains("rgb"), "密度预算不得调制 RGB");
+        assert_eq!(std::mem::size_of::<DrawParams>() % 16, 0);
+        // 与 core 同源数值：默认恒等、高密无抑制饱和、带抑制回落。
+        assert_eq!(particle_core::fog_density_alpha(0.4, 1.0, 0.0), 0.4);
+        assert_eq!(particle_core::fog_density_alpha(0.8, 2.5, 0.0), 1.0);
+        assert!(particle_core::fog_density_alpha(0.4, 2.5, 0.8) < 1.0);
+    }
+
+    #[test]
     fn blend_mode_parsing_accepts_supported_and_rejects_unsupported() {
         assert_eq!(ParticleBlend::from_str("alpha"), Ok(ParticleBlend::Alpha));
         assert_eq!(
@@ -1073,6 +1106,8 @@ mod tests {
             fog_gobo_strength: 0.0,
             fog_gobo_scale: 3.0,
             fog_gobo_scroll: [0.0, 0.0],
+            fog_density: 1.0,
+            fog_overlap_suppression: 0.0,
             emissive_intensity: 3.0,
             soft_distance: 0.75,
             sub_uv_tiles: [2, 2],

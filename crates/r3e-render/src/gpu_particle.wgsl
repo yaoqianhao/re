@@ -46,6 +46,8 @@ struct DrawParams {
     light_tint: vec4<f32>,
     // B7b: x = gobo_strength (0 = off), y = gobo_scale, zw = gobo_scroll
     gobo: vec4<f32>,
+    // B12: x = fog_density (emitter 级 alpha 乘子), y = fog_overlap_suppression (0 = off)
+    density: vec4<f32>,
     // B6: fog4.w = fog_shadow_strength (0 = off); fog4.xyz 仍为 noise_scale/strength/time
     emitter_index: u32,
     emitter_count: u32,
@@ -262,6 +264,17 @@ fn fog_shadow_alpha(visibility: f32, strength: f32) -> f32 {
     return 1.0 + s * (v - 1.0);
 }
 
+// B12 emitter 密度预算 + 超叠抑制：与 particle_core::fog_density_alpha 逐字对应。
+// density=1 / suppression=0 时逐位恒等（旧资产零迁移）。
+fn fog_density_alpha(alpha: f32, density: f32, suppression: f32) -> f32 {
+    let raw = clamp(alpha, 0.0, 1.0) * max(density, 0.0);
+    let s = clamp(suppression, 0.0, 1.0);
+    if s <= 0.0 {
+        return clamp(raw, 0.0, 1.0);
+    }
+    return clamp(raw / (1.0 + s * raw), 0.0, 1.0);
+}
+
 // ---- B7b Gobo 投影：与 particle_core::fog_gobo_pattern / fog_gobo_rgb 逐字对应 ----
 // 方向光正交投影的 level-0 uv（约 [0,1]），棋盘相邻格黑白交替。
 fn fog_gobo_pattern(light_uv: vec2<f32>, scale: f32, scroll: vec2<f32>) -> f32 {
@@ -440,11 +453,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let volume_alpha = 1.0 - 0.65 * fog_volume.w;
     // B6 L2 阴影：按粒子世界位置采样级联阴影图，只削弱 alpha（strength=0 时恒 1）。
     let shadow = fog_shadow_alpha(fog_shadow_visibility(input.world_position), params.fog4.w);
-    let alpha = clamp(
+    let base_alpha = clamp(
         input.color.a * params.tint.a * texel.a * dissolve_alpha * soft_fade * fog_shape
             * distance_fade * shadow * volume_alpha,
         0.0,
         1.0,
     );
+    // B12：emitter 密度预算 + 超叠抑制，作用在最终 additive 合成之前。
+    let alpha = fog_density_alpha(base_alpha, params.density.x, params.density.y);
     return vec4<f32>(rgb, alpha);
 }

@@ -1,0 +1,65 @@
+// B12 emitter 级密度预算 / 超叠抑制样例。
+//
+// 单个 GPU sprite emitter 高重叠出生（rate 96 / life 4 / 半径 0.55），
+// 用 additive 合成把「多少片雾糊成一片」放大到容易观察的程度。
+//
+// 权威参数在 sprite_material 末尾：
+//   fog_density = 1.0                alpha 线性乘子（默认，旧行为）
+//   fog_overlap_suppression = 0.0    超叠软上限（默认 0 = 关闭）
+//
+// 三档对照（引擎副本 re/assets/quality/stage3/fx21_density_budget_*.ron）：
+//   baseline  : density 1.0 / suppression 0.0
+//   dense     : density 2.5 / suppression 0.0（过曝、糊成一片）
+//   suppressed: density 2.5 / suppression 0.85（保留团块层次）
+//
+// 引擎公式：raw = clamp(a,0,1) * density；
+//   a' = suppression>0 ? raw/(1+suppression*raw) : clamp(raw,0,1)。
+// N 片重叠期望累积 ≈ N·density·a/(1+suppression·density·a)。
+// 编辑器预览同一公式（Fog Density / Overlap suppression 滑杆）。
+(
+    name: "FX21A Density Budget Probe",
+    seed: 421,
+    user_params: {},
+    color_gradients: {},
+    emitters: [
+        (
+            id: "fog_overlap",
+            name: "Fog Overlap",
+            track: Gpu,
+            capacity: 128,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 0.55,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 28.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.18, "life": 3.0,
+                  "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
+                  "cone_angle": 90.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 1.4}),
+            ],
+            renderers: [(
+                id: "overlap-sprite", kind: "sprite", enabled: true,
+                sprite_material: Some((
+                    texture_path: None,
+                    tint: (1.0, 0.72, 0.4, 0.85),
+                    blend_mode: "additive",
+                    emissive_intensity: 1.0,
+                    soft_distance: 0.5,
+                    fog_mode: linear,
+                    fog_exponent: 2.0,
+                    dissolve_amount: 0.0,
+                    dissolve_edge: 0.08,
+                )),
+            )],
+            initial_color: (1.0, 0.66, 0.32, 0.6),
+            initial_size: 0.5,
+        ),
+    ],
+)
