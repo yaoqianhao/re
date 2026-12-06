@@ -490,6 +490,11 @@ impl ParticleSystem {
                 .max(transform.z_axis.truncate().length());
             for particle in instance.world.particles.iter().filter(|p| p.alive) {
                 let emitter = &instance.effect.emitters[particle.emitter_index];
+                // FX-22 纯拖尾：trail renderer 打开 trail_only 后，本 emitter 的
+                // 粒子本体（贴图 sprite 光点）不再进 sprite 通道；拖尾样本仍照常收集。
+                if emitter.hides_particle_body() {
+                    continue;
+                }
                 for renderer in emitter
                     .renderers
                     .iter()
@@ -1135,6 +1140,38 @@ mod tests {
             saturated <= base + 8 + 2,
             "拖尾样本应受 max_samples 预算约束: {saturated}"
         );
+    }
+
+    #[test]
+    fn trail_only_hides_body_but_keeps_trail_samples() {
+        let normal = trail_effect(1.0, 8);
+        let mut pure = trail_effect(1.0, 8);
+        pure.emitters[0].renderers[1].trail_only = true;
+
+        let scene = Scene::default();
+        let mut sprite_count = |effect: &EffectAsset| -> usize {
+            let file = EffectFile::save(effect);
+            let mut particles = ParticleSystem::default();
+            let _id = particles
+                .spawn(
+                    &file.0,
+                    &scene,
+                    None,
+                    Mat4::from_translation(Vec3::X),
+                )
+                .unwrap();
+            particles.update(&scene, 0.1);
+            (particles.sprites(&scene).0).len()
+        };
+
+        let with_body = sprite_count(&normal);
+        let trail_only = sprite_count(&pure);
+        assert_eq!(
+            with_body - trail_only,
+            1,
+            "trail_only 只应少一个粒子本体 sprite，拖尾样本必须保留: {with_body} vs {trail_only}"
+        );
+        assert!(trail_only > 0, "纯拖尾仍应有轨迹样本");
     }
 
     #[test]
