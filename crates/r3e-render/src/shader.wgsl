@@ -22,6 +22,13 @@ struct Camera {
     //   x = 是否启用（0/1），y = 镜面 mip 层数，z = 探针强度，w = 面边长（诊断用）
     // x 为 0 时着色器一次都不采样 `t_env_cube`，镜面 IBL 走 `env_radiance`。
     env_probe: vec4<f32>,
+    // L3 场景雾（与 renderer/uniforms.rs::CameraUniform 末尾逐字段一致）
+    // xyz = 散射色，w = 模式编号（0 off / 1 linear / 2 exp / 3 exp2 / 4 height）
+    fog_color: vec4<f32>,
+    // x = near, y = far, z = density, w = height_falloff
+    fog_params: vec4<f32>,
+    // xyz = 吸收色（远处偏色），w = height（雾顶世界 Y）
+    fog_extinction: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -907,6 +914,29 @@ fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(c, 5.0);
 }
 
+// L3 场景雾因子：与 r3e_core::scene_fog_factor 逐字对应。
+// dist = 视点到片元世界距离，world_y = 片元世界高度。返回 [0,1] 混合权重。
+fn scene_fog_factor(dist: f32, world_y: f32) -> f32 {
+    let mode = u32(u_camera.fog_color.w + 0.5);
+    if mode == 0u { return 0.0; }
+    if mode == 1u {
+        // Linear：near 前全显，far 后全隐。
+        return clamp((dist - u_camera.fog_params.x) / max(u_camera.fog_params.y - u_camera.fog_params.x, 1e-4), 0.0, 1.0);
+    }
+    let density = u_camera.fog_params.z;
+    if mode == 2u {
+        return clamp(1.0 - exp(-density * dist), 0.0, 1.0);
+    }
+    if mode == 3u {
+        let d = density * dist;
+        return clamp(1.0 - exp(-d * d), 0.0, 1.0);
+    }
+    // mode == 4u：Height = 高度权重 × 指数距离累积。
+    let height_weight = clamp((u_camera.fog_extinction.w - world_y) / max(u_camera.fog_params.w, 0.01), 0.0, 1.0);
+    let dist_term = 1.0 - exp(-density * dist);
+    return clamp(height_weight * dist_term, 0.0, 1.0);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let geometric_n = normalize(in.world_normal);
@@ -1032,5 +1062,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     + u_material.emissive.rgb
         * select(vec3<f32>(1.0), textureSample(t_emissive_map, s_uv, uv_tiled).rgb, u_material.params2.w > 0.5);
 
-    return vec4<f32>(lit, in.color.a * u_material.base_color.a);
+    // L3 场景雾：主 pass fragment 末尾按视深/高度一次 mix（覆盖不透明+半透明网格）。
+    // 远处偏色：把吸收色按雾因子混进散射色，再 mix(lit, fog_color, factor)。
+    // mode=0 时 factor=0 → 与旧着色器逐像素一致。
+    var final_rgb = lit;
+    if u_camera.fog_color.w > 0.5 {
+        let fog_dist = length(u_camera.camera_pos.xyz - in.world_position);
+        let factor = scene_fog_factor(fog_dist, in.world_position.y);
+        if factor > 0.0 {
+            let fog_tint = mix(u_camera.fog_color.rgb, u_camera.fog_extinction.rgb, factor);
+            final_rgb = mix(lit, fog_tint, factor);
+        }
+    }
+
+    return vec4<f32>(final_rgb, in.color.a * u_material.base_color.a);
 }

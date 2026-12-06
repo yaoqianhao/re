@@ -86,9 +86,10 @@ impl MaterialKey {
     }
 }
 
-/// 全局相机 / 光照 uniform。288 字节，16 字节对齐。
+/// 全局相机 / 光照 uniform。416 字节，16 字节对齐。
 ///
-/// 布局必须与 `shader.wgsl` 的 `Camera` 逐字段一致：相机矩阵 → 光照 → 环境探针 → 9 项球谐。
+/// 布局必须与 `shader.wgsl` 的 `Camera` 逐字段一致：
+/// 相机矩阵 → 光照 → 环境探针 → 9 项球谐 → L3 场景雾 3 vec4。
 /// 环境探针部分只有在 `env_horizon.w > 0.5` 时才被着色器采用，否则退回 `ambient` 常数项，
 /// 因此老场景（不写 `environment`）的画面与扩展十二之前逐像素一致。
 #[repr(C)]
@@ -117,6 +118,13 @@ pub(crate) struct CameraUniform {
     /// 扩展二十三：HDR 立方体反射探针。
     /// x = 是否启用（0/1），y = 镜面 mip 层数，z = 探针强度，w = 面边长（诊断用）。
     pub(crate) env_probe: [f32; 4],
+    // ---- L3 场景雾（3 vec4，48 字节；与 shader.wgsl::Camera 末尾逐字段一致）----
+    /// xyz = 散射色（线性 RGB），w = SceneFogMode 编号（0=off/1 linear/2 exp/3 exp2/4 height）
+    pub(crate) fog_color: [f32; 4],
+    /// x = near, y = far, z = density, w = height_falloff
+    pub(crate) fog_params: [f32; 4],
+    /// xyz = 吸收色（线性 RGB，远处偏色），w = height（雾顶世界 Y）
+    pub(crate) fog_extinction: [f32; 4],
 }
 
 impl Default for CameraUniform {
@@ -151,6 +159,10 @@ impl Default for CameraUniform {
             env_sh: [[0.0; 4]; r3e_core::env::SH_COEFFICIENTS],
             // 缺省 = 没有探针：着色器不采样立方体，镜面走解析天空
             env_probe: [0.0; 4],
+            // 缺省 = 场景雾关闭（mode=0），旧场景逐像素一致
+            fog_color: [0.5, 0.6, 0.7, 0.0],
+            fog_params: [3.0, 60.0, 0.025, 2.0],
+            fog_extinction: [0.0, 0.0, 0.0, 0.0],
         }
     }
 }
@@ -386,5 +398,22 @@ impl Default for ShadowUniform {
             params: [0.0, 0.0, 0.0, 0.0],
             params2: [1.0, 1.0, 0.0, 0.0],
         }
+    }
+}
+
+#[cfg(test)]
+mod fog_tests {
+    use super::*;
+
+    #[test]
+    fn camera_uniform_fog_tail_size_and_neutral_default() {
+        // 原 368 字节（mat4=64 + 10 vec4=160 + env_sh 9×vec4=144）+ 3 vec4(48) = 416；16 字节对齐。
+        assert_eq!(std::mem::size_of::<CameraUniform>(), 416);
+        assert_eq!(std::mem::size_of::<CameraUniform>() % 16, 0);
+        let d = CameraUniform::default();
+        // mode=0 → 着色器整段跳过，旧场景零迁移。
+        assert_eq!(d.fog_color[3], 0.0);
+        assert_eq!(d.fog_params, [3.0, 60.0, 0.025, 2.0]);
+        assert_eq!(d.fog_extinction, [0.0, 0.0, 0.0, 0.0]);
     }
 }

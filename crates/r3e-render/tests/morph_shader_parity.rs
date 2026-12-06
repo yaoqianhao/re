@@ -66,9 +66,16 @@ fn morph_weights_and_slots_are_storage_buffers() {
 
 #[test]
 fn no_morph_instance_vertex_attributes() {
+    // 只看实际属性声明：历史注释里提到 `@location(15)`（解释为何改用 storage），
+    // 不能让注释里的字面量触发假阳性。逐行剥掉 `//` 之后的注释再匹配。
+    let code: String = SHADER
+        .lines()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
     for loc in 12..=15 {
         assert!(
-            !SHADER.contains(&format!("@location({loc})")),
+            !code.contains(&format!("@location({loc})")),
             "P5 之后不应再有 @location({loc}) 的 morph 属性"
         );
     }

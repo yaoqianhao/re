@@ -34,6 +34,7 @@ pub mod procedural;
 pub mod query;
 pub mod scene;
 pub mod scene_desc;
+pub mod scene_fog;
 pub mod scene_material;
 pub mod scene_schema;
 pub mod scene_stack;
@@ -146,6 +147,9 @@ pub use procedural::ProceduralProvider;
 pub use query::{Component, NodeDetail, NodeKind, NodeView, Query, QueryStats, DEFAULT_LIMIT};
 pub use scene::{
     AnimDecl, AssetDecl, ObjectDesc, PhysicsDesc, PhysicsSceneDesc, Scene, SceneFile, ShadowDesc,
+};
+pub use scene_fog::{
+    scene_fog_factor, SceneFogMode, SceneFogSettings,
 };
 // 「模板未注册」报错前缀：上层（runtime / script / editor-host）要按它分流
 // Conflict 与 Invalid，不能自己去 contains 中文字面量。定义在 `scene::prefab`，

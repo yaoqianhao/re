@@ -1234,6 +1234,106 @@
       ],
       "type": "object"
     },
+    "SceneFogMode": {
+      "description": "场景雾模式。RON/JSON 用小写名，缺省 `none`。",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "关闭（缺省），旧场景零迁移。",
+          "type": "string"
+        },
+        {
+          "const": "linear",
+          "description": "线性深度雾：near 前全显，far 后全隐。",
+          "type": "string"
+        },
+        {
+          "const": "exp",
+          "description": "指数深度雾：`1 - exp(-density·dist)`。",
+          "type": "string"
+        },
+        {
+          "const": "exp2",
+          "description": "平方指数深度雾：`1 - exp(-(density·dist)²)`。",
+          "type": "string"
+        },
+        {
+          "const": "height",
+          "description": "高度雾：`clamp((height - world_y)/falloff, 0, 1)` × 指数距离累积。\n`height` 是雾顶高度，`world_y` 低于它越多越浓；`falloff` 是过渡带厚度。",
+          "type": "string"
+        }
+      ]
+    },
+    "SceneFogSettings": {
+      "description": "场景 `fog` 段参数，全部带缺省值。",
+      "properties": {
+        "color": {
+          "default": [
+            0.5,
+            0.6000000238418579,
+            0.699999988079071
+          ],
+          "description": "雾的散射色（线性 RGB，远处物件趋向此色）。默认浅灰蓝。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "density": {
+          "default": 0.02500000037252903,
+          "description": "Exp/Exp2/Height 的密度系数。",
+          "format": "float",
+          "type": "number"
+        },
+        "extinction_color": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "吸收色（线性 RGB，混进散射色做远处偏色）。默认黑 = 不偏色。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "falloff": {
+          "default": 2.0,
+          "description": "Height 雾过渡带厚度（世界单位）。",
+          "format": "float",
+          "type": "number"
+        },
+        "far": {
+          "default": 60.0,
+          "description": "线性雾终点距离（世界单位）。",
+          "format": "float",
+          "type": "number"
+        },
+        "height": {
+          "default": 0.0,
+          "description": "Height 雾顶高度（世界 Y）。",
+          "format": "float",
+          "type": "number"
+        },
+        "mode": {
+          "$ref": "#/$defs/SceneFogMode",
+          "default": "none"
+        },
+        "near": {
+          "default": 3.0,
+          "description": "线性雾起点距离（世界单位）。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "SceneMaterialDecl": {
       "description": "场景材质表的一行：名字 + 三标量 + 五张贴图路径 + uv 缩放。\n\n标量口径与 [`SurfaceMaterial`] 严格一致（同一个 `sanitized` 实现），这样「内联材质」\n与「引用材质」在数值语义上不会漂移：改一个地方，两条路径同时生效。",
       "properties": {
@@ -1945,6 +2045,17 @@
         }
       ],
       "description": "HDR 立方体反射探针（扩展二十三）。缺省表示没有环境图，镜面 / 漫反射环境项\n仍由 `environment` 的解析天空 + SH 系数给出，画面与旧场景逐像素一致。"
+    },
+    "fog": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SceneFogSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "L3 场景雾（深度 / 高度）。缺省 / `mode = none` 表示不启雾，\n画面与旧场景逐像素一致；这是渲染 pass 级的全屏效果，不进粒子系统。"
     },
     "instances": {
       "description": "Prefab 实例表（M2-E02）。每项 = 实例名 + 模板 ID + 父名 + **相对模板的差异**；\n顺序即实例化顺序。模板本体不进场景文件（模板是素材，落 `assets/prefab/<id>.json`），\n所以这里只存「引用 + 差异」，否则每个实例都会背一整份原型快照。\n空表示场景没有 prefab 实例，旧场景读进来即此形态（向后兼容）。",

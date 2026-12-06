@@ -25,7 +25,7 @@ use crate::spawn::{self, SpawnDecl};
 use crate::terrain::{self, TerrainPatch};
 use crate::{
     AnimClip, AnimInstance, Camera, EnvironmentMapSettings, EnvironmentSettings, Light, MeshRef,
-    Node, NodeId, OcclusionSettings, PostFxSettings, Transform,
+    Node, NodeId, OcclusionSettings, PostFxSettings, SceneFogSettings, Transform,
 };
 
 pub use crate::scene_desc::{ObjectDesc, PhysicsDesc, PhysicsSceneDesc};
@@ -204,6 +204,10 @@ pub struct SceneFile {
     /// 画面与「没有 postfx 段」的旧场景逐像素一致。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub postfx: Option<PostFxSettings>,
+    /// L3 场景雾（深度 / 高度）。缺省 / `mode = none` 表示不启雾，
+    /// 画面与旧场景逐像素一致；这是渲染 pass 级的全屏效果，不进粒子系统。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog: Option<SceneFogSettings>,
     /// 局部光源表（扩展十五：点光 / 聚光）。空表示场景只有方向光，画面与旧场景一致。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lights: Vec<LocalLight>,
@@ -268,6 +272,8 @@ pub struct Scene {
     /// HDR 后处理链参数（扩展十三）。`None` 与 `Some(PostFxSettings::default())` 等价：
     /// 渲染层仍然走「离屏 HDR 目标 → composite」，只是 composite 里只剩 clamp。
     pub postfx: Option<PostFxSettings>,
+    /// L3 场景雾。`None` / `mode = none` 时渲染层整段跳过，旧场景零迁移。
+    pub fog: Option<SceneFogSettings>,
     pub background: Vec4,
     /// 场景级物理配置，随场景一起热重载。
     pub physics: PhysicsSceneDesc,
@@ -380,6 +386,7 @@ impl Scene {
             light: Light::default(),
             environment: None,
             postfx: None,
+            fog: None,
             background: Vec4::new(0.05, 0.06, 0.08, 1.0),
             physics: PhysicsSceneDesc::default(),
             assets: Vec::new(),

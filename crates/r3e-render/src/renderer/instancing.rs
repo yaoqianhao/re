@@ -102,6 +102,25 @@ impl Renderer {
             env_sun_dir: [env.sun_dir[0], env.sun_dir[1], env.sun_dir[2], 0.0],
             env_sh: sh,
             env_probe: probe_uniform,
+            // L3 场景雾：缺段 / mode=none 时 mode 编号 0 → 着色器整段跳过。
+            fog_color: [
+                scene.fog.map(|f| f.color[0]).unwrap_or(0.5),
+                scene.fog.map(|f| f.color[1]).unwrap_or(0.6),
+                scene.fog.map(|f| f.color[2]).unwrap_or(0.7),
+                scene.fog.map(|f| f.mode.as_index() as f32).unwrap_or(0.0),
+            ],
+            fog_params: [
+                scene.fog.map(|f| f.near).unwrap_or(3.0),
+                scene.fog.map(|f| f.far).unwrap_or(60.0),
+                scene.fog.map(|f| f.density).unwrap_or(0.025),
+                scene.fog.map(|f| f.falloff).unwrap_or(2.0),
+            ],
+            fog_extinction: [
+                scene.fog.map(|f| f.extinction_color[0]).unwrap_or(0.0),
+                scene.fog.map(|f| f.extinction_color[1]).unwrap_or(0.0),
+                scene.fog.map(|f| f.extinction_color[2]).unwrap_or(0.0),
+                scene.fog.map(|f| f.height).unwrap_or(0.0),
+            ],
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
