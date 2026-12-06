@@ -72,6 +72,8 @@ struct DrawParams {
     fog: [f32; 4],
     // x = fog_aspect, y = fog_inner_radius, zw = distance_fade (near, far)
     fog2: [f32; 4],
+    // x = fog_bottom, y = fog_top, z = fog_feather, w = fog_cone_angle(deg)
+    fog3: [f32; 4],
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -489,6 +491,12 @@ impl GpuParticlePass {
                         mat.distance_fade[0],
                         mat.distance_fade[1],
                     ],
+                    fog3: [
+                        mat.fog_bottom,
+                        mat.fog_top,
+                        mat.fog_feather,
+                        mat.fog_cone_angle,
+                    ],
                     emitter_index: emitter_index as u32,
                     emitter_count: effect.emitters.len() as u32,
                     size_multiplier,
@@ -738,6 +746,10 @@ mod tests {
             fog_inner_radius: 0.5,
             fog_exponent: 2.0,
             distance_fade: [0.0, 0.0],
+            fog_bottom: 0.0,
+            fog_top: 3.0,
+            fog_feather: 0.35,
+            fog_cone_angle: 30.0,
             emissive_intensity: 3.0,
             soft_distance: 0.75,
             sub_uv_tiles: [2, 2],

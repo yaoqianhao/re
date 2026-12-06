@@ -28,11 +28,14 @@ struct DrawParams {
     uv_anim: vec4<f32>,
     // x = znear, y = zfar, z = soft_particle (0/1), w = use_texture (0/1)
     depth_flags: vec4<f32>,
-    // x = FogMode index (0 none, 1 soft, 2 linear, 3 directional, 4 anisotropic, 5 ring)
+    // x = FogMode index (0 none, 1 soft, 2 linear, 3 directional, 4 anisotropic,
+    //     5 ring, 6 height, 7 conical)
     // yz = fog_axis, w = fog_exponent
     fog: vec4<f32>,
     // x = fog_aspect, y = fog_inner_radius, zw = distance_fade (near, far)
     fog2: vec4<f32>,
+    // x = fog_bottom, y = fog_top, z = fog_feather, w = fog_cone_angle(deg)
+    fog3: vec4<f32>,
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -52,6 +55,8 @@ struct VertexOutput {
     @location(0) color: vec4<f32>,
     @location(1) local_uv: vec2<f32>,
     @location(2) tex_uv: vec2<f32>,
+    // B2 Height：粒子世界 Y，从 vs 的 world 变换中心传入。
+    @location(3) world_y: f32,
 };
 
 @vertex
@@ -85,7 +90,25 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u
     output.color = particle.color;
     output.local_uv = local_uv;
     output.tex_uv = tex_uv;
+    output.world_y = center.y;
     return output;
+}
+
+// 与 particle_core::soft_falloff_at 一致：中心 1、边缘 0 的径向软边。
+fn fog_soft_falloff(r: f32, soft_distance: f32) -> f32 {
+    if r <= 0.0 { return 1.0; }
+    if r >= 1.0 { return 0.0; }
+    let exponent = clamp(1.15 - 0.2 * clamp(soft_distance, 0.01, 5.0), 0.25, 1.15);
+    return pow(1.0 - r * r, exponent);
+}
+
+// 与 particle_core::height_band_at 一致：带内 1、带外 feather 羽化。
+fn fog_height_band(coord: f32, bottom: f32, top: f32, feather: f32) -> f32 {
+    let hi = max(top, bottom + 1e-3);
+    let f = max(feather, 0.0);
+    let lower = (coord - bottom + f) / max(f, 1e-4);
+    let upper = (hi - coord + f) / max(f, 1e-4);
+    return clamp(lower, 0.0, 1.0) * clamp(upper, 0.0, 1.0);
 }
 
 @fragment
@@ -157,6 +180,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let inner = clamp(params.fog2.y, 0.0, 0.95);
         let t = clamp((r - inner) / max(1.0 - inner, 1e-4), 0.0, 1.0);
         fog_shape = pow(1.0 - abs(2.0 * t - 1.0), max(params.fog.w, 0.01));
+    } else if fog_mode == 6u {
+        // Height：粒子世界 Y 高度带（world_y 由顶点阶段传入）× quad 径向软边。
+        let band = fog_height_band(input.world_y, params.fog3.x, params.fog3.y, params.fog3.z);
+        fog_shape = band * fog_soft_falloff(length(uv), params.material.y);
+    } else if fog_mode == 7u {
+        // Conical：从中心沿 axis 张开的楔形，半角 fog3.w（度）× 径向软边。
+        let axis = normalize(vec2<f32>(params.fog.y, params.fog.z));
+        let along = dot(uv, axis);
+        let side = abs(dot(uv, vec2<f32>(-axis.y, axis.x)));
+        let slope = tan(clamp(params.fog3.w, 1.0, 89.0) * 3.14159265 / 180.0);
+        let cone = select(1.0 - clamp(side / max(along * slope, 1e-4), 0.0, 1.0), 0.0, along <= 0.0);
+        fog_shape = cone * fog_soft_falloff(length(uv), params.material.y);
     }
 
     // B1 距离淡出：按片元视深线性 fade-in，near 之前全隐、far 之后全显。
