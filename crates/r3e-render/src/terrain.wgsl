@@ -15,6 +15,16 @@ struct Camera {
     // x = 直射光强度，y = 环境强度，z/w 保留
     light: vec4<f32>,
     sun_dir: vec4<f32>,
+    // ---- B7c 场景雾：与 shader.wgsl::Camera 尾部同源（3 vec4 + 雾体积 13 vec4）----
+    // xyz = 散射色，w = SceneFogMode 编号（0=off/1 linear/2 exp/3 exp2/4 height）
+    fog_color: vec4<f32>,
+    // x = near, y = far, z = density, w = height_falloff
+    fog_params: vec4<f32>,
+    // xyz = 吸收色，w = height（雾顶世界 Y）
+    fog_extinction: vec4<f32>,
+    // x = 有效体积数（0 = 关闭）
+    fog_volume_count: vec4<f32>,
+    fog_volumes: array<vec4<f32>, 12>,
 };
 
 struct Layers {
@@ -64,6 +74,61 @@ fn mix_layers(weights: vec4<f32>) -> vec3<f32> {
     return color;
 }
 
+// ---- B7c 场景雾：与 shader.wgsl / r3e_core::scene_fog_factor 逐字对应 ----
+fn terrain_scene_fog_factor(dist: f32, world_y: f32) -> f32 {
+    let mode = u32(camera.fog_color.w + 0.5);
+    if mode == 0u { return 0.0; }
+    if mode == 1u {
+        return clamp((dist - camera.fog_params.x) / max(camera.fog_params.y - camera.fog_params.x, 1e-4), 0.0, 1.0);
+    }
+    let density = camera.fog_params.z;
+    if mode == 2u {
+        return clamp(1.0 - exp(-density * dist), 0.0, 1.0);
+    }
+    if mode == 3u {
+        let d = density * dist;
+        return clamp(1.0 - exp(-d * d), 0.0, 1.0);
+    }
+    let height_weight = clamp((camera.fog_extinction.w - world_y) / max(camera.fog_params.w, 0.01), 0.0, 1.0);
+    let dist_term = 1.0 - exp(-density * dist);
+    return clamp(height_weight * dist_term, 0.0, 1.0);
+}
+
+// B6 L3 雾体积（与 shader.wgsl::fog_volume_one 逐字对应）。
+fn terrain_fog_volume_one(raw0: vec4<f32>, raw1: vec4<f32>, raw2: vec4<f32>, wp: vec3<f32>) -> f32 {
+    let shape = u32(raw0.w + 0.5);
+    let density = raw2.w;
+    if shape == 0u || density <= 0.0 { return 0.0; }
+    let feather = clamp(raw1.w, 0.0, 1.0);
+    var edge = 0.0;
+    if shape == 1u {
+        let d = abs(wp - raw0.xyz) / max(raw1.xyz, vec3<f32>(1e-4));
+        edge = max(d.x, max(d.y, d.z));
+    } else {
+        edge = length(wp - raw0.xyz) / max(raw1.x, 1e-4);
+    }
+    let inner = max(1.0 - feather, 0.0);
+    let t = clamp((edge - inner) / max(1.0 - inner, 1e-5), 0.0, 1.0);
+    let fade = 1.0 - t * t * (3.0 - 2.0 * t);
+    return clamp(density * fade, 0.0, 1.0);
+}
+
+fn terrain_fog_volume_at(wp: vec3<f32>) -> vec4<f32> {
+    let count = min(u32(camera.fog_volume_count.x + 0.5), 4u);
+    var best = 0.0;
+    var tint = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let b = i * 3u;
+        let f = terrain_fog_volume_one(
+            camera.fog_volumes[b], camera.fog_volumes[b + 1u], camera.fog_volumes[b + 2u], wp);
+        if f > best {
+            best = f;
+            tint = camera.fog_volumes[b + 2u].rgb;
+        }
+    }
+    return vec4<f32>(tint, best);
+}
+
 @fragment
 fn fs_terrain(in: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
@@ -73,7 +138,26 @@ fn fs_terrain(in: VsOut) -> @location(0) vec4<f32> {
     let ambient = n.y * 0.5 + 0.5;
 
     let base = mix_layers(in.weights);
-    let lit = base
+    var lit = base
         * (camera.light.y * (0.4 + 0.6 * ambient) + camera.light.x * diffuse);
+
+    // B7c 场景雾：与主 PBR pass 同一套公式/参数，地形不再"穿雾不染色"。
+    // mode=0 时整段跳过，逐像素与旧地形一致（旧场景零迁移）。
+    if camera.fog_color.w > 0.5 {
+        let fog_dist = length(camera.eye.xyz - in.world);
+        let factor = terrain_scene_fog_factor(fog_dist, in.world.y);
+        if factor > 0.0 {
+            let fog_tint = mix(camera.fog_color.rgb, camera.fog_extinction.rgb, factor);
+            lit = mix(lit, fog_tint, factor);
+        }
+    }
+    // B7c 雾体积：地形进入局部雾体积时按权重混向散射色。
+    if camera.fog_volume_count.x > 0.5 {
+        let vol = terrain_fog_volume_at(in.world);
+        if vol.w > 0.0 {
+            lit = mix(lit, vol.rgb, vol.w);
+        }
+    }
+
     return vec4<f32>(clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

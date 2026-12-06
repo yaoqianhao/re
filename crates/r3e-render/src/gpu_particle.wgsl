@@ -44,6 +44,8 @@ struct DrawParams {
     light: vec4<f32>,
     // B4: rgb = light_color, a = light_ambient
     light_tint: vec4<f32>,
+    // B7b: x = gobo_strength (0 = off), y = gobo_scale, zw = gobo_scroll
+    gobo: vec4<f32>,
     // B6: fog4.w = fog_shadow_strength (0 = off); fog4.xyz 仍为 noise_scale/strength/time
     emitter_index: u32,
     emitter_count: u32,
@@ -260,6 +262,31 @@ fn fog_shadow_alpha(visibility: f32, strength: f32) -> f32 {
     return 1.0 + s * (v - 1.0);
 }
 
+// ---- B7b Gobo 投影：与 particle_core::fog_gobo_pattern / fog_gobo_rgb 逐字对应 ----
+// 方向光正交投影的 level-0 uv（约 [0,1]），棋盘相邻格黑白交替。
+fn fog_gobo_pattern(light_uv: vec2<f32>, scale: f32, scroll: vec2<f32>) -> f32 {
+    let s = max(scale, 0.5);
+    let u = light_uv.x * s + scroll.x;
+    let v = light_uv.y * s + scroll.y;
+    let fu = floor(u);
+    let fv = floor(v);
+    return f32((i32(fu) + i32(fv)) & 1);
+}
+
+// 图案遮罩混进雾 RGB：亮格 → 1，暗格 → 1-strength。只调亮度不改 alpha。
+fn fog_gobo_rgb(pattern: f32, strength: f32) -> f32 {
+    let s = clamp(strength, 0.0, 1.0);
+    return 1.0 - s * (1.0 - clamp(pattern, 0.0, 1.0));
+}
+
+// 用方向光 level-0 矩阵把粒子世界位置投到光空间 uv。
+// 阴影矩阵关闭时仍是有效正交投影（prepare_shadow 每帧写入），gobo 独立可用。
+fn fog_gobo_light_uv(wp: vec3<f32>) -> vec2<f32> {
+    let clip = fog_shadow.light_view_proj[0] * vec4<f32>(wp, 1.0);
+    let ndc = clip.xyz / max(abs(clip.w), 1e-6);
+    return vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
 // B6 L3：粒子雾片采样场景雾体积，与 r3e_core::fog_volume_factor / shader.wgsl 同源。
 fn fog_volume_one(raw0: vec4<f32>, raw1: vec4<f32>, raw2: vec4<f32>, wp: vec3<f32>) -> f32 {
     let shape = u32(raw0.w + 0.5);
@@ -400,7 +427,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // B3 呼吸脉动 + B4 受光：均只调制 RGB（alpha 由形状/渐变负责）。
     let pulse = fog_pulse_brightness(input.age, params.fog4.z);
     let lighting = fog_lighting_rgb(uv);
-    let rgb_base = input.color.rgb * params.tint.rgb * texel.rgb * params.material.x * pulse * lighting;
+    // B7b Gobo：光空间棋盘投影只调制 RGB 亮度；strength=0 时恒 1（旧资产零迁移）。
+    var gobo_rgb = 1.0;
+    if params.gobo.x > 0.0 {
+        let guv = fog_gobo_light_uv(input.world_position);
+        gobo_rgb = fog_gobo_rgb(fog_gobo_pattern(guv, params.gobo.y, params.gobo.zw), params.gobo.x);
+    }
+    let rgb_base = input.color.rgb * params.tint.rgb * texel.rgb * params.material.x * pulse * lighting * gobo_rgb;
     // B6 L3：粒子雾片按世界位置采样场景雾体积，体积内向散射色靠拢并轻微削弱 alpha。
     let fog_volume = fog_volume_at(input.world_position);
     let rgb = mix(rgb_base, fog_volume.rgb, fog_volume.w * 0.85);

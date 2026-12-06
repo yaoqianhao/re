@@ -84,6 +84,8 @@ struct DrawParams {
     light: [f32; 4],
     // B4: rgb = light_color, a = light_ambient
     light_tint: [f32; 4],
+    // B7b: x = gobo_strength (0 = off), y = gobo_scale, zw = gobo_scroll
+    gobo: [f32; 4],
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -661,6 +663,12 @@ impl GpuParticlePass {
                         mat.fog_light_color[2],
                         mat.fog_light_ambient,
                     ],
+                    gobo: [
+                        mat.fog_gobo_strength,
+                        mat.fog_gobo_scale,
+                        mat.fog_gobo_scroll[0],
+                        mat.fog_gobo_scroll[1],
+                    ],
                     emitter_index: emitter_index as u32,
                     emitter_count: effect.emitters.len() as u32,
                     size_multiplier,
@@ -855,6 +863,29 @@ mod tests {
     }
 
     #[test]
+    fn b7b_shader_has_gobo_projection_and_rgb_only_apply() {
+        let src = include_str!("gpu_particle.wgsl");
+        for token in [
+            "gobo: vec4<f32>",
+            "fn fog_gobo_pattern",
+            "fn fog_gobo_rgb",
+            "fn fog_gobo_light_uv",
+            "fog_shadow.light_view_proj[0]",
+            "params.gobo.x > 0.0",
+            "* lighting * gobo_rgb",
+        ] {
+            assert!(src.contains(token), "WGSL 缺少 B7b gobo 标记: {token}");
+        }
+        // gobo 只出现在 rgb 行，alpha 行不得包含 gobo。
+        let rgb_line = src.lines().find(|l| l.contains("* lighting * gobo_rgb"));
+        assert!(rgb_line.is_some(), "未找到带 gobo 的 rgb 组合行");
+        let alpha_block = src.lines().find(|l| l.contains("* distance_fade * shadow"));
+        assert!(alpha_block.is_some(), "未找到 alpha 组合行");
+        assert!(!alpha_block.unwrap().contains("gobo"), "gobo 不得调制 alpha");
+        assert_eq!(std::mem::size_of::<DrawParams>() % 16, 0);
+    }
+
+    #[test]
     fn blend_mode_parsing_accepts_supported_and_rejects_unsupported() {
         assert_eq!(ParticleBlend::from_str("alpha"), Ok(ParticleBlend::Alpha));
         assert_eq!(
@@ -1024,6 +1055,9 @@ mod tests {
             fog_light_strength: 0.0,
             fog_light_ambient: 1.0,
             fog_shadow_strength: 0.0,
+            fog_gobo_strength: 0.0,
+            fog_gobo_scale: 3.0,
+            fog_gobo_scroll: [0.0, 0.0],
             emissive_intensity: 3.0,
             soft_distance: 0.75,
             sub_uv_tiles: [2, 2],

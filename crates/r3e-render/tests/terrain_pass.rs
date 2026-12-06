@@ -8,8 +8,8 @@ use r3e_render::mesh::{vertex_layout, InstanceRaw};
 use r3e_render::terrain::{
     layer_index, mix_layers, needs_u32_indices, normalise_weights, pack_camera, pack_vertices,
     terrain_vertex_layout, TerrainDrawItem, TerrainLayersUniform, TerrainVertex,
-    CAMERA_UNIFORM_BYTES, CAMERA_UNIFORM_FLOATS, TERRAIN_ATTRIBUTES, TERRAIN_LAYER_COUNT,
-    TERRAIN_VERTEX_STRIDE, TERRAIN_WGSL,
+    CAMERA_UNIFORM_BYTES, CAMERA_UNIFORM_FLOATS, FOG_TAIL_FLOATS, TERRAIN_ATTRIBUTES,
+    TERRAIN_LAYER_COUNT, TERRAIN_VERTEX_STRIDE, TERRAIN_WGSL,
 };
 
 /// 测试 1：地形布局是独立的一份，不复用 PBR/实例布局的任何一步。
@@ -221,6 +221,33 @@ fn 地形着色器可被_naga_解析() {
     assert_eq!(members.len(), 4);
 }
 
+/// B7c：地形 shader 与主 PBR pass 用同一套场景雾 / 雾体积公式，
+/// 且相机 uniform 尾部长度与主 shader 同源（16 vec4 = 64 f32）。
+#[test]
+fn b7c_terrain_shader_has_scene_fog_tail() {
+    for token in [
+        "fog_color: vec4<f32>",
+        "fog_params: vec4<f32>",
+        "fog_extinction: vec4<f32>",
+        "fog_volume_count: vec4<f32>",
+        "fog_volumes: array<vec4<f32>, 12>",
+        "fn terrain_scene_fog_factor",
+        "fn terrain_fog_volume_at",
+        "camera.fog_color.w > 0.5",
+        "let fog_dist = length(camera.eye.xyz - in.world)",
+        "lit = mix(lit, fog_tint, factor)",
+        "lit = mix(lit, vol.rgb, vol.w)",
+    ] {
+        assert!(
+            TERRAIN_WGSL.contains(token),
+            "terrain.wgsl 缺少 B7c 标记: {token}"
+        );
+    }
+    assert_eq!(FOG_TAIL_FLOATS, 64);
+    assert_eq!(CAMERA_UNIFORM_BYTES, 368);
+    assert_eq!(CAMERA_UNIFORM_FLOATS, 92);
+}
+
 /// 测试 12：混合口径的 CPU 等价实现在单层权重下必须精确复现该层颜色。
 #[test]
 fn 混合函数在单层权重下等于该层颜色() {
@@ -249,7 +276,7 @@ fn 混合函数在单层权重下等于该层颜色() {
 /// 测试 13：相机 uniform 的打包长度必须等于缓冲字节数。
 ///
 /// 这条钉的是一个**只在真机第一帧才炸**的接缝：打包数组原来按 `[f32; 32]`（128 字节）
-/// 开，而缓冲按 `CAMERA_UNIFORM_BYTES`（112 字节）开，headless 测试全绿，
+/// 开，而缓冲按 `CAMERA_UNIFORM_BYTES` 开，headless 测试全绿，
 /// `cargo run` 直接撞 `Queue::write_buffer` 的「128 字节写进 112 字节缓冲」校验并 panic
 /// （C07 收口跑真窗口驱动时才暴露）。此处断言「打包长度 × 4 == 缓冲长度」并逐字段核对落位。
 #[test]
@@ -260,9 +287,21 @@ fn 相机_uniform_打包长度等于缓冲字节数() {
         [9.0, 10.0, 11.0, 12.0],
         [13.0, 14.0, 15.0, 16.0],
     ];
-    let packed = pack_camera(&vp, [0.5, 1.5, -2.5], [0.0, -1.0, 0.0], [0.8, 0.3]);
+    // B7c：雾尾部用可辨识标记填充，验证整段写入 offset 28 之后。
+    let mut fog_tail = [0.0f32; FOG_TAIL_FLOATS];
+    for (i, v) in fog_tail.iter_mut().enumerate() {
+        *v = i as f32 + 100.0;
+    }
+    let packed = pack_camera(
+        &vp,
+        [0.5, 1.5, -2.5],
+        [0.0, -1.0, 0.0],
+        [0.8, 0.3],
+        &fog_tail,
+    );
     assert_eq!(packed.len() * 4, CAMERA_UNIFORM_BYTES as usize);
     assert_eq!(packed.len(), CAMERA_UNIFORM_FLOATS);
+    assert_eq!(&packed[28..], &fog_tail[..], "B7c 雾尾部必须整段写入");
     for (row, values) in vp.iter().enumerate() {
         assert_eq!(&packed[row * 4..row * 4 + 4], values.as_slice());
     }

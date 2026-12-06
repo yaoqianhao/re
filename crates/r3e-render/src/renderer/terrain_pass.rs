@@ -11,9 +11,35 @@
 use r3e_core::Scene;
 
 use crate::postfx::HDR_FORMAT;
-use crate::terrain::{TerrainDrawItem, TerrainLayersUniform, TerrainPass};
+use crate::terrain::{TerrainDrawItem, TerrainLayersUniform, TerrainPass, FOG_TAIL_FLOATS};
 
-use super::{Renderer, DEPTH_FORMAT, MSAA_SAMPLE_COUNT};
+use super::{pack_fog_volumes, Renderer, DEPTH_FORMAT, MSAA_SAMPLE_COUNT};
+
+/// 把 scene 的场景雾 + 雾体积打包成地形相机 uniform 的尾部（16 vec4 = 64 f32）。
+///
+/// 字段顺序与 `terrain.wgsl::Camera` 的 B7c 段逐字段一致，公式参数与主
+/// `shader.wgsl::Camera` 同源：地形与主 pass 用同一份雾数据、同一套公式。
+/// 缺段 / mode=none 时 fog_color.w=0 → shader 整段跳过，旧场景逐像素不变。
+fn pack_fog_tail(scene: &Scene) -> [f32; FOG_TAIL_FLOATS] {
+    let mut tail = [0.0f32; FOG_TAIL_FLOATS];
+    let fog = scene.fog;
+    // 3 vec4：散射色+mode / near,far,density,falloff / 吸收色+height
+    tail[0..3].copy_from_slice(&fog.map(|f| f.color).unwrap_or([0.5, 0.6, 0.7]));
+    tail[3] = fog.map(|f| f.mode.as_index() as f32).unwrap_or(0.0);
+    tail[4] = fog.map(|f| f.near).unwrap_or(3.0);
+    tail[5] = fog.map(|f| f.far).unwrap_or(60.0);
+    tail[6] = fog.map(|f| f.density).unwrap_or(0.025);
+    tail[7] = fog.map(|f| f.falloff).unwrap_or(2.0);
+    tail[8..11].copy_from_slice(&fog.map(|f| f.extinction_color).unwrap_or([0.0; 3]));
+    tail[11] = fog.map(|f| f.height).unwrap_or(0.0);
+    // 第 4 vec4：体积计数；随后 12 vec4：体积表。
+    let (count, volumes) = pack_fog_volumes(&scene.fog_volumes);
+    tail[12..16].copy_from_slice(&count);
+    for (i, v) in volumes.iter().enumerate() {
+        tail[16 + i * 4..16 + i * 4 + 4].copy_from_slice(v);
+    }
+    tail
+}
 
 impl Renderer {
     /// 递入本帧地形几何。`None` = 撤掉地形通道（释放管线与缓冲）。
@@ -80,6 +106,7 @@ impl Renderer {
                 [light.direction.x, light.direction.y, light.direction.z],
                 [light.intensity, ambient],
                 &self.terrain_layers,
+                &pack_fog_tail(scene),
             );
         }
     }

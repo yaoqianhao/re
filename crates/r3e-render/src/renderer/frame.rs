@@ -281,6 +281,12 @@ impl Renderer {
             // 独立管线而不是折进 PBR 批次：地形顶点只带 position/normal/uv/4 层权重，
             // 硬塞进 PBR 布局要动每一个既有着色器入口（`mesh.rs` 的顶点槽已用满 15）。
             let terrain_draws = self.draw_terrain(&mut pass);
+            if terrain_draws > 0 {
+                // B7c：地形用独立管线/layout，draw 会覆盖 group 0 为地形相机表（368 字节）。
+                // 透明段切回主 PBR 管线（group 0 期望 624 字节的 CameraUniform），
+                // 必须重设主 bind group，否则 wgpu 按旧地形表校验直接 Validation Error。
+                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            }
 
             // 扩展十九：半透明段。绘制顺序已在 `prepare_instances` 里排成
             // 「由远及近」，这里换成不写深度的管线按同一顺序提交，混合才正确。

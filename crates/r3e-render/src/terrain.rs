@@ -29,11 +29,14 @@ pub const TERRAIN_LAYER_COUNT: usize = 4;
 /// 用 `size_of` 断言等于自己证明自己。
 pub const TERRAIN_VERTEX_STRIDE: u32 = 48;
 
-/// 相机 uniform 的字节数：`view_proj(64) + eye(16) + light(16) + sun_dir(16)`。
+/// 相机 uniform 的字节数：
+/// `view_proj(64) + eye(16) + light(16) + sun_dir(16)` = 112（B7c 前）
+/// + B7c 场景雾 `fog_color(16) + fog_params(16) + fog_extinction(16)
+///    + fog_volume_count(16) + fog_volumes(12×16=192)` = 256 → 合计 368。
 ///
 /// 与 `terrain.wgsl` 的 `Camera` 同构；写成常量而非 `size_of` 是为了让「shader 侧
 /// struct 涨了而 buffer 没涨」这种漂移在代码评审里看得见。
-pub const CAMERA_UNIFORM_BYTES: u32 = 112;
+pub const CAMERA_UNIFORM_BYTES: u32 = 368;
 
 /// 相机 uniform 的 `f32` 个数（`112 / 4 = 28`）。打包数组必须按这个长度开：
 /// 曾经按 `[f32; 32]` 打包、缓冲却按 [`CAMERA_UNIFORM_BYTES`] 开，headless 测试全绿，
@@ -236,11 +239,14 @@ pub fn layer_index(name: &str) -> Option<usize> {
 /// 单独成函数而不是内联在 `update_uniforms` 里，是为了让「打包长度 == 缓冲长度」
 /// 在无 GPU 的环境里可判：`write_buffer` 的越界校验只在真机跑第一帧时才报，
 /// headless 测试根本碰不到。
+pub const FOG_TAIL_FLOATS: usize = CAMERA_UNIFORM_FLOATS - 28;
+
 pub fn pack_camera(
     view_proj: &[[f32; 4]; 4],
     eye: [f32; 3],
     sun_dir: [f32; 3],
     light: [f32; 2],
+    fog_tail: &[f32; FOG_TAIL_FLOATS],
 ) -> [f32; CAMERA_UNIFORM_FLOATS] {
     let mut camera = [0.0f32; CAMERA_UNIFORM_FLOATS];
     for (row, values) in view_proj.iter().enumerate() {
@@ -250,6 +256,7 @@ pub fn pack_camera(
     camera[20] = light[0];
     camera[21] = light[1];
     camera[24..27].copy_from_slice(&sun_dir);
+    camera[28..].copy_from_slice(fog_tail);
     camera
 }
 
@@ -398,8 +405,9 @@ impl TerrainPass {
         sun_dir: [f32; 3],
         light: [f32; 2],
         layers: &TerrainLayersUniform,
+        fog_tail: &[f32; FOG_TAIL_FLOATS],
     ) {
-        let camera = pack_camera(view_proj, eye, sun_dir, light);
+        let camera = pack_camera(view_proj, eye, sun_dir, light, fog_tail);
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&camera));
         queue.write_buffer(&self.layers_buffer, 0, bytemuck::bytes_of(layers));
     }
