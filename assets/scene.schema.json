@@ -660,6 +660,95 @@
       },
       "type": "object"
     },
+    "GodRaysSettings": {
+      "description": "场景 `god_rays` 段，全部带缺省值。缺省强度为 0，渲染层整段跳过。",
+      "properties": {
+        "decay": {
+          "default": 0.9599999785423279,
+          "description": "每步衰减（0..1）。越接近 1，远处的光束越明显。",
+          "format": "float",
+          "type": "number"
+        },
+        "density": {
+          "default": 0.8500000238418579,
+          "description": "径向步长系数。0.3–2.0 决定光束长度。",
+          "format": "float",
+          "type": "number"
+        },
+        "disk_strength": {
+          "default": 1.0,
+          "description": "太阳盘程序化形状强度 0..1。0 = 只采真实 HDR 高光；1 = 程序盘全强度。",
+          "format": "float",
+          "type": "number"
+        },
+        "exposure": {
+          "default": 0.550000011920929,
+          "description": "归一化后的整体曝光增益。",
+          "format": "float",
+          "type": "number"
+        },
+        "intensity": {
+          "default": 0.0,
+          "description": "整体强度，0 = 关闭。上限 8 允许风格化强光束。",
+          "format": "float",
+          "type": "number"
+        },
+        "light_uv": {
+          "description": "方向光屏幕位置覆盖值（uv，左上原点）。`None` = 由方向光方向自动投影；\n`Some` 用于「光源不在视锥内、但要强行打一束斜光」的演出场景。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "samples": {
+          "default": 32,
+          "description": "径向采样步数，收敛到 `[8, 64]`。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sun_radius": {
+          "default": 0.05999999865889549,
+          "description": "太阳盘半径（屏幕高度比例）。",
+          "format": "float",
+          "type": "number"
+        },
+        "threshold": {
+          "default": 0.6000000238418579,
+          "description": "高光阈值：HDR 亮度低于它的像素不发光。",
+          "format": "float",
+          "type": "number"
+        },
+        "tint": {
+          "default": [
+            1.0,
+            0.8600000143051147,
+            0.6600000262260437
+          ],
+          "description": "光束颜色（RGB 线性空间）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "weight": {
+          "default": 0.41999998688697815,
+          "description": "每步权重。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "IkChainDecl": {
       "description": "一条腿链：大腿（髋）→ 小腿（膝）→ 脚踝（脚）。\n\n三个字段都是**节点路径**（大小写不敏感），与 [`crate::AnimBinding::path`] 同口径：\n绑定发生在导入期，路径是资产的原始视图；解析不到时退回场景节点名。\n\n唯一的**脚锚点是脚底**（M2 F09）：`foot` 仍写脚踝关节（IK 就是解这条链），但目标点\n的竖直高度是「地表 + 脚掌厚度 + `ground_offset`」，厚度由绑定姿态推导。",
       "properties": {
@@ -2293,6 +2382,17 @@
         "$ref": "#/$defs/FogVolume"
       },
       "type": "array"
+    },
+    "god_rays": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GodRaysSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "B8 屏幕空间 God Rays。缺省 / `intensity = 0` 表示关闭，旧场景逐像素一致。"
     },
     "instances": {
       "description": "Prefab 实例表（M2-E02）。每项 = 实例名 + 模板 ID + 父名 + **相对模板的差异**；\n顺序即实例化顺序。模板本体不进场景文件（模板是素材，落 `assets/prefab/<id>.json`），\n所以这里只存「引用 + 差异」，否则每个实例都会背一整份原型快照。\n空表示场景没有 prefab 实例，旧场景读进来即此形态（向后兼容）。",

@@ -109,6 +109,11 @@ impl Scene {
             .volumetric_fog
             .map(|v| v.sanitized())
             .filter(|v| !v.is_neutral());
+        // B8 God Rays：缺段 = None（关闭），有段收敛；intensity=0 归一回 None。
+        scene.god_rays = file
+            .god_rays
+            .map(|g| g.sanitized())
+            .filter(|g| !g.is_neutral());
         // 遮挡剔除：缺段 = 缺省（关闭），有段则收敛到合法区间
         scene.occlusion = file.occlusion.unwrap_or_default().sanitized();
         // HDR 反射探针：缺段 = None（沿用解析 IBL），有段则收敛路径与旋钮
@@ -184,6 +189,11 @@ impl Scene {
                 .volumetric_fog
                 .map(|v| v.sanitized())
                 .filter(|v| !v.is_neutral()),
+            // B8：关闭态不写段，旧场景 roundtrip 不长出 god_rays。
+            god_rays: self
+                .god_rays
+                .map(|g| g.sanitized())
+                .filter(|g| !g.is_neutral()),
             lights: self.lights.clone(),
             // 全是缺省值时不写这一段：旧场景 roundtrip 不该凭空长出 occlusion 字段
             occlusion: if self.occlusion == OcclusionSettings::default() {

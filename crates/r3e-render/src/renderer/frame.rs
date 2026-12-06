@@ -358,6 +358,7 @@ impl Renderer {
                 postfx: PostFxStats::default(),
                 ssao: SsaoStats::default(),
                 volumetric_fog: crate::volfog::VolFogStats::default(),
+                god_rays: crate::god_rays::GodRaysStats::default(),
                 froxel: crate::froxel::FroxelStats::default(),
                 local_lights,
                 local_shadow_casters,
@@ -407,6 +408,29 @@ impl Renderer {
         );
         self.stats.volumetric_fog = self.volfog.stats();
         self.stats.froxel = self.froxel.stats();
+        // B8 屏幕空间 God Rays：volfog 之后、SSAO 与 composite 之前。
+        // 光源屏幕点优先用场景显式 god_rays.light_uv；否则从 environment.sun_dir
+        // （或方向光的反方向）投影一个远点得到。关闭时 god_rays.render 零命令。
+        let god_uv = scene.god_rays.and_then(|g| g.light_uv).unwrap_or_else(|| {
+            let sun_dir = scene
+                .environment
+                .map(|e| e.sun_dir)
+                .unwrap_or_else(|| {
+                    let d = scene.light.direction;
+                    [-d.x, -d.y, -d.z]
+                });
+            crate::god_rays::project_sun_uv(&scene.camera, sun_dir)
+        });
+        self.god_rays.render(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            self.postfx.hdr_view(),
+            scene.god_rays.as_ref(),
+            god_uv,
+            scene.camera.aspect,
+        );
+        self.stats.god_rays = self.god_rays.stats();
         // 扩展十七：遮蔽夹在「主通道画完」与「composite 写 surface」之间。
         // 早一步深度还没写满，晚一步就没有第二个通道能把它乘回颜色了。
         self.ssao.render(

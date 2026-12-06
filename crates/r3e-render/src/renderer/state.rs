@@ -143,6 +143,9 @@ pub struct Renderer {
     /// B7a L4 程序噪声雾场：半分辨率 raymarch → 散射图 → 混合进 HDR。
     /// 常驻但只在场景开了 `volumetric_fog` 时提交命令。
     pub(crate) volfog: VolFogPass,
+    /// B8 屏幕空间 God Rays：半分辨率遮挡图 → 径向累积 → HDR 加法混合。
+    /// 常驻但只在场景开了 `god_rays` 时提交命令。
+    pub(crate) god_rays: crate::god_rays::GodRaysPass,
     /// B7f froxel 注入：GPU 粒子 → 线性化 3D 密度格。常驻，关闭时零命令。
     pub(crate) froxel: crate::froxel::FroxelPass,
     /// 环境探针（扩展十二）的球谐缓存。`Sh9::project` 要做 2048 次天空采样，
@@ -257,6 +260,11 @@ impl Renderer {
     /// B7a L4 体积雾场：半分辨率尺寸、本帧统计、最近一帧生效的设置。
     pub fn volfog(&self) -> &VolFogPass {
         &self.volfog
+    }
+
+    /// B8 屏幕空间 God Rays：半分辨率遮挡图尺寸、本帧统计、生效设置。
+    pub fn god_rays(&self) -> &crate::god_rays::GodRaysPass {
+        &self.god_rays
     }
 
     /// B7f froxel 注入：每轴格数、本帧扫描的粒子槽位数。

@@ -21,6 +21,7 @@ pub mod transparency;
 pub mod ui;
 pub mod upload_staging;
 pub mod froxel;
+pub mod god_rays;
 pub mod volfog;
 
 pub use envprobe::{

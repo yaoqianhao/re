@@ -1,5 +1,6 @@
 use crate::envprobe::EnvProbeStats;
 use crate::froxel::FroxelStats;
+use crate::god_rays::GodRaysStats;
 use crate::occlusion::OcclusionStats;
 use crate::postfx::PostFxStats;
 use crate::ssao::SsaoStats;
@@ -149,6 +150,8 @@ pub struct RenderStats {
     pub ssao: SsaoStats,
     /// 本帧 B7a L4 体积雾场的统计。`passes = 0` 表示整段跳过。
     pub volumetric_fog: VolFogStats,
+    /// 本帧 B8 屏幕空间 God Rays 统计。`passes = 0` 表示整段跳过。
+    pub god_rays: GodRaysStats,
     /// 本帧 B7f froxel 注入统计。`enabled = false` 表示没有粒子源或整段关闭。
     pub froxel: FroxelStats,
     /// 本帧真正上传并参与计算的局部光源数（扩展十五）。0 = 场景没有灯 / 总开关关闭。

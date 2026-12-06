@@ -576,6 +576,14 @@ impl Renderer {
         let ssao = SsaoPass::new(&device, (width, height), &depth_view);
         // B7a L4：体积雾场吃同一张深度，产出半分辨率散射图混合进 HDR，与窗口同级创建
         let volfog = VolFogPass::new(&device, &queue, (width, height), &depth_view);
+        // B8：god rays 吃主通道 HDR + 同一张深度，产出遮挡图加法混回 HDR，与窗口同级创建。
+        let god_rays = crate::god_rays::GodRaysPass::new(
+            &device,
+            &queue,
+            (width, height),
+            postfx.hdr_view(),
+            &depth_view,
+        );
         // B7f：froxel 格 buffer 常驻，只有场景开了 froxel 才提交 compute。
         let froxel = crate::froxel::FroxelPass::new(&device);
 
@@ -656,6 +664,7 @@ impl Renderer {
             postfx,
             ssao,
             volfog,
+            god_rays,
             froxel,
             env_cache: None,
             env_sh: Sh9::default(),

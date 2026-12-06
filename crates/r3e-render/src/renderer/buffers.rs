@@ -36,6 +36,13 @@ impl Renderer {
         // B7a：散射图是半分辨率，深度绑定组也握着旧视图，必须一起重建
         self.volfog
             .resize(&self.device, width, height, &self.depth_view);
+        // B8：遮挡图是半分辨率，两个绑定组都握着旧视图，必须一起重建
+        self.god_rays.resize(
+            &self.device,
+            (width, height),
+            self.postfx.hdr_view(),
+            &self.depth_view,
+        );
         log::debug!("窗口尺寸变化: {width}x{height}");
     }
 }

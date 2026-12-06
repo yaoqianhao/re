@@ -34,6 +34,7 @@ pub mod prefab_schema;
 pub mod procedural;
 pub mod query;
 pub mod scene;
+pub mod god_rays;
 pub mod scene_desc;
 pub mod scene_fog;
 pub mod scene_material;
@@ -150,6 +151,12 @@ pub use procedural::ProceduralProvider;
 pub use query::{Component, NodeDetail, NodeKind, NodeView, Query, QueryStats, DEFAULT_LIMIT};
 pub use scene::{
     AnimDecl, AssetDecl, ObjectDesc, PhysicsDesc, PhysicsSceneDesc, Scene, SceneFile, ShadowDesc,
+};
+pub use god_rays::{
+    occlusion_value, radial_accumulate, radial_decay, sun_disk, GodRaysSettings,
+    DEFAULT_GODRAYS_DECAY, DEFAULT_GODRAYS_DENSITY, DEFAULT_GODRAYS_EXPOSURE,
+    DEFAULT_GODRAYS_SAMPLES, DEFAULT_GODRAYS_SUN_RADIUS, DEFAULT_GODRAYS_THRESHOLD,
+    DEFAULT_GODRAYS_WEIGHT, GODRAYS_DIVISOR, MAX_GODRAYS_SAMPLES, MIN_GODRAYS_SAMPLES,
 };
 pub use scene_fog::{scene_fog_factor, SceneFogMode, SceneFogSettings};
 pub use volumetric_fog::{
