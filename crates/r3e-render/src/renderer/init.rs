@@ -586,6 +586,8 @@ impl Renderer {
         );
         // B7f：froxel 格 buffer 常驻，只有场景开了 froxel 才提交 compute。
         let froxel = crate::froxel::FroxelPass::new(&device);
+        // B13：NS 流体场常驻，只有场景开了 volumetric_fog.fluid 才提交 compute。
+        let fluid_smoke = crate::fluid_smoke::FluidSmokePass::new(&device);
 
         // 扩展三十五：暂存环要在 `device` 被 move 进结构体之前建好
         let staging = UploadStaging::new(&device, staging_enabled_from_env());
@@ -666,6 +668,7 @@ impl Renderer {
             volfog,
             god_rays,
             froxel,
+            fluid_smoke,
             env_cache: None,
             env_sh: Sh9::default(),
             env_builds: 0,

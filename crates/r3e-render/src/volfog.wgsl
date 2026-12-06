@@ -13,6 +13,12 @@ struct VolFogParams {
     inv_view_proj: mat4x4<f32>,
     // xyz = 相机世界位置，w = 场景时间（噪声漂移）
     camera_pos_time: vec4<f32>,
+    // B13: 相机世界正交基。xyz = right，w = tan(fov/2)
+    cam_basis0: vec4<f32>,
+    // B13: xyz = up（已正交化），w 保留
+    cam_basis1: vec4<f32>,
+    // B13: xyz = forward，w 保留
+    cam_basis2: vec4<f32>,
     // x = density, y = noise_scale, z = time_scale, w = absorption
     fog0: vec4<f32>,
     // x = height_top, y = height_falloff, z = max_distance, w = steps
@@ -31,6 +37,12 @@ struct VolFogParams {
     beam1: vec4<f32>,
     // B11: x = 朝光遮挡步进数, y = 遮挡射线长度
     beam2: vec4<f32>,
+    // B13: xyz = 流体包围盒最小角, w = 每轴格数（0 = 关闭）
+    fluid0: vec4<f32>,
+    // B13: xyz = 流体包围盒最大角, w = 密度显示倍率
+    fluid1: vec4<f32>,
+    // B13: x = 密度区在 field 中的 vec4 偏移, yzw 保留
+    fluid2: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: VolFogParams;
@@ -41,6 +53,8 @@ struct VolFogParams {
 @group(1) @binding(2) var s_scatter: sampler;
 // B7f: froxel compute 写出的线性化 3D 格（x 最快，array<u32> = 每格粒子计数）
 @group(2) @binding(0) var<storage, read> froxel_grid: array<u32>;
+// B13: NS 求解的 field buffer（每格 vec4，密度在 x；区偏移由 params.fluid2.x 给出）
+@group(2) @binding(1) var<storage, read> fluid_field: array<vec4<f32>>;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -158,6 +172,53 @@ fn froxel_density_at(wp: vec3<f32>) -> f32 {
     return strength * sum;
 }
 
+// B13: NS 求解出的密度场三线性采样。field 每格 vec4，密度在 x，
+// 密度区起点 = params.fluid2.x（vec4 单位）。与 core::fluid_sample_scalar 同源。
+fn fluid_density_at(wp: vec3<f32>) -> f32 {
+    let scale = params.fluid1.w;
+    if scale <= 0.0 {
+        return 0.0;
+    }
+    let d = u32(params.fluid0.w);
+    let lo = params.fluid0.xyz;
+    let hi = params.fluid1.xyz;
+    let uvw = vec3<f32>(
+        (wp.x - lo.x) / max(hi.x - lo.x, 0.001),
+        (wp.y - lo.y) / max(hi.y - lo.y, 0.001),
+        (wp.z - lo.z) / max(hi.z - lo.z, 0.001),
+    );
+    if uvw.x < 0.0 || uvw.x > 1.0 || uvw.y < 0.0 || uvw.y > 1.0 || uvw.z < 0.0 || uvw.z > 1.0 {
+        return 0.0;
+    }
+    let base = u32(params.fluid2.x);
+    let coord = uvw * f32(d) - vec3<f32>(0.5);
+    let b = vec3<i32>(floor(coord));
+    let frac = coord - floor(coord);
+    let dim_i = i32(d);
+    var sum = 0.0;
+    for (var dz = 0; dz < 2; dz = dz + 1) {
+        for (var dy = 0; dy < 2; dy = dy + 1) {
+            for (var dx = 0; dx < 2; dx = dx + 1) {
+                let wx = select(1.0 - frac.x, frac.x, dx == 1);
+                let wy = select(1.0 - frac.y, frac.y, dy == 1);
+                let wz = select(1.0 - frac.z, frac.z, dz == 1);
+                let w = wx * wy * wz;
+                if w <= 0.0 {
+                    continue;
+                }
+                let cell = vec3<u32>(
+                    u32(clamp(b.x + dx, 0, dim_i - 1)),
+                    u32(clamp(b.y + dy, 0, dim_i - 1)),
+                    u32(clamp(b.z + dz, 0, dim_i - 1)),
+                );
+                let idx = (cell.z * d + cell.y) * d + cell.x;
+                sum = sum + fluid_field[base + idx].x * w;
+            }
+        }
+    }
+    return scale * sum;
+}
+
 fn fog_density_at(wp: vec3<f32>) -> f32 {
     // 固定偏移 17.3/9.1/5.7：与 core 同值，避免世界原点落在格点上密度塌成 0。
     let q = vec3<f32>(
@@ -169,7 +230,7 @@ fn fog_density_at(wp: vec3<f32>) -> f32 {
     // 密度整形：与 core 同式，smoothstep 自映射拉开 fbm 中值区的对比。
     let shaped = n * n * (3.0 - 2.0 * n);
     let hw = clamp((params.fog1.x - wp.y) / max(params.fog1.y, 0.01), 0.0, 1.0);
-    return params.fog0.x * shaped * hw + froxel_density_at(wp);
+    return params.fog0.x * shaped * hw + froxel_density_at(wp) + fluid_density_at(wp);
 }
 
 // B11: HG 相函数，1/4π 折进 intensity。与 core::hg_phase 逐字对应。
@@ -233,14 +294,22 @@ fn raymarch_fog(ro: vec3<f32>, rd: vec3<f32>, max_dist: f32) -> vec4<f32> {
 // pass 1：半分辨率 raymarch → 散射图（rgb = scatter, a = coverage）
 @fragment
 fn fs_raymarch(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    let half_size = vec2<f32>(textureDimensions(t_scatter));
+    // 注意：raymarch pass 的 t_scatter 绑定的是占位纹理，不能用它的尺寸。
+    // 真实半分辨率由 uniform 的全尺寸除以 VOLFOG_DIVISOR 得到。
+    let half_size = vec2<f32>(params.screen.z, params.screen.w) * 0.5;
     let uv = frag.xy / half_size;
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let ro = params.camera_pos_time.xyz;
 
-    // 世界射线方向：远平面点 - 相机位置
-    let far_point = world_at(ndc, 1.0);
-    let rd = normalize(far_point - ro);
+    // 世界射线方向：直接用相机正交基构造，避免矩阵布局歧义。
+    // ndc.y 向上为正，与 camera.ndc_ray 同源。
+    let tan_half = params.cam_basis0.w;
+    let aspect = params.screen.z / max(params.screen.w, 1.0);
+    let rd = normalize(
+        params.cam_basis2.xyz
+        + params.cam_basis0.xyz * (ndc.x * tan_half * aspect)
+        + params.cam_basis1.xyz * (ndc.y * tan_half)
+    );
 
     // 深度终止：全尺寸深度纹理按同一 uv 取最近不透明表面距离
     let full_size = vec2<i32>(vec2<f32>(params.screen.z, params.screen.w));

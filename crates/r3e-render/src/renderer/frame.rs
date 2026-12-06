@@ -189,6 +189,21 @@ impl Renderer {
             self.froxel.stats().scanned
         );
 
+        // B13：NS 流体烟雾紧接 froxel 之后求解（粒子源模式读 froxel 格）。
+        // 解出的密度由 volfog 采样；关闭时零 GPU 命令。
+        let fluid_settings = scene
+            .volumetric_fog
+            .map(|settings| settings.fluid)
+            .unwrap_or_default();
+        self.fluid_smoke.encode(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &fluid_settings,
+            self.froxel.density_buffer(),
+            froxel_settings.resolution,
+        );
+
         // 扩展三十五：把本帧暂存环里的块拷贝录进编码器 —— 之前 `prepare_*` 阶段
         // 只往暂存槽写了一次，真正的「槽 → 实例/关节缓冲」搬运在这里按段展开。
         // 必须紧跟编码器创建、在任何绘制 pass 之前，且本帧一定会被提交。
@@ -360,6 +375,7 @@ impl Renderer {
                 volumetric_fog: crate::volfog::VolFogStats::default(),
                 god_rays: crate::god_rays::GodRaysStats::default(),
                 froxel: crate::froxel::FroxelStats::default(),
+                fluid_smoke: crate::fluid_smoke::FluidSmokeStats::default(),
                 local_lights,
                 local_shadow_casters,
                 local_shadow_layers: local_shadow_layers.len() as u32,
@@ -405,9 +421,12 @@ impl Renderer {
             scene.time,
             &volfog_settings,
             self.froxel.density_buffer(),
+            self.fluid_smoke.density_buffer(),
+            self.fluid_smoke.density_offset(),
         );
         self.stats.volumetric_fog = self.volfog.stats();
         self.stats.froxel = self.froxel.stats();
+        self.stats.fluid_smoke = self.fluid_smoke.stats();
         // B8 屏幕空间 God Rays：volfog 之后、SSAO 与 composite 之前。
         // 光源屏幕点优先用场景显式 god_rays.light_uv；否则从 environment.sun_dir
         // （或方向光的反方向）投影一个远点得到。关闭时 god_rays.render 零命令。

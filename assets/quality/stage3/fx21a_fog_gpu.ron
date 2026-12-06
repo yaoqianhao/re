@@ -48,7 +48,7 @@
             renderers: [(
                 id: "fog-gpu-sprite", kind: "sprite", enabled: true,
                 sprite_material: Some((
-                    texture_path: Some("fog_puff.png"),
+                    texture_path: Some("E:/re/fog_puff.png"),
                     tint: (1.0, 0.62, 0.3, 0.35),
                     blend_mode: "additive",
                     emissive_intensity: 1.0,

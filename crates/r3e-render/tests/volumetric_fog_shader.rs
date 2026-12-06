@@ -28,7 +28,9 @@ fn wgsl_has_all_formula_functions_and_two_passes() {
         "@fragment\nfn fs_raymarch",
         "@fragment\nfn fs_blend",
         "textureLoad(depth_tex, coord, 0)",
-        "normalize(far_point - ro)",
+        "params.cam_basis0.xyz",
+        "params.cam_basis1.xyz",
+        "params.cam_basis2.xyz",
     ] {
         assert!(WGSL.contains(token), "volfog.wgsl 缺少标记: {token}");
     }

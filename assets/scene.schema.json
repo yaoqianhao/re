@@ -585,6 +585,138 @@
         "null"
       ]
     },
+    "FluidSmokeSettings": {
+      "description": "B13 3D 流体烟雾配置。缺省 `enabled=false`，旧场景零迁移。",
+      "properties": {
+        "bounds_max": {
+          "default": [
+            4.0,
+            7.0,
+            4.0
+          ],
+          "description": "世界包围盒最大角（非正体积回落缺省）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "bounds_min": {
+          "default": [
+            -4.0,
+            -1.0,
+            -4.0
+          ],
+          "description": "世界包围盒最小角。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "buoyancy": {
+          "default": 4.0,
+          "description": "浮力：密度→向上速度的倍率，收敛到 `[0,20]`。",
+          "format": "float",
+          "type": "number"
+        },
+        "density_scale": {
+          "default": 1.0,
+          "description": "解出密度叠进 volfog 的倍率，收敛到 `[0,16]`。0 = 只模拟不显示。",
+          "format": "float",
+          "type": "number"
+        },
+        "dissipation": {
+          "default": 0.9950000047683716,
+          "description": "速度/密度每步耗散，收敛到 `[0.8,1.0]`（1 = 不耗散）。",
+          "format": "float",
+          "type": "number"
+        },
+        "dt": {
+          "default": 0.01600000075995922,
+          "description": "模拟时间步（秒），收敛到 `[0.001,0.066]`。",
+          "format": "float",
+          "type": "number"
+        },
+        "emitter_center": {
+          "default": [
+            0.0,
+            0.10000000149011612,
+            0.0
+          ],
+          "description": "程序化热源中心（世界坐标）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "emitter_radius": {
+          "default": 0.6499999761581421,
+          "description": "发射器圆盘半径（世界单位），收敛到 `[0.05,20]`。",
+          "format": "float",
+          "type": "number"
+        },
+        "emitter_strength": {
+          "default": 6.0,
+          "description": "每步注入密度强度，收敛到 `[0,32]`。0 = 只靠粒子源。",
+          "format": "float",
+          "type": "number"
+        },
+        "enabled": {
+          "default": false,
+          "description": "是否启用 NS 求解。缺省 false。",
+          "type": "boolean"
+        },
+        "pressure_iterations": {
+          "default": 12,
+          "description": "Jacobi 压力迭代数，收敛到 `[1,24]`。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "resolution": {
+          "default": 24,
+          "description": "每轴格数，收敛到 `[8,40]`。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source_mode": {
+          "$ref": "#/$defs/FluidSourceMode",
+          "default": "programmatic",
+          "description": "密度注入源。缺省 programmatic。"
+        },
+        "vorticity": {
+          "default": 2.0,
+          "description": "涡旋约束强度：补回半拉格朗日耗掉的小尺度翻涌，收敛到 `[0,10]`。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "FluidSourceMode": {
+      "description": "烟雾密度从哪注入。",
+      "oneOf": [
+        {
+          "const": "programmatic",
+          "description": "程序化热源：compute 内在发射器圆盘注入密度 + 向上速度。",
+          "type": "string"
+        },
+        {
+          "const": "particles",
+          "description": "复用 GPU 粒子：以 froxel 3D 计数格作为初始密度，交给 NS 对流。",
+          "type": "string"
+        }
+      ]
+    },
     "FogVolume": {
       "description": "单个雾体积，全部字段带缺省值。",
       "properties": {
@@ -2321,6 +2453,38 @@
           "description": "基础密度。0 = 关闭（缺省），旧场景零迁移。",
           "format": "float",
           "type": "number"
+        },
+        "fluid": {
+          "$ref": "#/$defs/FluidSmokeSettings",
+          "default": {
+            "bounds_max": [
+              4.0,
+              7.0,
+              4.0
+            ],
+            "bounds_min": [
+              -4.0,
+              -1.0,
+              -4.0
+            ],
+            "buoyancy": 4.0,
+            "density_scale": 1.0,
+            "dissipation": 0.9950000047683716,
+            "dt": 0.01600000075995922,
+            "emitter_center": [
+              0.0,
+              0.10000000149011612,
+              0.0
+            ],
+            "emitter_radius": 0.6499999761581421,
+            "emitter_strength": 6.0,
+            "enabled": false,
+            "pressure_iterations": 12,
+            "resolution": 24,
+            "source_mode": "programmatic",
+            "vorticity": 2.0
+          },
+          "description": "B13 3D Navier–Stokes 流体烟雾密度场（缺省关闭）。"
         },
         "froxel": {
           "$ref": "#/$defs/FroxelSettings",

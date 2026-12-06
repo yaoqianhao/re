@@ -154,6 +154,8 @@ pub struct RenderStats {
     pub god_rays: GodRaysStats,
     /// 本帧 B7f froxel 注入统计。`enabled = false` 表示没有粒子源或整段关闭。
     pub froxel: FroxelStats,
+    /// 本帧 B13 NS 流体烟雾统计。`enabled = false` 表示 `volumetric_fog.fluid` 关闭。
+    pub fluid_smoke: crate::fluid_smoke::FluidSmokeStats,
     /// 本帧真正上传并参与计算的局部光源数（扩展十五）。0 = 场景没有灯 / 总开关关闭。
     pub local_lights: u32,
     /// 本帧投影的局部光源数（扩展十八 C，最多 `MAX_LOCAL_SHADOW_CASTERS`）。

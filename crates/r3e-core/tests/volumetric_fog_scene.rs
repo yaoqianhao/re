@@ -67,3 +67,17 @@ fn volumetric_fog_sanitizes_on_load() {
         VolumetricFogSettings::default().scatter_color
     );
 }
+
+#[test]
+fn b13_fluid_only_scene_is_not_filtered_out() {
+    let src = r#"{
+        "volumetric_fog": {
+            "density": 0.0,
+            "fluid": { "enabled": true, "source_mode": "programmatic" }
+        }
+    }"#;
+    let scene = Scene::from_json_str(src).unwrap();
+    let v = scene.volumetric_fog.unwrap();
+    assert!(v.fluid.enabled, "仅开 fluid 的段不应被过滤");
+    assert!(!v.is_neutral());
+}

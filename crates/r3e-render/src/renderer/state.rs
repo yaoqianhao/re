@@ -148,6 +148,8 @@ pub struct Renderer {
     pub(crate) god_rays: crate::god_rays::GodRaysPass,
     /// B7f froxel 注入：GPU 粒子 → 线性化 3D 密度格。常驻，关闭时零命令。
     pub(crate) froxel: crate::froxel::FroxelPass,
+    /// B13 NS 流体烟雾求解：常驻，场景 `volumetric_fog.fluid` 关闭时零命令。
+    pub(crate) fluid_smoke: crate::fluid_smoke::FluidSmokePass,
     /// 环境探针（扩展十二）的球谐缓存。`Sh9::project` 要做 2048 次天空采样，
     /// 每帧重算是纯浪费——只在场景 `environment` 段真的变了才重投影。
     pub(crate) env_cache: Option<EnvironmentSettings>,
@@ -270,6 +272,11 @@ impl Renderer {
     /// B7f froxel 注入：每轴格数、本帧扫描的粒子槽位数。
     pub fn froxel(&self) -> &crate::froxel::FroxelPass {
         &self.froxel
+    }
+
+    /// B13 NS 流体烟雾：每轴格数、本帧 dispatch 数、当前密度区偏移。
+    pub fn fluid_smoke(&self) -> &crate::fluid_smoke::FluidSmokePass {
+        &self.fluid_smoke
     }
 
     pub fn size(&self) -> (u32, u32) {

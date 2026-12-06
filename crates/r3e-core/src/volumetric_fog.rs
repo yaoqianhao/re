@@ -10,6 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fluid_smoke::FluidSmokeSettings;
+
 /// B7f froxel 格分辨率下限：8³ 仍能看出粒子驱动团块，再低退化为全场糊雾。
 pub const MIN_FROXEL_RESOLUTION: u32 = 8;
 /// B7f froxel 格分辨率上限：64³ = 262144 格 ≈ 1 MiB，超出无收益。
@@ -311,6 +313,9 @@ pub struct VolumetricFogSettings {
     /// B11 光束 raymarch 的方向光单散射（缺省关闭）。
     #[serde(default)]
     pub beam: BeamScatteringSettings,
+    /// B13 3D Navier–Stokes 流体烟雾密度场（缺省关闭）。
+    #[serde(default)]
+    pub fluid: FluidSmokeSettings,
 }
 
 fn default_scatter_color() -> [f32; 3] {
@@ -352,6 +357,7 @@ impl Default for VolumetricFogSettings {
             steps: default_steps(),
             froxel: FroxelSettings::default(),
             beam: BeamScatteringSettings::default(),
+            fluid: FluidSmokeSettings::default(),
         }
     }
 }
@@ -413,14 +419,15 @@ impl VolumetricFogSettings {
             },
             froxel: self.froxel.sanitized(),
             beam: self.beam.sanitized(),
+            fluid: self.fluid.sanitized(),
         }
     }
 
-    /// 关闭态：程序噪声场与 froxel 都关闭时渲染层整段跳过。
-    /// 单独开 froxel（`density = 0` 也允许）即可只用粒子驱动密度场。
+    /// 关闭态：程序噪声场、froxel 与 NS 流体场都关闭时渲染层整段跳过。
+    /// 单独开 froxel / fluid（`density = 0` 也允许）即可只用对应密度场。
     pub fn is_neutral(&self) -> bool {
         let program_off = self.density <= 0.0 || self.absorption <= 0.0;
-        program_off && self.froxel.is_neutral()
+        program_off && self.froxel.is_neutral() && self.fluid.is_neutral()
     }
 }
 

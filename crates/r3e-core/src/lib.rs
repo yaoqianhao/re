@@ -32,6 +32,7 @@ pub mod postfx;
 pub mod prefab;
 pub mod prefab_schema;
 pub mod procedural;
+pub mod fluid_smoke;
 pub mod query;
 pub mod scene;
 pub mod god_rays;
@@ -151,6 +152,12 @@ pub use procedural::ProceduralProvider;
 pub use query::{Component, NodeDetail, NodeKind, NodeView, Query, QueryStats, DEFAULT_LIMIT};
 pub use scene::{
     AnimDecl, AssetDecl, ObjectDesc, PhysicsDesc, PhysicsSceneDesc, Scene, SceneFile, ShadowDesc,
+};
+pub use fluid_smoke::{
+    fluid_backtrace, fluid_cell_index, fluid_curl, fluid_divergence, fluid_grid_coord,
+    fluid_pressure_jacobi, fluid_sample_scalar, fluid_subtract_gradient, fluid_vorticity_force,
+    FluidSmokeSettings, FluidSourceMode, DEFAULT_FLUID_RESOLUTION, MAX_FLUID_PRESSURE_ITERATIONS,
+    MAX_FLUID_RESOLUTION, MIN_FLUID_RESOLUTION,
 };
 pub use god_rays::{
     occlusion_value, radial_accumulate, radial_decay, sun_disk, GodRaysSettings,
