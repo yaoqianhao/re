@@ -80,6 +80,10 @@ struct DrawParams {
     fog4: [f32; 4],
     // B3: x = pulse_amplitude, y = pulse_frequency, z = pulse_speed, w = spare
     anim: [f32; 4],
+    // B4: xyz = light_dir (billboard local), w = light_strength (0 = off)
+    light: [f32; 4],
+    // B4: rgb = light_color, a = light_ambient
+    light_tint: [f32; 4],
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -516,6 +520,18 @@ impl GpuParticlePass {
                         mat.fog_pulse_speed,
                         0.0,
                     ],
+                    light: [
+                        mat.fog_light_dir[0],
+                        mat.fog_light_dir[1],
+                        mat.fog_light_dir[2],
+                        mat.fog_light_strength,
+                    ],
+                    light_tint: [
+                        mat.fog_light_color[0],
+                        mat.fog_light_color[1],
+                        mat.fog_light_color[2],
+                        mat.fog_light_ambient,
+                    ],
                     emitter_index: emitter_index as u32,
                     emitter_count: effect.emitters.len() as u32,
                     size_multiplier,
@@ -625,6 +641,28 @@ mod tests {
             assert!(src.contains(token), "WGSL 缺少 B3 标记: {token}");
         }
         // DrawParams 布局仍满足 16 字节对齐。
+        assert_eq!(std::mem::size_of::<DrawParams>() % 16, 0);
+    }
+
+    #[test]
+    fn b4_shader_has_lighting_uniforms_and_apply() {
+        let src = include_str!("gpu_particle.wgsl");
+        // 受光函数 + 两个新 uniform + 乘进 rgb（不进 alpha）。
+        for token in [
+            "fn fog_lighting_rgb",
+            "light: vec4<f32>",
+            "light_tint: vec4<f32>",
+            "* pulse * lighting",
+        ] {
+            assert!(src.contains(token), "WGSL 缺少 B4 标记: {token}");
+        }
+        // 受光只出现在 rgb 行，alpha 行不得包含 lighting。
+        let alpha_line = src.lines().find(|l| l.contains("input.color.a * params.tint.a"));
+        assert!(alpha_line.is_some(), "未找到 alpha 组合行");
+        assert!(
+            !alpha_line.unwrap().contains("lighting"),
+            "受光不得调制 alpha"
+        );
         assert_eq!(std::mem::size_of::<DrawParams>() % 16, 0);
     }
 
@@ -793,6 +831,10 @@ mod tests {
             fog_pulse_amplitude: 0.0,
             fog_pulse_frequency: 1.0,
             fog_pulse_speed: 1.0,
+            fog_light_dir: [0.0, 0.0, 1.0],
+            fog_light_color: [1.0, 1.0, 1.0],
+            fog_light_strength: 0.0,
+            fog_light_ambient: 1.0,
             emissive_intensity: 3.0,
             soft_distance: 0.75,
             sub_uv_tiles: [2, 2],

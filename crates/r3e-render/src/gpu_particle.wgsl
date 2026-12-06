@@ -40,6 +40,10 @@ struct DrawParams {
     fog4: vec4<f32>,
     // B3: x = pulse_amplitude, y = pulse_frequency, z = pulse_speed, w = spare
     anim: vec4<f32>,
+    // B4: xyz = light_dir (billboard local, z toward viewer), w = light_strength (0 = off)
+    light: vec4<f32>,
+    // B4: rgb = light_color, a = light_ambient
+    light_tint: vec4<f32>,
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -168,6 +172,21 @@ fn fog_pulse_brightness(age: f32, time: f32) -> f32 {
     return 1.0 + amp * cos(phase);
 }
 
+// B4 受光 RGB 乘子：与 particle_core::fog_lighting_rgb 逐字对应。
+// billboard 球面假法线 n = normalize(x, y, sqrt(1 - clamp(x²+y²,0,1)))，
+// 亮度 = ambient + strength·max(N·L,0)，再乘光色。默认乘子 (1,1,1)。
+fn fog_lighting_rgb(uv: vec2<f32>) -> vec3<f32> {
+    let r2 = clamp(dot(uv, uv), 0.0, 1.0);
+    let nz = sqrt(1.0 - r2);
+    let len = max(sqrt(dot(uv, uv) + nz * nz), 1e-4);
+    let n = vec3<f32>(uv.x / len, uv.y / len, nz / len);
+    let d = params.light.xyz;
+    let dl = length(d);
+    let ndl = select(dot(n, d) / max(dl, 1e-4), 0.0, dl <= 1e-4) ;
+    let bright = params.light_tint.a + params.light.w * max(ndl, 0.0);
+    return params.light_tint.rgb * bright;
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var texel = vec4<f32>(1.0, 1.0, 1.0, 1.0);
@@ -266,9 +285,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         distance_fade = clamp((view_depth - fade_near) / (fade_far - fade_near), 0.0, 1.0);
     }
 
-    // B3 呼吸脉动：复用 trail pulse 公式，只调制 RGB（alpha 由形状/渐变负责）。
+    // B3 呼吸脉动 + B4 受光：均只调制 RGB（alpha 由形状/渐变负责）。
     let pulse = fog_pulse_brightness(input.age, params.fog4.z);
-    let rgb = input.color.rgb * params.tint.rgb * texel.rgb * params.material.x * pulse;
+    let lighting = fog_lighting_rgb(uv);
+    let rgb = input.color.rgb * params.tint.rgb * texel.rgb * params.material.x * pulse * lighting;
     let alpha = clamp(
         input.color.a * params.tint.a * texel.a * dissolve_alpha * soft_fade * fog_shape * distance_fade,
         0.0,
