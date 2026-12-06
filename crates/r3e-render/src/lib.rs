@@ -20,6 +20,7 @@ pub mod text;
 pub mod transparency;
 pub mod ui;
 pub mod upload_staging;
+pub mod froxel;
 pub mod volfog;
 
 pub use envprobe::{

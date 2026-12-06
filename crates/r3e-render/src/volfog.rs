@@ -25,7 +25,7 @@ pub const VOLFOG_PASSES_PER_FRAME: u32 = 2;
 /// 散射图格式。16 位浮点线性 HDR：scatter 可能 >1（累加散射），8 位会切平。
 pub const SCATTER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
-/// 与 `volfog.wgsl` 的 `struct VolFogParams` 逐字段一致（144 字节，16 对齐）。
+/// 与 `volfog.wgsl` 的 `struct VolFogParams` 逐字段一致（176 字节，16 对齐）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct VolFogParams {
@@ -35,9 +35,13 @@ struct VolFogParams {
     fog1: [f32; 4],
     scatter: [f32; 4],
     screen: [f32; 4],
+    // B7f: xyz = froxel 包围盒最小角, w = 每轴格数
+    froxel0: [f32; 4],
+    // B7f: xyz = froxel 包围盒最大角, w = 每粒子密度贡献
+    froxel1: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<VolFogParams>() == 144);
+const _: () = assert!(std::mem::size_of::<VolFogParams>() == 176);
 const _: () = assert!(std::mem::size_of::<VolFogParams>() % 16 == 0);
 
 /// 本帧实际提交的 L4 统计，供探针打印与测试。
@@ -63,6 +67,10 @@ pub struct VolFogPass {
     /// blend pass 的输入绑定组（binding 1 = 散射图；0 绑占位深度）。
     blend_bind_group: wgpu::BindGroup,
     source_layout: wgpu::BindGroupLayout,
+    /// B7f: group(2) 的 froxel 密度 buffer 布局（fragment 只读 storage）。
+    froxel_layout: wgpu::BindGroupLayout,
+    _placeholder_grid: wgpu::Buffer,
+    placeholder_grid_bind_group: wgpu::BindGroup,
     _scatter_texture: wgpu::Texture,
     scatter_view: wgpu::TextureView,
     /// 1×1 占位散射图：关闭态不进这里（整段跳过），仅给两个 pass 的布局填空。
@@ -152,13 +160,45 @@ impl VolFogPass {
             ],
         });
 
+        // B7f group(2)：froxel 密度格，fragment 只读 storage buffer。
+        let froxel_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("r3e-volfog-froxel-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let placeholder_grid = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("r3e-volfog-grid-placeholder"),
+            size: 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&placeholder_grid, 0, &0u32.to_le_bytes());
+        let placeholder_grid_bind_group = make_grid_bind_group(
+            device,
+            &froxel_layout,
+            &placeholder_grid,
+            "r3e-volfog-grid-placeholder-bg",
+        );
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("r3e-volfog-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("volfog.wgsl").into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("r3e-volfog-pipeline-layout"),
-            bind_group_layouts: &[Some(&params_layout), Some(&source_layout)],
+            bind_group_layouts: &[
+                Some(&params_layout),
+                Some(&source_layout),
+                Some(&froxel_layout),
+            ],
             immediate_size: 0,
         });
 
@@ -246,6 +286,9 @@ impl VolFogPass {
             raymarch_bind_group,
             blend_bind_group,
             source_layout,
+            froxel_layout,
+            _placeholder_grid: placeholder_grid,
+            placeholder_grid_bind_group,
             _scatter_texture: scatter_texture,
             scatter_view,
             _placeholder_texture: placeholder_texture,
@@ -333,6 +376,7 @@ impl VolFogPass {
         camera: &r3e_core::Camera,
         time: f32,
         settings: &VolumetricFogSettings,
+        froxel_grid: &wgpu::Buffer,
     ) {
         let s = settings.sanitized();
         self.applied = s;
@@ -372,8 +416,42 @@ impl VolFogPass {
                 self.full_size.0 as f32,
                 self.full_size.1 as f32,
             ],
+            froxel0: [
+                s.froxel.bounds_min[0],
+                s.froxel.bounds_min[1],
+                s.froxel.bounds_min[2],
+                if s.froxel.is_neutral() {
+                    0.0
+                } else {
+                    s.froxel.resolution as f32
+                },
+            ],
+            froxel1: [
+                s.froxel.bounds_max[0],
+                s.froxel.bounds_max[1],
+                s.froxel.bounds_max[2],
+                if s.froxel.is_neutral() {
+                    0.0
+                } else {
+                    s.froxel.strength
+                },
+            ],
         };
         queue.write_buffer(&self.params_buffer, 0, bytemuck::bytes_of(&params));
+
+        // B7f：关闭时绑 1×1 占位格（strength=0 让 shader 早退），开启时绑真实格。
+        let froxel_bg_owned;
+        let froxel_bg = if s.froxel.is_neutral() {
+            &self.placeholder_grid_bind_group
+        } else {
+            froxel_bg_owned = make_grid_bind_group(
+                device,
+                &self.froxel_layout,
+                froxel_grid,
+                "r3e-volfog-froxel-bg",
+            );
+            &froxel_bg_owned
+        };
 
         // pass 1：半分辨率 raymarch → 散射图
         self.fullscreen(
@@ -381,6 +459,7 @@ impl VolFogPass {
             "r3e-volfog-raymarch",
             &self.raymarch_pipeline,
             &self.raymarch_bind_group,
+            froxel_bg,
             &self.scatter_view,
             wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
         );
@@ -390,6 +469,7 @@ impl VolFogPass {
             "r3e-volfog-blend",
             &self.blend_pipeline,
             &self.blend_bind_group,
+            froxel_bg,
             hdr_view,
             wgpu::LoadOp::Load,
         );
@@ -409,6 +489,7 @@ impl VolFogPass {
         label: &str,
         pipeline: &wgpu::RenderPipeline,
         source: &wgpu::BindGroup,
+        froxel: &wgpu::BindGroup,
         target: &wgpu::TextureView,
         load: wgpu::LoadOp<wgpu::Color>,
     ) {
@@ -431,6 +512,7 @@ impl VolFogPass {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.params_bind_group, &[]);
         pass.set_bind_group(1, source, &[]);
+        pass.set_bind_group(2, froxel, &[]);
         pass.draw(0..3, 0..1);
     }
 }
@@ -528,6 +610,23 @@ fn make_source_bind_group(
     })
 }
 
+/// B7f group(2) 绑定：froxel 密度 buffer（fragment 只读 storage）。
+fn make_grid_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    grid: &wgpu::Buffer,
+    label: &str,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: grid.as_entire_binding(),
+        }],
+    })
+}
+
 fn fullscreen_pipeline(
     device: &wgpu::Device,
     label: &str,
@@ -575,8 +674,8 @@ mod tests {
 
     #[test]
     fn volfog_params_layout_matches_wgsl() {
-        // 64 (mat4) + 5×16 = 144 字节
-        assert_eq!(std::mem::size_of::<VolFogParams>(), 144);
+        // 64 (mat4) + 7×16 = 176 字节（B7f 后从 144 扩到 176）
+        assert_eq!(std::mem::size_of::<VolFogParams>(), 176);
         assert_eq!(std::mem::size_of::<VolFogParams>() % 16, 0);
     }
 
@@ -592,6 +691,9 @@ mod tests {
             "fn fs_raymarch",
             "fn fs_blend",
             "textureLoad(depth_tex",
+            "fn froxel_density_at",
+            "var<storage, read> froxel_grid",
+            "params.fog0.x * shaped * hw + froxel_density_at(wp)",
         ] {
             assert!(wgsl.contains(token), "WGSL 缺少契约片段: {token}");
         }

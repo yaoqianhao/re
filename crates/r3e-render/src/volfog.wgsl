@@ -21,6 +21,10 @@ struct VolFogParams {
     scatter: vec4<f32>,
     // xy = 1/全尺寸, zw = 全尺寸像素
     screen: vec4<f32>,
+    // B7f: xyz = froxel 包围盒最小角, w = 每轴格数（0 = 关闭）
+    froxel0: vec4<f32>,
+    // B7f: xyz = froxel 包围盒最大角, w = 每粒子密度贡献
+    froxel1: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: VolFogParams;
@@ -29,6 +33,8 @@ struct VolFogParams {
 // 混合 pass 的输入：刚算出的半分辨率散射图（rgb=scatter, a=coverage）
 @group(1) @binding(1) var t_scatter: texture_2d<f32>;
 @group(1) @binding(2) var s_scatter: sampler;
+// B7f: froxel compute 写出的线性化 3D 格（x 最快，array<u32> = 每格粒子计数）
+@group(2) @binding(0) var<storage, read> froxel_grid: array<u32>;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -100,6 +106,52 @@ fn fbm3(p0: vec3<f32>) -> f32 {
     return clamp(sum / 0.9375, 0.0, 1.0);
 }
 
+// B7f: froxel 格密度三线性采样，与 core::volumetric_fog::froxel_density_at 逐字对应。
+// 半格偏移让格心位于整数 + 0.5；包围盒外直接返回 0。
+fn froxel_density_at(wp: vec3<f32>) -> f32 {
+    let strength = params.froxel1.w;
+    if strength <= 0.0 {
+        return 0.0;
+    }
+    let d = u32(params.froxel0.w);
+    let lo = params.froxel0.xyz;
+    let hi = params.froxel1.xyz;
+    let uvw = vec3<f32>(
+        (wp.x - lo.x) / max(hi.x - lo.x, 0.001),
+        (wp.y - lo.y) / max(hi.y - lo.y, 0.001),
+        (wp.z - lo.z) / max(hi.z - lo.z, 0.001),
+    );
+    if uvw.x < 0.0 || uvw.x > 1.0 || uvw.y < 0.0 || uvw.y > 1.0 || uvw.z < 0.0 || uvw.z > 1.0 {
+        return 0.0;
+    }
+    let coord = uvw * f32(d) - vec3<f32>(0.5);
+    let base = vec3<i32>(floor(coord));
+    let frac = coord - floor(coord);
+    let dim_i = i32(d);
+    var sum = 0.0;
+    for (var dz = 0; dz < 2; dz = dz + 1) {
+        for (var dy = 0; dy < 2; dy = dy + 1) {
+            for (var dx = 0; dx < 2; dx = dx + 1) {
+                let wx = select(1.0 - frac.x, frac.x, dx == 1);
+                let wy = select(1.0 - frac.y, frac.y, dy == 1);
+                let wz = select(1.0 - frac.z, frac.z, dz == 1);
+                let w = wx * wy * wz;
+                if w <= 0.0 {
+                    continue;
+                }
+                let cell = vec3<u32>(
+                    u32(clamp(base.x + dx, 0, dim_i - 1)),
+                    u32(clamp(base.y + dy, 0, dim_i - 1)),
+                    u32(clamp(base.z + dz, 0, dim_i - 1)),
+                );
+                let idx = (cell.z * d + cell.y) * d + cell.x;
+                sum = sum + f32(froxel_grid[idx]) * w;
+            }
+        }
+    }
+    return strength * sum;
+}
+
 fn fog_density_at(wp: vec3<f32>) -> f32 {
     // 固定偏移 17.3/9.1/5.7：与 core 同值，避免世界原点落在格点上密度塌成 0。
     let q = vec3<f32>(
@@ -111,7 +163,7 @@ fn fog_density_at(wp: vec3<f32>) -> f32 {
     // 密度整形：与 core 同式，smoothstep 自映射拉开 fbm 中值区的对比。
     let shaped = n * n * (3.0 - 2.0 * n);
     let hw = clamp((params.fog1.x - wp.y) / max(params.fog1.y, 0.01), 0.0, 1.0);
-    return params.fog0.x * shaped * hw;
+    return params.fog0.x * shaped * hw + froxel_density_at(wp);
 }
 
 // 屏幕 uv + NDC 深度 → 世界位置（DirectX 风格 NDC 深度 0..1）

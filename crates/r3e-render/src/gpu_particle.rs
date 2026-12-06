@@ -743,6 +743,21 @@ impl GpuParticlePass {
         errors
     }
 
+    /// B7f froxel 注入源：本帧所有可见 GPU 粒子实例的「当前」buffer 与实例变换。
+    /// `ResidentSimulator` 双缓冲的 `current` 在 `encode` 末尾已切换，这里拿到的就是
+    /// 本帧刚模拟完的结果；死粒子由 compute 侧按 alive 标记过滤。
+    pub(crate) fn froxel_sources(&self) -> Vec<crate::froxel::FroxelSource> {
+        self.instances
+            .values()
+            .filter(|instance| !instance.failed && instance.frame.visible)
+            .map(|instance| crate::froxel::FroxelSource {
+                buffer: instance.simulator.particle_buffer().clone(),
+                capacity: instance.simulator.particle_capacity(),
+                world: instance.frame.transform.to_cols_array_2d(),
+            })
+            .collect()
+    }
+
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         let mut active_blend: Option<ParticleBlend> = None;
         for instance in self.instances.values() {

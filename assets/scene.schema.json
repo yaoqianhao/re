@@ -606,6 +606,60 @@
         }
       ]
     },
+    "FroxelSettings": {
+      "description": "B7f froxel 粒子密度场配置。缺省关闭，旧场景零迁移。\n\n3D 格用 storage buffer 线性化（WebGPU 基线最稳），每帧先清零再由 compute\n把 GPU 粒子位置原子 splat 进格，raymarch 采样时与程序噪声密度相加。",
+      "properties": {
+        "bounds_max": {
+          "default": [
+            8.0,
+            6.0,
+            8.0
+          ],
+          "description": "世界包围盒最大角（非正体积时回落缺省）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "bounds_min": {
+          "default": [
+            -8.0,
+            -2.0,
+            -8.0
+          ],
+          "description": "世界包围盒最小角。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "enabled": {
+          "default": false,
+          "description": "是否启用粒子 → 3D 格注入。缺省 false。",
+          "type": "boolean"
+        },
+        "resolution": {
+          "default": 32,
+          "description": "每轴格数，收敛到 `[8,64]`。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "strength": {
+          "default": 1.0,
+          "description": "每粒子对格的密度贡献，收敛到 `[0,8]`。0 = 关闭。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "IkChainDecl": {
       "description": "一条腿链：大腿（髋）→ 小腿（膝）→ 脚踝（脚）。\n\n三个字段都是**节点路径**（大小写不敏感），与 [`crate::AnimBinding::path`] 同口径：\n绑定发生在导入期，路径是资产的原始视图；解析不到时退回场景节点名。\n\n唯一的**脚锚点是脚底**（M2 F09）：`foot` 仍写脚踝关节（IK 就是解这条链），但目标点\n的竖直高度是「地表 + 脚掌厚度 + `ground_offset`」，厚度由绑定姿态推导。",
       "properties": {
@@ -2091,6 +2145,25 @@
           "description": "基础密度。0 = 关闭（缺省），旧场景零迁移。",
           "format": "float",
           "type": "number"
+        },
+        "froxel": {
+          "$ref": "#/$defs/FroxelSettings",
+          "default": {
+            "bounds_max": [
+              8.0,
+              6.0,
+              8.0
+            ],
+            "bounds_min": [
+              -8.0,
+              -2.0,
+              -8.0
+            ],
+            "enabled": false,
+            "resolution": 32,
+            "strength": 1.0
+          },
+          "description": "B7f froxel 粒子密度场（缺省关闭）。"
         },
         "height_falloff": {
           "default": 2.0,

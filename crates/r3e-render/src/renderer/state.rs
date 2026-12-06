@@ -143,6 +143,8 @@ pub struct Renderer {
     /// B7a L4 程序噪声雾场：半分辨率 raymarch → 散射图 → 混合进 HDR。
     /// 常驻但只在场景开了 `volumetric_fog` 时提交命令。
     pub(crate) volfog: VolFogPass,
+    /// B7f froxel 注入：GPU 粒子 → 线性化 3D 密度格。常驻，关闭时零命令。
+    pub(crate) froxel: crate::froxel::FroxelPass,
     /// 环境探针（扩展十二）的球谐缓存。`Sh9::project` 要做 2048 次天空采样，
     /// 每帧重算是纯浪费——只在场景 `environment` 段真的变了才重投影。
     pub(crate) env_cache: Option<EnvironmentSettings>,
@@ -255,6 +257,11 @@ impl Renderer {
     /// B7a L4 体积雾场：半分辨率尺寸、本帧统计、最近一帧生效的设置。
     pub fn volfog(&self) -> &VolFogPass {
         &self.volfog
+    }
+
+    /// B7f froxel 注入：每轴格数、本帧扫描的粒子槽位数。
+    pub fn froxel(&self) -> &crate::froxel::FroxelPass {
+        &self.froxel
     }
 
     pub fn size(&self) -> (u32, u32) {

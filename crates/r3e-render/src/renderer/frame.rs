@@ -163,6 +163,31 @@ impl Renderer {
                 &self.depth_view,
             ));
         }
+        // B7f：紧跟 GPU 粒子模拟之后注入 froxel 格。此时双缓冲的 current 已切到
+        // 本帧结果，grid 会在后面被 volume fog 的 raymarch 采样；关闭时零命令。
+        let froxel_settings = scene
+            .volumetric_fog
+            .map(|settings| settings.froxel)
+            .unwrap_or_default();
+        let froxel_sources = self
+            .gpu_particle_pass
+            .as_ref()
+            .map(|pass| pass.froxel_sources())
+            .unwrap_or_default();
+        self.froxel.encode(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &froxel_sources,
+            &froxel_settings,
+        );
+        log::debug!(
+            "[B7f] froxel enabled={} sources={} dim={} scanned={}",
+            froxel_settings.enabled,
+            froxel_sources.len(),
+            froxel_settings.resolution,
+            self.froxel.stats().scanned
+        );
 
         // 扩展三十五：把本帧暂存环里的块拷贝录进编码器 —— 之前 `prepare_*` 阶段
         // 只往暂存槽写了一次，真正的「槽 → 实例/关节缓冲」搬运在这里按段展开。
@@ -333,6 +358,7 @@ impl Renderer {
                 postfx: PostFxStats::default(),
                 ssao: SsaoStats::default(),
                 volumetric_fog: crate::volfog::VolFogStats::default(),
+                froxel: crate::froxel::FroxelStats::default(),
                 local_lights,
                 local_shadow_casters,
                 local_shadow_layers: local_shadow_layers.len() as u32,
@@ -377,8 +403,10 @@ impl Renderer {
             &scene.camera,
             scene.time,
             &volfog_settings,
+            self.froxel.density_buffer(),
         );
         self.stats.volumetric_fog = self.volfog.stats();
+        self.stats.froxel = self.froxel.stats();
         // 扩展十七：遮蔽夹在「主通道画完」与「composite 写 surface」之间。
         // 早一步深度还没写满，晚一步就没有第二个通道能把它乘回颜色了。
         self.ssao.render(

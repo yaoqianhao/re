@@ -298,7 +298,7 @@ fn vs_main(@builtin(vertex_index) i: u32) -> VOut {
         cache: None,
     });
 
-    // 写满一格密度，确认 COPY_DST 路径可用。
+    // 写满一格密度，确认 COPY_DST 路径可用（保留原探针的 COPY_DST 验证）。
     let zeros = vec![0.0f32; (dim * dim * dim) as usize];
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -319,4 +319,84 @@ fn vs_main(@builtin(vertex_index) i: u32) -> VOut {
             depth_or_array_layers: dim,
         },
     );
+}
+
+/// 真实 `FroxelPass` 全链路：clear → alive 过滤 → atomicAdd splat → buffer 读回。
+/// 与上面两个探针不同，这里跑的是渲染器实际使用的那套 pipeline 与布局。
+#[test]
+fn froxel_pass_splats_only_alive_particles() {
+    use r3e_core::FroxelSettings;
+    use r3e_render::froxel::{FroxelPass, FroxelSource};
+
+    let Some((device, queue)) = headless_device() else {
+        eprintln!("无图形适配器，跳过 FroxelPass 集成探针");
+        return;
+    };
+
+    // Particle stride 112 字节 = 28 个 f32；size_alive_emitter 是第 4 个 vec4，
+    // alive 位在 float 索引 13（与 particle-runtime 的 WGSL 布局一致）。
+    let mut particles = vec![[0.0f32; 28]; 3];
+    particles[0][0] = 0.0;
+    particles[0][13] = 1.0;
+    particles[1][0] = 0.01; // 与上一粒子同格
+    particles[1][13] = 1.0;
+    particles[2][0] = 0.5;
+    particles[2][13] = 0.0; // 死亡粒子，必须被过滤
+
+    let particle_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("froxel-pass-probe-particles"),
+        contents: bytemuck::cast_slice(&particles),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let source = FroxelSource {
+        buffer: particle_buf,
+        capacity: particles.len() as u32,
+        world: glam::Mat4::IDENTITY.to_cols_array_2d(),
+    };
+
+    let mut pass = FroxelPass::new(&device);
+    let settings = FroxelSettings {
+        enabled: true,
+        resolution: 8,
+        bounds_min: [-1.0; 3],
+        bounds_max: [1.0; 3],
+        strength: 1.0,
+    };
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pass.encode(&device, &queue, &mut encoder, &[source], &settings);
+    // 必须在 encode 之后取尺寸：场景分辨率不同于缺省值时会重建格 buffer。
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("froxel-pass-probe-readback"),
+        size: pass.density_buffer().size(),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_buffer_to_buffer(
+        pass.density_buffer(),
+        0,
+        &readback,
+        0,
+        readback.size(),
+    );
+    queue.submit(Some(encoder.finish()));
+
+    let slice = readback.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    rx.recv().unwrap().unwrap();
+    let bytes = slice.get_mapped_range().unwrap();
+    let cells: Vec<u32> = bytemuck::cast_slice(&bytes[..]).to_vec();
+    let total: u32 = cells.iter().sum();
+    let max_cell = *cells.iter().max().unwrap();
+
+    assert_eq!(total, 2, "只有 2 个 alive 粒子应被注入，死亡粒子不得计入");
+    assert!(max_cell >= 2, "同格的两个 alive 粒子应原子累加，实际最大 {max_cell}");
+    assert_eq!(pass.stats().dim, 8);
+    assert_eq!(pass.stats().scanned, 3);
+
+    // 关闭态不应提交任何命令，统计归零。
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pass.encode(&device, &queue, &mut encoder, &[], &FroxelSettings::default());
+    assert_eq!(pass.stats().enabled, false);
 }

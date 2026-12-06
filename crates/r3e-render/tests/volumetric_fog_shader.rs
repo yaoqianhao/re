@@ -3,8 +3,8 @@
 //! `volfog.wgsl` 逐字搬运，本测试锁住两边的关键常量与函数体。
 
 use r3e_core::{
-    fbm3, fog_density_at, hash3, raymarch_fog, value_noise3, VolumetricFogSettings,
-    DEFAULT_VOLFOG_STEPS, MAX_VOLFOG_STEPS, VOLFOG_OCTAVES,
+    fbm3, fog_density_at, froxel_density_at, hash3, raymarch_fog, value_noise3, FroxelSettings,
+    VolumetricFogSettings, DEFAULT_VOLFOG_STEPS, MAX_VOLFOG_STEPS, VOLFOG_OCTAVES,
 };
 
 const WGSL: &str = include_str!("../src/volfog.wgsl");
@@ -19,6 +19,8 @@ fn wgsl_has_all_formula_functions_and_two_passes() {
         "fn fog_density_at",
         "fn world_at",
         "fn raymarch_fog",
+        "fn froxel_density_at",
+        "var<storage, read> froxel_grid",
         "@fragment\nfn fs_raymarch",
         "@fragment\nfn fs_blend",
         "textureLoad(depth_tex, coord, 0)",
@@ -63,6 +65,33 @@ fn density_offset_and_blend_formula_match() {
     assert!(WGSL.contains("let shaped = n * n * (3.0 - 2.0 * n)"));
     assert!(WGSL.contains("params.fog0.x * shaped * hw"));
     assert!(WGSL.contains("transmittance * a * params.scatter.rgb"));
+}
+
+#[test]
+fn froxel_formula_linearization_and_strength_match_core() {
+    // 线性化索引与三线性采样两边同源：把整格填 3、strength=2 → 中心密度恒 6。
+    for token in [
+        "(cell.z * d + cell.y) * d + cell.x",
+        "u32(clamp(base.x + dx, 0, dim_i - 1))",
+        "let coord = uvw * f32(d) - vec3<f32>(0.5)",
+        "return strength * sum;",
+        "params.fog0.x * shaped * hw + froxel_density_at(wp)",
+    ] {
+        assert!(WGSL.contains(token), "froxel WGSL 缺少契约片段: {token}");
+    }
+    let f = FroxelSettings {
+        enabled: true,
+        resolution: 8,
+        bounds_min: [-1.0; 3],
+        bounds_max: [1.0; 3],
+        strength: 2.0,
+    };
+    let grid = vec![3u32; 512];
+    let d = froxel_density_at(&f, &grid, [0.0, 0.0, 0.0]);
+    assert!((d - 6.0).abs() < 1e-5, "中心密度应为 2·3 = 6: {d}");
+    assert_eq!(froxel_density_at(&f, &grid, [5.0, 0.0, 0.0]), 0.0);
+    // 缺省 froxel 不参与任何计算。
+    assert_eq!(froxel_density_at(&FroxelSettings::default(), &grid, [0.0; 3]), 0.0);
 }
 
 #[test]

@@ -10,12 +10,127 @@
 
 use serde::{Deserialize, Serialize};
 
+/// B7f froxel 格分辨率下限：8³ 仍能看出粒子驱动团块，再低退化为全场糊雾。
+pub const MIN_FROXEL_RESOLUTION: u32 = 8;
+/// B7f froxel 格分辨率上限：64³ = 262144 格 ≈ 1 MiB，超出无收益。
+pub const MAX_FROXEL_RESOLUTION: u32 = 64;
+/// B7f 缺省分辨率：32³ 在半分辨率 raymarch 下团块与开销平衡。
+pub const DEFAULT_FROXEL_RESOLUTION: u32 = 32;
+
 /// raymarch 步数上限。16–32 是方案 §6 的预算，超过 32 一律夹住。
 pub const MAX_VOLFOG_STEPS: u32 = 32;
 /// 缺省步数：24 步在 1/2 分辨率上是「噪声柔顺 / 开销可控」的折中。
 pub const DEFAULT_VOLFOG_STEPS: u32 = 24;
 /// fbm 层数：4 层 value noise，足够翻涌且不至于把半分辨率画面刷成雪花。
 pub const VOLFOG_OCTAVES: usize = 4;
+
+/// B7f froxel 粒子密度场配置。缺省关闭，旧场景零迁移。
+///
+/// 3D 格用 storage buffer 线性化（WebGPU 基线最稳），每帧先清零再由 compute
+/// 把 GPU 粒子位置原子 splat 进格，raymarch 采样时与程序噪声密度相加。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FroxelSettings {
+    /// 是否启用粒子 → 3D 格注入。缺省 false。
+    #[serde(default)]
+    pub enabled: bool,
+    /// 每轴格数，收敛到 `[8,64]`。
+    #[serde(default = "default_froxel_resolution")]
+    pub resolution: u32,
+    /// 世界包围盒最小角。
+    #[serde(default = "default_froxel_min")]
+    pub bounds_min: [f32; 3],
+    /// 世界包围盒最大角（非正体积时回落缺省）。
+    #[serde(default = "default_froxel_max")]
+    pub bounds_max: [f32; 3],
+    /// 每粒子对格的密度贡献，收敛到 `[0,8]`。0 = 关闭。
+    #[serde(default = "default_froxel_strength")]
+    pub strength: f32,
+}
+
+fn default_froxel_resolution() -> u32 {
+    DEFAULT_FROXEL_RESOLUTION
+}
+fn default_froxel_min() -> [f32; 3] {
+    [-8.0, -2.0, -8.0]
+}
+fn default_froxel_max() -> [f32; 3] {
+    [8.0, 6.0, 8.0]
+}
+fn default_froxel_strength() -> f32 {
+    1.0
+}
+
+impl Default for FroxelSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            resolution: default_froxel_resolution(),
+            bounds_min: default_froxel_min(),
+            bounds_max: default_froxel_max(),
+            strength: default_froxel_strength(),
+        }
+    }
+}
+
+impl FroxelSettings {
+    /// 收敛非法输入；包围盒退化（非有限 / 非正体积）时整盒回落缺省值。
+    pub fn sanitized(self) -> Self {
+        let finite3 = |v: [f32; 3], d: [f32; 3]| -> [f32; 3] {
+            [
+                if v[0].is_finite() { v[0] } else { d[0] },
+                if v[1].is_finite() { v[1] } else { d[1] },
+                if v[2].is_finite() { v[2] } else { d[2] },
+            ]
+        };
+        let lo = finite3(self.bounds_min, default_froxel_min());
+        let hi = finite3(self.bounds_max, default_froxel_max());
+        let volume_ok = (0..3).all(|k| hi[k] > lo[k] + 1e-3);
+        Self {
+            enabled: self.enabled,
+            resolution: self
+                .resolution
+                .clamp(MIN_FROXEL_RESOLUTION, MAX_FROXEL_RESOLUTION),
+            bounds_min: if volume_ok { lo } else { default_froxel_min() },
+            bounds_max: if volume_ok { hi } else { default_froxel_max() },
+            strength: if self.strength.is_finite() {
+                self.strength.clamp(0.0, 8.0).max(0.0)
+            } else {
+                default_froxel_strength()
+            },
+        }
+    }
+
+    /// 关闭态：compute 与采样都跳过。
+    pub fn is_neutral(&self) -> bool {
+        !self.enabled || self.strength <= 0.0
+    }
+
+    /// 世界点 → 线性化格索引；落在包围盒外返回 `None`。
+    pub fn world_to_cell(&self, wp: [f32; 3]) -> Option<[u32; 3]> {
+        if self.is_neutral() {
+            return None;
+        }
+        let d = self.resolution;
+        let mut cell = [0u32; 3];
+        for k in 0..3 {
+            let extent = self.bounds_max[k] - self.bounds_min[k];
+            if extent <= 0.0 {
+                return None;
+            }
+            let t = (wp[k] - self.bounds_min[k]) / extent;
+            if t < 0.0 || t > 1.0 {
+                return None;
+            }
+            cell[k] = ((t * d as f32) as u32).min(d - 1);
+        }
+        Some(cell)
+    }
+}
+
+/// 线性化 3D 格：x 最快，随后 y、z。
+pub fn froxel_cell_index(cell: [u32; 3], dim: u32) -> u32 {
+    (cell[2] * dim + cell[1]) * dim + cell[0]
+}
 
 /// 场景 `volumetric_fog` 段参数，全部带缺省值。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -47,6 +162,9 @@ pub struct VolumetricFogSettings {
     /// 步进数，收敛到 `[1, 32]`。
     #[serde(default = "default_steps")]
     pub steps: u32,
+    /// B7f froxel 粒子密度场（缺省关闭）。
+    #[serde(default)]
+    pub froxel: FroxelSettings,
 }
 
 fn default_scatter_color() -> [f32; 3] {
@@ -86,6 +204,7 @@ impl Default for VolumetricFogSettings {
             height_falloff: default_height_falloff(),
             max_distance: default_max_distance(),
             steps: default_steps(),
+            froxel: FroxelSettings::default(),
         }
     }
 }
@@ -145,12 +264,15 @@ impl VolumetricFogSettings {
             } else {
                 default_steps()
             },
+            froxel: self.froxel.sanitized(),
         }
     }
 
-    /// 关闭态：渲染层整段跳过。
+    /// 关闭态：程序噪声场与 froxel 都关闭时渲染层整段跳过。
+    /// 单独开 froxel（`density = 0` 也允许）即可只用粒子驱动密度场。
     pub fn is_neutral(&self) -> bool {
-        self.density <= 0.0 || self.absorption <= 0.0
+        let program_off = self.density <= 0.0 || self.absorption <= 0.0;
+        program_off && self.froxel.is_neutral()
     }
 }
 
@@ -234,12 +356,64 @@ pub fn fog_density_at(settings: &VolumetricFogSettings, wp: [f32; 3], time: f32)
     settings.density * shaped * hw
 }
 
-/// 视线积分（front-to-back）：返回散射色与雾覆盖度。与 WGSL `raymarch_fog` 逐字对应。
-///
-/// `ro` 相机世界位置；`rd` 单位视线方向；`max_dist` 本像素射线终点距离
-/// （由深度纹理或 `settings.max_distance` 决定）；`steps` 步数。
-pub fn raymarch_fog(
+/// froxel 格密度：对世界点做三线性采样，`grid` 是每格粒子计数（线性化 x 最快）。
+/// 与 WGSL `froxel_density_at` 逐字对应：包围盒外返回 0，格内按 `strength·count` 叠加。
+pub fn froxel_density_at(f: &FroxelSettings, grid: &[u32], wp: [f32; 3]) -> f32 {
+    if f.is_neutral() {
+        return 0.0;
+    }
+    let d = f.resolution;
+    let mut uvw = [0.0f32; 3];
+    for k in 0..3 {
+        let extent = f.bounds_max[k] - f.bounds_min[k];
+        if extent <= 0.0 {
+            return 0.0;
+        }
+        let t = (wp[k] - f.bounds_min[k]) / extent;
+        if t < 0.0 || t > 1.0 {
+            return 0.0;
+        }
+        uvw[k] = t;
+    }
+    // 半格偏移：格心位于整数 + 0.5，避免格点正好落在采样中心产生锯齿。
+    let mut coord = [0.0f32; 3];
+    let mut base = [0i32; 3];
+    let mut frac = [0.0f32; 3];
+    for k in 0..3 {
+        coord[k] = uvw[k] * d as f32 - 0.5;
+        base[k] = coord[k].floor() as i32;
+        frac[k] = coord[k] - base[k] as f32;
+    }
+    let dim_i = d as i32;
+    let mut sum = 0.0f32;
+    for dz in 0..2i32 {
+        for dy in 0..2i32 {
+            for dx in 0..2i32 {
+                let w = (if dx == 0 { 1.0 - frac[0] } else { frac[0] })
+                    * (if dy == 0 { 1.0 - frac[1] } else { frac[1] })
+                    * (if dz == 0 { 1.0 - frac[2] } else { frac[2] });
+                if w <= 0.0 {
+                    continue;
+                }
+                let cell = [
+                    (base[0] + dx).clamp(0, dim_i - 1) as u32,
+                    (base[1] + dy).clamp(0, dim_i - 1) as u32,
+                    (base[2] + dz).clamp(0, dim_i - 1) as u32,
+                ];
+                let idx = froxel_cell_index(cell, d) as usize;
+                if let Some(&count) = grid.get(idx) {
+                    sum += count as f32 * w;
+                }
+            }
+        }
+    }
+    f.strength * sum
+}
+
+/// 带 froxel 密度场的视线积分。`grid = None` 退化为纯程序噪声场（B7a 行为不变）。
+pub fn raymarch_fog_with_froxel(
     settings: &VolumetricFogSettings,
+    grid: Option<&[u32]>,
     ro: [f32; 3],
     rd: [f32; 3],
     max_dist: f32,
@@ -259,7 +433,10 @@ pub fn raymarch_fog(
     for i in 0..n {
         let t = (i as f32 + 0.5) * step_len;
         let p = [ro[0] + rd[0] * t, ro[1] + rd[1] * t, ro[2] + rd[2] * t];
-        let d = fog_density_at(settings, p, time);
+        let mut d = fog_density_at(settings, p, time);
+        if let Some(grid) = grid {
+            d += froxel_density_at(&settings.froxel, grid, p);
+        }
         let a = (1.0 - (-d * settings.absorption * step_len).exp()).clamp(0.0, 1.0);
         for c in 0..3 {
             scatter[c] += transmittance * a * settings.scatter_color[c];
@@ -270,6 +447,21 @@ pub fn raymarch_fog(
         scatter,
         coverage: 1.0 - transmittance,
     }
+}
+
+/// 视线积分（front-to-back）：返回散射色与雾覆盖度。与 WGSL `raymarch_fog` 逐字对应。
+///
+/// `ro` 相机世界位置；`rd` 单位视线方向；`max_dist` 本像素射线终点距离
+/// （由深度纹理或 `settings.max_distance` 决定）；`steps` 步数。
+pub fn raymarch_fog(
+    settings: &VolumetricFogSettings,
+    ro: [f32; 3],
+    rd: [f32; 3],
+    max_dist: f32,
+    steps: u32,
+    time: f32,
+) -> VolumetricFogSample {
+    raymarch_fog_with_froxel(settings, None, ro, rd, max_dist, steps, time)
 }
 
 #[cfg(test)]
@@ -384,5 +576,77 @@ mod tests {
         let legacy: VolumetricFogSettings = serde_json::from_str("{}").unwrap();
         assert!(legacy.is_neutral());
         assert_eq!(legacy, VolumetricFogSettings::default());
+    }
+
+    #[test]
+    fn froxel_world_to_cell_and_index_are_linearized() {
+        let f = FroxelSettings {
+            enabled: true,
+            resolution: 4,
+            bounds_min: [-1.0, 0.0, -2.0],
+            bounds_max: [1.0, 2.0, 2.0],
+            ..FroxelSettings::default()
+        };
+        assert_eq!(f.world_to_cell([-1.0, 0.0, -2.0]), Some([0, 0, 0]));
+        assert_eq!(f.world_to_cell([1.0, 2.0, 2.0]), Some([3, 3, 3]));
+        assert_eq!(f.world_to_cell([0.0, 1.0, 0.0]), Some([2, 2, 2]));
+        assert_eq!(f.world_to_cell([2.0, 1.0, 0.0]), None);
+        assert_eq!(froxel_cell_index([1, 2, 3], 4), (3 * 4 + 2) * 4 + 1);
+        assert!(FroxelSettings::default().world_to_cell([0.0; 3]).is_none());
+    }
+
+    #[test]
+    fn froxel_density_is_trilinear_and_bounded() {
+        let f = FroxelSettings {
+            enabled: true,
+            resolution: 2,
+            bounds_min: [-1.0; 3],
+            bounds_max: [1.0; 3],
+            strength: 0.5,
+            ..FroxelSettings::default()
+        };
+        // 左下后格计 2，右上前格计 6，中心三线性权重各 1/8 → 0.5·(2+6)/8 = 0.5。
+        let mut grid = vec![0u32; 8];
+        grid[froxel_cell_index([0, 0, 0], 2) as usize] = 2;
+        grid[froxel_cell_index([1, 1, 1], 2) as usize] = 6;
+        let center = froxel_density_at(&f, &grid, [0.0, 0.0, 0.0]);
+        assert!((center - 0.5).abs() < 1e-4, "中心应等于 0.5: {center}");
+        assert_eq!(froxel_density_at(&f, &grid, [4.0, 0.0, 0.0]), 0.0);
+    }
+
+    #[test]
+    fn froxel_only_mode_increases_coverage_and_sanitizes() {
+        // density=0 但 froxel 开启：仍算启用，且粒子密度能独立抬高覆盖度。
+        let f = FroxelSettings {
+            enabled: true,
+            resolution: MIN_FROXEL_RESOLUTION,
+            bounds_min: [-1.0; 3],
+            bounds_max: [1.0; 3],
+            strength: 4.0,
+            ..FroxelSettings::default()
+        };
+        let s = VolumetricFogSettings {
+            froxel: f,
+            ..VolumetricFogSettings::default()
+        }
+        .sanitized();
+        assert!(!s.is_neutral());
+        let grid = vec![2u32; (MIN_FROXEL_RESOLUTION as usize).pow(3)];
+        let a = raymarch_fog_with_froxel(&s, None, [0.0, 0.0, 2.0], [0.0, 0.0, -1.0], 4.0, 24, 0.0);
+        let b = raymarch_fog_with_froxel(&s, Some(&grid), [0.0, 0.0, 2.0], [0.0, 0.0, -1.0], 4.0, 24, 0.0);
+        assert!(b.coverage > a.coverage, "froxel 应独立增加覆盖度");
+
+        let bad = FroxelSettings {
+            resolution: 999,
+            bounds_min: [5.0; 3],
+            bounds_max: [1.0; 3],
+            strength: f32::NAN,
+            enabled: true,
+        }
+        .sanitized();
+        assert_eq!(bad.resolution, MAX_FROXEL_RESOLUTION);
+        assert_eq!(bad.bounds_min, default_froxel_min());
+        assert_eq!(bad.bounds_max, default_froxel_max());
+        assert_eq!(bad.strength, default_froxel_strength());
     }
 }

@@ -153,8 +153,10 @@ pub use scene::{
 };
 pub use scene_fog::{scene_fog_factor, SceneFogMode, SceneFogSettings};
 pub use volumetric_fog::{
-    fbm3, fog_density_at, hash3, raymarch_fog, value_noise3, VolumetricFogSample,
-    VolumetricFogSettings, DEFAULT_VOLFOG_STEPS, MAX_VOLFOG_STEPS, VOLFOG_OCTAVES,
+    fbm3, fog_density_at, froxel_cell_index, froxel_density_at, hash3, raymarch_fog,
+    raymarch_fog_with_froxel, value_noise3, FroxelSettings, VolumetricFogSample,
+    VolumetricFogSettings, DEFAULT_FROXEL_RESOLUTION, DEFAULT_VOLFOG_STEPS, MAX_FROXEL_RESOLUTION,
+    MAX_VOLFOG_STEPS, MIN_FROXEL_RESOLUTION, VOLFOG_OCTAVES,
 };
 // 「模板未注册」报错前缀：上层（runtime / script / editor-host）要按它分流
 // Conflict 与 Invalid，不能自己去 contains 中文字面量。定义在 `scene::prefab`，

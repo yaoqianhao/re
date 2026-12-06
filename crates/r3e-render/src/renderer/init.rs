@@ -576,6 +576,8 @@ impl Renderer {
         let ssao = SsaoPass::new(&device, (width, height), &depth_view);
         // B7a L4：体积雾场吃同一张深度，产出半分辨率散射图混合进 HDR，与窗口同级创建
         let volfog = VolFogPass::new(&device, &queue, (width, height), &depth_view);
+        // B7f：froxel 格 buffer 常驻，只有场景开了 froxel 才提交 compute。
+        let froxel = crate::froxel::FroxelPass::new(&device);
 
         // 扩展三十五：暂存环要在 `device` 被 move 进结构体之前建好
         let staging = UploadStaging::new(&device, staging_enabled_from_env());
@@ -654,6 +656,7 @@ impl Renderer {
             postfx,
             ssao,
             volfog,
+            froxel,
             env_cache: None,
             env_sh: Sh9::default(),
             env_builds: 0,
