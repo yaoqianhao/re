@@ -56,13 +56,20 @@ pub fn run(parsed: cli::Parsed, editor: Option<Box<dyn EditorService>>) -> anyho
     let particle_backend = match parsed.cli.particle_backend.as_deref() {
         None | Some("cpu") => particle::ParticleBackend::Cpu,
         Some("wgpu") => particle::ParticleBackend::Wgpu,
-        Some(value) => anyhow::bail!("unknown particle backend '{value}'; expected cpu or wgpu"),
+        Some("mixed") => particle::ParticleBackend::Mixed,
+        Some(value) => {
+            anyhow::bail!("unknown particle backend '{value}'; expected cpu, wgpu or mixed")
+        }
     };
-    if particle_backend == particle::ParticleBackend::Wgpu && headless_frames.is_some() {
-        anyhow::bail!("wgpu particle simulation is not available in headless mode");
+    if matches!(
+        particle_backend,
+        particle::ParticleBackend::Wgpu | particle::ParticleBackend::Mixed
+    ) && headless_frames.is_some()
+    {
+        anyhow::bail!("GPU particle simulation is not available in headless mode");
     }
-    if particle_backend == particle::ParticleBackend::Wgpu && particle_effect.is_none() {
-        anyhow::bail!("--particle-backend wgpu requires --particle-effect");
+    if particle_backend != particle::ParticleBackend::Cpu && particle_effect.is_none() {
+        anyhow::bail!("--particle-backend wgpu|mixed requires --particle-effect");
     }
     if let Some(count) = parsed.cli.quality_instances {
         if count == 0 || parsed.cli.quality_capture.is_none() || particle_effect.is_none() {

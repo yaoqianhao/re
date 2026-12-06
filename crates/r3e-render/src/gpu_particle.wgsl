@@ -28,6 +28,8 @@ struct DrawParams {
     uv_anim: vec4<f32>,
     // x = znear, y = zfar, z = soft_particle (0/1), w = use_texture (0/1)
     depth_flags: vec4<f32>,
+    // x = FogMode index (0 none, 1 soft, 2 linear, 3 directional), yz = fog_axis
+    fog: vec4<f32>,
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -128,7 +130,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
+    // 雾形状：与编辑器 fog_preview::fog_alpha_at 同一公式。
+    // Soft 由上面的深度软相交负责；Linear / Directional 用局部 quad 坐标。
+    var fog_shape = 1.0;
+    let fog_mode = u32(params.fog.x);
+    if fog_mode == 2u {
+        fog_shape = clamp(1.0 - length(input.local_uv), 0.0, 1.0);
+    } else if fog_mode == 3u {
+        let axis = normalize(vec2<f32>(params.fog.y, params.fog.z));
+        fog_shape = clamp(0.5 - dot(input.local_uv, axis) * 0.5, 0.0, 1.0);
+    }
+
     let rgb = input.color.rgb * params.tint.rgb * texel.rgb * params.material.x;
-    let alpha = clamp(input.color.a * params.tint.a * texel.a * dissolve_alpha * soft_fade, 0.0, 1.0);
+    let alpha = clamp(input.color.a * params.tint.a * texel.a * dissolve_alpha * soft_fade * fog_shape, 0.0, 1.0);
     return vec4<f32>(rgb, alpha);
 }

@@ -17,6 +17,8 @@
 
 **结论：拖尾在引擎侧实现为「轨迹采样器 + sprite 化渲染」——历史位置按固定间隔采样成一系列小 sprite（宽度→size 曲线、年龄→color/alpha 渐变），用现有 GPU/CPU sprite 管线渲染。** 这是效果可验收的最短路径；真正的 ribbon/line renderer（连续三角带）留作后续增强（决策 §5）。
 
+> **2026-12-06 补充（`mixed` 后端，丝雾共存）**：上表「GPU 路径遇到 trail 显式报错」的契约不变，但实例级后端不再是全局一刀切——引擎新增 `--particle-backend mixed`，按 RON 中每个 emitter 的 `track` 分流：CPU 轨道继续采样 trail 丝带，GPU 轨道只跑 sprite 软粒子（纹理 + soft_particle），两条路径在同一实例同帧更新。验收样例：`assets/quality/stage3/fx21a_mixed_filament_fog.ron`；加载命令：`bash scripts/test_particle_ron.sh <ron> -p mixed -n 330 -b`。
+
 ## 1. 决策一：粒子死亡后尾迹行为
 
 **选项**：

@@ -123,18 +123,26 @@ cargo run --release -- assets\scene.json scripts\main.rhai
 cargo run -p r3e-app -- --particle-effect ..\Particle\assets\effects\FireSystem.ron
 cargo run -p r3e-app -- --particle-effect ..\Particle\assets\effects\FireSystem.ron --particle-node spinner
 cargo run -p r3e-app -- --particle-effect ..\Particle\assets\effects\FireSystem.ron --particle-node spinner --particle-backend wgpu
+cargo run -p r3e-app -- --particle-effect ..\Particle\assets\effects\filament_fog.ron --particle-backend mixed
 ```
 
 省略节点时特效位于世界原点；指定节点时在节点局部空间模拟，已有粒子也随节点
 变换移动。场景重建时绑定节点的实例会被移除。引擎暂停时粒子不推进；也可使用
-`--headless-frames 30` 验证 CPU 无窗口模拟；无窗口模式不支持 `wgpu` 后端。
+`--headless-frames 30` 验证 CPU 无窗口模拟；无窗口模式不支持 `wgpu` / `mixed` 后端。
 
 默认 `cpu` 后端将所有轨道交给 CPU 模拟；显式选择 `wgpu` 时，无论 RON 中的
-轨道标记如何，整个特效的轨道均在引擎的 wgpu 设备上模拟。GPU 粒子数据和绘制
-计数常驻显存，通过间接绘制 Sprite；正常运行不逐粒子回读。GPU 支持点、球、盒
-发射、基础力和生命周期曲线，不支持已启用的碰撞、虫洞和障碍物。两种后端都
-拒绝 Mesh 发射和非 Sprite Renderer；CPU 还拒绝 Mesh 虫洞。能力或设备不支持时
-报错，不自动回退 CPU。默认帧接触上限尚未生效，非默认有限值会被拒绝。
+轨道标记如何，整个特效的轨道均在引擎的 wgpu 设备上模拟。`mixed` 后端尊重
+RON 里每个 emitter 的 `track` 字段：CPU 轨道照常推进 trail 丝带，GPU 轨道
+在 wgpu 设备上模拟并渲染纹理软粒子，两者同帧共存（FX-21A 丝雾共存即此模式）。
+GPU 粒子数据和绘制计数常驻显存，通过间接绘制 Sprite；正常运行不逐粒子回读。
+GPU 支持点、球、盒发射、基础力和生命周期曲线，不支持已启用的碰撞、虫洞和
+障碍物；trail renderer 仍只能放在 CPU 轨道上，GPU 轨道带 trail 显式报错。
+GPU Sprite 的雾形状由材质 `fog_mode` 决定：`soft`（深度软相交）、`linear`
+（径向线性淡出）、`directional`（沿 `fog_axis` 的雾幕），旧资产的
+`soft_particle: true` 等价 `soft`。三种后端都拒绝 Mesh 发射和非
+Sprite/Trail Renderer；CPU 还拒绝 Mesh 虫洞。
+能力或设备不支持时报错，不自动回退 CPU。默认帧接触上限尚未生效，非默认
+有限值会被拒绝。
 
 粒子尚未接入引擎场景物理。CPU 粒子内部排序，GPU 粒子未排序，两者均在场景
 透明物体之后绘制，不能保证与其他透明物体或彼此间的正确混合顺序。节点旋转和

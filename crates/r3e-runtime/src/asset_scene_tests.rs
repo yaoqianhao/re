@@ -77,6 +77,11 @@ fn synthetic_quadruped(path: &str) -> AssetEntry {
             single_track_clip("Arm_Dog|Idle_1", 4.17),
         ],
         skins: Vec::new(),
+        morph_animations: Vec::new(),
+        soft_chains: Vec::new(),
+        colliders: Vec::new(),
+        garment_groups: Vec::new(),
+        meta: None,
     }
 }
 

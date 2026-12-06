@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use particle_core::EffectAsset;
+use particle_core::{EffectAsset, EmitterTrack, FogMode};
 use particle_runtime::gpu::wgpu_backend::ResidentSimulator;
 use particle_runtime::GpuEmitterSchedule;
 use r3e_core::Camera;
@@ -68,6 +68,8 @@ struct DrawParams {
     material: [f32; 4],
     uv_anim: [f32; 4],
     depth_flags: [f32; 4],
+    // x = FogMode index, y/z = fog_axis, w = reserved
+    fog: [f32; 4],
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -392,6 +394,12 @@ impl GpuParticlePass {
             let effect = Arc::clone(&instance.frame.effect);
             let mut emitter_specs = Vec::new();
             for (emitter_index, emitter) in effect.emitters.iter().enumerate() {
+                // 混合 effect 里 CPU emitter 的 sprite/trail 由 CPU 路径渲染；
+                // GPU pass 只为 GPU track 的 emitter 建 draw，避免空 draw 触发
+                // 无谓的纹理解析或材质报错。
+                if emitter.track != EmitterTrack::Gpu {
+                    continue;
+                }
                 for renderer in emitter
                     .renderers
                     .iter()
@@ -442,6 +450,7 @@ impl GpuParticlePass {
             for (emitter_index, size_multiplier, mat, blend, tex_view, use_texture) in
                 resolved_draws
             {
+                let fog_mode = mat.effective_fog_mode();
                 let params = DrawParams {
                     view_projection: camera.view_projection().to_cols_array_2d(),
                     world: transform.to_cols_array_2d(),
@@ -463,8 +472,14 @@ impl GpuParticlePass {
                     depth_flags: [
                         camera.znear,
                         camera.zfar,
-                        if mat.soft_particle { 1.0 } else { 0.0 },
+                        if fog_mode == FogMode::Soft { 1.0 } else { 0.0 },
                         use_texture,
+                    ],
+                    fog: [
+                        fog_mode.as_index() as f32,
+                        mat.fog_axis[0],
+                        mat.fog_axis[1],
+                        0.0,
                     ],
                     emitter_index: emitter_index as u32,
                     emitter_count: effect.emitters.len() as u32,
@@ -709,6 +724,8 @@ mod tests {
             tint: [1.0, 0.8, 0.4, 1.0],
             blend_mode: "additive".to_owned(),
             soft_particle: true,
+            fog_mode: FogMode::Soft,
+            fog_axis: [0.0, 1.0],
             emissive_intensity: 3.0,
             soft_distance: 0.75,
             sub_uv_tiles: [2, 2],

@@ -101,6 +101,7 @@ impl EngineApp {
                 let backend = match backend.as_deref() {
                     None | Some("") | Some("cpu") => ParticleBackend::Cpu,
                     Some("wgpu") => ParticleBackend::Wgpu,
+                    Some("mixed") => ParticleBackend::Mixed,
                     Some(other) => {
                         return Err(format!("unknown particle backend '{other}'"));
                     }

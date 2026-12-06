@@ -67,6 +67,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let ry = input.uv.y * input.uv.y;
     // 端部衰减 0.9（段端保留 ~41% 亮度，与相邻段搭接成连续细丝；
     // 此前 2.2 使段端仅 11%，细丝化后视觉上断成虚线）。
-    let falloff = exp(-0.9 * rx - 3.5 * ry);
+    let falloff = exp(-1.6 * rx - 3.5 * ry);
     return vec4<f32>(input.color.rgb, input.color.a * falloff);
 }

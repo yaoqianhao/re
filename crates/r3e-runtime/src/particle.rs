@@ -15,7 +15,11 @@ pub struct ParticleInstanceId(u64);
 pub enum ParticleBackend {
     #[default]
     Cpu,
+    /// 强制全部 emitter 走 GPU（沿用旧语义：覆盖资产里的 track）。
     Wgpu,
+    /// 尊重资产里每个 emitter 的 `track`：CPU  emitter 走 CPU world + trail，
+    /// GPU emitter 走 wgpu simulator。用于 FX-21A「CPU 丝 + GPU 软雾」共存。
+    Mixed,
 }
 
 struct Instance {
@@ -91,6 +95,10 @@ impl ParticleSystem {
             for emitter in &mut effect.emitters {
                 emitter.track = EmitterTrack::Gpu;
             }
+        }
+        // Mixed 保留 RON 里声明的 track；GPU 校验器已改为只检查 GPU track
+        // 的 emitter，因此 CPU 丝带 emitter 不会被误判为"未标记为 GPU"。
+        if backend == ParticleBackend::Wgpu || backend == ParticleBackend::Mixed {
             particle_runtime::gpu::wgpu_backend::validate_effect(&effect)?;
         }
         if effect
@@ -152,7 +160,9 @@ impl ParticleSystem {
                             emitter.name
                         )
                     })?;
-                    if backend == ParticleBackend::Wgpu {
+                    // 只有真正跑在 GPU 上的 emitter 才拒绝 trail：Mixed 下
+                    // CPU emitter 的 trail 是合法且必须保留的。
+                    if backend == ParticleBackend::Wgpu || emitter.track == EmitterTrack::Gpu {
                         return Err(format!(
                             "particle trails are not supported on the GPU backend (emitter '{}')",
                             emitter.name
@@ -350,7 +360,15 @@ impl ParticleSystem {
                     .world
                     .update_with_gpu_tracks(&instance.effect, dt, &[])
             } else {
-                if let Err(error) = instance.world.update(&instance.effect, dt) {
+                // Mixed 复用 update_with_gpu_tracks：它只在 skip_gpu_particles
+                // 分支跳过 GPU emitter 的 CPU 模拟并写 gpu_emitter_schedules，
+                // CPU emitter 仍照常推进，因此一次调用同时喂饱两条渲染路径。
+                let cpu_update = if instance.backend == ParticleBackend::Mixed {
+                    instance.world.update_with_gpu_tracks(&instance.effect, dt, &[])
+                } else {
+                    instance.world.update(&instance.effect, dt)
+                };
+                if let Err(error) = cpu_update {
                     instance.paused = true;
                     errors.push(format!("particle instance {id:?}: {error}"));
                     continue;
@@ -403,7 +421,10 @@ impl ParticleSystem {
             if let Err(error) = result {
                 instance.paused = true;
                 errors.push(format!("particle instance {id:?}: {error}"));
-            } else if instance.backend == ParticleBackend::Wgpu {
+            } else if instance.backend == ParticleBackend::Wgpu
+                || instance.backend == ParticleBackend::Mixed
+            {
+                // Mixed 的 GPU 半边同样需要一帧 dt 才会被 GpuParticlePass 提交。
                 instance.gpu_step = Some(dt);
             }
         }
@@ -477,11 +498,11 @@ impl ParticleSystem {
                             })
                         {
                             let stretched_size = size * renderer.size_multiplier * scale;
-                            // 段长系数：细丝化后（width_curve ~0.4）单段约 0.05 世界单位，
-                            // 8× 保证相邻段充分搭接（配合 shader 端部衰减 0.9 成连续细线）。
+                            // 段长系数：复粗后（width_curve ~1.0~1.3）单段约 0.15 世界单位，
+                            // 6× 保证搭接（配合 shader 端部衰减 1.6 成连续发光丝带）。
                             // 方向为 ZERO（静止首样本）时长度 0，退化回圆片。
                             let segment_length = if direction != glam::Vec3::ZERO {
-                                stretched_size * 8.0
+                                stretched_size * 6.0
                             } else {
                                 0.0
                             };
@@ -516,7 +537,11 @@ impl ParticleSystem {
         self.instances
             .iter_mut()
             .filter_map(|(id, instance)| {
-                if instance.backend != ParticleBackend::Wgpu || instance.gpu_failed {
+                if !matches!(
+                    instance.backend,
+                    ParticleBackend::Wgpu | ParticleBackend::Mixed
+                ) || instance.gpu_failed
+                {
                     return None;
                 }
                 let node_transform = match &instance.node {
@@ -526,19 +551,28 @@ impl ParticleSystem {
                         .map(|node| node.world),
                     None => Some(Mat4::IDENTITY),
                 };
-                let schedules = if instance.world.gpu_emitter_schedules.len()
-                    == instance.effect.emitters.len()
-                {
-                    instance.world.gpu_emitter_schedules.clone()
-                } else {
-                    (0..instance.effect.emitters.len())
-                        .map(|emitter_index| GpuEmitterSchedule {
-                            emitter_index,
-                            rate: 0.0,
-                            burst_count: 0,
-                        })
-                        .collect()
-                };
+                // 只为 GPU track 的 emitter 构造 schedule：混合 effect 里
+                // CPU emitter 的索引不能进 schedule，否则 GPU config 构建会
+                // 以 "GPU schedule references CPU emitter" 拒绝整个帧。
+                // 全 GPU effect 下这里等价于旧的按索引补零逻辑（向后兼容）。
+                let schedules: Vec<GpuEmitterSchedule> = (0..instance.effect.emitters.len())
+                    .filter(|&index| {
+                        instance.effect.emitters[index].track == EmitterTrack::Gpu
+                    })
+                    .map(|emitter_index| {
+                        instance
+                            .world
+                            .gpu_emitter_schedules
+                            .iter()
+                            .find(|schedule| schedule.emitter_index == emitter_index)
+                            .cloned()
+                            .unwrap_or(GpuEmitterSchedule {
+                                emitter_index,
+                                rate: 0.0,
+                                burst_count: 0,
+                            })
+                    })
+                    .collect();
                 Some(r3e_render::gpu_particle::GpuParticleFrame {
                     id: id.0,
                     generation: instance.generation,
@@ -1131,5 +1165,57 @@ mod tests {
             error.contains("trail"),
             "GPU + 拖尾应显式报错（不静默忽略）: {error}"
         );
+    }
+
+    #[test]
+    fn mixed_backend_runs_cpu_trails_and_gpu_schedules_together() {
+        let scene = Scene::default();
+        let mut particles = ParticleSystem::default();
+
+        // CPU 丝层：burst 1 个粒子 + trail renderer。
+        let mut effect = trail_effect(4.0, 64);
+        effect.emitters[0].track = EmitterTrack::Cpu;
+
+        // GPU 雾层：只有 sprite renderer，track = Gpu。
+        let mut fog = EmitterAsset::default();
+        fog.id = "fog".to_owned();
+        fog.name = "Fog".to_owned();
+        fog.track = EmitterTrack::Gpu;
+        fog.capacity = 64;
+        fog.modules
+            .iter_mut()
+            .find(|module| module.id == "spawn_rate")
+            .unwrap()
+            .parameters
+            .insert("rate".into(), 12.0);
+        fog.renderers.retain(|renderer| renderer.kind == "sprite");
+        effect.emitters.push(fog);
+
+        let id = particles
+            .spawn_effect_with_backend(
+                effect,
+                &scene,
+                None,
+                Mat4::IDENTITY,
+                ParticleBackend::Mixed,
+            )
+            .unwrap();
+        assert!(particles.update(&scene, 0.1).is_empty());
+
+        // CPU 半边：本体 + trail 样本都进入 sprite 通道，alive_count 可读。
+        assert_eq!(particles.alive_count(id).unwrap(), 1);
+        let (alpha, additive) = particles.sprites(&scene);
+        assert!(
+            alpha.len() + additive.len() >= 2,
+            "CPU 丝层应同时产出本体与 trail sprite"
+        );
+
+        // GPU 半边：帧产出，schedule 只含 GPU emitter 并带上真实 rate。
+        let frames = particles.gpu_frames(&scene);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].schedules.len(), 1);
+        assert_eq!(frames[0].schedules[0].emitter_index, 1);
+        assert_eq!(frames[0].schedules[0].rate, 12.0);
+        assert_eq!(frames[0].dt, Some(0.1));
     }
 }

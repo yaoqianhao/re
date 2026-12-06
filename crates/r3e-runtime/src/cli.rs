@@ -84,7 +84,7 @@ r3e —— Rust 3D Engine
   --dump-asset PATH         导入 FBX 打印资产报告后退出（不建窗口）
   --particle-effect PATH    加载 RON 粒子特效
   --particle-node NAME      将特效绑定到指定场景节点
-  --particle-backend MODE   粒子模拟: cpu（默认）| wgpu
+  --particle-backend MODE   粒子模拟: cpu（默认）| wgpu | mixed（CPU 丝 + GPU 雾）
 
 场景选项（M1 场景保存）:
   --save-scene PATH         读入场景后按引擎写法保存到 PATH 并退出（不建窗口）

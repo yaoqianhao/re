@@ -1,0 +1,67 @@
+// FX-21A GPU 软粒子雾对比测试：径向渐变纹理 + additive + soft particle
+(
+    name: "FX21A GPU Fog Test",
+    seed: 421,
+    user_params: {},
+    color_gradients: {
+        // 丝头保色渐变：白色 + alpha 衰减（与 initial_color 相乘 → 底色不漂移），
+        // 覆盖 CPU 内置老化色（FX-22 教训：否则暖金末期被染橙红）
+        "gold_stay": (
+            points: [
+                (time: 0.0, color: (1.0, 1.0, 1.0, 1.0)),
+                (time: 0.7, color: (1.0, 1.0, 1.0, 0.85)),
+                (time: 1.0, color: (1.0, 1.0, 1.0, 0.0)),
+            ],
+        ),
+    },
+    emitters: [
+        // GPU 核心雾：径向渐变雾片，缓慢翻滚
+        (
+            id: "fog_gpu_core",
+            name: "GPU Fog Core",
+            track: Gpu,
+            capacity: 256,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.6,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 30.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.2, "life": 7.0,
+                  "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
+                  "cone_angle": 90.0}),
+                (id: "vortex", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
+                  "axis_x": 0.0, "axis_y": 1.0, "axis_z": 0.0,
+                  "strength": 0.4, "radial_strength": 0.0, "axial_strength": 0.0,
+                  "radius": 3.0}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("gold_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [(
+                id: "fog-gpu-sprite", kind: "sprite", enabled: true,
+                sprite_material: Some((
+                    texture_path: Some("fog_puff.png"),
+                    tint: (1.0, 0.62, 0.3, 0.35),
+                    blend_mode: "additive",
+                    emissive_intensity: 1.0,
+                    sub_uv_tiles: (1, 1),
+                    uv_scroll: (0.0, 0.0),
+                    soft_particle: true,
+                    soft_distance: 0.5,
+                    dissolve_amount: 0.0,
+                    dissolve_edge: 0.08,
+                )),
+            )],
+            initial_color: (1.0, 0.6, 0.28, 0.12),
+            initial_size: 1.2,
+        ),
+    ],
+)

@@ -11,6 +11,7 @@
 #   -c PATH    相机脚本（默认固定视角——避免 orbit 相机墙钟抖动穿模）
 #   -b         同时拍无特效基线并输出像素统计 diff（特效净贡献）
 #   -t X       时间缩放（默认 0.45，墙钟 ~27fps 时补偿到 60Hz 仿真节奏）
+#   -p MODE    粒子后端: cpu（默认）| wgpu | mixed（CPU 丝 + GPU 雾共存）
 #   -r         仅加载验证（--run-seconds 2），不截图
 #   -h         帮助
 #
@@ -38,6 +39,7 @@ CAMERA="assets/quality/stage3/fx21a_filaments_camera_fixed.rhai"
 FRAMES=420
 OUT=""
 TIMESCALE="0.45"
+BACKEND="cpu"
 WITH_BASELINE=0
 RUN_ONLY=0
 
@@ -52,6 +54,7 @@ while [ "$#" -gt 0 ]; do
         -s) SCENE="$2"; shift 2 ;;
         -c) CAMERA="$2"; shift 2 ;;
         -t) TIMESCALE="$2"; shift 2 ;;
+        -p) BACKEND="$2"; shift 2 ;;
         -b) WITH_BASELINE=1; shift ;;
         -r) RUN_ONLY=1; shift ;;
         -h) usage; exit 0 ;;
@@ -74,7 +77,7 @@ fi
 
 if [ "$RUN_ONLY" -eq 1 ]; then
     echo "== 仅加载验证: $RON =="
-    "$BIN" "$SCENE" "$CAMERA" --particle-effect "$RON" --run-seconds 2
+    "$BIN" "$SCENE" "$CAMERA" --particle-effect "$RON" --particle-backend "$BACKEND" --run-seconds 2
     echo "== 加载验证完成（2 秒无崩溃）=="
     exit 0
 fi
@@ -91,7 +94,7 @@ BASE="target/$(basename "$RON" .ron)_baseline.png"
     --capture-frame "$BASE" --capture-after "$FRAMES" --time-scale "$TIMESCALE" 2>&1 | grep -E 'capture|error|Error' || true
 
 echo "== 拍特效: $RON =="
-"$BIN" "$SCENE" "$CAMERA" --particle-effect "$RON" \
+"$BIN" "$SCENE" "$CAMERA" --particle-effect "$RON" --particle-backend "$BACKEND" \
     --capture-frame "$OUT" --capture-after "$FRAMES" --time-scale "$TIMESCALE" 2>&1 | grep -E 'capture|error|Error' || true
 
 [ -f "$OUT" ] || { echo "错误：截图未生成: $OUT" >&2; exit 1; }
