@@ -1,0 +1,71 @@
+// trigger_gather —— 触发器「聚拢态」样例（B9 散开/聚拢对）
+// ============================================================
+// 与 trigger_scatter.ron 配对：同一 seed、同一球面出生分布，
+// 唯一差异是 attractor.strength 符号（本样例 +6 向心聚拢，
+// 配对样例 -6 向外散开）。引擎用 rhai 脚本按 time 交叉切换两个
+// 实例的 Intensity（发射率），实现「触发器散开/聚拢」演出。
+//
+// 力场口径（沿用 filament.ron gather_probe 验证组）：
+//   - Sphere Surface 出生在 r=1.6 球面；
+//   - attractor strength +6：正值吸引，radius 2.2 有限作用域
+//     （留 0 会 1/d² 越靠近中心越猛，直坠堆积）；falloff 1 线性；
+//   - drag 1.2 限速，聚到中心附近不过冲甩出，缓慢堆积成团；
+//   - turbulence 0.12 保留一点散布，避免所有粒子一条直线冲进中心。
+// 渲染：sprite additive，暖金色；初始 size 0.05 便于静态截图判读。
+// 需 CPU 后端（sprite 两端都支持，脚本显式 cpu）。
+// ============================================================
+(
+    name: "FX21 Trigger Gather",
+    seed: 7319,
+    user_params: {},
+    color_gradients: {
+        "trigger_gold": (
+            points: [
+                (time: 0.0, color: (1.0, 1.0, 1.0, 1.0)),
+                (time: 0.7, color: (1.0, 1.0, 1.0, 0.85)),
+                (time: 1.0, color: (1.0, 1.0, 1.0, 0.0)),
+            ],
+        ),
+    },
+    emitters: [
+        (
+            id: "gather_core",
+            name: "Gather Core",
+            track: Cpu,
+            capacity: 256,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.2,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 90.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.2, "life": 2.8,
+                  "direction_x": 0.0, "direction_y": -1.0, "direction_z": 0.0,
+                  "cone_angle": 45.0}),
+                (id: "attractor", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
+                  "strength": 9.0, "radius": 3.0, "falloff": 1.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 1.6}),
+                (id: "turbulence", enabled: true, stage: ParticleUpdate,
+                 parameters: {"strength": 0.12}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("trigger_gold"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [
+                (id: "gather-sprite", kind: "sprite", enabled: true,
+                 material: "", size_multiplier: 1.0, mesh_path: None,
+                 blend_mode: "additive"),
+            ],
+            initial_color: (1.0, 0.72, 0.28, 0.7),
+            initial_size: 0.07,
+        ),
+    ],
+)
