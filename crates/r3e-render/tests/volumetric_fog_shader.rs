@@ -3,8 +3,9 @@
 //! `volfog.wgsl` 逐字搬运，本测试锁住两边的关键常量与函数体。
 
 use r3e_core::{
-    fbm3, fog_density_at, froxel_density_at, hash3, raymarch_fog, value_noise3, FroxelSettings,
-    VolumetricFogSettings, DEFAULT_VOLFOG_STEPS, MAX_VOLFOG_STEPS, VOLFOG_OCTAVES,
+    beam_light_visibility, fbm3, fog_density_at, froxel_density_at, hash3, hg_phase, raymarch_fog,
+    value_noise3, BeamScatteringSettings, FroxelSettings, VolumetricFogSettings,
+    DEFAULT_VOLFOG_STEPS, MAX_VOLFOG_STEPS, VOLFOG_OCTAVES,
 };
 
 const WGSL: &str = include_str!("../src/volfog.wgsl");
@@ -20,6 +21,9 @@ fn wgsl_has_all_formula_functions_and_two_passes() {
         "fn world_at",
         "fn raymarch_fog",
         "fn froxel_density_at",
+        "fn hg_phase",
+        "fn light_visibility",
+        "fn beam_inscatter",
         "var<storage, read> froxel_grid",
         "@fragment\nfn fs_raymarch",
         "@fragment\nfn fs_blend",
@@ -64,7 +68,9 @@ fn density_offset_and_blend_formula_match() {
     // alpha 混合的输入：scatter 与 coverage 由 WGSL 产出，rust 侧用 One/OneMinusSrcAlpha
     assert!(WGSL.contains("let shaped = n * n * (3.0 - 2.0 * n)"));
     assert!(WGSL.contains("params.fog0.x * shaped * hw"));
-    assert!(WGSL.contains("transmittance * a * params.scatter.rgb"));
+    assert!(WGSL.contains(
+        "transmittance * a * (params.scatter.rgb + beam_inscatter(rd, p))"
+    ));
 }
 
 #[test]
@@ -92,6 +98,68 @@ fn froxel_formula_linearization_and_strength_match_core() {
     assert_eq!(froxel_density_at(&f, &grid, [5.0, 0.0, 0.0]), 0.0);
     // 缺省 froxel 不参与任何计算。
     assert_eq!(froxel_density_at(&FroxelSettings::default(), &grid, [0.0; 3]), 0.0);
+}
+
+#[test]
+fn beam_single_scattering_formula_matches_core() {
+    // CPU/WGSL 同源的三段：HG 相函数、朝光遮挡积分、视线散射叠加。
+    for token in [
+        "let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 1e-4)",
+        "return (1.0 - g2) / (denom * sqrt(denom));",
+        "tau = tau + fog_density_at(q) * params.fog0.w * step_len;",
+        "return clamp(exp(-tau), 0.0, 1.0);",
+        "clamp(dot(rd, params.beam0.xyz), -1.0, 1.0)",
+        "params.beam1.rgb * (params.beam0.w * phase * light_visibility(p))",
+    ] {
+        assert!(WGSL.contains(token), "beam WGSL 缺少契约片段: {token}");
+    }
+    assert_eq!(hg_phase(0.0, 0.0), 1.0);
+    assert!(hg_phase(1.0, 0.45) > hg_phase(-1.0, 0.45));
+
+    // 同一条视线，把光方向翻转 180°：覆盖度不变、散射显著变化。
+    let s = VolumetricFogSettings {
+        density: 0.5,
+        beam: BeamScatteringSettings {
+            enabled: true,
+            intensity: 2.0,
+            shadow_steps: 0,
+            ..BeamScatteringSettings::default()
+        },
+        ..VolumetricFogSettings::default()
+    };
+    let toward = VolumetricFogSettings {
+        beam: BeamScatteringSettings {
+            direction: [0.0, 0.0, -1.0],
+            ..s.beam
+        },
+        ..s
+    };
+    let away = VolumetricFogSettings {
+        beam: BeamScatteringSettings {
+            direction: [0.0, 0.0, 1.0],
+            ..s.beam
+        },
+        ..s
+    };
+    let ro = [0.0, 0.0, 4.0];
+    let rd = [0.0, 0.0, -1.0];
+    let a = raymarch_fog(&toward, ro, rd, 12.0, 24, 0.0);
+    let b = raymarch_fog(&away, ro, rd, 12.0, 24, 0.0);
+    assert!((a.coverage - b.coverage).abs() < 1e-6);
+    assert!(a.scatter[0] > b.scatter[0] * 3.0);
+
+    // 朝光遮挡必须真的降低可见度。
+    let with_shadow = VolumetricFogSettings {
+        density: 0.8,
+        beam: BeamScatteringSettings {
+            enabled: true,
+            shadow_steps: 6,
+            shadow_length: 8.0,
+            ..BeamScatteringSettings::default()
+        },
+        ..VolumetricFogSettings::default()
+    };
+    assert!(beam_light_visibility(&with_shadow, None, [0.0, 0.0, 0.0], 0.0) < 1.0);
 }
 
 #[test]

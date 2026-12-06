@@ -25,6 +25,12 @@ struct VolFogParams {
     froxel0: vec4<f32>,
     // B7f: xyz = froxel 包围盒最大角, w = 每粒子密度贡献
     froxel1: vec4<f32>,
+    // B11: xyz = 指向光源的单位方向, w = 散射强度（0 = 关闭）
+    beam0: vec4<f32>,
+    // B11: rgb = 入射光色, w = HG 各向异性 g
+    beam1: vec4<f32>,
+    // B11: x = 朝光遮挡步进数, y = 遮挡射线长度
+    beam2: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: VolFogParams;
@@ -166,6 +172,39 @@ fn fog_density_at(wp: vec3<f32>) -> f32 {
     return params.fog0.x * shaped * hw + froxel_density_at(wp);
 }
 
+// B11: HG 相函数，1/4π 折进 intensity。与 core::hg_phase 逐字对应。
+fn hg_phase(cos_theta: f32, g: f32) -> f32 {
+    let g2 = g * g;
+    let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 1e-4);
+    return (1.0 - g2) / (denom * sqrt(denom));
+}
+
+// B11: 样本 → 光源方向的介质自遮挡积分，返回 exp(-τ)。
+// 复用 fog_density_at（程序噪声 + froxel），与 core::beam_light_visibility 逐字对应。
+fn light_visibility(p: vec3<f32>) -> f32 {
+    let steps = i32(params.beam2.x);
+    if steps <= 0 {
+        return 1.0;
+    }
+    let step_len = params.beam2.y / f32(steps);
+    var tau = 0.0;
+    for (var i = 0; i < steps; i = i + 1) {
+        let q = p + params.beam0.xyz * ((f32(i) + 0.5) * step_len);
+        tau = tau + fog_density_at(q) * params.fog0.w * step_len;
+    }
+    return clamp(exp(-tau), 0.0, 1.0);
+}
+
+// B11: 样本处的方向光入射散射辐亮度。
+fn beam_inscatter(rd: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
+    if params.beam0.w <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let cos_theta = clamp(dot(rd, params.beam0.xyz), -1.0, 1.0);
+    let phase = hg_phase(cos_theta, params.beam1.w);
+    return params.beam1.rgb * (params.beam0.w * phase * light_visibility(p));
+}
+
 // 屏幕 uv + NDC 深度 → 世界位置（DirectX 风格 NDC 深度 0..1）
 fn world_at(ndc: vec2<f32>, depth: f32) -> vec3<f32> {
     let p = params.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
@@ -185,7 +224,7 @@ fn raymarch_fog(ro: vec3<f32>, rd: vec3<f32>, max_dist: f32) -> vec4<f32> {
         let p = ro + rd * t;
         let d = fog_density_at(p);
         let a = clamp(1.0 - exp(-d * params.fog0.w * step_len), 0.0, 1.0);
-        scatter = scatter + transmittance * a * params.scatter.rgb;
+        scatter = scatter + transmittance * a * (params.scatter.rgb + beam_inscatter(rd, p));
         transmittance = transmittance * (1.0 - a);
     }
     return vec4<f32>(scatter, 1.0 - transmittance);

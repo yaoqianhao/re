@@ -241,6 +241,72 @@
       ],
       "type": "object"
     },
+    "BeamScatteringSettings": {
+      "description": "光束 raymarch（B11）的方向光单散射配置。缺省关闭，旧场景零迁移。\n\n与 B8 屏幕空间 god rays 的区别：本项在**密度场内部**逐样本求入射光，\n用 Henyey-Greenstein 相函数给出方向性，并沿「样本 → 光源」二次步进累积\n介质自身的光学厚度（`exp(-τ)`）。它复用 B7a/B7f 的同一份密度场与同一个\n半分辨率 raymarch pass，不是额外一套 HDR 混合。",
+      "properties": {
+        "anisotropy": {
+          "default": 0.44999998807907104,
+          "description": "HG 相函数的各向异性 g，收敛到 `[-0.9,0.9]`。正值前向散射。",
+          "format": "float",
+          "type": "number"
+        },
+        "direction": {
+          "default": [
+            0.41999998688697815,
+            0.8399999737739563,
+            0.33000001311302185
+          ],
+          "description": "从场景指向光源的世界方向（非单位向量会归一化）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "enabled": {
+          "default": false,
+          "description": "是否启用方向光单散射。缺省 false。",
+          "type": "boolean"
+        },
+        "intensity": {
+          "default": 1.0,
+          "description": "散射强度倍率，收敛到 `[0,16]`。0 等价关闭。",
+          "format": "float",
+          "type": "number"
+        },
+        "light_color": {
+          "default": [
+            1.0,
+            0.7200000286102295,
+            0.3499999940395355
+          ],
+          "description": "入射光颜色（线性 RGB）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "shadow_length": {
+          "default": 6.0,
+          "description": "二次遮挡射线长度（世界单位），收敛到 `[0.1,40]`。",
+          "format": "float",
+          "type": "number"
+        },
+        "shadow_steps": {
+          "default": 6,
+          "description": "朝光方向的二次遮挡步进数，收敛到 `[0,16]`。0 = 不做介质自遮挡。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "BloomSettings": {
       "description": "泛光（bloom）参数。",
       "properties": {
@@ -2228,6 +2294,27 @@
           "description": "吸收系数：`alpha = 1 - exp(-density·absorption·step_len)`。",
           "format": "float",
           "type": "number"
+        },
+        "beam": {
+          "$ref": "#/$defs/BeamScatteringSettings",
+          "default": {
+            "anisotropy": 0.44999998807907104,
+            "direction": [
+              0.41999998688697815,
+              0.8399999737739563,
+              0.33000001311302185
+            ],
+            "enabled": false,
+            "intensity": 1.0,
+            "light_color": [
+              1.0,
+              0.7200000286102295,
+              0.3499999940395355
+            ],
+            "shadow_length": 6.0,
+            "shadow_steps": 6
+          },
+          "description": "B11 光束 raymarch 的方向光单散射（缺省关闭）。"
         },
         "density": {
           "default": 0.0,

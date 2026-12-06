@@ -25,7 +25,7 @@ pub const VOLFOG_PASSES_PER_FRAME: u32 = 2;
 /// 散射图格式。16 位浮点线性 HDR：scatter 可能 >1（累加散射），8 位会切平。
 pub const SCATTER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
-/// 与 `volfog.wgsl` 的 `struct VolFogParams` 逐字段一致（176 字节，16 对齐）。
+/// 与 `volfog.wgsl` 的 `struct VolFogParams` 逐字段一致（224 字节，16 对齐）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct VolFogParams {
@@ -39,9 +39,15 @@ struct VolFogParams {
     froxel0: [f32; 4],
     // B7f: xyz = froxel 包围盒最大角, w = 每粒子密度贡献
     froxel1: [f32; 4],
+    // B11: xyz = 指向光源的单位方向, w = 散射强度（0 = 关闭）
+    beam0: [f32; 4],
+    // B11: rgb = 入射光色, w = HG 各向异性 g
+    beam1: [f32; 4],
+    // B11: x = 朝光遮挡步进数, y = 遮挡射线长度
+    beam2: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<VolFogParams>() == 176);
+const _: () = assert!(std::mem::size_of::<VolFogParams>() == 224);
 const _: () = assert!(std::mem::size_of::<VolFogParams>() % 16 == 0);
 
 /// 本帧实际提交的 L4 统计，供探针打印与测试。
@@ -55,6 +61,8 @@ pub struct VolFogStats {
     pub size: (u32, u32),
     /// 实际步进数。
     pub steps: u32,
+    /// B11：本帧是否提交方向光单散射项。
+    pub beam: bool,
 }
 
 pub struct VolFogPass {
@@ -386,6 +394,7 @@ impl VolFogPass {
                 passes: 0,
                 size: self.half_size,
                 steps: s.steps as u32,
+                beam: false,
             };
             return;
         }
@@ -436,6 +445,33 @@ impl VolFogPass {
                     s.froxel.strength
                 },
             ],
+            // B11：关闭时强度写 0，shader 的 beam_inscatter 早退（方向/颜色无关紧要）。
+            beam0: [
+                s.beam.direction[0],
+                s.beam.direction[1],
+                s.beam.direction[2],
+                if s.beam.is_neutral() {
+                    0.0
+                } else {
+                    s.beam.intensity
+                },
+            ],
+            beam1: [
+                s.beam.light_color[0],
+                s.beam.light_color[1],
+                s.beam.light_color[2],
+                s.beam.anisotropy,
+            ],
+            beam2: [
+                if s.beam.is_neutral() {
+                    0.0
+                } else {
+                    s.beam.shadow_steps as f32
+                },
+                s.beam.shadow_length,
+                0.0,
+                0.0,
+            ],
         };
         queue.write_buffer(&self.params_buffer, 0, bytemuck::bytes_of(&params));
 
@@ -479,6 +515,7 @@ impl VolFogPass {
             passes: VOLFOG_PASSES_PER_FRAME,
             size: self.half_size,
             steps: s.steps as u32,
+            beam: !s.beam.is_neutral(),
         };
         let _ = device; // 保留参数位以便未来接入 timestamp 查询
     }
@@ -674,8 +711,8 @@ mod tests {
 
     #[test]
     fn volfog_params_layout_matches_wgsl() {
-        // 64 (mat4) + 7×16 = 176 字节（B7f 后从 144 扩到 176）
-        assert_eq!(std::mem::size_of::<VolFogParams>(), 176);
+        // 64 (mat4) + 10×16 = 224 字节（B7f 后 176，B11 加 3×vec4 到 224）
+        assert_eq!(std::mem::size_of::<VolFogParams>(), 224);
         assert_eq!(std::mem::size_of::<VolFogParams>() % 16, 0);
     }
 
@@ -694,6 +731,10 @@ mod tests {
             "fn froxel_density_at",
             "var<storage, read> froxel_grid",
             "params.fog0.x * shaped * hw + froxel_density_at(wp)",
+            "fn hg_phase",
+            "fn light_visibility",
+            "fn beam_inscatter",
+            "params.scatter.rgb + beam_inscatter(rd, p)",
         ] {
             assert!(wgsl.contains(token), "WGSL 缺少契约片段: {token}");
         }

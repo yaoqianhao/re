@@ -127,6 +127,149 @@ impl FroxelSettings {
     }
 }
 
+/// 光束 raymarch（B11）的方向光单散射配置。缺省关闭，旧场景零迁移。
+///
+/// 与 B8 屏幕空间 god rays 的区别：本项在**密度场内部**逐样本求入射光，
+/// 用 Henyey-Greenstein 相函数给出方向性，并沿「样本 → 光源」二次步进累积
+/// 介质自身的光学厚度（`exp(-τ)`）。它复用 B7a/B7f 的同一份密度场与同一个
+/// 半分辨率 raymarch pass，不是额外一套 HDR 混合。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct BeamScatteringSettings {
+    /// 是否启用方向光单散射。缺省 false。
+    #[serde(default)]
+    pub enabled: bool,
+    /// 从场景指向光源的世界方向（非单位向量会归一化）。
+    #[serde(default = "default_beam_direction")]
+    pub direction: [f32; 3],
+    /// 入射光颜色（线性 RGB）。
+    #[serde(default = "default_beam_color")]
+    pub light_color: [f32; 3],
+    /// 散射强度倍率，收敛到 `[0,16]`。0 等价关闭。
+    #[serde(default = "default_beam_intensity")]
+    pub intensity: f32,
+    /// HG 相函数的各向异性 g，收敛到 `[-0.9,0.9]`。正值前向散射。
+    #[serde(default = "default_beam_anisotropy")]
+    pub anisotropy: f32,
+    /// 朝光方向的二次遮挡步进数，收敛到 `[0,16]`。0 = 不做介质自遮挡。
+    #[serde(default = "default_beam_shadow_steps")]
+    pub shadow_steps: u32,
+    /// 二次遮挡射线长度（世界单位），收敛到 `[0.1,40]`。
+    #[serde(default = "default_beam_shadow_length")]
+    pub shadow_length: f32,
+}
+
+fn default_beam_direction() -> [f32; 3] {
+    [0.42, 0.84, 0.33]
+}
+fn default_beam_color() -> [f32; 3] {
+    [1.0, 0.72, 0.35]
+}
+fn default_beam_intensity() -> f32 {
+    1.0
+}
+fn default_beam_anisotropy() -> f32 {
+    0.45
+}
+fn default_beam_shadow_steps() -> u32 {
+    6
+}
+fn default_beam_shadow_length() -> f32 {
+    6.0
+}
+
+impl Default for BeamScatteringSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            direction: default_beam_direction(),
+            light_color: default_beam_color(),
+            intensity: default_beam_intensity(),
+            anisotropy: default_beam_anisotropy(),
+            shadow_steps: default_beam_shadow_steps(),
+            shadow_length: default_beam_shadow_length(),
+        }
+    }
+}
+
+impl BeamScatteringSettings {
+    /// 收敛非法输入；方向退化（非有限 / 零向量）时整向量回落缺省。
+    pub fn sanitized(self) -> Self {
+        let unit = |v: f32, d: f32, lo: f32, hi: f32| -> f32 {
+            if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                d
+            }
+        };
+        let color = [
+            if self.light_color[0].is_finite() {
+                self.light_color[0].max(0.0)
+            } else {
+                default_beam_color()[0]
+            },
+            if self.light_color[1].is_finite() {
+                self.light_color[1].max(0.0)
+            } else {
+                default_beam_color()[1]
+            },
+            if self.light_color[2].is_finite() {
+                self.light_color[2].max(0.0)
+            } else {
+                default_beam_color()[2]
+            },
+        ];
+        let dir = [
+            if self.direction[0].is_finite() {
+                self.direction[0]
+            } else {
+                default_beam_direction()[0]
+            },
+            if self.direction[1].is_finite() {
+                self.direction[1]
+            } else {
+                default_beam_direction()[1]
+            },
+            if self.direction[2].is_finite() {
+                self.direction[2]
+            } else {
+                default_beam_direction()[2]
+            },
+        ];
+        let len2 = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2];
+        let dir = if len2 > 1e-8 {
+            let inv = 1.0 / len2.sqrt();
+            [dir[0] * inv, dir[1] * inv, dir[2] * inv]
+        } else {
+            let d = default_beam_direction();
+            let inv = 1.0 / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            [d[0] * inv, d[1] * inv, d[2] * inv]
+        };
+        Self {
+            enabled: self.enabled,
+            direction: dir,
+            light_color: color,
+            intensity: unit(self.intensity, default_beam_intensity(), 0.0, 16.0),
+            anisotropy: unit(self.anisotropy, default_beam_anisotropy(), -0.9, 0.9),
+            shadow_steps: if self.shadow_steps <= 16 {
+                self.shadow_steps
+            } else {
+                16
+            },
+            shadow_length: unit(
+                self.shadow_length,
+                default_beam_shadow_length(),
+                0.1,
+                40.0,
+            ),
+        }
+    }
+
+    /// 关闭态：整段光束散射不参与计算。
+    pub fn is_neutral(&self) -> bool {
+        !self.enabled || self.intensity <= 0.0
+    }
+}
+
 /// 线性化 3D 格：x 最快，随后 y、z。
 pub fn froxel_cell_index(cell: [u32; 3], dim: u32) -> u32 {
     (cell[2] * dim + cell[1]) * dim + cell[0]
@@ -165,6 +308,9 @@ pub struct VolumetricFogSettings {
     /// B7f froxel 粒子密度场（缺省关闭）。
     #[serde(default)]
     pub froxel: FroxelSettings,
+    /// B11 光束 raymarch 的方向光单散射（缺省关闭）。
+    #[serde(default)]
+    pub beam: BeamScatteringSettings,
 }
 
 fn default_scatter_color() -> [f32; 3] {
@@ -205,6 +351,7 @@ impl Default for VolumetricFogSettings {
             max_distance: default_max_distance(),
             steps: default_steps(),
             froxel: FroxelSettings::default(),
+            beam: BeamScatteringSettings::default(),
         }
     }
 }
@@ -265,6 +412,7 @@ impl VolumetricFogSettings {
                 default_steps()
             },
             froxel: self.froxel.sanitized(),
+            beam: self.beam.sanitized(),
         }
     }
 
@@ -410,7 +558,47 @@ pub fn froxel_density_at(f: &FroxelSettings, grid: &[u32], wp: [f32; 3]) -> f32 
     f.strength * sum
 }
 
-/// 带 froxel 密度场的视线积分。`grid = None` 退化为纯程序噪声场（B7a 行为不变）。
+/// Henyey-Greenstein 相函数。常量 1/4π 折进 `intensity`，让调参落在直观量级。
+/// 与 WGSL `hg_phase` 逐字对应。
+pub fn hg_phase(cos_theta: f32, g: f32) -> f32 {
+    let g2 = g * g;
+    let denom = (1.0 + g2 - 2.0 * g * cos_theta).max(1e-4);
+    (1.0 - g2) / (denom * denom.sqrt())
+}
+
+/// 从样本朝光源做二次密度步进，返回介质自遮挡透射率 `exp(-τ)`。
+/// 与 WGSL `light_visibility` 逐字对应；`shadow_steps = 0` 时恒为 1。
+pub fn beam_light_visibility(
+    settings: &VolumetricFogSettings,
+    grid: Option<&[u32]>,
+    p: [f32; 3],
+    time: f32,
+) -> f32 {
+    let b = &settings.beam;
+    if b.is_neutral() || b.shadow_steps == 0 {
+        return 1.0;
+    }
+    let n = b.shadow_steps;
+    let step = b.shadow_length / n as f32;
+    let mut tau = 0.0f32;
+    for i in 0..n {
+        let t = (i as f32 + 0.5) * step;
+        let q = [
+            p[0] + b.direction[0] * t,
+            p[1] + b.direction[1] * t,
+            p[2] + b.direction[2] * t,
+        ];
+        let mut d = fog_density_at(settings, q, time);
+        if let Some(grid) = grid {
+            d += froxel_density_at(&settings.froxel, grid, q);
+        }
+        tau += d * settings.absorption * step;
+    }
+    (-tau).exp().clamp(0.0, 1.0)
+}
+
+/// 带 froxel 密度场与方向光单散射的视线积分。
+/// `grid = None` 退化为纯程序噪声场（B7a 行为不变）；`beam` 关闭时散射项为常色（B7a/B7f 行为不变）。
 pub fn raymarch_fog_with_froxel(
     settings: &VolumetricFogSettings,
     grid: Option<&[u32]>,
@@ -428,6 +616,19 @@ pub fn raymarch_fog_with_froxel(
     }
     let n = steps.clamp(1, MAX_VOLFOG_STEPS);
     let step_len = max_dist / n as f32;
+    let beam = &settings.beam;
+    let beam_on = !beam.is_neutral();
+    let cos_theta = if beam_on {
+        (rd[0] * beam.direction[0] + rd[1] * beam.direction[1] + rd[2] * beam.direction[2])
+            .clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let phase = if beam_on {
+        hg_phase(cos_theta, beam.anisotropy)
+    } else {
+        0.0
+    };
     let mut transmittance = 1.0f32;
     let mut scatter = [0.0f32; 3];
     for i in 0..n {
@@ -438,8 +639,14 @@ pub fn raymarch_fog_with_froxel(
             d += froxel_density_at(&settings.froxel, grid, p);
         }
         let a = (1.0 - (-d * settings.absorption * step_len).exp()).clamp(0.0, 1.0);
+        // 环境散射项保持不变，方向光单散射叠加其上（同一透射率、同一步长）。
+        let gain = if beam_on {
+            beam.intensity * phase * beam_light_visibility(settings, grid, p, time)
+        } else {
+            0.0
+        };
         for c in 0..3 {
-            scatter[c] += transmittance * a * settings.scatter_color[c];
+            scatter[c] += transmittance * a * (settings.scatter_color[c] + beam.light_color[c] * gain);
         }
         transmittance *= 1.0 - a;
     }
@@ -648,5 +855,143 @@ mod tests {
         assert_eq!(bad.bounds_min, default_froxel_min());
         assert_eq!(bad.bounds_max, default_froxel_max());
         assert_eq!(bad.strength, default_froxel_strength());
+    }
+
+    #[test]
+    fn beam_defaults_are_neutral_and_zero_migration() {
+        // 旧场景缺段 → default → beam 关闭，视线积分回到 B7a 常色散射。
+        let legacy: VolumetricFogSettings = serde_json::from_str("{}").unwrap();
+        assert!(legacy.beam.is_neutral());
+        assert_eq!(legacy, VolumetricFogSettings::default());
+        let s = VolumetricFogSettings {
+            density: 0.6,
+            ..VolumetricFogSettings::default()
+        };
+        let with_beam = VolumetricFogSettings {
+            beam: BeamScatteringSettings {
+                enabled: true,
+                intensity: 0.0,
+                ..BeamScatteringSettings::default()
+            },
+            ..s
+        };
+        assert_eq!(
+            raymarch_fog(&s, [0.0, 0.0, 4.0], [0.0, 0.0, -1.0], 12.0, 24, 0.0),
+            raymarch_fog(&with_beam, [0.0, 0.0, 4.0], [0.0, 0.0, -1.0], 12.0, 24, 0.0)
+        );
+    }
+
+    #[test]
+    fn hg_phase_is_forward_peaked_and_isotropic_at_zero() {
+        assert!((hg_phase(0.0, 0.0) - 1.0).abs() < 1e-6);
+        let g = 0.45;
+        let fwd = hg_phase(1.0, g);
+        let side = hg_phase(0.0, g);
+        let back = hg_phase(-1.0, g);
+        assert!(fwd > side && side > back, "前向散射应最强: {fwd}/{side}/{back}");
+        assert!(fwd > 4.0 && back < 0.4);
+        // 负 g 是后向散射，方向正好相反。
+        assert!(hg_phase(-1.0, -g) > hg_phase(1.0, -g));
+    }
+
+    #[test]
+    fn beam_visibility_decreases_with_shadow_length_and_steps() {
+        let base = VolumetricFogSettings {
+            density: 0.8,
+            beam: BeamScatteringSettings {
+                enabled: true,
+                ..BeamScatteringSettings::default()
+            },
+            ..VolumetricFogSettings::default()
+        };
+        let p = [0.0, 0.0, 0.0];
+        let no_shadow = VolumetricFogSettings {
+            beam: BeamScatteringSettings {
+                shadow_steps: 0,
+                ..base.beam
+            },
+            ..base
+        };
+        assert_eq!(beam_light_visibility(&no_shadow, None, p, 0.0), 1.0);
+        let short = VolumetricFogSettings {
+            beam: BeamScatteringSettings {
+                shadow_steps: 4,
+                shadow_length: 1.0,
+                ..base.beam
+            },
+            ..base
+        };
+        let long = VolumetricFogSettings {
+            beam: BeamScatteringSettings {
+                shadow_steps: 4,
+                shadow_length: 8.0,
+                ..base.beam
+            },
+            ..base
+        };
+        let v_short = beam_light_visibility(&short, None, p, 0.0);
+        let v_long = beam_light_visibility(&long, None, p, 0.0);
+        assert!(v_short <= 1.0 && v_long < v_short, "更长遮挡路径应更暗: {v_short}/{v_long}");
+    }
+
+    #[test]
+    fn beam_scattering_depends_on_light_direction_not_only_density() {
+        let s = VolumetricFogSettings {
+            density: 0.5,
+            beam: BeamScatteringSettings {
+                enabled: true,
+                intensity: 2.0,
+                shadow_steps: 0,
+                ..BeamScatteringSettings::default()
+            },
+            ..VolumetricFogSettings::default()
+        };
+        let ro = [0.0, 0.0, 4.0];
+        let rd = [0.0, 0.0, -1.0];
+        let toward = VolumetricFogSettings {
+            beam: BeamScatteringSettings {
+                direction: [0.0, 0.0, -1.0],
+                ..s.beam
+            },
+            ..s
+        };
+        let away = VolumetricFogSettings {
+            beam: BeamScatteringSettings {
+                direction: [0.0, 0.0, 1.0],
+                ..s.beam
+            },
+            ..s
+        };
+        let a = raymarch_fog(&toward, ro, rd, 12.0, 24, 0.0);
+        let b = raymarch_fog(&away, ro, rd, 12.0, 24, 0.0);
+        assert!((a.coverage - b.coverage).abs() < 1e-6, "方向不应改变吸收/覆盖度");
+        assert!(a.scatter[0] > b.scatter[0] * 3.0, "朝光的散射应显著更强");
+    }
+
+    #[test]
+    fn beam_sanitizes_bad_values() {
+        let b = BeamScatteringSettings {
+            enabled: true,
+            direction: [0.0, 0.0, 0.0],
+            light_color: [f32::NAN, -1.0, 0.5],
+            intensity: f32::NAN,
+            anisotropy: 9.0,
+            shadow_steps: 999,
+            shadow_length: -3.0,
+        }
+        .sanitized();
+        assert!(b.direction.iter().all(|v| v.is_finite()));
+        assert!(((b.direction[0] * b.direction[0]
+            + b.direction[1] * b.direction[1]
+            + b.direction[2] * b.direction[2])
+            - 1.0)
+            .abs()
+            < 1e-5);
+        // NaN 通道回落缺省暖光的 R=1.0；负通道夹到 0；有效通道原样保留。
+        assert_eq!(b.light_color, [1.0, 0.0, 0.5]);
+        assert_eq!(b.intensity, default_beam_intensity());
+        assert_eq!(b.anisotropy, 0.9);
+        assert_eq!(b.shadow_steps, 16);
+        assert_eq!(b.shadow_length, 0.1);
     }
 }

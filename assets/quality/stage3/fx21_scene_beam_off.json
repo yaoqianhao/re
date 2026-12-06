@@ -1,0 +1,291 @@
+{
+ "name": "fx21-b11-beam-raymarch-on",
+ "background": [
+  0.01,
+  0.012,
+  0.018,
+  1.0
+ ],
+ "camera": {
+  "position": [
+   4.2,
+   2.4,
+   6.4
+  ],
+  "target": [
+   0.0,
+   1.4,
+   0.0
+  ],
+  "fov": 50.0
+ },
+ "light": {
+  "direction": [
+   -0.4,
+   -0.85,
+   -0.3
+  ],
+  "color": [
+   1.0,
+   0.96,
+   0.9
+  ],
+  "intensity": 0.55,
+  "ambient": [
+   0.05,
+   0.055,
+   0.07
+  ],
+  "shadow": {
+   "enabled": true,
+   "size": 2048,
+   "ortho_size": 0.0,
+   "bias": 0.0015,
+   "normal_bias": 1.5,
+   "distance": 2.0,
+   "strength": 0.85
+  }
+ },
+ "environment": {
+  "sky_zenith": [
+   0.012,
+   0.016,
+   0.026
+  ],
+  "sky_horizon": [
+   0.02,
+   0.022,
+   0.03
+  ],
+  "ground": [
+   0.02,
+   0.018,
+   0.016
+  ],
+  "sun_dir": [
+   0.42,
+   0.84,
+   0.33
+  ],
+  "sun_color": [
+   1.0,
+   0.95,
+   0.86
+  ],
+  "sun_intensity": 0.35,
+  "intensity": 0.35
+ },
+ "postfx": {
+  "exposure": 0.5,
+  "tonemap": "aces",
+  "bloom": {
+   "enabled": true,
+   "threshold": 1.0,
+   "knee": 0.5,
+   "intensity": 0.18
+  },
+  "fxaa": true
+ },
+ "objects": [
+  {
+   "name": "ground",
+   "mesh": "cube",
+   "position": [
+    0.0,
+    -0.05,
+    0.0
+   ],
+   "scale": [
+    8.0,
+    0.1,
+    8.0
+   ],
+   "color": [
+    0.16,
+    0.15,
+    0.14,
+    1.0
+   ],
+   "material": {
+    "metallic": 0.05,
+    "roughness": 0.85
+   }
+  },
+  {
+   "name": "energy_anchor",
+   "mesh": "cube",
+   "position": [
+    0.0,
+    1.4,
+    0.0
+   ],
+   "scale": [
+    0.24,
+    0.24,
+    0.24
+   ],
+   "color": [
+    0.1,
+    0.1,
+    0.12,
+    1.0
+   ],
+   "material": {
+    "metallic": 0.3,
+    "roughness": 0.4
+   }
+  },
+  {
+   "name": "ray_blocker_0",
+   "mesh": "cube",
+   "position": [
+    -1.7,
+    0.95,
+    0.9
+   ],
+   "scale": [
+    0.16,
+    2.1,
+    0.16
+   ],
+   "color": [
+    0.1,
+    0.1,
+    0.09,
+    1.0
+   ],
+   "material": {
+    "metallic": 0.0,
+    "roughness": 0.85
+   }
+  },
+  {
+   "name": "ray_blocker_1",
+   "mesh": "cube",
+   "position": [
+    -0.9,
+    0.95,
+    0.9
+   ],
+   "scale": [
+    0.16,
+    2.1,
+    0.16
+   ],
+   "color": [
+    0.1,
+    0.1,
+    0.09,
+    1.0
+   ],
+   "material": {
+    "metallic": 0.0,
+    "roughness": 0.85
+   }
+  },
+  {
+   "name": "ray_blocker_2",
+   "mesh": "cube",
+   "position": [
+    -0.1,
+    0.95,
+    0.9
+   ],
+   "scale": [
+    0.16,
+    2.1,
+    0.16
+   ],
+   "color": [
+    0.1,
+    0.1,
+    0.09,
+    1.0
+   ],
+   "material": {
+    "metallic": 0.0,
+    "roughness": 0.85
+   }
+  },
+  {
+   "name": "ray_blocker_3",
+   "mesh": "cube",
+   "position": [
+    0.7,
+    0.95,
+    0.9
+   ],
+   "scale": [
+    0.16,
+    2.1,
+    0.16
+   ],
+   "color": [
+    0.1,
+    0.1,
+    0.09,
+    1.0
+   ],
+   "material": {
+    "metallic": 0.0,
+    "roughness": 0.85
+   }
+  },
+  {
+   "name": "ray_blocker_4",
+   "mesh": "cube",
+   "position": [
+    1.5,
+    0.95,
+    0.9
+   ],
+   "scale": [
+    0.16,
+    2.1,
+    0.16
+   ],
+   "color": [
+    0.1,
+    0.1,
+    0.09,
+    1.0
+   ],
+   "material": {
+    "metallic": 0.0,
+    "roughness": 0.85
+   }
+  }
+ ],
+ "volumetric_fog": {
+  "density": 0.08,
+  "scatter_color": [
+   0.08,
+   0.07,
+   0.06
+  ],
+  "noise_scale": 0.6,
+  "time_scale": 0.0,
+  "absorption": 1.0,
+  "height_top": 5.0,
+  "height_falloff": 2.2,
+  "max_distance": 14.0,
+  "steps": 20,
+  "beam": {
+   "enabled": false,
+   "direction": [
+    0.42,
+    0.84,
+    0.33
+   ],
+   "light_color": [
+    1.0,
+    0.7,
+    0.32
+   ],
+   "intensity": 0.25,
+   "anisotropy": -0.35,
+   "shadow_steps": 6,
+   "shadow_length": 8.0
+  }
+ }
+}
