@@ -14,6 +14,8 @@ pub struct GpuParticleFrame {
     pub effect: Arc<EffectAsset>,
     pub schedules: Vec<GpuEmitterSchedule>,
     pub dt: Option<f32>,
+    /// 全局仿真时间（秒），驱动呼吸脉动与噪声翻涌。
+    pub time: f32,
     pub transform: glam::Mat4,
     pub visible: bool,
 }
@@ -74,6 +76,10 @@ struct DrawParams {
     fog2: [f32; 4],
     // x = fog_bottom, y = fog_top, z = fog_feather, w = fog_cone_angle(deg)
     fog3: [f32; 4],
+    // B3: x = fog_noise_scale, y = fog_noise_strength, z = time, w = spare
+    fog4: [f32; 4],
+    // B3: x = pulse_amplitude, y = pulse_frequency, z = pulse_speed, w = spare
+    anim: [f32; 4],
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -451,6 +457,7 @@ impl GpuParticlePass {
                 errors.push((id, error));
                 continue;
             }
+            let frame_time = instance.frame.time;
             for (emitter_index, size_multiplier, mat, blend, tex_view, use_texture) in
                 resolved_draws
             {
@@ -496,6 +503,18 @@ impl GpuParticlePass {
                         mat.fog_top,
                         mat.fog_feather,
                         mat.fog_cone_angle,
+                    ],
+                    fog4: [
+                        mat.fog_noise_scale,
+                        mat.fog_noise_strength,
+                        frame_time,
+                        0.0,
+                    ],
+                    anim: [
+                        mat.fog_pulse_amplitude,
+                        mat.fog_pulse_frequency,
+                        mat.fog_pulse_speed,
+                        0.0,
                     ],
                     emitter_index: emitter_index as u32,
                     emitter_count: effect.emitters.len() as u32,
@@ -592,6 +611,24 @@ mod tests {
     }
 
     #[test]
+    fn b3_shader_has_noise_pulse_and_anim_uniforms() {
+        let src = include_str!("gpu_particle.wgsl");
+        // NoiseCarved 分支 + 呼吸脉动 + 时间 varying + B3 uniform 字段齐全。
+        for token in [
+            "fog_mode == 8u",
+            "fog_noise_alpha",
+            "fog_pulse_brightness",
+            "fog4: vec4<f32>",
+            "anim: vec4<f32>",
+            "@location(4) age: f32",
+        ] {
+            assert!(src.contains(token), "WGSL 缺少 B3 标记: {token}");
+        }
+        // DrawParams 布局仍满足 16 字节对齐。
+        assert_eq!(std::mem::size_of::<DrawParams>() % 16, 0);
+    }
+
+    #[test]
     fn blend_mode_parsing_accepts_supported_and_rejects_unsupported() {
         assert_eq!(ParticleBlend::from_str("alpha"), Ok(ParticleBlend::Alpha));
         assert_eq!(
@@ -631,6 +668,7 @@ mod tests {
             id,
             generation,
             dt,
+            time: 0.0,
             effect: Arc::clone(&effect),
             schedules: vec![GpuEmitterSchedule {
                 emitter_index: 0,
@@ -750,6 +788,11 @@ mod tests {
             fog_top: 3.0,
             fog_feather: 0.35,
             fog_cone_angle: 30.0,
+            fog_noise_scale: 4.0,
+            fog_noise_strength: 0.6,
+            fog_pulse_amplitude: 0.0,
+            fog_pulse_frequency: 1.0,
+            fog_pulse_speed: 1.0,
             emissive_intensity: 3.0,
             soft_distance: 0.75,
             sub_uv_tiles: [2, 2],
@@ -767,6 +810,7 @@ mod tests {
                 burst_count: 0,
             }],
             dt: Some(0.1),
+            time: 0.0,
             transform: glam::Mat4::IDENTITY,
             visible: true,
         };
@@ -787,6 +831,7 @@ mod tests {
                 burst_count: 0,
             }],
             dt: Some(0.1),
+            time: 0.0,
             transform: glam::Mat4::IDENTITY,
             visible: true,
         };
@@ -807,6 +852,7 @@ mod tests {
                 burst_count: 0,
             }],
             dt: Some(0.1),
+            time: 0.0,
             transform: glam::Mat4::IDENTITY,
             visible: true,
         };
@@ -907,6 +953,7 @@ mod tests {
             id: 1,
             generation: 0,
             dt: Some(0.016),
+            time: 0.0,
             effect: Arc::clone(&effect),
             schedules: vec![GpuEmitterSchedule {
                 emitter_index: 0,
@@ -978,6 +1025,7 @@ mod tests {
                                 id: 1,
                                 generation: 0,
                                 dt: Some(0.016),
+                                time: 0.0,
                                 effect: Arc::clone(&effect),
                                 schedules: vec![GpuEmitterSchedule {
                                     emitter_index: 0,
@@ -1011,6 +1059,7 @@ mod tests {
                         id: 1,
                         generation: 0,
                         dt: Some(0.016),
+                        time: 0.0,
                         effect: Arc::clone(&effect),
                         schedules: vec![GpuEmitterSchedule {
                             emitter_index: 0,
@@ -1340,6 +1389,7 @@ mod tests {
                             id: 1,
                             generation: 0,
                             dt: Some(0.05),
+                            time: 0.0,
                             effect: Arc::clone(effect),
                             // 单粒子 one-shot burst：age 随步数精确可控。
                             schedules: vec![GpuEmitterSchedule {
@@ -1367,6 +1417,7 @@ mod tests {
                         id: 1,
                         generation: 0,
                         dt: None,
+                        time: 0.0,
                         effect: Arc::clone(effect),
                         schedules: vec![GpuEmitterSchedule {
                             emitter_index: 0,
@@ -1660,6 +1711,7 @@ mod tests {
                         id: 1,
                         generation: 0,
                         dt: Some(0.05),
+                        time: 0.0,
                         effect: Arc::clone(effect),
                         schedules: vec![GpuEmitterSchedule {
                             emitter_index: 0,

@@ -36,6 +36,10 @@ struct DrawParams {
     fog2: vec4<f32>,
     // x = fog_bottom, y = fog_top, z = fog_feather, w = fog_cone_angle(deg)
     fog3: vec4<f32>,
+    // B3: x = fog_noise_scale, y = fog_noise_strength, z = time, w = spare
+    fog4: vec4<f32>,
+    // B3: x = pulse_amplitude, y = pulse_frequency, z = pulse_speed, w = spare
+    anim: vec4<f32>,
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -57,6 +61,8 @@ struct VertexOutput {
     @location(2) tex_uv: vec2<f32>,
     // B2 Height：粒子世界 Y，从 vs 的 world 变换中心传入。
     @location(3) world_y: f32,
+    // B3 呼吸脉动：粒子年龄，驱动 brightness = 1 + amp·cos(TAU·(age·freq − speed·t))。
+    @location(4) age: f32,
 };
 
 @vertex
@@ -91,6 +97,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u
     output.local_uv = local_uv;
     output.tex_uv = tex_uv;
     output.world_y = center.y;
+    output.age = age;
     return output;
 }
 
@@ -109,6 +116,56 @@ fn fog_height_band(coord: f32, bottom: f32, top: f32, feather: f32) -> f32 {
     let lower = (coord - bottom + f) / max(f, 1e-4);
     let upper = (hi - coord + f) / max(f, 1e-4);
     return clamp(lower, 0.0, 1.0) * clamp(upper, 0.0, 1.0);
+}
+
+// ---- B3 噪声侵蚀：与 particle_core::fog_noise_alpha / fog_hash / value_noise 逐字对应 ----
+fn fog_hash(ix: i32, iy: i32) -> f32 {
+    var n: u32 = bitcast<u32>(ix) * 374761393u ^ bitcast<u32>(iy) * 668265263u;
+    n = (n ^ (n >> 13u)) * 1274126177u;
+    n = n ^ (n >> 16u);
+    return f32(n) / 4294967296.0;
+}
+
+fn fog_smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = clamp((x - edge0) / max(edge1 - edge0, 1e-5), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+fn fog_value_noise(p: vec2<f32>) -> f32 {
+    let ix = floor(p.x);
+    let iy = floor(p.y);
+    let fx = p.x - ix;
+    let fy = p.y - iy;
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uy = fy * fy * (3.0 - 2.0 * fy);
+    let ixi = i32(ix);
+    let iyi = i32(iy);
+    let a = fog_hash(ixi, iyi);
+    let b = fog_hash(ixi + 1, iyi);
+    let c = fog_hash(ixi, iyi + 1);
+    let d = fog_hash(ixi + 1, iyi + 1);
+    let top = a + (b - a) * ux;
+    let bottom = c + (d - c) * ux;
+    return top + (bottom - top) * uy;
+}
+
+fn fog_noise_alpha(uv: vec2<f32>, time: f32) -> f32 {
+    let strength = clamp(params.fog4.y, 0.0, 1.0);
+    if strength <= 0.0 { return 1.0; }
+    let scale = max(params.fog4.x, 0.01);
+    let sp = uv * scale + params.uv_anim.xy * time * scale;
+    var n = fog_value_noise(sp);
+    n = (n - 0.5) * 2.2 + 0.5;
+    let threshold = strength - 0.5;
+    return fog_smoothstep(threshold - 0.3, threshold + 0.3, n);
+}
+
+// 呼吸脉动亮度：与 particle_core::fog_pulse_brightness 同一公式。
+fn fog_pulse_brightness(age: f32, time: f32) -> f32 {
+    let amp = params.anim.x;
+    if amp <= 0.0 { return 1.0; }
+    let phase = 6.2831853 * (age * params.anim.y - params.anim.z * time);
+    return 1.0 + amp * cos(phase);
 }
 
 @fragment
@@ -192,6 +249,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let slope = tan(clamp(params.fog3.w, 1.0, 89.0) * 3.14159265 / 180.0);
         let cone = select(1.0 - clamp(side / max(along * slope, 1e-4), 0.0, 1.0), 0.0, along <= 0.0);
         fog_shape = cone * fog_soft_falloff(length(uv), params.material.y);
+    } else if fog_mode == 8u {
+        // NoiseCarved：径向软边 × 确定性值噪声侵蚀，噪声相位随 uv_scroll·time 翻涌。
+        fog_shape = fog_soft_falloff(length(uv), params.material.y)
+            * fog_noise_alpha(uv, params.fog4.z);
     }
 
     // B1 距离淡出：按片元视深线性 fade-in，near 之前全隐、far 之后全显。
@@ -205,7 +266,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         distance_fade = clamp((view_depth - fade_near) / (fade_far - fade_near), 0.0, 1.0);
     }
 
-    let rgb = input.color.rgb * params.tint.rgb * texel.rgb * params.material.x;
+    // B3 呼吸脉动：复用 trail pulse 公式，只调制 RGB（alpha 由形状/渐变负责）。
+    let pulse = fog_pulse_brightness(input.age, params.fog4.z);
+    let rgb = input.color.rgb * params.tint.rgb * texel.rgb * params.material.x * pulse;
     let alpha = clamp(
         input.color.a * params.tint.a * texel.a * dissolve_alpha * soft_fade * fog_shape * distance_fade,
         0.0,

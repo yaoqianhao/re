@@ -579,6 +579,7 @@ impl ParticleSystem {
                     effect: Arc::clone(&instance.effect),
                     schedules,
                     dt: instance.gpu_step.take(),
+                    time: scene.time,
                     transform: node_transform.unwrap_or(Mat4::IDENTITY) * instance.transform,
                     visible: node_transform.is_some(),
                 })
