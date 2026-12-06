@@ -1,6 +1,9 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
-use r3e_core::{AssetId, EnvironmentSettings, LocalLight, MAX_CASCADES};
+use r3e_core::{
+    AssetId, EnvironmentSettings, FogVolume, FogVolumeShape, LocalLight, MAX_CASCADES,
+    MAX_FOG_VOLUMES,
+};
 
 use crate::pbr::SurfaceKey;
 
@@ -86,10 +89,10 @@ impl MaterialKey {
     }
 }
 
-/// 全局相机 / 光照 uniform。416 字节，16 字节对齐。
+/// 全局相机 / 光照 uniform。624 字节，16 字节对齐。
 ///
 /// 布局必须与 `shader.wgsl` 的 `Camera` 逐字段一致：
-/// 相机矩阵 → 光照 → 环境探针 → 9 项球谐 → L3 场景雾 3 vec4。
+/// 相机矩阵 → 光照 → 环境探针 → 9 项球谐 → L3 场景雾 3 vec4 → B6 雾体积 13 vec4。
 /// 环境探针部分只有在 `env_horizon.w > 0.5` 时才被着色器采用，否则退回 `ambient` 常数项，
 /// 因此老场景（不写 `environment`）的画面与扩展十二之前逐像素一致。
 #[repr(C)]
@@ -125,6 +128,49 @@ pub(crate) struct CameraUniform {
     pub(crate) fog_params: [f32; 4],
     /// xyz = 吸收色（线性 RGB，远处偏色），w = height（雾顶世界 Y）
     pub(crate) fog_extinction: [f32; 4],
+    // ---- B6 L3 雾体积（1 + 4×3 vec4 = 208 字节；与两处 shader 末尾逐字段一致）----
+    /// x = 有效体积数，yzw 保留
+    pub(crate) fog_volume_count: [f32; 4],
+    /// 每种体积 3 个 vec4：center.xyz+shape / extents.xyz+feather / color.rgb+density
+    pub(crate) fog_volumes: [[f32; 4]; MAX_FOG_VOLUMES * 3],
+}
+
+/// 把场景雾体积打包成 uniform。关闭态 / 超上限的体积被过滤，count 写实际数量。
+pub(crate) fn pack_fog_volumes(
+    volumes: &[FogVolume],
+) -> ([f32; 4], [[f32; 4]; MAX_FOG_VOLUMES * 3]) {
+    let mut out = [[0.0f32; 4]; MAX_FOG_VOLUMES * 3];
+    let mut count = 0;
+    for v in volumes {
+        let v = v.sanitized();
+        if v.is_neutral() || count >= MAX_FOG_VOLUMES {
+            continue;
+        }
+        let i = count * 3;
+        out[i] = [
+            v.center[0],
+            v.center[1],
+            v.center[2],
+            v.shape.as_index() as f32,
+        ];
+        out[i + 1] = [v.extents[0], v.extents[1], v.extents[2], v.feather];
+        out[i + 2] = [v.color[0], v.color[1], v.color[2], v.density];
+        count += 1;
+    }
+    ([count as f32, 0.0, 0.0, 0.0], out)
+}
+
+/// 从打包后的 uniform 反解单个体积（供 CPU 侧诊断 / 契约测试复用公式）。
+#[allow(dead_code)]
+pub(crate) fn unpack_fog_volume(raw: &[[f32; 4]; 3]) -> FogVolume {
+    FogVolume {
+        shape: FogVolumeShape::from_index(raw[0][3] as u32),
+        center: [raw[0][0], raw[0][1], raw[0][2]],
+        extents: [raw[1][0], raw[1][1], raw[1][2]],
+        feather: raw[1][3],
+        color: [raw[2][0], raw[2][1], raw[2][2]],
+        density: raw[2][3],
+    }
 }
 
 impl Default for CameraUniform {
@@ -163,6 +209,9 @@ impl Default for CameraUniform {
             fog_color: [0.5, 0.6, 0.7, 0.0],
             fog_params: [3.0, 60.0, 0.025, 2.0],
             fog_extinction: [0.0, 0.0, 0.0, 0.0],
+            // 缺省 = 无雾体积（旧场景逐像素一致）。
+            fog_volume_count: [0.0; 4],
+            fog_volumes: [[0.0; 4]; MAX_FOG_VOLUMES * 3],
         }
     }
 }
@@ -407,13 +456,44 @@ mod fog_tests {
 
     #[test]
     fn camera_uniform_fog_tail_size_and_neutral_default() {
-        // 原 368 字节（mat4=64 + 10 vec4=160 + env_sh 9×vec4=144）+ 3 vec4(48) = 416；16 字节对齐。
-        assert_eq!(std::mem::size_of::<CameraUniform>(), 416);
+        // 368 + 3 vec4 场景雾(48) + 13 vec4 B6 雾体积(208) = 624；16 字节对齐。
+        assert_eq!(std::mem::size_of::<CameraUniform>(), 624);
         assert_eq!(std::mem::size_of::<CameraUniform>() % 16, 0);
         let d = CameraUniform::default();
         // mode=0 → 着色器整段跳过，旧场景零迁移。
         assert_eq!(d.fog_color[3], 0.0);
         assert_eq!(d.fog_params, [3.0, 60.0, 0.025, 2.0]);
         assert_eq!(d.fog_extinction, [0.0, 0.0, 0.0, 0.0]);
+        // B6 缺省无体积。
+        assert_eq!(d.fog_volume_count, [0.0; 4]);
+        assert_eq!(d.fog_volumes, [[0.0; 4]; MAX_FOG_VOLUMES * 3]);
+    }
+
+    #[test]
+    fn b6_fog_volume_pack_unpack_roundtrip_and_filters() {
+        let volume = FogVolume {
+            shape: FogVolumeShape::Sphere,
+            center: [1.0, 2.0, 3.0],
+            extents: [4.0, 0.0, 0.0],
+            feather: 0.25,
+            density: 0.8,
+            color: [0.4, 0.5, 0.6],
+        };
+        let (count, raw) = pack_fog_volumes(&[FogVolume::default(), volume]);
+        assert_eq!(count[0], 1.0, "关闭态应被过滤");
+        let unpacked = unpack_fog_volume(&[raw[0], raw[1], raw[2]]);
+        assert_eq!(unpacked, volume.sanitized());
+
+        // 超过上限截断到 MAX_FOG_VOLUMES。
+        let many: Vec<FogVolume> = (0..MAX_FOG_VOLUMES + 2)
+            .map(|i| FogVolume {
+                shape: FogVolumeShape::Box,
+                density: 0.5,
+                center: [i as f32, 0.0, 0.0],
+                ..FogVolume::default()
+            })
+            .collect();
+        let (count, _) = pack_fog_volumes(&many);
+        assert_eq!(count[0], MAX_FOG_VOLUMES as f32);
     }
 }

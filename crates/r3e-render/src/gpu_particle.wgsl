@@ -44,6 +44,7 @@ struct DrawParams {
     light: vec4<f32>,
     // B4: rgb = light_color, a = light_ambient
     light_tint: vec4<f32>,
+    // B6: fog4.w = fog_shadow_strength (0 = off); fog4.xyz 仍为 noise_scale/strength/time
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
@@ -57,6 +58,29 @@ struct DrawParams {
 @group(0) @binding(4) var scene_depth: texture_depth_2d;
 @group(0) @binding(5) var sprite_texture: texture_2d<f32>;
 @group(0) @binding(6) var sprite_sampler: sampler;
+// B6 L2 阴影：直接复用引擎方向光级联阴影图（视图/采样器/uniform 由 Renderer 传入）。
+@group(0) @binding(7) var fog_shadow_map: texture_depth_2d_array;
+@group(0) @binding(8) var fog_shadow_sampler: sampler_comparison;
+@group(0) @binding(9) var<uniform> fog_shadow: FogShadow;
+// B6 L3 场景雾体积：与 shader.wgsl::Camera 尾部同源的紧凑表（count + 4×3 vec4）。
+@group(0) @binding(10) var<uniform> fog_volume_uniform: FogVolumeUniform;
+
+// 与 renderer/uniforms.rs::ShadowUniform 逐字段一致（4 级级联）。
+struct FogShadow {
+    light_view_proj: array<mat4x4<f32>, 4>,
+    split_ndc: vec4<f32>,
+    // x = 1/size, y = depth bias, z = enabled (0/1), w = normal bias × texel
+    params: vec4<f32>,
+    // x = strength, y = levels, z = cascade blend, w = spare
+    params2: vec4<f32>,
+};
+
+// B6 L3：粒子层复用场景雾体积表，空表（count=0）时逐像素无变化。
+// shape: 1=box(extents=三轴半尺寸) 2=sphere(extents.x=半径)。
+struct FogVolumeUniform {
+    count: vec4<f32>,
+    volumes: array<vec4<f32>, 12>,
+};
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -67,6 +91,8 @@ struct VertexOutput {
     @location(3) world_y: f32,
     // B3 呼吸脉动：粒子年龄，驱动 brightness = 1 + amp·cos(TAU·(age·freq − speed·t))。
     @location(4) age: f32,
+    // B6 阴影：粒子世界位置（用于级联选择与阴影图投影）。
+    @location(5) world_position: vec3<f32>,
 };
 
 @vertex
@@ -102,6 +128,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u
     output.tex_uv = tex_uv;
     output.world_y = center.y;
     output.age = age;
+    output.world_position = center;
     return output;
 }
 
@@ -185,6 +212,91 @@ fn fog_lighting_rgb(uv: vec2<f32>) -> vec3<f32> {
     let ndl = select(dot(n, d) / max(dl, 1e-4), 0.0, dl <= 1e-4) ;
     let bright = params.light_tint.a + params.light.w * max(ndl, 0.0);
     return params.light_tint.rgb * bright;
+}
+
+// ---- B6 L2 阴影：3×3 PCF + 级联选择，采样引擎方向光阴影图 ----
+// billboard 雾无真实法线：用朝上的假法线做深度偏移，避免自阴影斑。
+fn fog_shadow_sample_level(level: i32, biased_world: vec3<f32>) -> f32 {
+    let clip = fog_shadow.light_view_proj[level] * vec4<f32>(biased_world, 1.0);
+    let ndc = clip.xyz / clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z > 1.0 {
+        return 1.0;
+    }
+    let cmp_depth = ndc.z - fog_shadow.params.y;
+    let texel = fog_shadow.params.x;
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel;
+            sum = sum + textureSampleCompare(
+                fog_shadow_map, fog_shadow_sampler, uv + offset, level, cmp_depth);
+        }
+    }
+    return sum / 9.0;
+}
+
+fn fog_shadow_visibility(world_position: vec3<f32>) -> f32 {
+    if fog_shadow.params.z < 0.5 { return 1.0; }
+    let levels = i32(fog_shadow.params2.y);
+    if levels <= 0 { return 1.0; }
+    let cam_clip = params.view_projection * vec4<f32>(world_position, 1.0);
+    if abs(cam_clip.w) < 1e-6 { return 1.0; }
+    let cam_z = cam_clip.z / cam_clip.w;
+    var level = -1;
+    for (var i = 0; i < levels; i = i + 1) {
+        if cam_z <= fog_shadow.split_ndc[i] { level = i; break; }
+    }
+    if level < 0 { return 1.0; }
+    let biased = world_position + vec3<f32>(0.0, 1.0, 0.0) * fog_shadow.params.w;
+    let visible = fog_shadow_sample_level(level, biased);
+    return mix(1.0, visible, clamp(fog_shadow.params2.x, 0.0, 1.0));
+}
+
+// 与 particle_core::fog_shadow_alpha 逐字对应：visibility=1 → 1，全影 → 1-strength。
+fn fog_shadow_alpha(visibility: f32, strength: f32) -> f32 {
+    let s = clamp(strength, 0.0, 1.0);
+    let v = clamp(visibility, 0.0, 1.0);
+    return 1.0 + s * (v - 1.0);
+}
+
+// B6 L3：粒子雾片采样场景雾体积，与 r3e_core::fog_volume_factor / shader.wgsl 同源。
+fn fog_volume_one(raw0: vec4<f32>, raw1: vec4<f32>, raw2: vec4<f32>, wp: vec3<f32>) -> f32 {
+    let shape = u32(raw0.w + 0.5);
+    let density = raw2.w;
+    if shape == 0u || density <= 0.0 { return 0.0; }
+    let feather = clamp(raw1.w, 0.0, 1.0);
+    var edge = 0.0;
+    if shape == 1u {
+        let d = abs(wp - raw0.xyz) / max(raw1.xyz, vec3<f32>(1e-4));
+        edge = max(d.x, max(d.y, d.z));
+    } else {
+        edge = length(wp - raw0.xyz) / max(raw1.x, 1e-4);
+    }
+    let inner = max(1.0 - feather, 0.0);
+    let t = clamp((edge - inner) / max(1.0 - inner, 1e-5), 0.0, 1.0);
+    let fade = 1.0 - t * t * (3.0 - 2.0 * t);
+    return clamp(density * fade, 0.0, 1.0);
+}
+
+// 返回 (散射色, 权重)：权重最大的体积决定粒子雾片在体积内的染色。
+fn fog_volume_at(wp: vec3<f32>) -> vec4<f32> {
+    let count = min(u32(fog_volume_uniform.count.x + 0.5), 4u);
+    var best = 0.0;
+    var tint = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let b = i * 3u;
+        let f = fog_volume_one(
+            fog_volume_uniform.volumes[b],
+            fog_volume_uniform.volumes[b + 1u],
+            fog_volume_uniform.volumes[b + 2u],
+            wp);
+        if f > best {
+            best = f;
+            tint = fog_volume_uniform.volumes[b + 2u].rgb;
+        }
+    }
+    return vec4<f32>(tint, best);
 }
 
 @fragment
@@ -288,9 +400,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // B3 呼吸脉动 + B4 受光：均只调制 RGB（alpha 由形状/渐变负责）。
     let pulse = fog_pulse_brightness(input.age, params.fog4.z);
     let lighting = fog_lighting_rgb(uv);
-    let rgb = input.color.rgb * params.tint.rgb * texel.rgb * params.material.x * pulse * lighting;
+    let rgb_base = input.color.rgb * params.tint.rgb * texel.rgb * params.material.x * pulse * lighting;
+    // B6 L3：粒子雾片按世界位置采样场景雾体积，体积内向散射色靠拢并轻微削弱 alpha。
+    let fog_volume = fog_volume_at(input.world_position);
+    let rgb = mix(rgb_base, fog_volume.rgb, fog_volume.w * 0.85);
+    let volume_alpha = 1.0 - 0.65 * fog_volume.w;
+    // B6 L2 阴影：按粒子世界位置采样级联阴影图，只削弱 alpha（strength=0 时恒 1）。
+    let shadow = fog_shadow_alpha(fog_shadow_visibility(input.world_position), params.fog4.w);
     let alpha = clamp(
-        input.color.a * params.tint.a * texel.a * dissolve_alpha * soft_fade * fog_shape * distance_fade,
+        input.color.a * params.tint.a * texel.a * dissolve_alpha * soft_fade * fog_shape
+            * distance_fade * shadow * volume_alpha,
         0.0,
         1.0,
     );

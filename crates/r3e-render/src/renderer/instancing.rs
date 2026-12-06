@@ -121,6 +121,9 @@ impl Renderer {
                 scene.fog.map(|f| f.extinction_color[2]).unwrap_or(0.0),
                 scene.fog.map(|f| f.height).unwrap_or(0.0),
             ],
+            // B6 L3 雾体积：打包场景体积表（关闭态过滤，超过 MAX_FOG_VOLUMES 截断）。
+            fog_volume_count: super::pack_fog_volumes(&scene.fog_volumes).0,
+            fog_volumes: super::pack_fog_volumes(&scene.fog_volumes).1,
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));

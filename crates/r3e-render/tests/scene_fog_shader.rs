@@ -7,7 +7,7 @@ use r3e_core::{scene_fog_factor, SceneFogMode, SceneFogSettings};
 const SHADER: &str = include_str!("../src/shader.wgsl");
 /// CameraUniform 是 pub(crate)，集成测试经 shader + core 侧覆盖；字节布局由
 /// renderer/uniforms.rs 的 #[repr(C)] + instancing.rs 的写回保证。这里固定期望字节数文档锚点。
-const CAMERA_UNIFORM_BYTES: usize = 416; // 368 原（mat4+10vec4+9vec4 SH）+ 3 vec4(48)
+const CAMERA_UNIFORM_BYTES: usize = 624; // 368 原 + 3 vec4 场景雾(48) + 13 vec4 B6 雾体积(208)
 
 #[test]
 fn scene_fog_shader_has_all_modes_and_tail_mix() {
@@ -32,7 +32,11 @@ fn scene_fog_shader_has_all_modes_and_tail_mix() {
 
 #[test]
 fn camera_uniform_has_fog_tail_and_is_16_aligned() {
-    assert_eq!(CAMERA_UNIFORM_BYTES % 16, 0, "CameraUniform 必须 16 字节对齐");
+    assert_eq!(
+        CAMERA_UNIFORM_BYTES % 16,
+        0,
+        "CameraUniform 必须 16 字节对齐"
+    );
     // shader 侧三段 fog vec4 字段齐全（顺序即字节偏移），与 uniforms.rs 末尾逐字段一致。
     let order = [
         SHADER.find("fog_color: vec4<f32>"),
@@ -40,7 +44,10 @@ fn camera_uniform_has_fog_tail_and_is_16_aligned() {
         SHADER.find("fog_extinction: vec4<f32>"),
     ];
     assert!(order.iter().all(|o| o.is_some()), "shader 缺 fog vec4 字段");
-    assert!(order[0] < order[1] && order[1] < order[2], "fog 字段顺序应与 CPU 一致");
+    assert!(
+        order[0] < order[1] && order[1] < order[2],
+        "fog 字段顺序应与 CPU 一致"
+    );
 }
 
 #[test]

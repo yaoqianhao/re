@@ -16,6 +16,7 @@ pub mod character;
 pub mod cmd_spec;
 pub mod env;
 pub mod envmap;
+pub mod fog_volume;
 pub mod frustum;
 pub mod glyph_atlas;
 pub mod host;
@@ -54,7 +55,7 @@ pub mod ui_text;
 
 pub use aabb::Aabb;
 pub use air::{AirIssue, AirIssueKind};
-pub use anim::{AnimClip, AnimInstance, AnimKey, AnimTrack, MorphClip, MorphTrack, };
+pub use anim::{AnimClip, AnimInstance, AnimKey, AnimTrack, MorphClip, MorphTrack};
 pub use anim_blend::{
     apply_additive, blend_override, layer_report, normalize_weights, path_matches,
     sample_layer_pose, sample_layer_pose_additive, sample_layer_pose_additive_synced,
@@ -83,6 +84,7 @@ pub use envmap::{
     CUBE_FACES, CUBE_FACE_NAMES, DEFAULT_CUBE_FACE_SIZE, DEFAULT_SPECULAR_MIPS, MAX_CUBE_FACE_SIZE,
     MAX_EQUIRECT_PIXELS, MAX_SPECULAR_MIPS, PREFILTER_SAMPLES,
 };
+pub use fog_volume::{fog_volume_factor, FogVolume, FogVolumeShape, MAX_FOG_VOLUMES};
 pub use frustum::Frustum;
 pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 pub use glyph_atlas::{
@@ -148,9 +150,7 @@ pub use query::{Component, NodeDetail, NodeKind, NodeView, Query, QueryStats, DE
 pub use scene::{
     AnimDecl, AssetDecl, ObjectDesc, PhysicsDesc, PhysicsSceneDesc, Scene, SceneFile, ShadowDesc,
 };
-pub use scene_fog::{
-    scene_fog_factor, SceneFogMode, SceneFogSettings,
-};
+pub use scene_fog::{scene_fog_factor, SceneFogMode, SceneFogSettings};
 // 「模板未注册」报错前缀：上层（runtime / script / editor-host）要按它分流
 // Conflict 与 Invalid，不能自己去 contains 中文字面量。定义在 `scene::prefab`，
 // 那里是 `Scene` 的实例化实现，前缀由它签出（E02 判据⑪），这里只是转出来。

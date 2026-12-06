@@ -5,7 +5,7 @@ use bytemuck::{Pod, Zeroable};
 use particle_core::{EffectAsset, EmitterTrack, FogMode};
 use particle_runtime::gpu::wgpu_backend::ResidentSimulator;
 use particle_runtime::GpuEmitterSchedule;
-use r3e_core::Camera;
+use r3e_core::{Camera, FogVolume, MAX_FOG_VOLUMES};
 use wgpu::util::DeviceExt;
 
 pub struct GpuParticleFrame {
@@ -92,6 +92,25 @@ struct DrawParams {
 
 const _: () = assert!(std::mem::size_of::<DrawParams>() % 16 == 0);
 
+/// B6 L3：粒子 pass 的场景雾体积表，布局与 `gpu_particle.wgsl::FogVolumeUniform` 一致。
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct FogVolumeUniform {
+    count: [f32; 4],
+    volumes: [[f32; 4]; MAX_FOG_VOLUMES * 3],
+}
+
+impl Default for FogVolumeUniform {
+    fn default() -> Self {
+        Self {
+            count: [0.0; 4],
+            volumes: [[0.0; 4]; MAX_FOG_VOLUMES * 3],
+        }
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<FogVolumeUniform>() == 208);
+
 struct Draw {
     group: wgpu::BindGroup,
     emitter_index: usize,
@@ -116,6 +135,17 @@ pub(crate) struct GpuParticlePass {
     texture_provider: Option<Arc<dyn crate::ui::UiImageProvider>>,
     instances: BTreeMap<u64, Instance>,
     rejected: BTreeMap<u64, u64>,
+    // B6 L2 阴影：Renderer 每帧把方向光级联阴影资源推入；缺省为禁用的 1×1 dummy，
+    // 使独立 GPU 测试无需阴影上下文也能画（uniform.params.z=0 → shader 早退恒 1）。
+    shadow_view: wgpu::TextureView,
+    shadow_sampler: wgpu::Sampler,
+    shadow_uniform: wgpu::Buffer,
+    shadow_dummy_view: wgpu::TextureView,
+    shadow_dummy_sampler: wgpu::Sampler,
+    shadow_dummy_uniform: wgpu::Buffer,
+    _shadow_dummy_texture: wgpu::Texture,
+    // B6 L3 雾体积：Renderer 每帧把场景体积表写入；空表 = 旧画面逐像素不变。
+    fog_volume_uniform: wgpu::Buffer,
 }
 
 impl GpuParticlePass {
@@ -200,6 +230,44 @@ impl GpuParticlePass {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // B6 L2 阴影：方向光级联阴影图（D2Array depth）+ 比较采样器 + uniform。
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                // B6 L3：场景雾体积表（count + 4×3 vec4），缺省空表。
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -253,6 +321,24 @@ impl GpuParticlePass {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        // B6 dummy 阴影：1×1×4 层深度数组（永远不采样，uniform 禁用）+ 比较采样器。
+        let (_shadow_dummy_texture, shadow_view, _shadow_dummy_layers) =
+            crate::renderer::create_shadow_target(device, 1);
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("gpu-particle-shadow-sampler"),
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("gpu-particle-shadow-uniform-disabled"),
+            contents: bytemuck::bytes_of(&crate::renderer::ShadowUniform::default()),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let fog_volume_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("gpu-particle-fog-volumes-empty"),
+            contents: bytemuck::bytes_of(&FogVolumeUniform::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
         Ok(Self {
             bind_group_layout,
             alpha_pipeline: create_pipeline("gpu-particle-sprite-alpha", ParticleBlend::Alpha),
@@ -270,7 +356,50 @@ impl GpuParticlePass {
             texture_provider: None,
             instances: BTreeMap::new(),
             rejected: BTreeMap::new(),
+            shadow_view: shadow_view.clone(),
+            shadow_sampler: shadow_sampler.clone(),
+            shadow_uniform: shadow_uniform.clone(),
+            shadow_dummy_view: shadow_view,
+            shadow_dummy_sampler: shadow_sampler,
+            shadow_dummy_uniform: shadow_uniform,
+            _shadow_dummy_texture,
+            fog_volume_uniform,
         })
+    }
+
+    /// B6 L2：Renderer 每帧把方向光级联阴影资源推入粒子 pass。传 `None` 恢复禁用 dummy。
+    pub(crate) fn set_shadow_resources(
+        &mut self,
+        view: Option<&wgpu::TextureView>,
+        sampler: Option<&wgpu::Sampler>,
+        uniform: Option<&wgpu::Buffer>,
+    ) {
+        match (view, sampler, uniform) {
+            (Some(v), Some(s), Some(u)) => {
+                self.shadow_view = v.clone();
+                self.shadow_sampler = s.clone();
+                self.shadow_uniform = u.clone();
+            }
+            _ => {
+                // 必须真正恢复 dummy，否则离屏帧 bind group 会继续绑定上一帧的真实阴影贴图。
+                self.shadow_view = self.shadow_dummy_view.clone();
+                self.shadow_sampler = self.shadow_dummy_sampler.clone();
+                self.shadow_uniform = self.shadow_dummy_uniform.clone();
+            }
+        }
+    }
+
+    /// B6 L3：每帧上传场景雾体积表；空切片写 count=0，粒子着色器早退恒等。
+    pub(crate) fn set_fog_volumes(&self, queue: &wgpu::Queue, volumes: &[FogVolume]) {
+        let (count, packed) = crate::renderer::pack_fog_volumes(volumes);
+        queue.write_buffer(
+            &self.fog_volume_uniform,
+            0,
+            bytemuck::bytes_of(&FogVolumeUniform {
+                count,
+                volumes: packed,
+            }),
+        );
     }
 
     pub fn set_texture_provider(&mut self, provider: Arc<dyn crate::ui::UiImageProvider>) {
@@ -512,7 +641,7 @@ impl GpuParticlePass {
                         mat.fog_noise_scale,
                         mat.fog_noise_strength,
                         frame_time,
-                        0.0,
+                        mat.fog_shadow_strength, // B6 L2：阴影强度占 spare 槽
                     ],
                     anim: [
                         mat.fog_pulse_amplitude,
@@ -575,6 +704,24 @@ impl GpuParticlePass {
                         wgpu::BindGroupEntry {
                             binding: 6,
                             resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                        // B6 L2 阴影：真实资源由 Renderer 每帧推入，缺省 dummy（禁用）。
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: wgpu::BindingResource::TextureView(&self.shadow_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 8,
+                            resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 9,
+                            resource: self.shadow_uniform.as_entire_binding(),
+                        },
+                        // B6 L3 雾体积：真实表由 Renderer 每帧写入，缺省空表。
+                        wgpu::BindGroupEntry {
+                            binding: 10,
+                            resource: self.fog_volume_uniform.as_entire_binding(),
                         },
                     ],
                 });
@@ -657,13 +804,54 @@ mod tests {
             assert!(src.contains(token), "WGSL 缺少 B4 标记: {token}");
         }
         // 受光只出现在 rgb 行，alpha 行不得包含 lighting。
-        let alpha_line = src.lines().find(|l| l.contains("input.color.a * params.tint.a"));
+        let alpha_line = src
+            .lines()
+            .find(|l| l.contains("input.color.a * params.tint.a"));
         assert!(alpha_line.is_some(), "未找到 alpha 组合行");
         assert!(
             !alpha_line.unwrap().contains("lighting"),
             "受光不得调制 alpha"
         );
         assert_eq!(std::mem::size_of::<DrawParams>() % 16, 0);
+    }
+
+    #[test]
+    fn b6_shader_has_shadow_map_uniforms_and_alpha_apply() {
+        let src = include_str!("gpu_particle.wgsl");
+        for token in [
+            "@group(0) @binding(7) var fog_shadow_map: texture_depth_2d_array",
+            "sampler_comparison",
+            "fn fog_shadow_alpha",
+            "fn fog_shadow_visibility",
+            "fog_shadow_visibility(input.world_position)",
+            "@location(5) world_position: vec3<f32>",
+        ] {
+            assert!(src.contains(token), "WGSL 缺少 B6 阴影标记: {token}");
+        }
+        // 阴影只出现在 alpha 行，rgb 行不得包含 shadow。
+        let rgb_line = src.lines().find(|l| l.contains("* pulse * lighting"));
+        assert!(rgb_line.is_some(), "未找到 rgb 组合行");
+        assert!(!rgb_line.unwrap().contains("shadow"), "阴影不得调制 rgb");
+        let alpha_block = src.lines().find(|l| l.contains("* distance_fade * shadow"));
+        assert!(alpha_block.is_some(), "阴影必须乘进 alpha");
+        assert_eq!(std::mem::size_of::<DrawParams>() % 16, 0);
+    }
+
+    #[test]
+    fn b6_shader_has_fog_volume_uniform_and_particle_apply() {
+        let src = include_str!("gpu_particle.wgsl");
+        for token in [
+            "@group(0) @binding(10) var<uniform> fog_volume_uniform: FogVolumeUniform",
+            "struct FogVolumeUniform",
+            "fn fog_volume_one",
+            "fn fog_volume_at",
+            "let fog_volume = fog_volume_at(input.world_position)",
+            "mix(rgb_base, fog_volume.rgb, fog_volume.w * 0.85)",
+            "* shadow * volume_alpha",
+        ] {
+            assert!(src.contains(token), "WGSL 缺少 B6 体积标记: {token}");
+        }
+        assert_eq!(std::mem::size_of::<FogVolumeUniform>(), 208);
     }
 
     #[test]
@@ -835,6 +1023,7 @@ mod tests {
             fog_light_color: [1.0, 1.0, 1.0],
             fog_light_strength: 0.0,
             fog_light_ambient: 1.0,
+            fog_shadow_strength: 0.0,
             emissive_intensity: 3.0,
             soft_distance: 0.75,
             sub_uv_tiles: [2, 2],

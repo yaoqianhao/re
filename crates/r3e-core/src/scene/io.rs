@@ -96,10 +96,14 @@ impl Scene {
         // 后处理同样整段覆盖：缺段 = None（直通），有段则按 PostFxSettings 收敛
         scene.postfx = file.postfx.map(|p| p.sanitized());
         // L3 场景雾：缺段 = None（关闭），有段则收敛；mode=none 归一回 None，保住旧场景逐像素一致
-        scene.fog = file
-            .fog
-            .map(|f| f.sanitized())
-            .filter(|f| !f.is_neutral());
+        scene.fog = file.fog.map(|f| f.sanitized()).filter(|f| !f.is_neutral());
+        // B6 L3 雾体积：逐项收敛，丢弃关闭态（旧场景空表零迁移）。
+        scene.fog_volumes = file
+            .fog_volumes
+            .into_iter()
+            .map(|v| v.sanitized())
+            .filter(|v| !v.is_neutral())
+            .collect();
         // 遮挡剔除：缺段 = 缺省（关闭），有段则收敛到合法区间
         scene.occlusion = file.occlusion.unwrap_or_default().sanitized();
         // HDR 反射探针：缺段 = None（沿用解析 IBL），有段则收敛路径与旋钮
@@ -162,6 +166,14 @@ impl Scene {
             postfx: self.postfx.map(|p| p.sanitized()),
             // 关闭状态不写这一段：旧场景 roundtrip 不该凭空长出 fog 字段
             fog: self.fog.filter(|f| !f.is_neutral()).map(|f| f.sanitized()),
+            // B6 L3 雾体积：关闭态不写段，旧场景 roundtrip 不长出 fog_volumes。
+            fog_volumes: self
+                .fog_volumes
+                .iter()
+                .copied()
+                .map(|v| v.sanitized())
+                .filter(|v| !v.is_neutral())
+                .collect(),
             lights: self.lights.clone(),
             // 全是缺省值时不写这一段：旧场景 roundtrip 不该凭空长出 occlusion 字段
             occlusion: if self.occlusion == OcclusionSettings::default() {

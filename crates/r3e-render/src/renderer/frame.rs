@@ -16,6 +16,9 @@ impl Renderer {
     pub fn render_report(&mut self, scene: &Scene) -> bool {
         let Some(frame) = self.acquire_surface_frame() else {
             if let Some(particles) = &mut self.gpu_particle_pass {
+                // 离屏步不渲阴影，恢复禁用 dummy（避免沿用上一帧的旧阴影视图）。
+                particles.set_shadow_resources(None, None, None);
+                particles.set_fog_volumes(&self.queue, &scene.fog_volumes);
                 let mut encoder =
                     self.device
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -144,6 +147,14 @@ impl Renderer {
         if let Some(particles) = &mut self.gpu_particle_pass {
             let mut camera = scene.camera;
             camera.aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+            // B6 L2：把本帧方向光级联阴影资源推入粒子 pass（uniform 每帧由 prepare_shadow 重写）。
+            particles.set_shadow_resources(
+                Some(&self.shadow_view),
+                Some(&self.shadow_sampler),
+                Some(&self.shadow_uniform),
+            );
+            // B6 L3：场景体积表每帧同步，粒子雾片与主 pass 网格共享同一组 Box/Sphere 数据。
+            particles.set_fog_volumes(&self.queue, &scene.fog_volumes);
             self.gpu_particle_errors.extend(particles.encode(
                 &self.device,
                 &self.queue,

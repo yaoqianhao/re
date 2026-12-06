@@ -7,7 +7,9 @@
 use serde::{Deserialize, Serialize};
 
 /// 场景雾模式。RON/JSON 用小写名，缺省 `none`。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum SceneFogMode {
     /// 关闭（缺省），旧场景零迁移。
@@ -117,13 +119,33 @@ impl SceneFogSettings {
     pub fn sanitized(self) -> Self {
         let finite3 = |v: [f32; 3], d: [f32; 3]| -> [f32; 3] {
             [
-                if v[0].is_finite() { v[0].max(0.0) } else { d[0] },
-                if v[1].is_finite() { v[1].max(0.0) } else { d[1] },
-                if v[2].is_finite() { v[2].max(0.0) } else { d[2] },
+                if v[0].is_finite() {
+                    v[0].max(0.0)
+                } else {
+                    d[0]
+                },
+                if v[1].is_finite() {
+                    v[1].max(0.0)
+                } else {
+                    d[1]
+                },
+                if v[2].is_finite() {
+                    v[2].max(0.0)
+                } else {
+                    d[2]
+                },
             ]
         };
-        let near = if self.near.is_finite() { self.near.max(0.0) } else { default_near() };
-        let mut far = if self.far.is_finite() { self.far.max(0.0) } else { default_far() };
+        let near = if self.near.is_finite() {
+            self.near.max(0.0)
+        } else {
+            default_near()
+        };
+        let mut far = if self.far.is_finite() {
+            self.far.max(0.0)
+        } else {
+            default_far()
+        };
         if far <= near {
             far = near + 1.0;
         }
@@ -138,7 +160,11 @@ impl SceneFogSettings {
             } else {
                 default_density()
             },
-            height: if self.height.is_finite() { self.height } else { default_height() },
+            height: if self.height.is_finite() {
+                self.height
+            } else {
+                default_height()
+            },
             falloff: if self.falloff.is_finite() {
                 self.falloff.clamp(0.01, 100.0)
             } else {
@@ -192,7 +218,10 @@ mod tests {
         ] {
             assert_eq!(SceneFogMode::from_index(mode.as_index()), mode);
         }
-        assert_eq!(serde_json::to_string(&SceneFogMode::Linear).unwrap(), "\"linear\"");
+        assert_eq!(
+            serde_json::to_string(&SceneFogMode::Linear).unwrap(),
+            "\"linear\""
+        );
         assert_eq!(
             serde_json::from_str::<SceneFogMode>("\"height\"").unwrap(),
             SceneFogMode::Height

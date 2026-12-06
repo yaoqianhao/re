@@ -60,6 +60,6 @@ pub(crate) use types::{
     ShadowPlan, ShadowSubmit,
 };
 pub(crate) use uniforms::{
-    max_axis_scale, CameraUniform, MaterialKey, ShadowPassUniform, ShadowUniform,
+    max_axis_scale, pack_fog_volumes, CameraUniform, MaterialKey, ShadowPassUniform, ShadowUniform,
 };
 pub(crate) use upload::upload_mesh;

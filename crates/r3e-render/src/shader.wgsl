@@ -29,6 +29,10 @@ struct Camera {
     fog_params: vec4<f32>,
     // xyz = 吸收色（远处偏色），w = height（雾顶世界 Y）
     fog_extinction: vec4<f32>,
+    // B6 L3 雾体积：x = 有效体积数，每种体积 3 个 vec4
+    //   center.xyz+shape / extents.xyz+feather / color.rgb+density
+    fog_volume_count: vec4<f32>,
+    fog_volumes: array<vec4<f32>, 12>,
 };
 
 @group(0) @binding(0)
@@ -937,6 +941,43 @@ fn scene_fog_factor(dist: f32, world_y: f32) -> f32 {
     return clamp(height_weight * dist_term, 0.0, 1.0);
 }
 
+// B6 L3 雾体积单体重叠权重：与 r3e_core::fog_volume_factor 逐字对应。
+// shape: 1=box(三轴半尺寸) 2=sphere(extents.x 半径)，edge∈[0,1] 从中心到边界。
+fn fog_volume_one(raw0: vec4<f32>, raw1: vec4<f32>, raw2: vec4<f32>, wp: vec3<f32>) -> f32 {
+    let shape = u32(raw0.w + 0.5);
+    let density = raw2.w;
+    if shape == 0u || density <= 0.0 { return 0.0; }
+    let feather = clamp(raw1.w, 0.0, 1.0);
+    var edge = 0.0;
+    if shape == 1u {
+        let d = abs(wp - raw0.xyz) / max(raw1.xyz, vec3<f32>(1e-4));
+        edge = max(d.x, max(d.y, d.z));
+    } else {
+        edge = length(wp - raw0.xyz) / max(raw1.x, 1e-4);
+    }
+    let inner = max(1.0 - feather, 0.0);
+    let t = clamp((edge - inner) / max(1.0 - inner, 1e-5), 0.0, 1.0);
+    let fade = 1.0 - t * t * (3.0 - 2.0 * t);
+    return clamp(density * fade, 0.0, 1.0);
+}
+
+// 体积雾聚合：返回 (factor, tint.rgb)，取权重最大的体积作为散射色。
+fn fog_volume_at(wp: vec3<f32>) -> vec4<f32> {
+    let count = min(u32(u_camera.fog_volume_count.x + 0.5), 4u);
+    var best = 0.0;
+    var tint = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let b = i * 3u;
+        let f = fog_volume_one(
+            u_camera.fog_volumes[b], u_camera.fog_volumes[b + 1u], u_camera.fog_volumes[b + 2u], wp);
+        if f > best {
+            best = f;
+            tint = u_camera.fog_volumes[b + 2u].rgb;
+        }
+    }
+    return vec4<f32>(tint, best);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let geometric_n = normalize(in.world_normal);
@@ -1072,6 +1113,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if factor > 0.0 {
             let fog_tint = mix(u_camera.fog_color.rgb, u_camera.fog_extinction.rgb, factor);
             final_rgb = mix(lit, fog_tint, factor);
+        }
+    }
+
+    // B6 L3 雾体积：进入体积的片元按体积权重混向散射色（局部雾，不依赖视深）。
+    // count=0 时整段跳过；空场景的旧帧逐像素一致。
+    if u_camera.fog_volume_count.x > 0.5 {
+        let vol = fog_volume_at(in.world_position);
+        if vol.w > 0.0 {
+            final_rgb = mix(final_rgb, vol.rgb, vol.w);
         }
     }
 

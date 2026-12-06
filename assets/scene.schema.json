@@ -519,6 +519,93 @@
         "null"
       ]
     },
+    "FogVolume": {
+      "description": "单个雾体积，全部字段带缺省值。",
+      "properties": {
+        "center": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "世界空间中心。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "color": {
+          "default": [
+            0.6000000238418579,
+            0.6499999761581421,
+            0.7200000286102295
+          ],
+          "description": "体积散射色（线性 RGB）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "density": {
+          "default": 0.0,
+          "description": "体积内最大雾权重（0..=1，0=关闭）。",
+          "format": "float",
+          "type": "number"
+        },
+        "extents": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "Box = 三轴半尺寸；Sphere = x 分量半径。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "feather": {
+          "default": 0.25,
+          "description": "边缘羽化比例（相对半尺寸/半径，0..=1）。",
+          "format": "float",
+          "type": "number"
+        },
+        "shape": {
+          "$ref": "#/$defs/FogVolumeShape",
+          "default": "none"
+        }
+      },
+      "type": "object"
+    },
+    "FogVolumeShape": {
+      "description": "雾体积形状。JSON 用小写名，缺省 `none`。",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "不生效（缺省）。",
+          "type": "string"
+        },
+        {
+          "const": "box",
+          "description": "轴对齐盒体，`extents` 为三轴半尺寸。",
+          "type": "string"
+        },
+        {
+          "const": "sphere",
+          "description": "球体，`extents.x` 为半径。",
+          "type": "string"
+        }
+      ]
+    },
     "IkChainDecl": {
       "description": "一条腿链：大腿（髋）→ 小腿（膝）→ 脚踝（脚）。\n\n三个字段都是**节点路径**（大小写不敏感），与 [`crate::AnimBinding::path`] 同口径：\n绑定发生在导入期，路径是资产的原始视图；解析不到时退回场景节点名。\n\n唯一的**脚锚点是脚底**（M2 F09）：`foot` 仍写脚踝关节（IK 就是解这条链），但目标点\n的竖直高度是「地表 + 脚掌厚度 + `ground_offset`」，厚度由绑定姿态推导。",
       "properties": {
@@ -2056,6 +2143,13 @@
         }
       ],
       "description": "L3 场景雾（深度 / 高度）。缺省 / `mode = none` 表示不启雾，\n画面与旧场景逐像素一致；这是渲染 pass 级的全屏效果，不进粒子系统。"
+    },
+    "fog_volumes": {
+      "description": "B6 L3 雾体积（Box / Sphere 局部雾）。空表示没有体积，旧场景零迁移。",
+      "items": {
+        "$ref": "#/$defs/FogVolume"
+      },
+      "type": "array"
     },
     "instances": {
       "description": "Prefab 实例表（M2-E02）。每项 = 实例名 + 模板 ID + 父名 + **相对模板的差异**；\n顺序即实例化顺序。模板本体不进场景文件（模板是素材，落 `assets/prefab/<id>.json`），\n所以这里只存「引用 + 差异」，否则每个实例都会背一整份原型快照。\n空表示场景没有 prefab 实例，旧场景读进来即此形态（向后兼容）。",
