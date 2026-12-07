@@ -1,0 +1,504 @@
+// FX-21A 暖金多层细能量丝（阶段 3 T3）。
+// 设计规格：E:\re\docs\FX21_DESIGN_SPEC.md §1（参考 1.mp4 观察记录）。
+// 底版：E:\Particle\assets\effects\MagicEnergyBaseline.ron（单层能量环绕基线）。
+//
+// 结构：三层球壳 emitter（外/中/内，球面出生半径递减，中心刻意留空——无实心核）
+//       + 一层游走亮点（FX-01 随 T3 顺带交付）。
+// 丝 = 每个粒子的 trail renderer 历史轨迹（FX-22 能力，CPU 路径）。
+//
+// 螺旋流场驱动（v3）：
+//   vortex strength = 切向加速度（主导，卷出环绕速度），
+//   vortex radial_strength = 向心加速度（微量，只提供缓慢内旋）。
+//   v1 教训：radial_strength 4.6~5.6 把粒子直接拽到轴心坍缩成"棉球团"——
+//   本力场模型的径向分量在 d→0 处力最强（attenuation = 1 - d/radius），
+//   不存在平衡轨道；径向只配微量，让粒子在寿命内从外缘缓慢卷到内缘。
+//   v2 教训：本体 sprite 过大（0.055~0.07）会把细拖尾盖成光团——
+//   本体缩到 0.028~0.035 只当丝头亮点，丝的粗细由 trail_width_curve 负责。
+// v6（velocity_field 预烘焙体积流场，路径 B）：
+//   参考 Houdini Volume Wrangle 架构——烘焙阶段在 N³ 体素上算一次 curl-of-fbm
+//   （多倍频叠加），粒子按位置三线性插值 + 趋近式拖拽力（以力施加，避免速度突变）。
+//   外层 3 倍频低频做大尺度卷绕包裹，内层 2 倍频高频做细丝——
+//   丝内分叉/汇合的多尺度结构是多倍频 fbm 的观感来源（单倍频实时 curl 达不到）。
+//   设计文档：E:\Particle\docs\velocity_field体积流场模块设计方案.md
+// 方案 A（伴生雾 + 小粒，2026-12-07）：在三层 CPU 丝之外追加两个 GPU emitter
+//   —— companion_mist（soft 雾）+ companion_sparks（小能量粒），同球壳同构力场，
+//   --particle-backend mixed 下与丝同帧；非逐点父子发射，属零代码资产级伴生。
+//   验收图：assets/quality/stage3/fx21a_a_companion_accept.png（同轮 off 基线对照）。
+// v7（ribbon 宽度起伏）：三层丝的 trail ribbon 半宽按累计弧长做双频噪声起伏，
+//   并在 height_glow 白热带按高斯权重收窄——「宽窄起伏飘带」+ 底部细亮弧；
+//   胶囊 sprite 路径不受影响，旧资产缺省关闭。
+// 颜色：沿用基线 energy_fade 色带（暗金→亮金→橙红→暗红消散，绝对通道）。
+// 首版边界（spec §1.2/§1.3）：均匀亮度（底部弧偏亮留后续）、
+//   charge_progress 外部参数驱动留 T6 SYS-09。
+(
+    name: "FX21A Energy Filaments",
+    seed: 421,
+    user_params: {},
+    color_gradients: {
+        // 丝头保色渐变：白色 + alpha 衰减（与 initial_color 相乘 → 底色不漂移），
+        // 覆盖 CPU 内置老化色（FX-22 教训：否则暖金末期被染橙红）
+        "gold_stay": (
+            points: [
+                (time: 0.0, color: (1.0, 1.0, 1.0, 1.0)),
+                (time: 0.7, color: (1.0, 1.0, 1.0, 0.85)),
+                (time: 1.0, color: (1.0, 1.0, 1.0, 0.0)),
+            ],
+        ),
+    },
+    emitters: [
+        // ---------- 外层：松散长丝（出生半径最大、环绕最慢、亮度最低） ----------
+        (
+            id: "filaments_outer",
+            name: "Filaments Outer",
+            track: Cpu,
+            capacity: 300,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.6,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 74.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.3, "life": 7.0,
+                  "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
+                  "cone_angle": 35.0}),
+                (id: "vortex", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
+                  "axis_x": 0.35, "axis_y": 0.94, "axis_z": 0.0,
+                  "strength": 4.0, "radial_strength": 0.24, "axial_strength": 0.06,
+                  "radius": 3.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 1.6}),
+                (id: "velocity_field", enabled: true, stage: ParticleUpdate,
+                 parameters: {"resolution": 32.0,
+                  "bounds_min_x": -2.4, "bounds_min_y": -0.4, "bounds_min_z": -2.4,
+                  "bounds_max_x": 2.4, "bounds_max_y": 3.2, "bounds_max_z": 2.4,
+                  "base_scale": 0.22, "octaves": 3.0, "speed_scale": 2.8,
+                  "strength": 0.9, "follow_strength": 2.2, "time_scale": 0.45,
+                  "seed": 11.0}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("gold_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [
+                (id: "outer-body", kind: "sprite", enabled: true, blend_mode: "additive"),
+                (
+                    id: "outer-trail", kind: "trail", enabled: true,
+                    trail_pulse_amplitude: 0.22,
+                    trail_pulse_wavelength: 1.8,
+                    trail_pulse_speed: 1.2,
+                    trail_lifetime: 5.0,
+                    trail_sample_interval: 0.005,
+                    trail_min_distance: 0.010,
+                    trail_max_samples: 1024,
+                    trail_height_glow_gain: 5.0,
+                    trail_ribbon: true,
+                    trail_height_glow_center: 0.18,
+                    trail_height_glow_half: 0.18,
+                    trail_direction_smoothing: 0.6,
+                    trail_ribbon_width_variance: 0.24,
+                    trail_ribbon_width_wavelength: 0.75,
+                    trail_ribbon_width_speed: 0.35,
+                    trail_ribbon_width_seed: 0.13,
+                    trail_ribbon_width_height_focus: 0.42,
+                    trail_width_curve: (
+                        points: [(time: 0.0, value: 1.25), (time: 1.0, value: 0.32)],
+                    ),
+                    trail_color_gradient: (
+                        points: [
+                            (time: 0.0, color: (1.0, 0.74, 0.38, 0.26)),
+                            (time: 0.5, color: (0.95, 0.52, 0.2, 0.2)),
+                            (time: 1.0, color: (0.4, 0.12, 0.03, 0.0)),
+                        ],
+                        absolute_channels: true,
+                    ),
+                ),
+            ],
+            initial_color: (0.9, 0.52, 0.22, 0.35),
+            initial_size: 0.022,
+        ),
+        // ---------- 中层：密集短丝（丝束主体） ----------
+        (
+            id: "filaments_mid",
+            name: "Filaments Mid",
+            track: Cpu,
+            capacity: 440,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.0,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 88.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.3, "life": 6.0,
+                  "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
+                  "cone_angle": 20.0}),
+                (id: "vortex", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
+                  "axis_x": 0.5, "axis_y": 0.866, "axis_z": 0.0,
+                  "strength": 3.6, "radial_strength": 0.22, "axial_strength": 0.07,
+                  "radius": 3.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 1.5}),
+                (id: "velocity_field", enabled: true, stage: ParticleUpdate,
+                 parameters: {"resolution": 32.0,
+                  "bounds_min_x": -1.8, "bounds_min_y": -0.2, "bounds_min_z": -1.8,
+                  "bounds_max_x": 1.8, "bounds_max_y": 2.8, "bounds_max_z": 1.8,
+                  "base_scale": 0.3, "octaves": 2.0, "speed_scale": 2.4,
+                  "strength": 0.85, "follow_strength": 2.0, "time_scale": 0.4,
+                  "seed": 23.0}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("gold_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [
+                (id: "mid-body", kind: "sprite", enabled: true, blend_mode: "additive"),
+                (
+                    id: "mid-trail", kind: "trail", enabled: true,
+                    trail_pulse_amplitude: 0.2,
+                    trail_pulse_wavelength: 1.5,
+                    trail_pulse_speed: 1.5,
+                    trail_lifetime: 4.5,
+                    trail_sample_interval: 0.005,
+                    trail_min_distance: 0.009,
+                    trail_max_samples: 896,
+                    trail_height_glow_gain: 5.5,
+                    trail_ribbon: true,
+                    trail_height_glow_center: 0.38,
+                    trail_height_glow_half: 0.17,
+                    trail_direction_smoothing: 0.65,
+                    trail_ribbon_width_variance: 0.28,
+                    trail_ribbon_width_wavelength: 0.55,
+                    trail_ribbon_width_speed: 0.45,
+                    trail_ribbon_width_seed: 0.37,
+                    trail_ribbon_width_height_focus: 0.50,
+                    trail_width_curve: (
+                        points: [(time: 0.0, value: 1.1), (time: 1.0, value: 0.30)],
+                    ),
+                    trail_color_gradient: (
+                        points: [
+                            (time: 0.0, color: (1.0, 0.85, 0.5, 0.28)),
+                            (time: 0.5, color: (1.0, 0.65, 0.3, 0.22)),
+                            (time: 1.0, color: (0.5, 0.18, 0.05, 0.0)),
+                        ],
+                        absolute_channels: true,
+                    ),
+                ),
+            ],
+            initial_color: (0.95, 0.6, 0.28, 0.35),
+            initial_size: 0.02,
+        ),
+        // ---------- 内层：最亮短丝（贴核环绕，中心仍留空） ----------
+        (
+            id: "filaments_inner",
+            name: "Filaments Inner",
+            track: Cpu,
+            capacity: 360,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 0.85,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 64.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.25, "life": 4.5,
+                  "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
+                  "cone_angle": 20.0}),
+                (id: "vortex", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
+                  "axis_x": 0.25, "axis_y": 0.968, "axis_z": 0.0,
+                  "strength": 3.0, "radial_strength": 0.20, "axial_strength": 0.08,
+                  "radius": 2.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 1.4}),
+                (id: "velocity_field", enabled: true, stage: ParticleUpdate,
+                 parameters: {"resolution": 32.0,
+                  "bounds_min_x": -1.2, "bounds_min_y": 0.0, "bounds_min_z": -1.2,
+                  "bounds_max_x": 1.2, "bounds_max_y": 2.4, "bounds_max_z": 1.2,
+                  "base_scale": 0.38, "octaves": 2.0, "speed_scale": 2.6,
+                  "strength": 0.8, "follow_strength": 1.8, "time_scale": 0.35,
+                  "seed": 37.0}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("gold_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [
+                (id: "inner-body", kind: "sprite", enabled: true, blend_mode: "additive"),
+                (
+                    id: "inner-trail", kind: "trail", enabled: true,
+                    trail_pulse_amplitude: 0.18,
+                    trail_pulse_wavelength: 1.0,
+                    trail_pulse_speed: 1.8,
+                    trail_lifetime: 4.0,
+                    trail_sample_interval: 0.0045,
+                    trail_min_distance: 0.008,
+                    trail_max_samples: 768,
+                    trail_height_glow_gain: 6.0,
+                    trail_ribbon: true,
+                    trail_height_glow_center: 0.38,
+                    trail_height_glow_half: 0.16,
+                    trail_direction_smoothing: 0.7,
+                    trail_ribbon_width_variance: 0.22,
+                    trail_ribbon_width_wavelength: 0.45,
+                    trail_ribbon_width_speed: 0.55,
+                    trail_ribbon_width_seed: 0.61,
+                    trail_ribbon_width_height_focus: 0.60,
+                    trail_width_curve: (
+                        points: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.28)],
+                    ),
+                    trail_color_gradient: (
+                        points: [
+                            (time: 0.0, color: (1.0, 0.9, 0.62, 0.3)),
+                            (time: 0.5, color: (1.0, 0.72, 0.35, 0.24)),
+                            (time: 1.0, color: (0.55, 0.2, 0.05, 0.0)),
+                        ],
+                        absolute_channels: true,
+                    ),
+                ),
+            ],
+            initial_color: (1.0, 0.72, 0.4, 0.4),
+            initial_size: 0.018,
+        ),
+        // ---------- 游走亮点（FX-01）：无向心分量 + 强湍流 → 轨道不收敛 ----------
+        (
+            id: "wander_sparks",
+            name: "Wander Sparks",
+            track: Cpu,
+            capacity: 48,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.3,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 10.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 1.8, "life": 1.6,
+                  "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
+                  "cone_angle": 90.0}),
+                // radial_strength 0：纯切向流场 + 强湍流 → 沿丝游走
+                (id: "vortex", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
+                  "axis_x": 0.0, "axis_y": 1.0, "axis_z": 0.0,
+                  "strength": 2.5, "radial_strength": 0.0, "axial_strength": 0.0,
+                  "radius": 3.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 1.6}),
+                (id: "turbulence", enabled: true, stage: ParticleUpdate,
+                 parameters: {"strength": 0.8}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("gold_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [
+                (id: "spark-body", kind: "sprite", enabled: true),
+                (
+                    id: "spark-trail", kind: "trail", enabled: true,
+                    trail_lifetime: 0.4,
+                    trail_sample_interval: 0.014,
+                    trail_min_distance: 0.02,
+                    trail_max_samples: 64,
+                    trail_width_curve: (
+                        points: [(time: 0.0, value: 0.4), (time: 1.0, value: 0.06)],
+                    ),
+                    trail_color_gradient: (
+                        points: [
+                            (time: 0.0, color: (1.0, 0.93, 0.7, 1.0)),
+                            (time: 0.7, color: (1.0, 0.8, 0.5, 0.5)),
+                            (time: 1.0, color: (0.8, 0.4, 0.1, 0.0)),
+                        ],
+                        absolute_channels: true,
+                    ),
+                ),
+            ],
+            initial_color: (1.0, 0.9, 0.62, 0.35),
+            initial_size: 0.045,
+        ),
+        // ---------- 验证组：球面出生 → 向心聚拢（attractor + drag） ----------
+        // 用途：验证编辑器已有模块的"球发射器表面粒子向中心聚拢"能力。
+        // 口径：
+        //   - Sphere + Surface 出生在 r=1.6 球面；
+        //   - attractor strength 6（正值吸引），radius 2.2（有限作用域——
+        //     留 0 会是 1/d² 无衰减，越靠近中心吸力越猛，容易直坠堆积），
+        //     falloff 1 线性衰减；
+        //   - drag 1.2 限速收敛：聚到中心附近后不过冲甩出，缓慢堆积环绕；
+        //   - 初速 0.3 向内锥角 45°（不完全指向球心，保留一点切向散布
+        //     避免所有粒子同一条直线冲进中心）；
+        //   - 无 vortex：纯聚拢验证组，不叠加环绕流场。
+        (
+            id: "gather_probe",
+            name: "Gather Probe",
+            track: Cpu,
+            capacity: 64,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.6,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 10.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.3, "life": 3.5,
+                  "direction_x": 0.0, "direction_y": -1.0, "direction_z": 0.0,
+                  "cone_angle": 45.0}),
+                (id: "attractor", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
+                  "strength": 6.0, "radius": 2.2, "falloff": 1.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 1.2}),
+                (id: "turbulence", enabled: true, stage: ParticleUpdate,
+                 parameters: {"strength": 0.15}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("gold_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [
+                // 验证组渲染默认关闭：向心聚拢会在中心堆出大片亮雾，
+                // 干扰主丝观感调参（需要隔离验证时在编辑器里再启用）。
+                (id: "gather-body", kind: "sprite", enabled: false),
+                (
+                    id: "gather-trail", kind: "trail", enabled: false,
+                    trail_lifetime: 0.8,
+                    trail_sample_interval: 0.016,
+                    trail_min_distance: 0.025,
+                    trail_max_samples: 96,
+                    trail_width_curve: (
+                        points: [(time: 0.0, value: 2.0), (time: 1.0, value: 0.2)],
+                    ),
+                    trail_color_gradient: (
+                        points: [
+                            (time: 0.0, color: (1.0, 0.85, 0.55, 0.9)),
+                            (time: 1.0, color: (0.7, 0.25, 0.05, 0.0)),
+                        ],
+                        absolute_channels: true,
+                    ),
+                ),
+            ],
+            initial_color: (1.0, 0.82, 0.52, 0.35),
+            initial_size: 0.03,
+        ),
+        // ---------- 方案 A 伴生能量雾（GPU soft 粒子，与 CPU 丝同帧） ----------
+        // 丝本身走 CPU trail（GPU 轨道拒绝 trail），因此雾与丝不是逐点父子关系，
+        // 而是「同种子 · 同球壳 · 同构 vortex · 同 drag」的伴生分布：
+        // GPU 后端不支持 velocity_field，用 vortex + drag + turbulence 逼近丝的流场，
+        // 让雾团持续出现在丝经过的同一球壳区域。必须用 --particle-backend mixed。
+        (
+            id: "companion_mist",
+            name: "Companion Mist",
+            track: Gpu,
+            capacity: 320,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.15,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 30.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.28, "life": 5.5,
+                  "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
+                  "cone_angle": 45.0}),
+                (id: "vortex", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
+                  "axis_x": 0.45, "axis_y": 0.893, "axis_z": 0.0,
+                  "strength": 3.2, "radial_strength": 0.2, "axial_strength": 0.06,
+                  "radius": 3.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 1.5}),
+                (id: "turbulence", enabled: true, stage: ParticleUpdate,
+                 parameters: {"strength": 0.24}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("gold_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [(
+                id: "companion-mist-sprite", kind: "sprite", enabled: true,
+                sprite_material: Some((
+                    texture_path: Some("fog_puff.png"),
+                    tint: (1.0, 0.6, 0.29, 0.20),
+                    blend_mode: "additive",
+                    emissive_intensity: 1.0,
+                    sub_uv_tiles: (1, 1),
+                    uv_scroll: (0.0, 0.0),
+                    soft_particle: true,
+                    fog_mode: soft,
+                    soft_distance: 0.5,
+                    dissolve_amount: 0.0,
+                    dissolve_edge: 0.08,
+                )),
+            )],
+            initial_color: (1.0, 0.6, 0.29, 0.12),
+            initial_size: 0.60,
+        ),
+        // ---------- 方案 A 伴生小能量粒（GPU 普通 sprite，additive） ----------
+        // 半径 1.15 球壳与雾同源，vortex 略快、寿命更短、尺寸更小：
+        // 视觉上像丝移动中溅出的亮点。无纹理普通 sprite，GPU 路径直接支持。
+        (
+            id: "companion_sparks",
+            name: "Companion Sparks",
+            track: Gpu,
+            capacity: 180,
+            source: (
+                kind: Sphere,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 1.15,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
+                 parameters: {"rate": 62.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.7, "life": 1.8,
+                  "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
+                  "cone_angle": 90.0}),
+                (id: "vortex", enabled: true, stage: ParticleUpdate,
+                 parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
+                  "axis_x": 0.4, "axis_y": 0.916, "axis_z": 0.0,
+                  "strength": 3.8, "radial_strength": 0.0, "axial_strength": 0.0,
+                  "radius": 3.0}),
+                (id: "drag", enabled: true, stage: ParticleUpdate,
+                 parameters: {"amount": 1.3}),
+                (id: "turbulence", enabled: true, stage: ParticleUpdate,
+                 parameters: {"strength": 0.7}),
+                (id: "color_over_life", enabled: true, stage: ParticleUpdate,
+                 parameters: {}, curve: None,
+                 color_gradient: Some("gold_stay"), curve_is_absolute: false,
+                 force_region: None),
+            ],
+            renderers: [(
+                id: "companion-spark-sprite", kind: "sprite", enabled: true,
+                blend_mode: "additive",
+            )],
+            initial_color: (1.0, 0.9, 0.6, 0.62),
+            initial_size: 0.045,
+        ),
+    ],
+)
