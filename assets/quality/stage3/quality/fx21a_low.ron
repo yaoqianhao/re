@@ -1,22 +1,6 @@
 // FX21A LOW — FX-21 档位资产（由 tools/generate_quality_profiles.py 生成）。
 // tier=low：rate x0.4, capacity x0.45, trail_samples x0.35, interval x1.6, size x0.8, expensive_modules_off=True。
-// filament —— FX-21A 暖金多层细能量丝（样例库收录版）
-// ============================================================
-// 收录成果（2026-12-05）：三层球壳 trail renderer 细能量丝 + 沿丝相位亮度
-// 调制（pulse）+ 胶囊拉伸细丝渲染。对照参考帧 A_4_t6s.png 调参收敛：
-//   - 白热节点占比 13.5%（参考 16.3%）
-//   - 丝平均亮度 107.5（参考 99.7）
-//   - 丝宽 5px 硬几何（参考 29px 为含 bloom 晕染口径）
-//   - 花瓣/羽毛散射消除（shader 横向改 cross(dir, to_cam) 垂直丝方向）
-// 剩余差距：成团密度（覆盖 2.25% vs 参考 12.15%），独立后续项。
-// 验证载体：引擎 E:\re\assets\quality\stage3\fx21a_energy_filaments.ron
-//   + 固定视角相机 fx21a_filaments_camera_fixed.rhai
-//   + 截图 E:\re\target\fx21a_v41_continuous.png
-// 像素统计调参工具：E:\re\target\analyze_fx.py（diff 口径，排除场景背景污染）
-// 依赖模块：particle-core 的 trail/pulse/velocity_field/curl_noise；
-//   需 CPU 粒子后端（GPU 路径显式拒绝 trail renderer）。
-// ============================================================
-//
+// FX-21A 暖金多层细能量丝（阶段 3 T3）。
 // 设计规格：E:\re\docs\FX21_DESIGN_SPEC.md §1（参考 1.mp4 观察记录）。
 // 底版：E:\Particle\assets\effects\MagicEnergyBaseline.ron（单层能量环绕基线）。
 //
@@ -62,7 +46,7 @@
             id: "filaments_outer",
             name: "Filaments Outer",
             track: Cpu,
-            capacity: 144,
+            capacity: 135,
             source: (
                 kind: Sphere,
                 mesh_path: None,
@@ -72,15 +56,15 @@
             ),
             modules: [
                 (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
-                 parameters: {"rate": 20.8}),
+                 parameters: {"rate": 29.6}),
                 (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
                  parameters: {"speed": 0.3, "life": 7.0,
                   "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
-                  "cone_angle": 20.0}),
+                  "cone_angle": 35.0}),
                 (id: "vortex", enabled: true, stage: ParticleUpdate,
                  parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
-                  "axis_x": 0.0, "axis_y": 1.0, "axis_z": 0.0,
-                  "strength": 4.0, "radial_strength": 0.35, "axial_strength": 0.0,
+                  "axis_x": 0.35, "axis_y": 0.94, "axis_z": 0.0,
+                  "strength": 4.0, "radial_strength": 0.24, "axial_strength": 0.06,
                   "radius": 3.0}),
                 (id: "drag", enabled: true, stage: ParticleUpdate,
                  parameters: {"amount": 1.6}),
@@ -88,8 +72,8 @@
                  parameters: {"resolution": 16,
                   "bounds_min_x": -2.4, "bounds_min_y": -0.4, "bounds_min_z": -2.4,
                   "bounds_max_x": 2.4, "bounds_max_y": 3.2, "bounds_max_z": 2.4,
-                  "base_scale": 0.35, "octaves": 3.0, "speed_scale": 2.8,
-                  "strength": 1.6, "follow_strength": 2.0, "time_scale": 0.8,
+                  "base_scale": 0.22, "octaves": 3.0, "speed_scale": 2.8,
+                  "strength": 0.9, "follow_strength": 2.2, "time_scale": 0.45,
                   "seed": 11.0}),
                 (id: "color_over_life", enabled: true, stage: ParticleUpdate,
                  parameters: {}, curve: None,
@@ -103,24 +87,28 @@
                     trail_pulse_amplitude: 0.22,
                     trail_pulse_wavelength: 1.8,
                     trail_pulse_speed: 1.2,
-                    trail_lifetime: 4.0,
+                    trail_lifetime: 5.0,
                     trail_sample_interval: 0.008,
                     trail_min_distance: 0.010,
                     trail_max_samples: 358,
+                    trail_height_glow_gain: 5.0,
+                    trail_height_glow_center: 0.18,
+                    trail_height_glow_half: 0.18,
+                    trail_direction_smoothing: 0.6,
                     trail_width_curve: (
-                        points: [(time: 0.0, value: 1.3), (time: 1.0, value: 0.16)],
+                        points: [(time: 0.0, value: 1.25), (time: 1.0, value: 0.32)],
                     ),
                     trail_color_gradient: (
                         points: [
-                            (time: 0.0, color: (1.0, 0.74, 0.38, 0.55)),
-                            (time: 0.5, color: (0.95, 0.52, 0.2, 0.35)),
+                            (time: 0.0, color: (1.0, 0.74, 0.38, 0.26)),
+                            (time: 0.5, color: (0.95, 0.52, 0.2, 0.2)),
                             (time: 1.0, color: (0.4, 0.12, 0.03, 0.0)),
                         ],
                         absolute_channels: true,
                     ),
                 ),
             ],
-            initial_color: (0.9, 0.52, 0.22, 0.5),
+            initial_color: (0.9, 0.52, 0.22, 0.35),
             initial_size: 0.0176,
         ),
         // ---------- 中层：密集短丝（丝束主体） ----------
@@ -128,7 +116,7 @@
             id: "filaments_mid",
             name: "Filaments Mid",
             track: Cpu,
-            capacity: 180,
+            capacity: 198,
             source: (
                 kind: Sphere,
                 mesh_path: None,
@@ -138,15 +126,15 @@
             ),
             modules: [
                 (id: "spawn_rate", enabled: true, stage: EmitterUpdate,
-                 parameters: {"rate": 25.6}),
+                 parameters: {"rate": 35.2}),
                 (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
                  parameters: {"speed": 0.3, "life": 6.0,
                   "direction_x": 0.0, "direction_y": 1.0, "direction_z": 0.0,
                   "cone_angle": 20.0}),
                 (id: "vortex", enabled: true, stage: ParticleUpdate,
                  parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
-                  "axis_x": 0.0, "axis_y": 1.0, "axis_z": 0.0,
-                  "strength": 3.6, "radial_strength": 0.3, "axial_strength": 0.0,
+                  "axis_x": 0.5, "axis_y": 0.866, "axis_z": 0.0,
+                  "strength": 3.6, "radial_strength": 0.22, "axial_strength": 0.07,
                   "radius": 3.0}),
                 (id: "drag", enabled: true, stage: ParticleUpdate,
                  parameters: {"amount": 1.5}),
@@ -154,8 +142,8 @@
                  parameters: {"resolution": 16,
                   "bounds_min_x": -1.8, "bounds_min_y": -0.2, "bounds_min_z": -1.8,
                   "bounds_max_x": 1.8, "bounds_max_y": 2.8, "bounds_max_z": 1.8,
-                  "base_scale": 0.5, "octaves": 2.0, "speed_scale": 2.4,
-                  "strength": 1.6, "follow_strength": 2.0, "time_scale": 0.8,
+                  "base_scale": 0.3, "octaves": 2.0, "speed_scale": 2.4,
+                  "strength": 0.85, "follow_strength": 2.0, "time_scale": 0.4,
                   "seed": 23.0}),
                 (id: "color_over_life", enabled: true, stage: ParticleUpdate,
                  parameters: {}, curve: None,
@@ -169,24 +157,28 @@
                     trail_pulse_amplitude: 0.2,
                     trail_pulse_wavelength: 1.5,
                     trail_pulse_speed: 1.5,
-                    trail_lifetime: 3.5,
+                    trail_lifetime: 4.5,
                     trail_sample_interval: 0.008,
                     trail_min_distance: 0.009,
                     trail_max_samples: 314,
+                    trail_height_glow_gain: 5.5,
+                    trail_height_glow_center: 0.38,
+                    trail_height_glow_half: 0.17,
+                    trail_direction_smoothing: 0.65,
                     trail_width_curve: (
-                        points: [(time: 0.0, value: 1.15), (time: 1.0, value: 0.14)],
+                        points: [(time: 0.0, value: 1.1), (time: 1.0, value: 0.30)],
                     ),
                     trail_color_gradient: (
                         points: [
-                            (time: 0.0, color: (1.0, 0.85, 0.5, 0.6)),
-                            (time: 0.5, color: (1.0, 0.65, 0.3, 0.4)),
+                            (time: 0.0, color: (1.0, 0.85, 0.5, 0.28)),
+                            (time: 0.5, color: (1.0, 0.65, 0.3, 0.22)),
                             (time: 1.0, color: (0.5, 0.18, 0.05, 0.0)),
                         ],
                         absolute_channels: true,
                     ),
                 ),
             ],
-            initial_color: (0.95, 0.6, 0.28, 0.5),
+            initial_color: (0.95, 0.6, 0.28, 0.35),
             initial_size: 0.016,
         ),
         // ---------- 内层：最亮短丝（贴核环绕，中心仍留空） ----------
@@ -194,12 +186,12 @@
             id: "filaments_inner",
             name: "Filaments Inner",
             track: Cpu,
-            capacity: 126,
+            capacity: 162,
             source: (
                 kind: Sphere,
                 mesh_path: None,
                 sampling: Surface,
-                radius: 0.55,
+                radius: 0.85,
                 box_extents: (1.0, 1.0, 1.0),
             ),
             modules: [
@@ -211,8 +203,8 @@
                   "cone_angle": 20.0}),
                 (id: "vortex", enabled: true, stage: ParticleUpdate,
                  parameters: {"center_x": 0.0, "center_y": 1.4, "center_z": 0.0,
-                  "axis_x": 0.0, "axis_y": 1.0, "axis_z": 0.0,
-                  "strength": 3.0, "radial_strength": 0.28, "axial_strength": 0.0,
+                  "axis_x": 0.25, "axis_y": 0.968, "axis_z": 0.0,
+                  "strength": 3.0, "radial_strength": 0.20, "axial_strength": 0.08,
                   "radius": 2.0}),
                 (id: "drag", enabled: true, stage: ParticleUpdate,
                  parameters: {"amount": 1.4}),
@@ -220,8 +212,8 @@
                  parameters: {"resolution": 16,
                   "bounds_min_x": -1.2, "bounds_min_y": 0.0, "bounds_min_z": -1.2,
                   "bounds_max_x": 1.2, "bounds_max_y": 2.4, "bounds_max_z": 1.2,
-                  "base_scale": 0.75, "octaves": 2.0, "speed_scale": 2.6,
-                  "strength": 1.6, "follow_strength": 2.0, "time_scale": 0.8,
+                  "base_scale": 0.38, "octaves": 2.0, "speed_scale": 2.6,
+                  "strength": 0.8, "follow_strength": 1.8, "time_scale": 0.35,
                   "seed": 37.0}),
                 (id: "color_over_life", enabled: true, stage: ParticleUpdate,
                  parameters: {}, curve: None,
@@ -235,24 +227,28 @@
                     trail_pulse_amplitude: 0.18,
                     trail_pulse_wavelength: 1.0,
                     trail_pulse_speed: 1.8,
-                    trail_lifetime: 3.0,
+                    trail_lifetime: 4.0,
                     trail_sample_interval: 0.0072,
                     trail_min_distance: 0.008,
                     trail_max_samples: 269,
+                    trail_height_glow_gain: 6.0,
+                    trail_height_glow_center: 0.38,
+                    trail_height_glow_half: 0.16,
+                    trail_direction_smoothing: 0.7,
                     trail_width_curve: (
-                        points: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.12)],
+                        points: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.28)],
                     ),
                     trail_color_gradient: (
                         points: [
-                            (time: 0.0, color: (1.0, 0.9, 0.62, 0.65)),
-                            (time: 0.5, color: (1.0, 0.72, 0.35, 0.42)),
+                            (time: 0.0, color: (1.0, 0.9, 0.62, 0.3)),
+                            (time: 0.5, color: (1.0, 0.72, 0.35, 0.24)),
                             (time: 1.0, color: (0.55, 0.2, 0.05, 0.0)),
                         ],
                         absolute_channels: true,
                     ),
                 ),
             ],
-            initial_color: (1.0, 0.72, 0.4, 0.55),
+            initial_color: (1.0, 0.72, 0.4, 0.4),
             initial_size: 0.0144,
         ),
         // ---------- 游走亮点（FX-01）：无向心分量 + 强湍流 → 轨道不收敛 ----------

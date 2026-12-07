@@ -1,9 +1,9 @@
 //! FX-21A / FX-21B 质量档位资产契约。
 //!
 //! 六个 RON 位于 `assets/quality/stage3/quality/`，由
-//! `tools/generate_quality_profiles.py` 从基准资产派生。生成器脚本未入库，
-//! 因此这里锁定「可解析 + 结构不变 + 档位单调 + high 与基准等价」，
-//! 让这些资产即便无法重生成也不会静默损坏。
+//! `tools/generate_quality_profiles.py` 从基准资产派生（生成器已入库，且
+//! 修复了整数 rstrip('0') 造成的 capacity 截断）。这里锁定「可解析 +
+//! 结构不变 + 档位单调 + high 与基准等价」，防止资产静默损坏。
 
 use std::path::{Path, PathBuf};
 
@@ -204,5 +204,30 @@ fn high_tier_matches_committed_baseline() {
                 h.id
             );
         }
+    }
+}
+
+/// FX-21A 改进 B 的字段必须能从 RON 解析并经 `trail_asset()` 透传：
+/// 三个丝 emitter 都要有正的白热增益、合法半高与方向低通。
+#[test]
+fn height_glow_and_direction_smoothing_survive_asset_roundtrip() {
+    let base_path = assets_dir().join("fx21a_energy_filaments.ron");
+    let base =
+        load_effect(&base_path).unwrap_or_else(|e| panic!("{base_path:?} 基准资产必须可解析: {e}"));
+    for id in ["filaments_outer", "filaments_mid", "filaments_inner"] {
+        let emitter = base
+            .emitters
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap_or_else(|| panic!("emitter {id} 缺失"));
+        let trail = emitter
+            .renderers
+            .iter()
+            .find_map(|r| r.trail_asset())
+            .unwrap_or_else(|| panic!("emitter {id} 缺少 trail renderer"));
+        assert!(trail.height_glow_gain > 0.0, "{id}: 白热增益必须为正");
+        assert!(trail.height_glow_half > 0.0, "{id}: 白热半高必须为正");
+        assert!(trail.direction_smoothing > 0.0, "{id}: 方向低通必须开启");
+        assert!(trail.validate().is_ok(), "{id}: 参数必须合法: {trail:?}");
     }
 }
