@@ -1,7 +1,7 @@
 # PBR 材质系统缺口与修复方案
 
 > 调查日期：2026-12-07　｜　范围：`E:/re`（r3e 引擎）＋对照 `E:/Particle`（粒子编辑器）
-> 状态：**G1 已实施并通过截图验收**；通道复用候选「emissive A 遮罩」「AO 合并」均已实施并通过截图验收；G2–G7 仍为调查与方案。文中路径均相对 `E:/re`。
+> 状态：**G1 已实施并通过截图验收**；通道复用候选「emissive A 遮罩」「AO 合并」「normal A 视差」均已实施并通过截图验收；G2–G7 仍为调查与方案。文中路径均相对 `E:/re`。
 
 ## 1. 归属确认：这是引擎功能
 
@@ -166,6 +166,7 @@ PBR 表面材质系统**完全属于 r3e 引擎**，粒子编辑器没有对应�
 | G1 金属度贴图 | **已完成（2026-12-07）** | `roughness_is_packed` 贯通资产导入与场景材质表；`uv_scale.w` 标志位；WGSL 一次采样 G/B 通道；无新增 bind 槽 | `g1_metallic_roughness.png`、`g1_metallic_packed_scene.json`、`g1_noop.rhai`、`g1_metallic_packed.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；导入置位、uniform 标志位、shader 通道、场景材质推导测试均通过 |
 | emissive A 遮罩（通道复用候选） | **已完成（2026-12-07）** | `MaterialData.emissive_alpha_mask` + `PbrMapFlags` 贯通到 `emissive.a` 原保留位；shader 挂贴图时按开关把采样 `.a` 乘进 RGB；场景材质表 / RPC 跟进 `emissiveAlphaMask`；导入层恒 false 零迁移 | `emissive_mask_checker.png`（RGB 暖金 + A 棋盘）、`emissive_alpha_mask_scene.json`（左遮罩开 / 中遮罩关 / 右无图基准）、`emissive_alpha_mask.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；新增 `tests/emissive_alpha_mask.rs` 6 项全过；固定相机截图左镂空中均匀右暗基准 |
 | AO 合并（通道复用候选） | **已完成（2026-12-07）** | `MaterialData.ao_is_packed` 由「AO 与 roughness 同图」推导；`PbrMapFlags` 写 `uv_scale.z`；shader 复用粗糙那次采样读 `.r`、跳过 b5；导入层按图身份（glTF image_index / FBX 下标）置位；场景表同路径推导；键无需新字段 | `ao_orm.png`（R=AO 渐变 / G=roughness / B=metallic）、`ao_separate.png`、`ao_packing_scene.json`（左合并 / 中独立 / 右无 AO）、`ao_packing.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；新增 `tests/ao_packing_contract.rs` 6 项全过；像素扫描左/中渐变跨度均 118 且逐点差≤1，右恒定 255 |
+| normal A 视差（通道复用候选） | **已完成（2026-12-07）** | `MaterialData.parallax_strength` / `SceneMaterialDecl.parallax_strength` 贯通；强度直接写 `params.w` 原保留位（值本身即开关，0=关闭，不另占位）；TBN 提取为共享 helper；shader 用 normal.a 作高度、切线空间视线偏移 uv，五类贴图采样全改用 `uv_parallax`；场景表 / RPC 跟进 `parallaxStrength`；导入侧恒 0 零迁移 | `parallax_normal_height.png`（RGB 中性法线 + A 棋盘高度）、`parallax_albedo.png`（棋盘底图）、`parallax_scene.json`（左 0.10 / 中关闭 / 右 0.04）、`parallax.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；新增 `tests/parallax_contract.rs` 8 项全过；固定相机截图中立方体棋盘规整贴面、左/右按强度呈现递增的错位波纹 |
 
 **G1 前后对比（固定相机 A/B）**：为直观证明 B 通道真正参与金属度，另做改动前对照场景 `g1_metallic_before_scene.json` —— 三个立方体与验收场景完全同参数（同样的 `metallic=1.0 / roughness=0.4`、同样金色、同样相机灯光），唯一差别是左立方体**不挂** `metallicRoughness` 图。因为样例贴图 G 通道恒为 255（粗糙度乘数 = 1），去掉贴图后粗糙度不变，从而把差异严格限定在「B 通道是否驱动金属度」这一件事上。
 
@@ -248,4 +249,29 @@ G1 保持兼容底线：不挂 `metallicRoughness` 图、或独立粗糙度图�
 
 **测试**：新增 `crates/r3e-render/tests/ao_packing_contract.rs` 6 项——缺省标志为 0、写进 uv_scale.z、需两图都挂、场景表同路径推导、渲染键靠 textures 区分、shader 复用采样与 naga 解析。`cargo test --workspace` 全绿。
 
-**兼容底线**：独立 AO 图（`uv_scale.z=0`）仍采样 b5，与旧版逐像素一致；合并图省掉 b5 采样但读到相同的 R 值。剩余候选按性价比排序：alphaTest（碰管线状态）> normal A 视差（碰导入层）。
+**兼容底线**：独立 AO 图（`uv_scale.z=0`）仍采样 b5，与旧版逐像素一致；合并图省掉 b5 采样但读到相同的 R 值。
+
+### 通道复用候选：normal A 视差（已完成 2026-12-07）
+
+**目标**：normal 贴图（RGBA8 线性数据）的 A 通道通常闲置。用它存高度、按视角偏移采样 uv，给平面几何增加"浮雕/凹凸"的视差立体感——无需位移顶点、无需额外贴图与绑定槽。这是本轮通道复用候选的最后一项。
+
+**载体选择**：`MaterialUniform::params.w`（G1/AO/emissive 之后唯一剩余的保留位）。与前面三项用"0/1 标志位"不同，视差需要连续的**强度值**，所以直接把强度写进 `params.w`——**值本身即开关**：`0` = 关闭，`>0` = 强度。这样一个 float 同时承担开关与强度，不额外占用任何位，缺省 0 天然零迁移。
+
+**全链路落点**：
+
+| 层 | 改动 |
+|---|---|
+| 统一层 | `MaterialData` / `SceneMaterialDecl` 加 `parallax_strength: f32`，缺省 0；新增 `PARALLAX_STRENGTH_MAX = 0.25` 与 `sanitize_parallax_strength`（负值/NaN→0，超上限夹紧） |
+| 打包层 | `build_full` 增第 8 参数 `parallax_strength`，第二道收敛后写入 `params.w`；绑定层只在挂了 normal 贴图时传值，否则传 0 |
+| 渲染键 | `SceneMaterialKey` 加 `parallax_bits: u32`（按位存保 `Eq+Hash`）；强度不同的材质分成不同 bind group |
+| shader | 提取 `tangent_basis` helper（法线贴图与视差共用，逐字等价替换原内联 TBN）；fs_main 开头按 `params.w > 0 && 挂法线图` 条件，用 `t_normal_map.a` 作高度、`dot(tbn列, v)` 得切线空间视线，`uv_parallax = uv_tiled - view.xy/max(|view.z|,0.5) × (h-0.5)×强度`；**五类贴图采样全部改用 `uv_parallax`**（视差高度自身仍读原始 `uv_tiled`，避免递归） |
+| 上层 API | `scene.material.upsert` / editor-host 三处加 `parallaxStrength`；`scene.schema.json` 重生成（+6 行） |
+| 导入层 | glTF / FBX / AIR 资产侧恒 0（视差只在场景材质表声明），旧资产逐像素一致 |
+
+**一个数学细节**：高度中心化到 `[-0.5, 0.5]`（`(h-0.5)`），让 A=0.5 的中性面不位移、凸起向外凹陷向内；切线空间视线 z 取 `max(|z|, 0.5)` 防止掠射时偏移爆炸。副切线手性沿用 `in.tangent_handedness`，与法线贴图同一套 TBN——若两者手性不一致会出现"凹陷当凸起"的镜像错误。
+
+**验收样例**：`parallax_normal_height.png`（RGB=中性法线 128/128/255 不改方向，A=8×8 棋盘高度 255/0）、`parallax_albedo.png`（同相位棋盘底图，便于观察 UV 位移）、`parallax_scene.json`（三立方体：左强度 0.10 / 中关闭 0 / 右强度 0.04，斜视角相机）。固定相机截图 `parallax.png`：中立方体棋盘规整贴面（零迁移基准），右轻微错位波纹，左明显的立体错位——强度分级清晰。命令：`target/x86_64-pc-windows-gnu/debug/r3e.exe assets/quality/stage3/parallax_scene.json assets/quality/stage3/g1_noop.rhai --window-size 1000x600 --capture-frame assets/quality/stage3/parallax.png --capture-after 30`。
+
+**测试**：新增 `crates/r3e-render/tests/parallax_contract.rs` 8 项——缺省为 0、写入 params.w、两道收敛、场景表往返、键区分强度、shader naga 解析 + 五类采样全用 uv_parallax、视差 opt-in 锚点。同步更新 `pbr_maps_contract.rs` 的 TBN/采样锚点（helper 提取与 uv 改名）。双仓库 `cargo test --workspace` 全绿。
+
+**兼容底线**：强度 0（缺省）时 `uv_parallax ≡ uv_tiled`，shader 一次都不做视差采样；TBN helper 与原内联逻辑逐字等价。剩余候选仅 **alphaTest**——要碰 blend/depth 管线状态且 glTF 导入层未解析 `alphaMode`，是工作量最大的一项。

@@ -40,6 +40,11 @@ pub const UV_SCALE_MIN: f32 = 0.01;
 /// uv 缩放上限。再大的平铺意味着贴图已经糊成一片噪点，直接夹住。
 pub const UV_SCALE_MAX: f32 = 1024.0;
 
+/// normal A 视差强度上限。视差偏移 = 高度 × 强度 × 切线空间视线的 xy/z，
+/// 超过这个上限图案会自己穿帮（采样跑出面片、边缘撕裂），直接夹住。
+/// 0 = 关闭，缺省值；典型有效区间 [0.02, 0.15]。
+pub const PARALLAX_STRENGTH_MAX: f32 = 0.25;
+
 /// 材质行的五个贴图槽名（顺序即文件里的书写顺序，也是校验 / 哈希的遍历顺序）。
 pub const TEXTURE_SLOTS: [&str; 5] = [
     "albedo",
@@ -82,6 +87,10 @@ pub struct SceneMaterialDecl {
     pub emissive_alpha_mask: bool,
     /// uv 缩放，逐轴夹到 [`UV_SCALE_MIN`]`..=`[`UV_SCALE_MAX`]。
     pub uv_scale: [f32; 2],
+    /// normal A 视差强度：`0` = 关闭（缺省），`>0` 时取 normal 贴图 A 通道作高度，
+    /// 按切线空间视线方向偏移 uv，影响全部贴图采样。夹到 `[0, PARALLAX_STRENGTH_MAX]`。
+    /// 需要挂了 normal 贴图才有意义；强度值本身就是开关，不额外占保留位。
+    pub parallax_strength: f32,
 }
 
 impl Default for SceneMaterialDecl {
@@ -98,6 +107,7 @@ impl Default for SceneMaterialDecl {
             emissive_map: None,
             emissive_alpha_mask: false,
             uv_scale: default_uv_scale(),
+            parallax_strength: 0.0,
         }
     }
 }
@@ -144,6 +154,7 @@ impl SceneMaterialDecl {
                 sanitize_uv_scale(self.uv_scale[0]),
                 sanitize_uv_scale(self.uv_scale[1]),
             ],
+            parallax_strength: sanitize_parallax_strength(self.parallax_strength),
         }
     }
 
@@ -219,6 +230,7 @@ impl SceneMaterialDecl {
             emissive_texture: slot_handle(ids[4]),
             emissive_alpha_mask: self.emissive_alpha_mask,
             uv_scale: self.uv_scale,
+            parallax_strength: self.parallax_strength,
         }
     }
 
@@ -284,6 +296,15 @@ fn sanitize_uv_scale(v: f32) -> f32 {
         return 1.0;
     }
     v.min(UV_SCALE_MAX)
+}
+
+/// 视差强度收敛：非有限值 / 负值回到 `0.0`（关闭视差），超上限夹到 [`PARALLAX_STRENGTH_MAX`]。
+/// 与 build_full 的第二道收敛同口径——即使绕过文档层直接构造，GPU 侧也不会收到 NaN 或爆炸值。
+fn sanitize_parallax_strength(v: f32) -> f32 {
+    if !v.is_finite() || v < 0.0 {
+        return 0.0;
+    }
+    v.min(PARALLAX_STRENGTH_MAX)
 }
 
 /// 按 `char` 边界截断到 `max` 个字符（不切坏 UTF-8）。

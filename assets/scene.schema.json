@@ -1836,6 +1836,12 @@
             "null"
           ]
         },
+        "parallaxStrength": {
+          "default": 0.0,
+          "description": "normal A 视差强度：`0` = 关闭（缺省），`>0` 时取 normal 贴图 A 通道作高度，\n按切线空间视线方向偏移 uv，影响全部贴图采样。夹到 `[0, PARALLAX_STRENGTH_MAX]`。\n需要挂了 normal 贴图才有意义；强度值本身就是开关，不额外占保留位。",
+          "format": "float",
+          "type": "number"
+        },
         "roughness": {
           "default": 0.6000000238418579,
           "description": "粗糙度 [`crate::MIN_ROUGHNESS`]`..=1`。",

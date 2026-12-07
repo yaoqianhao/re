@@ -42,4 +42,6 @@ pub struct MaterialUpsert {
     pub emissive_alpha_mask: Option<bool>,
     /// uv 缩放；`None` = 不缩放。
     pub uv_scale: Option<[f32; 2]>,
+    /// normal A 视差强度；`None` = 缺省 0（关闭）。
+    pub parallax_strength: Option<f32>,
 }

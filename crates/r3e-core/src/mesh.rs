@@ -340,6 +340,11 @@ pub struct MaterialData {
     /// 为什么放在材质而不是网格：同一张网格换一批材质就想换平铺密度，
     /// 把它烘进顶点 UV 就必须重导资产；放在材质 uniform 里则零成本。
     pub uv_scale: [f32; 2],
+    /// normal 贴图的 A 通道当高度做视差偏移的强度：`0` = 关闭（缺省）。
+    ///
+    /// 只在 `normal_texture` 挂载时有意义。强度值直接透传到 `MaterialUniform::params.w`
+    /// （原保留位），`0` 时 shader 一次都不做视差采样、逐像素与关闭前一致。
+    pub parallax_strength: f32,
 }
 
 impl Default for MaterialData {
@@ -358,6 +363,7 @@ impl Default for MaterialData {
             emissive_texture: None,
             emissive_alpha_mask: false,
             uv_scale: [1.0, 1.0],
+            parallax_strength: 0.0,
         }
     }
 }

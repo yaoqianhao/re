@@ -310,6 +310,8 @@ impl MaterialCache {
             has_texture,
             maps,
             data.uv_scale,
+            // normal A 视差强度：只在挂了 normal 贴图时有意义，走 params.w 原保留位。
+            if maps.normal { data.parallax_strength } else { 0.0 },
         );
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),

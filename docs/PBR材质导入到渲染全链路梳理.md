@@ -53,12 +53,12 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 | 偏移 | vec4 | 分量语义 |
 |---|---|---|
 | 0 | `base_color` | r/g/b = 线性染色因子；a = **输出 alpha** |
-| 16 | `params` | x = metallic；y = roughness；z = 有底色图(0/1)；w = 保留 |
+| 16 | `params` | x = metallic；y = roughness；z = 有底色图(0/1)；**w = normal A 视差强度（0=关闭，值本身即开关）** |
 | 32 | `emissive` | r/g/b = 线性 HDR 自发光；**a = emissive A 遮罩开关（0/1，缺省 0）** |
 | 48 | `params2` | x = 有法线图；y = 有粗糙图；z = 有 AO 图；w = 有自发光图 |
 | 64 | `uv_scale` | x/y = uv 平铺倍率；**z = AO 合并标志**；w = 合并图 metallic 标志（G1） |
 
-有效位合计 19 个，保留位仅 1 个（`params.w`）。`emissive.a` 由 emissive A 遮罩占用，`uv_scale.z` 由 AO 合并占用。另有 `group(0)` 相机 uniform 提供光照 / IBL 参数 / 雾，不属于材质字段。
+有效位合计 20 个（80B 全部 20 个分量已用尽，无保留位）。`emissive.a` = emissive A 遮罩、`uv_scale.z` = AO 合并、`uv_scale.w` = 合并图 metallic、`params.w` = 视差强度。另有 `group(0)` 相机 uniform 提供光照 / IBL 参数 / 雾，不属于材质字段。
 
 ---
 
@@ -136,12 +136,13 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 | `ao_is_packed: bool` | AO 是否与 roughness 同图（同图时读 ORM.R 省 b5 采样，透传到 `uv_scale.z`） |
 | `emissive_alpha_mask: bool` | 自发光图 A 通道是否当遮罩（缺省 `false`，透传到 `emissive.a`） |
 | `uv_scale: [f32;2]` | 平铺倍率 |
+| `parallax_strength: f32` | normal 贴图 A 通道视差强度（缺省 `0`，透传到 `params.w`，值本身即开关） |
 
 本层另定义三个模型：
 
 - **`TextureSlot`**（`texture_slot.rs:16-31`）：6 类槽位；`is_linear_data()` 决定上传格式（法线/粗糙/合并/AO 线性，底色/自发光 sRGB）——**这是色彩空间判据的唯一来源**，导入层与渲染层共用。
 - **`SurfaceMaterial`**（`material.rs:39-52`）：物件内联材质，仅 metallic / roughness / emissive 三旋钮，**无贴图槽**（G7 缺口，刻意分层）。覆盖时只改 metallic / roughness（`pbr.rs:253-263`）。
-- **`SceneMaterialDecl`**（`scene_material.rs:63-83`）：场景材质表一行，name 主键 + 三旋钮 + 五贴图路径（`albedo`/`normal`/`metallicRoughness`/`occlusion`/`emissiveMap`）+ uvScale，上限 64。`to_material_data()` 里 `roughness_is_packed = ids[2].is_some()`（`:207`）——**场景表第三槽恒按合并图解释**，无需新增 schema 字段。
+- **`SceneMaterialDecl`**（`scene_material.rs:63-83`）：场景材质表一行，name 主键 + 三旋钮 + 五贴图路径（`albedo`/`normal`/`metallicRoughness`/`occlusion`/`emissiveMap`）+ uvScale + 两个开关（`emissiveAlphaMask`/`parallaxStrength`），上限 64。`to_material_data()` 里 `roughness_is_packed = ids[2].is_some()`——**场景表第三槽恒按合并图解释**，无需新增 schema 字段；`ao_is_packed` 由 `ids[2] == ids[3]` 推导。新增声明字段（emissiveAlphaMask/parallaxStrength）需重生成 `scene.schema.json`。
 
 ### 4.4 选择层 `MaterialKey`（`uniforms.rs:28-89`）
 
@@ -217,7 +218,8 @@ RPC 的键名口径在协议层与宿主层各解析一遍但必须一致：`met
 | 自发光标量 | `emissiveFactor` | `SurfaceMaterial.emissive` | `emissive.rgb` | b0 | 加性 |
 | 自发光图 | `emissiveMap` | `emissive_texture` | `params2.w` | b7 | `.rgb` 乘性 |
 | 自发光 A 遮罩 | 场景材质 `emissiveAlphaMask` | `emissive_alpha_mask` | `emissive.a` | b7 | `.a` 乘进 emissive（开时） |
-| uv 平铺 | — | `uv_scale` | `uv_scale.xy` | — | `uv_tiled` |
+| normal A 视差 | 场景材质 `parallaxStrength` | `parallax_strength` | `params.w` | b3 | `normal.a` 作高度偏移全部采样 uv |
+| uv 平铺 | — | `uv_scale` | `uv_scale.xy` | — | `uv_tiled`（视差时为 `uv_parallax`） |
 | IBL 探针 | HDR 资产 | 相机侧设置 | `env_probe.x`（group0） | b6 | 按 roughness 选 mip |
 
 ---
@@ -238,4 +240,6 @@ RPC 的键名口径在协议层与宿主层各解析一遍但必须一致：`met
 
 ## 8. 结论
 
-底层 API 支持 **5 张贴图槽（底色 / 法线 / 粗糙合并 / AO / 自发光）+ 环境探针 + 17 个有效 uniform 分量**；实际显示中真正取值的通道是 **底色 RGB、法线 RGB、粗糙度 G、金属度 B（合并图专属）、AO 的 R、自发光 RGB**——贴图 alpha 与粗糙度图的 R 通道全程无效。数据从各格式导入后收敛到 `MaterialData`，经 `MaterialKey` 选源、经 `PbrMapFlags` 打包，最终落到固定的 9 槽 + 80B uniform 契约上，上游差异在这一层全部消失。通道打包（ORM）的语义只在导入层判定一次，结果以 `roughness_is_packed` 这一位贯穿到 shader；AO 语义唯一故止步于导入，metallic 来源二义故必须带标志位到着色器。
+底层 API 支持 **5 张贴图槽（底色 / 法线 / 粗糙合并 / AO / 自发光）+ 环境探针 + 20 个 uniform 分量（80B 已全部用尽）**；实际显示中真正取值的通道是 **底色 RGB、法线 RGB、粗糙度 G、金属度 B（合并图专属）、AO 的 R、自发光 RGB**，加上后启用两项复用的 **自发光图 A（遮罩，开时）** 与 **法线图 A（视差高度，开时）**；粗糙度图的 R 通道始终无效。数据从各格式导入后收敛到 `MaterialData`，经 `MaterialKey` 选源、经 `PbrMapFlags` 打包，最终落到固定的 9 槽 + 80B uniform 契约上，上游差异在这一层全部消失。通道打包（ORM）的语义只在导入层判定一次，结果以 `roughness_is_packed` 这一位贯穿到 shader；AO 语义唯一故止步于导入，metallic 来源二义故必须带标志位到着色器。
+
+80B 的 20 个分量当前分配：`base_color`(4) + `params`(4，w=视差) + `emissive`(4，a=遮罩) + `params2`(4，四贴图开关) + `uv_scale`(4，z=AO 合并/w=metallic 合并)。**保留位已耗尽**——后续新增材质能力要么扩展 uniform 到 96B（同步改 `pbr.rs`/`shader.wgsl`/契约测试），要么把多个布尔塞进单个 float 的二进制位。

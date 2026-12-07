@@ -22,7 +22,7 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 /// ```text
 /// struct Material {
 ///     base_color: vec4<f32>,   // offset 0
-///     params:     vec4<f32>,   // offset 16  x = metallic, y = roughness, z = has_tex
+///     params:     vec4<f32>,   // offset 16  x = metallic, y = roughness, z = has_tex, w = normal A 视差强度
 ///     emissive:   vec4<f32>,   // offset 32  rgb = 自发光（线性 HDR），a = emissive A 遮罩开关
 ///     params2:    vec4<f32>,   // offset 48  x/y/z = 法线/粗糙度/AO 贴图开关，w = 自发光贴图开关
 ///     uv_scale:   vec4<f32>,   // offset 64  x/y = uv 平铺，z = AO 合并标志，w = 合并图 metallic 标志
@@ -32,7 +32,8 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 #[derive(Copy, Clone, Debug, Pod, Zeroable, PartialEq)]
 pub struct MaterialUniform {
     pub base_color: [f32; 4],
-    /// x = metallic，y = roughness，z = 是否有贴图（0/1），w 保留。
+    /// x = metallic，y = roughness，z = 是否有贴图（0/1），
+    /// w = normal A 视差强度（原保留位；0 = 关闭，>0 = 高度×强度的 uv 偏移）。
     pub params: [f32; 4],
     /// rgb = 自发光（线性 HDR），a = 自发光 A 遮罩开关（0/1，缺省 0 走旧路径）。
     pub emissive: [f32; 4],
@@ -188,6 +189,7 @@ impl MaterialUniform {
             has_texture,
             maps,
             [1.0, 1.0],
+            0.0,
         )
     }
 
@@ -196,6 +198,7 @@ impl MaterialUniform {
     /// 缩放值在这里再收敛一次（非有限 / 非正值回 1.0、超上限夹紧），
     /// 与 `r3e_core::scene_material` 的 `sanitize_uv_scale` 同一口径——
     /// 即便调用方绕过文档层直接构造 `MaterialData`，GPU 侧也不会收到 0 或 NaN。
+    /// 视差强度同样收敛到 `[0, PARALLAX_STRENGTH_MAX]`，与文档层同口径。
     pub fn build_full(
         base_color: [f32; 4],
         metallic: f32,
@@ -204,6 +207,7 @@ impl MaterialUniform {
         has_texture: bool,
         maps: PbrMapFlags,
         uv_scale: [f32; 2],
+        parallax_strength: f32,
     ) -> Self {
         let surface = SurfaceMaterial {
             metallic,
@@ -218,13 +222,20 @@ impl MaterialUniform {
                 v.min(r3e_core::UV_SCALE_MAX)
             }
         };
+        // 第二道视差收敛：与 scene_material::sanitize_parallax_strength 同口径。
+        let parallax = if !parallax_strength.is_finite() || parallax_strength < 0.0 {
+            0.0
+        } else {
+            parallax_strength.min(r3e_core::PARALLAX_STRENGTH_MAX)
+        };
         Self {
             base_color,
             params: [
                 surface.metallic,
                 surface.roughness,
                 if has_texture { 1.0 } else { 0.0 },
-                0.0,
+                // 原保留位：normal A 视差强度（0 = 关闭，旧行为逐像素一致）。
+                parallax,
             ],
             emissive: [
                 surface.emissive[0],
@@ -319,6 +330,9 @@ pub struct SceneMaterialKey {
     textures: [Option<AssetId>; 5],
     /// 自发光 A 遮罩开关。进键：同一份材质遮罩开/关必须分到两个 bind group。
     emissive_alpha_mask: bool,
+    /// normal A 视差强度（按位存，保持 `Eq + Hash`）。进键：
+    /// 强度不同的两份材质必须分到两个 bind group，否则后画的覆盖前面。
+    parallax_bits: u32,
 }
 
 impl SceneMaterialKey {
@@ -331,6 +345,7 @@ impl SceneMaterialKey {
             uv: [decl.uv_scale[0].to_bits(), decl.uv_scale[1].to_bits()],
             textures: ids,
             emissive_alpha_mask: decl.emissive_alpha_mask,
+            parallax_bits: decl.parallax_strength.to_bits(),
         }
     }
 
@@ -358,6 +373,7 @@ impl SceneMaterialKey {
             emissive_texture: slot(self.textures[4]),
             emissive_alpha_mask: self.emissive_alpha_mask,
             uv_scale: [f32::from_bits(self.uv[0]), f32::from_bits(self.uv[1])],
+            parallax_strength: f32::from_bits(self.parallax_bits),
         }
     }
 
@@ -464,6 +480,7 @@ mod tests {
             false,
             flags,
             [2.0, 3.0],
+            0.0,
         );
         assert_eq!(uniform.uv_scale, [2.0, 3.0, 0.0, 1.0]);
 
@@ -481,6 +498,7 @@ mod tests {
             false,
             flags,
             [1.0, 1.0],
+            0.0,
         );
         assert_eq!(uniform.uv_scale[3], 0.0);
     }

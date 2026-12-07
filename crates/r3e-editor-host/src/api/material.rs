@@ -60,6 +60,7 @@ fn material_row_value(scene: &Scene, decl: &SceneMaterialDecl) -> Value {
         "emissiveAlphaMask": decl.emissive_alpha_mask,
         "textures": Value::Object(textures),
         "uvScale": decl.uv_scale,
+        "parallaxStrength": decl.parallax_strength,
         "users": users,
     })
 }
@@ -98,6 +99,7 @@ pub(super) fn upsert_from_args(args: &Value) -> Result<MaterialUpsert, RpcFailur
         emissive_map: optional_str(args, "emissiveMap")?,
         emissive_alpha_mask: optional_bool(args, "emissiveAlphaMask")?,
         uv_scale: optional_array::<2>(args, "uvScale")?,
+        parallax_strength: optional_f32(args, "parallaxStrength")?,
     })
 }
 
@@ -120,6 +122,7 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
         emissive_map: decl.emissive_map,
         emissive_alpha_mask: decl.emissive_alpha_mask.unwrap_or(defaults.emissive_alpha_mask),
         uv_scale: decl.uv_scale.unwrap_or(defaults.uv_scale),
+        parallax_strength: decl.parallax_strength.unwrap_or(defaults.parallax_strength),
     }
     .sanitized();
     if row.name.is_empty() {

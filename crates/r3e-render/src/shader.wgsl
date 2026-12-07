@@ -42,7 +42,8 @@ var<uniform> u_camera: Camera;
 // 布局必须与 `r3e-render::pbr::MaterialUniform` 逐字段一致（80 字节）。
 struct Material {
     base_color: vec4<f32>,
-    // x = metallic，y = roughness，z = 是否有 base color 贴图，w 保留
+    // x = metallic，y = roughness，z = 是否有 base color 贴图，
+    // w = normal A 视差强度（0 = 关闭；>0 时取法线图 A 通道作高度偏移全部贴图采样）
     params: vec4<f32>,
     // rgb = 自发光（线性 HDR，只加不减、不参与光照），a = emissive A 遮罩开关（0/1）
     emissive: vec4<f32>,
@@ -980,6 +981,24 @@ fn fog_volume_at(wp: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(tint, best);
 }
 
+// 由插值后的几何法线与切线构造正交切线基（Gram-Schmidt），供法线贴图与视差共用。
+// 与未提取前的内联逻辑逐字等价：切线投影到法线正交补，退化时任取一条不平行的轴兜底。
+fn tangent_basis(geometric_n: vec3<f32>, world_tangent: vec3<f32>, handedness: f32) -> mat3x3<f32> {
+    var tangent = world_tangent - geometric_n * dot(geometric_n, world_tangent);
+    if length(tangent) < 1e-5 {
+        tangent = select(
+            vec3<f32>(1.0, 0.0, 0.0),
+            vec3<f32>(0.0, 1.0, 0.0),
+            abs(geometric_n.x) > 0.9,
+        );
+        tangent = tangent - geometric_n * dot(geometric_n, tangent);
+    }
+    let t = normalize(tangent);
+    let b = cross(geometric_n, t) * handedness;
+    // 列向量：mat[0]=t, mat[1]=b, mat[2]=n；矩阵乘向量 = t*x + b*y + n*z。
+    return mat3x3<f32>(t, b, geometric_n);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let geometric_n = normalize(in.world_normal);
@@ -993,11 +1012,29 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let half_sum = l + v;
     let h = select(normalize(half_sum), geometric_n, length(half_sum) < 1e-4);
 
+    // normal A 视差（params.w = 强度，0 = 关闭）：取 normal 贴图 A 通道作高度，
+    // 把世界空间视线转到切线空间，按 h·强度·view.xy/view.z 反向偏移 uv。
+    // 偏移后的 uv_parallax 供下面**所有**贴图采样共用——只偏移部分贴图会让
+    // 底色/法线/粗糙/AO/自发光彼此错位，比不做视差更难看。
+    // 强度为 0 或没挂法线图时 uv_parallax == uv_tiled，逐像素回到旧路径。
+    var uv_parallax = uv_tiled;
+    let parallax_strength = u_material.params.w;
+    if parallax_strength > 0.0 && u_material.params2.x > 0.5 {
+        let height = textureSample(t_normal_map, s_uv, uv_tiled).a;
+        let tbn = tangent_basis(geometric_n, in.world_tangent, in.tangent_handedness);
+        // 世界视线 v 在切线基上的投影：点乘各列即得切线空间分量。
+        let view_ts = vec3<f32>(dot(tbn[0], v), dot(tbn[1], v), dot(tbn[2], v));
+        // 掠射时 view.z→0 会让偏移爆炸，夹一个下限；高度中心化到 [-0.5,0.5]
+        // 让 0.5 的中性面不位移，凸起向外、凹陷向内。
+        let depth = (height - 0.5) * parallax_strength;
+        uv_parallax = uv_tiled - view_ts.xy / max(abs(view_ts.z), 0.5) * depth;
+    }
+
     // base color：贴图（若存在）乘以材质染色因子，再乘物件颜色。
     // 贴图是 sRGB 纹理，采样后已是线性值；材质因子按线性因子直接相乘。
     var albedo = in.color.rgb * u_material.base_color.rgb;
     if u_material.params.z > 0.5 {
-        let sampled = textureSample(t_base_color, s_uv, uv_tiled);
+        let sampled = textureSample(t_base_color, s_uv, uv_parallax);
         albedo = albedo * sampled.rgb;
     }
     // 反照率为负会把光"减掉"，与 CPU 侧一样按 0 处理
@@ -1007,24 +1044,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 未挂贴图（params2.x = 0）时直接沿用几何法线，与扩展十一完全一致。
     var n = geometric_n;
     if u_material.params2.x > 0.5 {
-        // 用 Gram-Schmidt 把切线投影到法线的正交补上，抵消插值/缩放引入的偏差
-        var tangent = in.world_tangent - geometric_n * dot(geometric_n, in.world_tangent);
-        if length(tangent) < 1e-5 {
-            // UV 退化或资产没算切线：任取一条与法线不平行的轴兜底，避免 normalize(0)
-            tangent = select(
-                vec3<f32>(1.0, 0.0, 0.0),
-                vec3<f32>(0.0, 1.0, 0.0),
-                abs(geometric_n.x) > 0.9,
-            );
-            tangent = tangent - geometric_n * dot(geometric_n, tangent);
-        }
-        let t = normalize(tangent);
-        let b = cross(geometric_n, t) * in.tangent_handedness;
-        // 线性纹理：采样值直接是 [-1,1] 的法线分量，正好用 *2-1 还原
-        let sampled = textureSample(t_normal_map, s_uv, uv_tiled).xyz * 2.0 - 1.0;
+        let tbn = tangent_basis(geometric_n, in.world_tangent, in.tangent_handedness);
+        // 线性纹理：采样值直接是 [-1,1] 的法线分量，正好用 *2-1 还原。
+        // 视差开启时这里用偏移后的 uv；关闭时 uv_parallax == uv_tiled，逐像素一致。
+        let sampled = textureSample(t_normal_map, s_uv, uv_parallax).xyz * 2.0 - 1.0;
         // Z 分量至少留一点正值，防止贴图误差把法线翻到表面背面
         let tangent_normal = vec3<f32>(sampled.xy, max(sampled.z, 0.05));
-        n = normalize(t * tangent_normal.x + b * tangent_normal.y + geometric_n * tangent_normal.z);
+        n = normalize(tbn * tangent_normal);
     }
 
     var metallic_scalar = clamp(u_material.params.x, 0.0, 1.0);
@@ -1038,7 +1064,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ao_is_packed = u_material.uv_scale.z > 0.5;
     var ao = 1.0;
     if has_roughness_map || has_metallic_map {
-        let packed = textureSample(t_roughness_map, s_uv, uv_tiled);
+        let packed = textureSample(t_roughness_map, s_uv, uv_parallax);
         if has_metallic_map {
             metallic_scalar = clamp(metallic_scalar * packed.b, 0.0, 1.0);
         }
@@ -1056,7 +1082,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 否则 AO 与阴影会重复压暗、接触处出现脏黑边。
     // 独立 AO 图才采样 b5；合并图已在上面从 packed.r 取到，这里一次都不碰 b5。
     if u_material.params2.z > 0.5 && !ao_is_packed {
-        ao = clamp(textureSample(t_occlusion_map, s_uv, uv_tiled).r, 0.0, 1.0);
+        ao = clamp(textureSample(t_occlusion_map, s_uv, uv_parallax).r, 0.0, 1.0);
     }
 
     let ndl = clamp(dot(n, l), 0.0, 1.0);
@@ -1121,7 +1147,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 只在挂了贴图（params2.w > 0.5）时才采样，未挂路径一次都不碰这张图。
     var emissive_map_term = vec3<f32>(1.0);
     if u_material.params2.w > 0.5 {
-        let etex = textureSample(t_emissive_map, s_uv, uv_tiled);
+        let etex = textureSample(t_emissive_map, s_uv, uv_parallax);
         let mask = select(1.0, etex.a, u_material.emissive.a > 0.5);
         emissive_map_term = etex.rgb * mask;
     }

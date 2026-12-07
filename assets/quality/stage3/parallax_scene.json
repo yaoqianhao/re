@@ -1,0 +1,76 @@
+{
+  "name": "normal-a-parallax-accept",
+  "background": [0.02, 0.02, 0.03, 1.0],
+  "camera": {
+    "position": [2.6, 2.2, 5.0],
+    "target": [0.0, 0.0, 0.0],
+    "fov": 40.0
+  },
+  "light": {
+    "direction": [-0.4, -0.6, -0.5],
+    "color": [1.0, 0.98, 0.95],
+    "intensity": 1.0,
+    "ambient": [0.12, 0.12, 0.14]
+  },
+  "postfx": {
+    "exposure": 1.0,
+    "tonemap": "none",
+    "bloom": { "enabled": false },
+    "fxaa": false
+  },
+  "materials": [
+    {
+      "name": "parallax_on",
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "albedo": "parallax_albedo.png",
+      "normal": "parallax_normal_height.png",
+      "uvScale": [2.0, 2.0],
+      "parallaxStrength": 0.10
+    },
+    {
+      "name": "parallax_off",
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "albedo": "parallax_albedo.png",
+      "normal": "parallax_normal_height.png",
+      "uvScale": [2.0, 2.0],
+      "parallaxStrength": 0.0
+    },
+    {
+      "name": "parallax_mid",
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "albedo": "parallax_albedo.png",
+      "normal": "parallax_normal_height.png",
+      "uvScale": [2.0, 2.0],
+      "parallaxStrength": 0.04
+    }
+  ],
+  "objects": [
+    {
+      "name": "on_cube",
+      "mesh": "cube",
+      "position": [-1.9, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [1.0, 1.0, 1.0, 1.0],
+      "materialRef": "parallax_on"
+    },
+    {
+      "name": "off_cube",
+      "mesh": "cube",
+      "position": [0.0, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [1.0, 1.0, 1.0, 1.0],
+      "materialRef": "parallax_off"
+    },
+    {
+      "name": "mid_cube",
+      "mesh": "cube",
+      "position": [1.9, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [1.0, 1.0, 1.0, 1.0],
+      "materialRef": "parallax_mid"
+    }
+  ]
+}
