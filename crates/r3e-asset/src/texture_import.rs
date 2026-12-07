@@ -205,6 +205,8 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         uv_scale: [1.0, 1.0],
         // 视差强度只在场景材质表声明；资产导入侧恒 0（零迁移，旧资产不受影响）。
         parallax_strength: 0.0,
+        // alphaTest 阈值由 glTF alphaMode=MASK 提供，其余格式恒 0。
+        alpha_cutoff: info.alpha_cutoff,
     }
 }
 

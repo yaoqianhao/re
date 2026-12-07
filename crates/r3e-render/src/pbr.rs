@@ -15,7 +15,7 @@ use bytemuck::{Pod, Zeroable};
 use r3e_core::mesh::MaterialData;
 use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 
-/// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关 + uv 缩放。80 字节，16 字节对齐。
+/// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关 + uv 缩放 + alpha 裁剪。96 字节，16 字节对齐。
 ///
 /// 布局必须与 `shader.wgsl` 的 `Material` 结构逐字段一致：
 ///
@@ -26,6 +26,7 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 ///     emissive:   vec4<f32>,   // offset 32  rgb = 自发光（线性 HDR），a = emissive A 遮罩开关
 ///     params2:    vec4<f32>,   // offset 48  x/y/z = 法线/粗糙度/AO 贴图开关，w = 自发光贴图开关
 ///     uv_scale:   vec4<f32>,   // offset 64  x/y = uv 平铺，z = AO 合并标志，w = 合并图 metallic 标志
+///     alpha:      vec4<f32>,   // offset 80  x = alpha 裁剪阈值（0=关闭），y/z/w 保留
 /// };
 /// ```
 #[repr(C)]
@@ -45,8 +46,11 @@ pub struct MaterialUniform {
     ///
     /// 为什么单开一个 vec4 而不是塞进 `params.w`：uv 缩放是两个分量，
     /// 拆进现有的保留位会让「哪一位是什么」变得难读，也让 `params2.w` 被占用
-    /// （那位留给自发光贴图开关）。80 字节仍是 16 字节对齐，没有额外成本。
+    /// （那位留给自发光贴图开关）。96 字节仍是 16 字节对齐，没有额外成本。
     pub uv_scale: [f32; 4],
+    /// alpha 裁剪：x = 阈值（0 = 关闭，旧行为），y/z/w 保留。
+    /// 第六个 vec4 由 alphaTest 启用；增加的是 uniform 长度，不占 bind group 槽位。
+    pub alpha: [f32; 4],
 }
 
 /// 一张材质挂了哪些 PBR 数据贴图（扩展二十一）。
@@ -190,6 +194,7 @@ impl MaterialUniform {
             maps,
             [1.0, 1.0],
             0.0,
+            0.0,
         )
     }
 
@@ -208,6 +213,7 @@ impl MaterialUniform {
         maps: PbrMapFlags,
         uv_scale: [f32; 2],
         parallax_strength: f32,
+        alpha_cutoff: f32,
     ) -> Self {
         let surface = SurfaceMaterial {
             metallic,
@@ -227,6 +233,12 @@ impl MaterialUniform {
             0.0
         } else {
             parallax_strength.min(r3e_core::PARALLAX_STRENGTH_MAX)
+        };
+        // 第二道 alpha 收敛：与 scene_material::sanitize_alpha_cutoff 同口径。
+        let cutoff = if !alpha_cutoff.is_finite() || alpha_cutoff < 0.0 {
+            0.0
+        } else {
+            alpha_cutoff.min(r3e_core::ALPHA_CUTOFF_MAX)
         };
         Self {
             base_color,
@@ -252,6 +264,7 @@ impl MaterialUniform {
                 maps.ao_flag(),
                 maps.metallic_flag(),
             ],
+            alpha: [cutoff, 0.0, 0.0, 0.0],
         }
     }
 }
@@ -333,6 +346,9 @@ pub struct SceneMaterialKey {
     /// normal A 视差强度（按位存，保持 `Eq + Hash`）。进键：
     /// 强度不同的两份材质必须分到两个 bind group，否则后画的覆盖前面。
     parallax_bits: u32,
+    /// alpha 裁剪阈值（按位存，保持 `Eq + Hash`）。进键：
+    /// 裁剪开/关或阈值不同的两份材质必须分到两个 bind group。
+    alpha_cutoff_bits: u32,
 }
 
 impl SceneMaterialKey {
@@ -346,6 +362,7 @@ impl SceneMaterialKey {
             textures: ids,
             emissive_alpha_mask: decl.emissive_alpha_mask,
             parallax_bits: decl.parallax_strength.to_bits(),
+            alpha_cutoff_bits: decl.alpha_cutoff.to_bits(),
         }
     }
 
@@ -374,6 +391,7 @@ impl SceneMaterialKey {
             emissive_alpha_mask: self.emissive_alpha_mask,
             uv_scale: [f32::from_bits(self.uv[0]), f32::from_bits(self.uv[1])],
             parallax_strength: f32::from_bits(self.parallax_bits),
+            alpha_cutoff: f32::from_bits(self.alpha_cutoff_bits),
         }
     }
 
@@ -410,18 +428,21 @@ mod tests {
         }
     }
 
-    /// uniform 布局：五个 vec4 紧邻，80 字节，无隐藏填充。
+    /// uniform 布局：六个 vec4 紧邻，96 字节，无隐藏填充。
     ///
-    /// S4-A 追加了第五个 vec4（`uv_scale`）。WGSL 侧的 `struct Material` 必须同步，
-    /// 否则 80 字节只会被读到 64 字节，平铺倍率恒为 0（贴图被压成单个像素）。
+    /// S4-A 追加第五个 vec4（`uv_scale`），alphaTest 追加第六个（`alpha`）。
+    /// WGSL 侧的 `struct Material` 必须同步，否则末位字段会被读到错误的偏移，
+    /// 平铺倍率或裁剪阈值会静默变成 0。
     #[test]
     fn uniform_layout_matches_shader() {
-        assert_eq!(std::mem::size_of::<MaterialUniform>(), 80);
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 96);
         assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
         let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false);
         let base = &uniform as *const MaterialUniform as usize;
         let uv_scale = &uniform.uv_scale as *const [f32; 4] as usize;
+        let alpha = &uniform.alpha as *const [f32; 4] as usize;
         assert_eq!(uv_scale - base, 64, "uv_scale 必须落在 offset 64");
+        assert_eq!(alpha - base, 80, "alpha 必须落在 offset 80");
     }
 
     /// 扩展二十一：贴图开关落在 `params2`，不带贴图时全 0（老行为不变）。
@@ -481,6 +502,7 @@ mod tests {
             flags,
             [2.0, 3.0],
             0.0,
+            0.0,
         );
         assert_eq!(uniform.uv_scale, [2.0, 3.0, 0.0, 1.0]);
 
@@ -498,6 +520,7 @@ mod tests {
             false,
             flags,
             [1.0, 1.0],
+            0.0,
             0.0,
         );
         assert_eq!(uniform.uv_scale[3], 0.0);

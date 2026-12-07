@@ -359,6 +359,7 @@ fn import_materials(
             roughness_is_packed: false,
             occlusion_texture: None,
             ao_is_packed: false,
+            alpha_cutoff: 0.0,
         };
 
         // glTF 的贴图槽位是显式字段（不像 FBX 靠槽名猜），逐个登记即可。
@@ -424,6 +425,11 @@ fn import_materials(
             (Some(r), Some(a)) => r == a && info.roughness_is_packed,
             _ => false,
         };
+        // alphaTest：glTF 规范只有 MASK 模式吃 alphaCutoff（缺省 0.5）；
+        // OPAQUE / BLEND 一律 0——BLEND 需要混合管线，属于后续能力，不能误开裁剪。
+        if matches!(material.alpha_mode(), gltf::material::AlphaMode::Mask) {
+            info.alpha_cutoff = material.alpha_cutoff().unwrap_or(0.5).clamp(0.0, 1.0);
+        }
         materials.push(info);
     }
     (materials, textures)

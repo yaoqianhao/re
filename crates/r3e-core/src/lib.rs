@@ -178,9 +178,9 @@ pub use volumetric_fog::{
 // 那里是 `Scene` 的实例化实现，前缀由它签出（E02 判据⑪），这里只是转出来。
 pub use scene::prefab::ERR_UNKNOWN_TEMPLATE;
 pub use scene_material::{
-    normalize_material_ref, resolve_texture_path, SceneMaterialDecl, PARALLAX_STRENGTH_MAX,
-    SCENE_MATERIAL_MAX, SCENE_MATERIAL_NAME_MAX_LEN, TEXTURE_PATH_MAX_LEN, TEXTURE_SLOTS,
-    UV_SCALE_MAX, UV_SCALE_MIN,
+    normalize_material_ref, resolve_texture_path, SceneMaterialDecl, ALPHA_CUTOFF_MAX,
+    PARALLAX_STRENGTH_MAX, SCENE_MATERIAL_MAX, SCENE_MATERIAL_NAME_MAX_LEN, TEXTURE_PATH_MAX_LEN,
+    TEXTURE_SLOTS, UV_SCALE_MAX, UV_SCALE_MIN,
 };
 pub use scene_stack::{
     AnimRuntime, RuntimeSnapshot, SceneArchive, SceneCommand, SceneStack, StackEntry,

@@ -45,6 +45,10 @@ pub const UV_SCALE_MAX: f32 = 1024.0;
 /// 0 = 关闭，缺省值；典型有效区间 [0.02, 0.15]。
 pub const PARALLAX_STRENGTH_MAX: f32 = 0.25;
 
+/// alpha 裁剪阈值上限（glTF `alphaMode=MASK` 的 `alphaCutoff` 口径）。
+/// 0 = 不裁剪（缺省，旧画面逐像素一致）；>0 时片元 alpha 小于阈值即丢弃。
+pub const ALPHA_CUTOFF_MAX: f32 = 1.0;
+
 /// 材质行的五个贴图槽名（顺序即文件里的书写顺序，也是校验 / 哈希的遍历顺序）。
 pub const TEXTURE_SLOTS: [&str; 5] = [
     "albedo",
@@ -91,6 +95,11 @@ pub struct SceneMaterialDecl {
     /// 按切线空间视线方向偏移 uv，影响全部贴图采样。夹到 `[0, PARALLAX_STRENGTH_MAX]`。
     /// 需要挂了 normal 贴图才有意义；强度值本身就是开关，不额外占保留位。
     pub parallax_strength: f32,
+    /// alpha 裁剪阈值（glTF `alphaMode=MASK`）：`0` = 关闭（缺省），`>0` 时
+    /// 片元 alpha 小于阈值即丢弃。alpha 取「顶点色 a × 染色 a × 底色贴图 a」，
+    /// 关闭时贴图 a 完全不参与，旧画面逐像素一致。夹到 `[0, ALPHA_CUTOFF_MAX]`。
+    /// 值本身就是开关，不额外占标志位；透传到 `MaterialUniform::alpha.x`。
+    pub alpha_cutoff: f32,
 }
 
 impl Default for SceneMaterialDecl {
@@ -108,6 +117,7 @@ impl Default for SceneMaterialDecl {
             emissive_alpha_mask: false,
             uv_scale: default_uv_scale(),
             parallax_strength: 0.0,
+            alpha_cutoff: 0.0,
         }
     }
 }
@@ -155,6 +165,7 @@ impl SceneMaterialDecl {
                 sanitize_uv_scale(self.uv_scale[1]),
             ],
             parallax_strength: sanitize_parallax_strength(self.parallax_strength),
+            alpha_cutoff: sanitize_alpha_cutoff(self.alpha_cutoff),
         }
     }
 
@@ -231,6 +242,7 @@ impl SceneMaterialDecl {
             emissive_alpha_mask: self.emissive_alpha_mask,
             uv_scale: self.uv_scale,
             parallax_strength: self.parallax_strength,
+            alpha_cutoff: self.alpha_cutoff,
         }
     }
 
@@ -305,6 +317,15 @@ fn sanitize_parallax_strength(v: f32) -> f32 {
         return 0.0;
     }
     v.min(PARALLAX_STRENGTH_MAX)
+}
+
+/// alpha 裁剪阈值收敛：非有限值 / 负值回到 `0.0`（关闭裁剪），超上限夹到
+/// [`ALPHA_CUTOFF_MAX`]。与打包层第二道收敛同口径。
+fn sanitize_alpha_cutoff(v: f32) -> f32 {
+    if !v.is_finite() || v < 0.0 {
+        return 0.0;
+    }
+    v.min(ALPHA_CUTOFF_MAX)
 }
 
 /// 按 `char` 边界截断到 `max` 个字符（不切坏 UTF-8）。

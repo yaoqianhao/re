@@ -581,6 +581,7 @@ fn material_upsert_from(params: &Value) -> Result<MaterialUpsert, RpcFailure> {
         emissive_alpha_mask: opt_bool(params, "emissiveAlphaMask")?,
         uv_scale: opt_f32_array::<2>(params, "uvScale")?,
         parallax_strength: opt_num(params, "parallaxStrength")?,
+        alpha_cutoff: opt_num(params, "alphaCutoff")?,
     })
 }
 

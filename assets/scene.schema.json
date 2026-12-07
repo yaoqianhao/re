@@ -1773,6 +1773,12 @@
             "null"
           ]
         },
+        "alphaCutoff": {
+          "default": 0.0,
+          "description": "alpha 裁剪阈值（glTF `alphaMode=MASK`）：`0` = 关闭（缺省），`>0` 时\n片元 alpha 小于阈值即丢弃。alpha 取「顶点色 a × 染色 a × 底色贴图 a」，\n关闭时贴图 a 完全不参与，旧画面逐像素一致。夹到 `[0, ALPHA_CUTOFF_MAX]`。\n值本身就是开关，不额外占标志位；透传到 `MaterialUniform::alpha.x`。",
+          "format": "float",
+          "type": "number"
+        },
         "emissive": {
           "default": [
             0.0,

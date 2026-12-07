@@ -1175,6 +1175,8 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             occlusion_texture: material.occlusion_texture,
             // 同理：AIR 没有 ORM 合并语义，AO 恒走独立图路径。
             ao_is_packed: false,
+            // AIR 格式不携带 alphaMode/alphaCutoff，恒 0 保持旧资产逐像素一致。
+            alpha_cutoff: 0.0,
         };
         for slot in [
             material.base_color_texture,

@@ -21,13 +21,13 @@ fn parsed() -> naga::Module {
     }
 }
 
-/// uniform 布局：五个 vec4 = 80 字节，前四个 vec4 的偏移不能被挤动。
+/// uniform 布局：六个 vec4 = 96 字节，前五个 vec4 的偏移不能被挤动。
 ///
-/// S4-A 追加第五个 vec4（`uv_scale`）后总长从 64 变 80。前四个字段的偏移保持不变，
-/// 意味着扩展十一 / 二十一的语义没有被这次追加破坏。
+/// S4-A 追加第五个 vec4（`uv_scale`）后总长从 64 变 80，alphaTest 再追加
+/// 第六个（`alpha`）到 96。既有字段偏移保持不变，旧语义没有被追加破坏。
 #[test]
 fn material_uniform_keeps_its_layout() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 80);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 96);
     assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
     let uniform = MaterialUniform::default();
     let base = &uniform as *const MaterialUniform as usize;
@@ -35,6 +35,8 @@ fn material_uniform_keeps_its_layout() {
     assert_eq!(params2 - base, 48, "params2 必须落在 offset 48");
     let uv_scale = &uniform.uv_scale as *const [f32; 4] as usize;
     assert_eq!(uv_scale - base, 64, "uv_scale 必须落在 offset 64");
+    let alpha = &uniform.alpha as *const [f32; 4] as usize;
+    assert_eq!(alpha - base, 80, "alpha 必须落在 offset 80");
 }
 
 /// 没挂贴图时 `params2` 全 0：着色器走纯标量分支，画面与扩展十一逐像素一致。

@@ -177,6 +177,7 @@ fn scene_material_table_survives_json_roundtrip() {
         emissive_alpha_mask: true,
         uv_scale: [2.0, 3.0],
         parallax_strength: 0.08,
+        alpha_cutoff: 0.5,
     }));
     assert!(scene.set_node_material_ref("wall", Some("brick")));
 
@@ -194,6 +195,7 @@ fn scene_material_table_survives_json_roundtrip() {
     assert_eq!(decl.emissive_map.as_deref(), Some("tex/brick_emissive.png"));
     assert_eq!(decl.uv_scale, [2.0, 3.0]);
     assert!((decl.parallax_strength - 0.08).abs() < 1e-6, "视差强度随场景往返");
+    assert!((decl.alpha_cutoff - 0.5).abs() < 1e-6, "alpha 裁剪阈值随场景往返");
 
     // 节点引用也要原样回来，否则渲染侧取不到材质（画面退化成纯标量）
     assert_eq!(reloaded.material_ref_of("wall"), Some("brick"));

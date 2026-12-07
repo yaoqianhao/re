@@ -44,6 +44,7 @@ fn strength_written_to_params_w() {
         maps,
         [1.0, 1.0],
         0.08,
+        0.0,
     );
     assert!((uniform.params[3] - 0.08).abs() < 1e-6, "强度应写进 params.w");
     assert_eq!(uniform.params2, [1.0, 0.0, 0.0, 0.0], "params2 布局不变");
@@ -56,12 +57,28 @@ fn build_full_sanitizes_strength() {
     let maps = PbrMapFlags::default();
     for bad in [-1.0, f32::NAN, f32::NEG_INFINITY] {
         let u = MaterialUniform::build_full(
-            [1.0; 4], 0.0, 0.6, [0.0; 3], false, maps, [1.0, 1.0], bad,
+            [1.0; 4],
+            0.0,
+            0.6,
+            [0.0; 3],
+            false,
+            maps,
+            [1.0, 1.0],
+            bad,
+            0.0,
         );
         assert_eq!(u.params[3], 0.0, "非法强度 {bad} 应归零");
     }
     let u = MaterialUniform::build_full(
-        [1.0; 4], 0.0, 0.6, [0.0; 3], false, maps, [1.0, 1.0], 100.0,
+        [1.0; 4],
+        0.0,
+        0.6,
+        [0.0; 3],
+        false,
+        maps,
+        [1.0, 1.0],
+        100.0,
+        0.0,
     );
     assert_eq!(u.params[3], PARALLAX_STRENGTH_MAX, "超上限应夹紧");
 }

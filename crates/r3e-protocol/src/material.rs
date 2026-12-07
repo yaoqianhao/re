@@ -44,4 +44,6 @@ pub struct MaterialUpsert {
     pub uv_scale: Option<[f32; 2]>,
     /// normal A 视差强度；`None` = 缺省 0（关闭）。
     pub parallax_strength: Option<f32>,
+    /// alpha 裁剪阈值（glTF `alphaMode=MASK`）；`None` = 缺省 0（关闭）。
+    pub alpha_cutoff: Option<f32>,
 }

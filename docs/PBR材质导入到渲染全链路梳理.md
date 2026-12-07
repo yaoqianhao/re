@@ -17,7 +17,7 @@
 | ② 导入 | `r3e-asset` | `AssetEntry` / `MaterialInfo` | `TextureSlot` 槽位分类，写贴图下标与 `roughness_is_packed` |
 | ③ 统一 | `r3e-core` | `MaterialData` / `SurfaceMaterial` / `SceneMaterialDecl` | 渲染层唯一认识的结构，格式差异在此消失 |
 | ④ 选择 | `r3e-render` | `MaterialKey` | 决定本次绘制用哪份材质（资产 / 内联 / 场景表），处理覆盖优先级 |
-| ⑤ 打包 | `r3e-render` | `MaterialUniform` 80B + bind group 9 槽 | 贴图按色彩空间上传，开关位与标志位写进 uniform |
+| ⑤ 打包 | `r3e-render` | `MaterialUniform` 96B + bind group 9 槽 | 贴图按色彩空间上传，开关位与标志位写进 uniform |
 | ⑥ 着色 | `shader.wgsl` | 最终像素 | 逐通道采样 → Cook-Torrance → IBL/自发光/雾 → 输出 |
 
 关键设计：**格式差异止于第③层**。glTF / FBX / AIR / 场景 JSON 全部收敛到同一份 `MaterialData`，渲染层没有任何格式分支（`air_import.rs:24-27` 注释明确此约束）。
@@ -32,7 +32,7 @@
 
 | 槽 | 名称 | 格式 / 色彩空间 | 用途 |
 |---|---|---|---|
-| b0 | `u_material` | uniform 80B | 材质标量与开关 |
+| b0 | `u_material` | uniform 96B | 材质标量与开关 |
 | b1 | `t_base_color` | sRGB 颜色图 | 底色贴图 |
 | b2 | `s_base_color` | ClampToEdge 采样器 | 存量画面的 UV 采样 |
 | b3 | `t_normal_map` | `Rgba8Unorm` 线性 | 切线空间法线 |
@@ -46,9 +46,9 @@
 
 兜底策略（`material.rs:161-164, 254-286`）：未挂图时分别绑白图 / 中性法线 `(0.5,0.5,1)` / 1×1 黑 cube，保证 bind group 永远填满；开关为 0 时 shader 根本不采样，画面与纯标量路径逐像素一致。`resolve_pbr_map()` 的关键口径：**开关只认"真的绑上了图"的贴图**——贴图超限或像素不全导致上传失败时开关必须置 0，否则会悄悄采到中性图而改变材质行为。
 
-### 2.2 `Material uniform`（80 字节 = 5 × vec4）
+### 2.2 `Material uniform`（96 字节 = 6 × vec4）
 
-CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-360` 的测试锁定 `uv_scale` 偏移为 64 字节（总长 80）。
+CPU 定义：`pbr.rs:33-50`；WGSL 镜像：`shader.wgsl:43-60`。`pbr_maps_contract.rs` 与 `pbr.rs` 的测试锁定 `uv_scale` 偏移 64、`alpha` 偏移 80、总长 96。
 
 | 偏移 | vec4 | 分量语义 |
 |---|---|---|
@@ -57,8 +57,9 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 | 32 | `emissive` | r/g/b = 线性 HDR 自发光；**a = emissive A 遮罩开关（0/1，缺省 0）** |
 | 48 | `params2` | x = 有法线图；y = 有粗糙图；z = 有 AO 图；w = 有自发光图 |
 | 64 | `uv_scale` | x/y = uv 平铺倍率；**z = AO 合并标志**；w = 合并图 metallic 标志（G1） |
+| 80 | `alpha` | **x = alphaTest 阈值（0=关闭，值本身即开关，上限 1）**；y/z/w 保留 |
 
-有效位合计 20 个（80B 全部 20 个分量已用尽，无保留位）。`emissive.a` = emissive A 遮罩、`uv_scale.z` = AO 合并、`uv_scale.w` = 合并图 metallic、`params.w` = 视差强度。另有 `group(0)` 相机 uniform 提供光照 / IBL 参数 / 雾，不属于材质字段。
+有效位合计 21 个分量（原 80B/20 分量占满后，alphaTest 扩展出第六个 vec4）。`emissive.a` = emissive A 遮罩、`uv_scale.z` = AO 合并、`uv_scale.w` = 合并图 metallic、`params.w` = 视差强度、`alpha.x` = alpha 裁剪阈值。另有 `group(0)` 相机 uniform 提供光照 / IBL 参数 / 雾，不属于材质字段。
 
 ---
 
@@ -68,7 +69,7 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 
 | 贴图 | shader 读取 | **有效通道** | 无效部分 | 数值去向 |
 |---|---|---|---|---|
-| base color (b1) | `.rgb` | **RGB** | **贴图 alpha 被丢弃** | `albedo = 顶点色 × uniform.base_color.rgb × 贴图.rgb` |
+| base color (b1) | `.rgb` + 条件性 `.a` | **RGB；alphaTest 开启时 A 有效** | 阈值 0 时贴图 A 被丢弃 | `albedo = 顶点色 × uniform.base_color.rgb × 贴图.rgb`；`alphaCutoff>0` 时 `surface_alpha = 顶点色.a × 染色.a × 贴图.a`，低于阈值 discard |
 | normal (b3) | `.xyz * 2 - 1` | **RGB**（法线编码） | A | 重建 TBN 切线空间法线 |
 | roughness/metallic (b4) | `.g` / `.b` | **G=粗糙度、B=金属度**（B 仅 packed=1 时有效） | R、A | `roughness = factor.y × .g`；`metallic = factor.x × .b` |
 | AO (b5) | `.r` | **R** | G、B、A | 只乘环境光：`ambient_term *= ao` |
@@ -77,7 +78,7 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 
 ### 三个必须知道的细节
 
-1. **贴图 alpha 通道全程无效**。最终输出 alpha 是 `in.color.a × u_material.base_color.a`（`shader.wgsl:1138`），来自顶点色和 uniform，没有任何贴图参与。
+1. **贴图 alpha 仅在 alphaTest 开启时有效**。缺省 `alphaCutoff=0` 时输出 alpha 仍是 `顶点色.a × 染色.a`，贴图 A 不参与；`alphaCutoff>0` 时才乘入底色贴图 A 并做 discard。alphaBlend 尚未实现，所以贴图 A 不会改变最终混合输出。
 2. **独立粗糙度图也读 G，不读 R**。`texture_slot.rs:21` 注释写"独立粗糙度图取 R 通道"，但 shader 无分支地读 `.g`（`:1041`）——该处注释与实现矛盾，`mesh.rs:315` 的注释（取 G）才与 shader 一致。FBX 的 `Roughness` 槽落进来后同样按 G 解释。
 3. **AO 只压环境光**，不压直接光（直接光由阴影负责），也不压自发光——避免接触处重复压暗出现脏黑边（`shader.wgsl:1100-1101`）。
 
@@ -86,6 +87,7 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 - `metallic` / `roughness` ∈ [0,1]，且是**乘数**而非替换值；roughness 最终夹到 `[MIN_ROUGHNESS=0.045, 1]`（`material.rs:23`）。
 - `emissive` 线性 HDR、上限 16、NaN→0、负值→0（`material.rs:29,101-144`）；只加不减，不参与光照、不受阴影影响。
 - `uv_scale` 必须为正且夹到 `[UV_SCALE_MIN, UV_SCALE_MAX]`；`(1,1)` 时 `uv_tiled == in.uv`，与旧画面逐像素一致。
+- `alpha_cutoff` 夹到 `[0, ALPHA_CUTOFF_MAX=1]`；NaN / 负值 → 0（关闭）。glTF MASK 未给 cutoff 时按规范取 0.5；OPAQUE / BLEND 恒 0。
 - 所有收敛在写入前完成（`SurfaceMaterial::sanitized()`），场景 JSON / RPC / 脚本三条路径共用， shader 侧夹取只是第二道防线。
 - IBL 强度来自相机 uniform `env_zenith.w`，与材质无关。
 
@@ -112,6 +114,8 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 | `roughness_texture` | `Option<u32>` | 粗糙度图下标；合并图也落这里 |
 | `roughness_is_packed` | `bool` | 粗糙度图是否合并图（G=粗糙、B=金属） |
 | `occlusion_texture` | `Option<u32>` | AO 图下标（线性，取 R） |
+| `ao_is_packed: bool` | AO 是否与粗糙度图同图（透传到 `uv_scale.z`） |
+| `alpha_cutoff: f32` | glTF `alphaMode=MASK` 的裁剪阈值；`0`=关闭（OPAQUE/BLEND/FBX/AIR 恒 0） |
 
 三种导入器的差异只在**槽位判定方式**：
 
@@ -120,6 +124,8 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 | glTF（`gltf_import.rs:366-419`） | 显式槽位字段：`BaseColor`/`Normal`/`MetallicRoughness`/`Occlusion` | `MetallicRoughness` → `roughness_texture` + **`true`** |
 | FBX（`lib.rs:1266-1286`） | 槽名字符串 → `classify_slot()`，按名分类 | 命中 `MetallicRoughness` 才置 `true`；`Roughness` 保持 `false` |
 | AIR（`air_import.rs:1170-1175`） | 格式固定四个 `Option<u32>` 字段 | **硬编码 `false`**（AIR 规范里 roughness 是独立图） |
+
+alphaTest 的 `alpha_cutoff` 判定与上表正交：glTF 读 `alphaMode=MASK` 与 `alphaCutoff`（缺省 0.5），FBX / AIR 恒 0。
 
 `PbrTextureSlots`（`lib.rs:1253-1259`）是 FBX 路径的中间结构，`pick_pbr_textures()` 每个用途只取第一个命中的贴图；`bump`（高度图）刻意不当法线。`TextureInfo` 里的 `slot`/`uv_set`/`embedded`/`filename` 只用于导入统计与去重，渲染层不读。
 
@@ -137,6 +143,7 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 | `emissive_alpha_mask: bool` | 自发光图 A 通道是否当遮罩（缺省 `false`，透传到 `emissive.a`） |
 | `uv_scale: [f32;2]` | 平铺倍率 |
 | `parallax_strength: f32` | normal 贴图 A 通道视差强度（缺省 `0`，透传到 `params.w`，值本身即开关） |
+| `alpha_cutoff: f32` | alphaTest 阈值（缺省 `0`，透传到 `alpha.x`，值本身即开关；glTF MASK 由导入层置位） |
 
 本层另定义三个模型：
 
@@ -162,7 +169,7 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 
 1. **解析来源**：Scene 用 `to_material_data()` 整份替代；否则按"资产材质 → 物件级覆盖"链合成。
 2. **贴图上传**：按 `TextureColorSpace` 上传（`buffers.rs:205-208`）——颜色图 `Rgba8UnormSrgb`（采样自动线性化），数据图 `Rgba8Unorm`（原值直读）。缓存键含色彩空间，同一张图当颜色/数据各用一次不会串。
-3. **生成 uniform**：`PbrMapFlags::from_material()` 生成 5 个 bool（`pbr.rs:68-75`），`metallic_packed = roughness.is_some() && roughness_is_packed`；`MaterialUniform::build_full()` 写入 80B，packed 标志塞进 `uv_scale.w`（`:204`）。
+3. **生成 uniform**：`PbrMapFlags::from_material()` 生成 5 个 bool（`pbr.rs:68-75`），`metallic_packed = roughness.is_some() && roughness_is_packed`；`MaterialUniform::build_full()` 写入 96B，packed 标志塞进 `uv_scale.w`，alphaTest 阈值写进 `alpha.x`。
 4. **绑定与缓存**：组装 9 槽 bind group，以 `MaterialKey` 为键缓存复用；换 HDR 探针时清空全部材质缓存重建。
 
 ### 4.6 shader 层
@@ -170,7 +177,7 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 `fs_main` 的完整合成顺序：
 
 1. `uv_tiled = in.uv × uv_scale.xy`（所有贴图一起变换，否则法线与底色错位）；
-2. 底色 = 顶点色 × 染色 × 贴图 RGB；
+2. 底色 = 顶点色 × 染色 × 贴图 RGB；`alphaCutoff>0` 时同一次采样取贴图 A，算出 `surface_alpha` 并低于阈值即 discard；
 3. 法线贴图经 Gram-Schmidt 正交化后重建 TBN；
 4. `metallic = params.x × packed.b`（packed 时）、`roughness = params.y × packed.g`，再夹到 `[0.045,1]`；
 5. AO = `occlusion_map.r`，只乘环境光；
@@ -178,7 +185,7 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 7. IBL：漫反射辐照度 + 镜面（解析天空或 `probe_specular` 按 roughness 选 mip）；
 8. 自发光 `emissive.rgb × emissive_map.rgb`，只加不减；
 9. L3 场景雾 / B6 雾体积按视深或位置混合；
-10. 输出 `vec4(final_rgb, in.color.a × base_color.a)`。
+10. 输出 `vec4(final_rgb, surface_alpha)`；阈值 0 时 `surface_alpha ≡ in.color.a × base_color.a`，逐像素回到旧路径。
 
 CPU 侧 `r3e-core/material.rs` 有逐函数对应的参考实现（GGX / Smith / Schlick / 白炉能量测试），不依赖 wgpu，可单测。
 
@@ -208,7 +215,8 @@ RPC 的键名口径在协议层与宿主层各解析一遍但必须一致：`met
 |---|---|---|---|---|---|
 | 底色图 | glTF `BaseColor` / FBX `DiffuseColor` | `base_color_texture` | `params.z` | b1 | `.rgb` |
 | 染色因子 | `baseColorFactor` | `base_color` | `base_color.rgb` | b0 | × albedo |
-| 输出 alpha | — | `base_color.a` | `base_color.a` | b0 | `顶点色.a × base_color.a` |
+| 输出 alpha | — | `base_color.a` | `base_color.a` | b0 | `surface_alpha`（阈值 0 时 ≡ `顶点色.a × base_color.a`） |
+| alphaTest | glTF `alphaMode=MASK` / 场景 `alphaCutoff` | `alpha_cutoff` | `alpha.x` | b1（复用 A） | 阈值>0 时乘贴图 A 并 discard |
 | 法线图 | `Normal` | `normal_texture` | `params2.x` | b3 | `.xyz*2-1` |
 | 粗糙度 | `MR.G` / `Roughness` | `roughness_texture` | `params2.y` | b4 | `.g` |
 | 金属度标量 | `metallicFactor` | `metallic` | `params.x` | b0 | × packed.b |
@@ -235,11 +243,14 @@ RPC 的键名口径在协议层与宿主层各解析一遍但必须一致：`met
 | G5 编辑器 GUI | §5 RPC 入口 | 只有 RPC server，无面板 |
 | G6 脚本 API | §5.2 能力落差 | 四个节点内联 API，无场景表绑定 |
 | G7 内联材质贴图槽 | §4.3 `SurfaceMaterial` | 暂不修，刻意分层 |
+| alphaTest（MASK） | §2.2 `alpha.x`、§4.2 导入、§6 字段表 | **已完成**（96B uniform + shader discard，无新增 bind 槽） |
 
 ---
 
 ## 8. 结论
 
-底层 API 支持 **5 张贴图槽（底色 / 法线 / 粗糙合并 / AO / 自发光）+ 环境探针 + 20 个 uniform 分量（80B 已全部用尽）**；实际显示中真正取值的通道是 **底色 RGB、法线 RGB、粗糙度 G、金属度 B（合并图专属）、AO 的 R、自发光 RGB**，加上后启用两项复用的 **自发光图 A（遮罩，开时）** 与 **法线图 A（视差高度，开时）**；粗糙度图的 R 通道始终无效。数据从各格式导入后收敛到 `MaterialData`，经 `MaterialKey` 选源、经 `PbrMapFlags` 打包，最终落到固定的 9 槽 + 80B uniform 契约上，上游差异在这一层全部消失。通道打包（ORM）的语义只在导入层判定一次，结果以 `roughness_is_packed` 这一位贯穿到 shader；AO 语义唯一故止步于导入，metallic 来源二义故必须带标志位到着色器。
+底层 API 支持 **5 张贴图槽（底色 / 法线 / 粗糙合并 / AO / 自发光）+ 环境探针 + 21 个 uniform 分量（96B = 6 × vec4）**；实际显示中真正取值的通道是 **底色 RGB、法线 RGB、粗糙度 G、金属度 B（合并图专属）、AO 的 R、自发光 RGB**，加上按需启用的 **自发光图 A（遮罩，开时）**、**法线图 A（视差高度，开时）** 与 **底色图 A（alphaTest 阈值>0 时）**；粗糙度图的 R 通道始终无效。数据从各格式导入后收敛到 `MaterialData`，经 `MaterialKey` 选源、经 `PbrMapFlags` 打包，最终落到固定的 9 槽 + 96B uniform 契约上，上游差异在这一层全部消失。通道打包（ORM）的语义只在导入层判定一次，结果以 `roughness_is_packed` 这一位贯穿到 shader；AO 语义唯一故止步于导入，metallic 来源二义故必须带标志位到着色器。
 
-80B 的 20 个分量当前分配：`base_color`(4) + `params`(4，w=视差) + `emissive`(4，a=遮罩) + `params2`(4，四贴图开关) + `uv_scale`(4，z=AO 合并/w=metallic 合并)。**保留位已耗尽**——后续新增材质能力要么扩展 uniform 到 96B（同步改 `pbr.rs`/`shader.wgsl`/契约测试），要么把多个布尔塞进单个 float 的二进制位。
+96B 的 21 个分量当前分配：`base_color`(4) + `params`(4，w=视差) + `emissive`(4，a=遮罩) + `params2`(4，四贴图开关) + `uv_scale`(4，z=AO 合并/w=metallic 合并) + `alpha`(4，x=alpha 裁剪阈值，y/z/w 保留)。96B 来自 alphaTest 对连续阈值的需要；**bind group 仍是 9 槽**，MASK 与 OPAQUE 共用管线，只在 shader 里 `discard`。剩余 `alpha.y/z/w` 与贴图内部空闲通道（`roughness.A`、`occlusion.G/B/A`）可承载后续单标量扩展；真正的全量扩展仍需要 96B 之后的进一步方案（位打包或纹理数组/变体）。
+
+更完整的容量与必要性评估见 `PBR材质契约容量与扩展必要性调查.md`：纹理内部通道尚未用尽，多数单标量扩展可先走通道打包；导入层缺口（glTF `emissiveTexture` 未解析）属于贯通问题，而非 GPU 契约容量问题；`alphaMode` 已随 alphaTest 补齐 MASK 分支，BLEND 仍属独立能力。

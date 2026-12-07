@@ -1,0 +1,67 @@
+{
+  "name": "alpha-test-accept",
+  "background": [0.05, 0.08, 0.12, 1.0],
+  "camera": {
+    "position": [0.0, 0.6, 5.6],
+    "target": [0.0, 0.0, 0.0],
+    "fov": 45.0
+  },
+  "light": {
+    "direction": [-0.2, -0.4, -0.5],
+    "color": [0.35, 0.35, 0.38],
+    "intensity": 0.35,
+    "ambient": [0.02, 0.02, 0.025]
+  },
+  "postfx": {
+    "exposure": 1.0,
+    "tonemap": "none",
+    "bloom": { "enabled": false },
+    "fxaa": true
+  },
+  "materials": [
+    {
+      "name": "alpha_masked",
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "albedo": "alpha_test_checker.png",
+      "alphaCutoff": 0.5
+    },
+    {
+      "name": "alpha_unmasked",
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "albedo": "alpha_test_checker.png"
+    },
+    {
+      "name": "alpha_plain",
+      "metallic": 0.0,
+      "roughness": 0.9
+    }
+  ],
+  "objects": [
+    {
+      "name": "masked_cube",
+      "mesh": "cube",
+      "position": [-1.8, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [1.0, 1.0, 1.0, 1.0],
+      "materialRef": "alpha_masked"
+    },
+    {
+      "name": "unmasked_cube",
+      "mesh": "cube",
+      "position": [0.0, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [1.0, 1.0, 1.0, 1.0],
+      "materialRef": "alpha_unmasked"
+    },
+    {
+      "name": "plain_cube",
+      "mesh": "cube",
+      "position": [1.8, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [1.0, 1.0, 1.0, 1.0],
+      "materialRef": "alpha_plain"
+    }
+  ]
+}

@@ -345,6 +345,12 @@ pub struct MaterialData {
     /// 只在 `normal_texture` 挂载时有意义。强度值直接透传到 `MaterialUniform::params.w`
     /// （原保留位），`0` 时 shader 一次都不做视差采样、逐像素与关闭前一致。
     pub parallax_strength: f32,
+    /// alpha 裁剪阈值（glTF `alphaMode=MASK`）：`0` = 关闭（缺省）。
+    ///
+    /// `>0` 时 shader 取「顶点色 a × 染色 a × 底色贴图 a」，低于阈值直接 discard；
+    /// 关闭时底色贴图的 alpha 完全不参与，逐像素与旧版一致。透传到
+    /// `MaterialUniform::alpha.x`（96B uniform 的第六个 vec4）。
+    pub alpha_cutoff: f32,
 }
 
 impl Default for MaterialData {
@@ -364,6 +370,7 @@ impl Default for MaterialData {
             emissive_alpha_mask: false,
             uv_scale: [1.0, 1.0],
             parallax_strength: 0.0,
+            alpha_cutoff: 0.0,
         }
     }
 }

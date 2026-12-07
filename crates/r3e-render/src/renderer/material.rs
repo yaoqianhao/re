@@ -312,6 +312,8 @@ impl MaterialCache {
             data.uv_scale,
             // normal A 视差强度：只在挂了 normal 贴图时有意义，走 params.w 原保留位。
             if maps.normal { data.parallax_strength } else { 0.0 },
+            // alphaTest 阈值：0 时 shader 完全不读底色贴图 alpha，旧画面逐像素一致。
+            data.alpha_cutoff,
         );
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),

@@ -162,6 +162,9 @@ pub struct MaterialInfo {
     pub occlusion_texture: Option<u32>,
     /// AO 是否与 `roughness_texture` 共用同一张 ORM 图（两者下标相等时置位）。
     pub ao_is_packed: bool,
+    /// glTF `alphaMode=MASK` 的裁剪阈值；`0` = 关闭（缺省）。
+    /// FBX / AIR 无此语义，恒 `0` 保证旧资产逐像素一致。
+    pub alpha_cutoff: f32,
 }
 
 /// 网格内的一个材质分区（连续三角形段）。
@@ -1079,6 +1082,7 @@ fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path) -> Materi
         roughness_is_packed: false,
         occlusion_texture: None,
         ao_is_packed: false,
+        alpha_cutoff: 0.0,
     }
 }
 

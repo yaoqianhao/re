@@ -38,8 +38,8 @@ struct Camera {
 @group(0) @binding(0)
 var<uniform> u_camera: Camera;
 
-// P2：每材质一组 —— base color 染色 + PBR 标量 + 可选贴图。
-// 布局必须与 `r3e-render::pbr::MaterialUniform` 逐字段一致（80 字节）。
+// P2：每材质一组 —— base color 染色 + PBR 标量 + 可选贴图 + alpha 裁剪。
+// 布局必须与 `r3e-render::pbr::MaterialUniform` 逐字段一致（96 字节）。
 struct Material {
     base_color: vec4<f32>,
     // x = metallic，y = roughness，z = 是否有 base color 贴图，
@@ -56,6 +56,9 @@ struct Material {
     // G1：w = roughness 贴图是否为 glTF 合并图（1 时金属度取贴图 B 通道）。
     // AO 合并：z = AO 是否与粗糙度共用该合并图（1 时 AO 取同一张图的 R 通道）。
     uv_scale: vec4<f32>,
+    // alphaTest：x = 裁剪阈值（0 = 关闭，旧行为）；y/z/w 保留。
+    // 关闭时底色贴图的 A 完全不参与，输出 alpha 仍只来自顶点色 × 染色因子。
+    alpha: vec4<f32>,
 };
 
 @group(1) @binding(0)
@@ -1033,9 +1036,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // base color：贴图（若存在）乘以材质染色因子，再乘物件颜色。
     // 贴图是 sRGB 纹理，采样后已是线性值；材质因子按线性因子直接相乘。
     var albedo = in.color.rgb * u_material.base_color.rgb;
+    // alphaTest：阈值 0（缺省）时底色贴图 A 完全不参与，输出 alpha 仍走旧公式。
+    // 开启后按 glTF MASK 语义乘上贴图 A：顶点色.a × 染色.a × 贴图.a。
+    var surface_alpha = in.color.a * u_material.base_color.a;
+    let alpha_cutoff = u_material.alpha.x;
     if u_material.params.z > 0.5 {
         let sampled = textureSample(t_base_color, s_uv, uv_parallax);
         albedo = albedo * sampled.rgb;
+        if alpha_cutoff > 0.0 {
+            surface_alpha = surface_alpha * sampled.a;
+        }
+    }
+    // 裁剪只影响片元存活性，不改 blend/depth 管线状态：MASK 与 OPAQUE 同管线。
+    if alpha_cutoff > 0.0 && surface_alpha < alpha_cutoff {
+        discard;
     }
     // 反照率为负会把光"减掉"，与 CPU 侧一样按 0 处理
     albedo = max(albedo, vec3<f32>(0.0));
@@ -1179,5 +1193,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    return vec4<f32>(final_rgb, in.color.a * u_material.base_color.a);
+    return vec4<f32>(final_rgb, surface_alpha);
 }
