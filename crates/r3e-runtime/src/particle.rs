@@ -3,8 +3,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
-use particle_core::{EffectAsset, EmitterTrack, TrailWorld, UserParameter, WormholeShape};
-use particle_runtime::{CpuParticleWorld, GpuEmitterSchedule};
+use particle_core::{
+    EffectAsset, EmitterSourceKind, EmitterTrack, TrailEmitSettings, TrailWorld, UserParameter,
+    WormholeShape,
+};
+use particle_runtime::{CpuParticleWorld, GpuEmitterSchedule, TrailSourceFrame};
 use r3e_core::{NodeId, Scene};
 use r3e_render::{build_ribbon_mesh, ParticleSprite, RibbonMesh, RibbonVertex};
 
@@ -94,6 +97,18 @@ impl ParticleSystem {
         if backend == ParticleBackend::Wgpu {
             for emitter in &mut effect.emitters {
                 emitter.track = EmitterTrack::Gpu;
+            }
+            // 方案 C：emit_from_trail 依赖 CPU 侧父丝快照注入；Wgpu backend
+            // 强制全 GPU 后无此数据，明确拒绝而不是静默不出生。
+            if let Some(emitter) = effect
+                .emitters
+                .iter()
+                .find(|emitter| emitter.source.kind == EmitterSourceKind::Trail)
+            {
+                return Err(format!(
+                    "emitter '{}' uses emit_from_trail which is not supported on the Wgpu backend",
+                    emitter.name
+                ));
             }
         }
         // Mixed 保留 RON 里声明的 track；GPU 校验器已改为只检查 GPU track
@@ -357,6 +372,83 @@ impl ParticleSystem {
         Ok(instance.world.alive_count())
     }
 
+    /// 方案 C：从父丝上一帧快照构建 `TrailSourceFrame` 并注入 CPU world。
+    ///
+    /// - 只处理 `kind == Trail` 的 emitter（其余零迁移，不注入）。
+    /// - 快照点是世界空间，CPU 粒子位置是局部空间——按实例 transform 逆变换。
+    /// - 父 emitter 无 trail renderer / 快照为空 → 静默跳过（丝还没走过）。
+    fn inject_trail_sources(instance: &mut Instance, scene: &Scene) {
+        if instance.trail.is_none() {
+            return;
+        }
+        let emitters_with_trail_source: Vec<(String, TrailEmitSettings, usize)> = {
+            let effect = &instance.effect;
+            let mut out = Vec::new();
+            for (child_index, emitter) in effect.emitters.iter().enumerate() {
+                if emitter.source.kind != EmitterSourceKind::Trail {
+                    continue;
+                }
+                let Some(settings) = emitter.source.trail.clone() else {
+                    continue;
+                };
+                // validate_effect 已保证父存在；这里再查一次避免运行时下标越界。
+                let Some(parent_index) = effect
+                    .emitters
+                    .iter()
+                    .position(|candidate| candidate.id == settings.parent_emitter)
+                else {
+                    continue;
+                };
+                out.push((emitter.id.clone(), settings, parent_index));
+            }
+            out
+        };
+        if emitters_with_trail_source.is_empty() {
+            return;
+        }
+
+        // 与 sprites()/trail.update() 同口径的世界变换。
+        let transform = match &instance.node {
+            Some((node_id, name)) => match scene.get(*node_id) {
+                Some(node) if node.name == *name && node.world.is_finite() => {
+                    node.world * instance.transform
+                }
+                _ => instance.transform,
+            },
+            None => instance.transform,
+        };
+        let inverse = transform.inverse();
+
+        let mut frames = Vec::new();
+        let trail = instance.trail.as_ref().expect("checked above");
+        for (child_id, settings, parent_index) in emitters_with_trail_source {
+            let parent = &instance.effect.emitters[parent_index];
+            // collect_emit_points_for 当前不读 asset；取父丝任一 trail 配置即可。
+            let Some(trail_asset) = parent
+                .renderers
+                .iter()
+                .find_map(|renderer| renderer.trail_asset())
+            else {
+                continue;
+            };
+            let mut points = trail.collect_emit_points_for(&trail_asset, parent_index);
+            if points.is_empty() {
+                continue;
+            }
+            for point in &mut points {
+                point.position = inverse.transform_point3(point.position);
+            }
+            frames.push(TrailSourceFrame {
+                parent_emitter: settings.parent_emitter,
+                points,
+            });
+            let _ = child_id;
+        }
+        if !frames.is_empty() {
+            instance.world.set_trail_sources(frames);
+        }
+    }
+
     pub fn update(&mut self, scene: &Scene, dt: f32) -> Vec<String> {
         let mut errors = Vec::new();
         for (id, instance) in &mut self.instances {
@@ -389,6 +481,12 @@ impl ParticleSystem {
                     .world
                     .update_with_gpu_tracks(&instance.effect, dt, &[])
             } else {
+                // 方案 C：在 CPU world update 之前注入父丝「上一帧快照」。
+                // 此刻 instance.trail 仍是上一帧末的状态——新粒子出生在本帧
+                // world.update 内，用上一帧丝点可消除「先有子后有父」的循环
+                // 依赖（延迟一帧，60fps 下无感）。
+                Self::inject_trail_sources(&mut *instance, scene);
+
                 // Mixed 复用 update_with_gpu_tracks：它只在 skip_gpu_particles
                 // 分支跳过 GPU emitter 的 CPU 模拟并写 gpu_emitter_schedules，
                 // CPU emitter 仍照常推进，因此一次调用同时喂饱两条渲染路径。
@@ -1477,4 +1575,100 @@ mod tests {
             sprites_before.len()
         );
     }
+
+
+    // ---- 方案 C：emit_from_trail 桥接 ----
+
+    #[test]
+    fn emit_from_trail_spawns_child_on_parent_trail_point() {
+        let scene = Scene::default();
+        let mut particles = ParticleSystem::default();
+
+        let mut effect = trail_effect(4.0, 64);
+        effect.emitters[0].id = "parent".to_owned();
+        for module in &mut effect.emitters[0].modules {
+            if module.id == "initialize_particle" {
+                module.parameters.insert("speed".into(), 2.0);
+                module.parameters.insert("life".into(), 100.0);
+                module.parameters.insert("direction_y".into(), 1.0);
+                module.parameters.insert("cone_angle".into(), 0.0);
+            }
+        }
+        let child = child_for_parent("parent", 20.0);
+        effect.emitters.push(child);
+        let id = particles
+            .spawn_effect_with_backend(
+                effect,
+                &scene,
+                None,
+                Mat4::IDENTITY,
+                ParticleBackend::Cpu,
+            )
+            .unwrap();
+        for _ in 0..5 {
+            particles.update(&scene, 0.05);
+        }
+        let (alpha, additive) = particles.sprites(&scene);
+        let sprites = alpha.iter().chain(additive.iter());
+        // 子 sprite 使用紫色 initial_color；父丝是紫红——用位置判断：
+        // 父丝点沿 +Y 到约 0.5，子应出生在父丝当前点附近（Y 明显 > 0.1）。
+        let high_y = sprites.filter(|s| s.position[1] > 0.25).count();
+        assert!(high_y > 0, "emit_from_trail 子粒子应出生在父丝移动后的位置");
+        particles.destroy(id).unwrap();
+    }
+
+    fn child_for_parent(parent_id: &str, life: f32) -> EmitterAsset {
+        let mut child = EmitterAsset::default();
+        child.id = format!("child_{parent_id}");
+        child.name = "Child".to_owned();
+        child.track = EmitterTrack::Cpu;
+        child.capacity = 32;
+        child.initial_color = [1.0, 1.0, 1.0, 1.0];
+        child.source = particle_core::EmitterSource {
+            kind: EmitterSourceKind::Trail,
+            trail: Some(TrailEmitSettings {
+                parent_emitter: parent_id.to_owned(),
+                mode: particle_core::TrailEmitMode::Newest,
+                jitter: 0.0,
+                velocity_mode: particle_core::TrailEmitVelocity::Cone,
+                ..TrailEmitSettings::default()
+            }),
+            ..particle_core::EmitterSource::default()
+        };
+        for module in &mut child.modules {
+            module.parameters.insert("rate".into(), 8.0);
+            module.parameters.insert("speed".into(), 0.0);
+            module.parameters.insert("life".into(), life);
+        }
+        child
+    }
+
+    #[test]
+    fn emit_from_trail_rejects_invalid_config_and_gpu_backend() {
+        let scene = Scene::default();
+        let mut particles = ParticleSystem::default();
+
+        // 父不存在 → validate_effect 报错。
+        let mut effect = trail_effect(2.0, 32);
+        effect.emitters.push(child_for_parent("missing", 1.0));
+        assert!(particles
+            .spawn_effect(effect, &scene, None, Mat4::IDENTITY)
+            .is_err());
+
+        // Wgpu backend 强制全 GPU 后含 Trail source → 显式拒绝。
+        let mut effect = trail_effect(2.0, 32);
+        effect.emitters[0].id = "p".to_owned();
+        effect.emitters.push(child_for_parent("p", 1.0));
+        let error = particles
+            .spawn_effect_with_backend(
+                effect,
+                &scene,
+                None,
+                Mat4::IDENTITY,
+                ParticleBackend::Wgpu,
+            )
+            .unwrap_err();
+        assert!(error.contains("emit_from_trail"), "{error}");
+    }
+
 }
