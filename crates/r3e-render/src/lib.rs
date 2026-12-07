@@ -11,6 +11,7 @@ pub mod instance_upload;
 pub mod mesh;
 pub mod occlusion;
 pub mod particle;
+pub mod trail_ribbon;
 pub mod pbr;
 pub mod postfx;
 pub mod renderer;
@@ -46,6 +47,7 @@ pub use occlusion::{
     MIN_READBACK_INTERVAL,
 };
 pub use particle::ParticleSprite;
+pub use trail_ribbon::{build_ribbon_mesh, RibbonMesh, RibbonVertex};
 pub use pbr::{MaterialUniform, SceneMaterialKey, SurfaceKey};
 pub use postfx::{PostFxPass, PostFxStats, BLOOM_LEVELS, HDR_FORMAT};
 pub use renderer::{

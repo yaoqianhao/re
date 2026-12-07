@@ -122,6 +122,24 @@ impl Renderer {
                 &mut self.particle_additive_sprites,
             );
         }
+        // 方案 C：连续 ribbon 拖尾。有数据时按需创建 pass 并上传顶点/索引。
+        if !self.trail_ribbon_vertices.is_empty() && !self.trail_ribbon_indices.is_empty() {
+            if self.trail_ribbon_pass.is_none() {
+                self.trail_ribbon_pass =
+                    Some(crate::trail_ribbon::TrailRibbonPass::new(&self.device));
+            }
+            if let Some(ribbons) = &mut self.trail_ribbon_pass {
+                let mut camera = scene.camera;
+                camera.aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+                ribbons.prepare(
+                    &self.device,
+                    &self.queue,
+                    &camera,
+                    &self.trail_ribbon_vertices,
+                    &self.trail_ribbon_indices,
+                );
+            }
+        }
         // 阶段 D：先把本帧的阴影贴图渲好，主通道再采样它
         // 扩展二十四：多带一份「每级保留哪些实例」的掩码
         let shadow_plan = self.prepare_shadow(
@@ -336,6 +354,9 @@ impl Renderer {
             transparent_instances = transparent.1;
             if let Some(particles) = &self.particle_pass {
                 particles.draw(&mut pass);
+            }
+            if let Some(ribbons) = &self.trail_ribbon_pass {
+                ribbons.draw(&mut pass);
             }
             if let Some(particles) = &self.gpu_particle_pass {
                 particles.draw(&mut pass);

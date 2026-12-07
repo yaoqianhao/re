@@ -18,6 +18,10 @@ pub struct Renderer {
     pub(crate) particle_sprites: Vec<crate::particle::ParticleSprite>,
     pub(crate) particle_additive_sprites: Vec<crate::particle::ParticleSprite>,
     pub(crate) particle_pass: Option<crate::particle::ParticlePass>,
+    /// 方案 C：连续 ribbon 拖尾 pass（顶点+索引），缺省 None 零开销。
+    pub(crate) trail_ribbon_pass: Option<crate::trail_ribbon::TrailRibbonPass>,
+    pub(crate) trail_ribbon_vertices: Vec<crate::trail_ribbon::RibbonVertex>,
+    pub(crate) trail_ribbon_indices: Vec<u32>,
     pub(crate) gpu_particle_pass: Option<crate::gpu_particle::GpuParticlePass>,
     pub(crate) gpu_particle_errors: Vec<(u64, String)>,
     pub(crate) particle_texture_provider: Option<std::sync::Arc<dyn UiImageProvider>>,
@@ -219,6 +223,16 @@ impl Renderer {
         sprites: Vec<crate::particle::ParticleSprite>,
     ) {
         self.particle_additive_sprites = sprites;
+    }
+
+    /// 方案 C：设置连续 ribbon 拖尾的顶点与索引（为空则本帧不绘制）。
+    pub fn set_trail_ribbons(
+        &mut self,
+        vertices: Vec<crate::trail_ribbon::RibbonVertex>,
+        indices: Vec<u32>,
+    ) {
+        self.trail_ribbon_vertices = vertices;
+        self.trail_ribbon_indices = indices;
     }
 
     pub fn set_gpu_particle_frames(

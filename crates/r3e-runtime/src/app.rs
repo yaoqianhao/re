@@ -1037,6 +1037,9 @@ impl EngineApp {
                 self.particles.sprites(&self.scene.borrow());
             renderer.set_particle_sprites(sprites);
             renderer.set_particle_additive_sprites(additive_sprites);
+            let (ribbon_vertices, ribbon_indices) =
+                self.particles.ribbon_meshes(&self.scene.borrow());
+            renderer.set_trail_ribbons(ribbon_vertices, ribbon_indices);
             let gpu_frames = self.particles.gpu_frames(&self.scene.borrow());
             for (id, error) in renderer.set_gpu_particle_frames(gpu_frames) {
                 self.particles.report_gpu_error(id, &error);

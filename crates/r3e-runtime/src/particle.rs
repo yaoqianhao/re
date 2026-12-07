@@ -6,7 +6,7 @@ use glam::{Mat4, Vec3};
 use particle_core::{EffectAsset, EmitterTrack, TrailWorld, UserParameter, WormholeShape};
 use particle_runtime::{CpuParticleWorld, GpuEmitterSchedule};
 use r3e_core::{NodeId, Scene};
-use r3e_render::ParticleSprite;
+use r3e_render::{build_ribbon_mesh, ParticleSprite, RibbonMesh, RibbonVertex};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ParticleInstanceId(u64);
@@ -522,6 +522,11 @@ impl ParticleSystem {
                         let Some(asset) = renderer.trail_asset() else {
                             continue;
                         };
+                        // 方案 C：启用 ribbon 的 trail 由 ribbon_meshes() 单独收集，
+                        // 这里跳过胶囊 sprite，避免同一轨迹被画两遍。
+                        if renderer.trail_ribbon {
+                            continue;
+                        }
                         let additive =
                             renderer.blend_mode.eq_ignore_ascii_case("additive");
                         for (position, size, color, direction) in trail
@@ -562,6 +567,77 @@ impl ParticleSystem {
             }
         }
         (sprites, additive_sprites)
+    }
+
+    /// 方案 C：收集所有启用 `trail_ribbon` 的 trail renderer，构建连续三角带。
+    ///
+    /// 返回 `(顶点, 索引)`；索引已按本帧所有 ribbon 的累计顶点基数偏移。
+    /// 顶点颜色/半宽来自 core 的 `collect_ribbons`（与 sprite 路径同源调制），
+    /// 世界位置已经过实例 transform（与 sprite 路径同口径）。缺省无 ribbon
+    /// 时返回空集合——渲染侧不建 pass、不 draw，零迁移。
+    pub fn ribbon_meshes(&self, scene: &Scene) -> (Vec<RibbonVertex>, Vec<u32>) {
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for instance in self.instances.values() {
+            let transform = match &instance.node {
+                Some((node_id, name)) => scene
+                    .get(*node_id)
+                    .filter(|node| node.name == *name && node.world.is_finite())
+                    .map(|node| node.world),
+                None => Some(Mat4::IDENTITY),
+            };
+            let Some(transform) = transform else {
+                continue;
+            };
+            let scale = transform
+                .x_axis
+                .truncate()
+                .length()
+                .max(transform.y_axis.truncate().length())
+                .max(transform.z_axis.truncate().length());
+            let Some(trail) = instance.trail.as_ref() else {
+                continue;
+            };
+            for emitter in &instance.effect.emitters {
+                for renderer in &emitter.renderers {
+                    if !renderer.trail_ribbon {
+                        continue;
+                    }
+                    let Some(asset) = renderer.trail_asset() else {
+                        continue;
+                    };
+                    let width_scale = renderer.size_multiplier * scale;
+                    let ribbons = trail.collect_ribbons(&asset, |(_, seed)| {
+                        (seed as f32 * 0.618_034_0) % 1.0
+                    });
+                    for points in ribbons {
+                        let base = vertices.len() as u32;
+                        let mesh: RibbonMesh = build_ribbon_mesh(&points, base);
+                        if mesh.vertices.is_empty() {
+                            continue;
+                        }
+                        // ribbon 采样点在 trail 世界空间；按实例 transform 变到世界。
+                        let mut world_points = Vec::with_capacity(points.len());
+                        for p in mesh.vertices {
+                            let world = transform.transform_point3(Vec3::new(
+                                p.position_size[0],
+                                p.position_size[1],
+                                p.position_size[2],
+                            ));
+                            let mut wp = p;
+                            wp.position_size[0] = world.x;
+                            wp.position_size[1] = world.y;
+                            wp.position_size[2] = world.z;
+                            wp.position_size[3] = p.position_size[3] * width_scale;
+                            world_points.push(wp);
+                        }
+                        vertices.extend_from_slice(&world_points);
+                        indices.extend_from_slice(&mesh.indices);
+                    }
+                }
+            }
+        }
+        (vertices, indices)
     }
 
     pub(crate) fn gpu_frames(
@@ -1326,5 +1402,79 @@ mod tests {
         assert_eq!(frames[0].schedules[0].emitter_index, 1);
         assert_eq!(frames[0].schedules[0].rate, 12.0);
         assert_eq!(frames[0].dt, Some(0.1));
+    }
+
+    // ---- 方案 C：连续 ribbon 收集 ----
+
+    #[test]
+    fn ribbon_meshes_are_empty_by_default_zero_migration() {
+        let effect = trail_effect(1.0, 8);
+        let file = EffectFile::save(&effect);
+        let scene = Scene::default();
+        let mut particles = ParticleSystem::default();
+        particles
+            .spawn(&file.0, &scene, None, Mat4::from_translation(Vec3::X))
+            .unwrap();
+        particles.update(&scene, 0.1);
+        let (vertices, indices) = particles.ribbon_meshes(&scene);
+        assert!(
+            vertices.is_empty() && indices.is_empty(),
+            "trail_ribbon 缺省 false 时不得产出任何 ribbon 数据"
+        );
+    }
+
+    #[test]
+    fn ribbon_meshes_replace_capsule_sprites_when_enabled() {
+        // 关闭时：胶囊 sprite 正常产出、无 ribbon。
+        let effect = trail_effect(1.0, 8);
+        let file = EffectFile::save(&effect);
+        let scene = Scene::default();
+        let mut particles = ParticleSystem::default();
+        particles
+            .spawn(&file.0, &scene, None, Mat4::IDENTITY)
+            .unwrap();
+        for _ in 0..6 {
+            particles.update(&scene, 0.05);
+        }
+        let (sprites_before, _) = particles.sprites(&scene);
+        assert!(!sprites_before.is_empty(), "胶囊路径应先有轨迹样本");
+        assert!(
+            particles.ribbon_meshes(&scene).0.is_empty(),
+            "关闭时无 ribbon"
+        );
+
+        // 启用 ribbon：重新 spawn 一份带 trail_ribbon 的 effect。
+        let mut rib_effect = effect;
+        rib_effect.emitters[0]
+            .renderers
+            .last_mut()
+            .unwrap()
+            .trail_ribbon = true;
+        rib_effect.emitters[0].id = "ribbon-emitter".to_owned();
+        let file2 = EffectFile::save(&rib_effect);
+        let mut particles2 = ParticleSystem::default();
+        particles2
+            .spawn(&file2.0, &scene, None, Mat4::IDENTITY)
+            .unwrap();
+        for _ in 0..6 {
+            particles2.update(&scene, 0.05);
+        }
+        let (vertices, indices) = particles2.ribbon_meshes(&scene);
+        assert!(
+            !vertices.is_empty() && !indices.is_empty(),
+            "启用后应产出 ribbon 顶点/索引"
+        );
+        assert_eq!(indices.len() % 6, 0, "每段 ribbon 6 个索引（2 三角形）");
+        assert!(
+            indices.iter().copied().max().unwrap() < vertices.len() as u32,
+            "索引不得越界"
+        );
+        let (sprites_after, _) = particles2.sprites(&scene);
+        assert!(
+            sprites_after.len() < sprites_before.len(),
+            "启用 ribbon 后 trail 样本不再产出胶囊 sprite，只剩本体: {} vs {}",
+            sprites_after.len(),
+            sprites_before.len()
+        );
     }
 }
