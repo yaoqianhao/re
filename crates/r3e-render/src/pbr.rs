@@ -23,7 +23,7 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 /// struct Material {
 ///     base_color: vec4<f32>,   // offset 0
 ///     params:     vec4<f32>,   // offset 16  x = metallic, y = roughness, z = has_tex
-///     emissive:   vec4<f32>,   // offset 32  rgb = 自发光（线性 HDR），a 保留
+///     emissive:   vec4<f32>,   // offset 32  rgb = 自发光（线性 HDR），a = emissive A 遮罩开关
 ///     params2:    vec4<f32>,   // offset 48  x/y/z = 法线/粗糙度/AO 贴图开关，w = 自发光贴图开关
 ///     uv_scale:   vec4<f32>,   // offset 64  x/y = uv 平铺，z 保留，w = 合并图 metallic 标志
 /// };
@@ -34,7 +34,7 @@ pub struct MaterialUniform {
     pub base_color: [f32; 4],
     /// x = metallic，y = roughness，z = 是否有贴图（0/1），w 保留。
     pub params: [f32; 4],
-    /// rgb = 自发光，a 保留（固定 0）。
+    /// rgb = 自发光（线性 HDR），a = 自发光 A 遮罩开关（0/1，缺省 0 走旧路径）。
     pub emissive: [f32; 4],
     /// 扩展二十一：x/y/z = 法线 / 粗糙度 / AO 贴图开关（0/1），w 保留（扩展二十一）。
     pub params2: [f32; 4],
@@ -61,6 +61,9 @@ pub struct PbrMapFlags {
     /// roughness 贴图是 glTF 合并图：G=roughness、B=metallic（G1）。
     /// 只在 `roughness` 为真时有意义，标志写入 `MaterialUniform::uv_scale.w`。
     pub metallic_packed: bool,
+    /// 自发光贴图是否用 alpha 做遮罩：只在 `emissive` 为真时有意义，
+    /// 标志写入 `MaterialUniform::emissive.a`（原保留位，固定 0 → 天然零迁移）。
+    pub emissive_alpha_mask: bool,
 }
 
 impl PbrMapFlags {
@@ -72,17 +75,32 @@ impl PbrMapFlags {
             occlusion: material.occlusion_texture.is_some(),
             emissive: material.emissive_texture.is_some(),
             metallic_packed: material.roughness_texture.is_some() && material.roughness_is_packed,
+            emissive_alpha_mask: material.emissive_texture.is_some() && material.emissive_alpha_mask,
         }
     }
 
     /// 挂了任意一张数据贴图。
     pub fn any(self) -> bool {
-        self.normal || self.roughness || self.occlusion || self.emissive || self.metallic_packed
+        self.normal
+            || self.roughness
+            || self.occlusion
+            || self.emissive
+            || self.metallic_packed
+            || self.emissive_alpha_mask
     }
 
     /// 合并图 metallic 标志（写入 `uv_scale.w`；不占 bind group 槽位）。
     pub fn metallic_flag(self) -> f32 {
         if self.metallic_packed {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// 自发光 alpha 遮罩标志（写入 `emissive.a`；不占 bind group 槽位）。
+    pub fn emissive_alpha_flag(self) -> f32 {
+        if self.emissive_alpha_mask {
             1.0
         } else {
             0.0
@@ -194,7 +212,8 @@ impl MaterialUniform {
                 surface.emissive[0],
                 surface.emissive[1],
                 surface.emissive[2],
-                0.0,
+                // 原保留位：emissive A 遮罩开关（0 = 忽略贴图 alpha，旧行为）。
+                maps.emissive_alpha_flag(),
             ],
             params2: maps.pack(),
             uv_scale: [
@@ -279,6 +298,8 @@ pub struct SceneMaterialKey {
     uv: [u32; 2],
     /// 五张贴图的资产 id，顺序同 [`r3e_core::TEXTURE_SLOTS`]。
     textures: [Option<AssetId>; 5],
+    /// 自发光 A 遮罩开关。进键：同一份材质遮罩开/关必须分到两个 bind group。
+    emissive_alpha_mask: bool,
 }
 
 impl SceneMaterialKey {
@@ -290,6 +311,7 @@ impl SceneMaterialKey {
             params: SurfaceKey::new(decl.params()),
             uv: [decl.uv_scale[0].to_bits(), decl.uv_scale[1].to_bits()],
             textures: ids,
+            emissive_alpha_mask: decl.emissive_alpha_mask,
         }
     }
 
@@ -309,6 +331,7 @@ impl SceneMaterialKey {
             roughness_is_packed: self.textures[2].is_some(),
             occlusion_texture: slot(self.textures[3]),
             emissive_texture: slot(self.textures[4]),
+            emissive_alpha_mask: self.emissive_alpha_mask,
             uv_scale: [f32::from_bits(self.uv[0]), f32::from_bits(self.uv[1])],
         }
     }

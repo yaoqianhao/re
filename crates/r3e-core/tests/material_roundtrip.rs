@@ -174,6 +174,7 @@ fn scene_material_table_survives_json_roundtrip() {
         metallic_roughness: Some("tex/brick_mr.png".to_string()),
         occlusion: Some("tex/brick_ao.png".to_string()),
         emissive_map: Some("tex/brick_emissive.png".to_string()),
+        emissive_alpha_mask: true,
         uv_scale: [2.0, 3.0],
     }));
     assert!(scene.set_node_material_ref("wall", Some("brick")));

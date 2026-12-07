@@ -211,6 +211,15 @@ pub(super) fn optional_f32(args: &Value, key: &str) -> Result<Option<f32>, RpcFa
     }
 }
 
+/// 取一个可选的布尔参数（缺省 / `null` → `None`）。
+pub(super) fn optional_bool(args: &Value, key: &str) -> Result<Option<bool>, RpcFailure> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(RpcFailure::invalid_params(format!("参数 `{key}` 需要布尔值"))),
+    }
+}
+
 /// 取一个可选的字符串参数（缺省 / `null` → `None`；空串视作「不声明」）。
 pub(super) fn optional_str(args: &Value, key: &str) -> Result<Option<String>, RpcFailure> {
     match args.get(key) {

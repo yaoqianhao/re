@@ -1,7 +1,7 @@
 # PBR 材质系统缺口与修复方案
 
 > 调查日期：2026-12-07　｜　范围：`E:/re`（r3e 引擎）＋对照 `E:/Particle`（粒子编辑器）
-> 状态：**G1 已实施并通过截图验收**；G2–G7 仍为调查与方案。文中路径均相对 `E:/re`。
+> 状态：**G1 已实施并通过截图验收**；通道复用候选「emissive A 遮罩」已实施并通过截图验收；G2–G7 仍为调查与方案。文中路径均相对 `E:/re`。
 
 ## 1. 归属确认：这是引擎功能
 
@@ -164,6 +164,7 @@ PBR 表面材质系统**完全属于 r3e 引擎**，粒子编辑器没有对应�
 | 缺口 | 状态 | 实现要点 | 样例 / 截图 | 测试结果 |
 |---|---|---|---|---|
 | G1 金属度贴图 | **已完成（2026-12-07）** | `roughness_is_packed` 贯通资产导入与场景材质表；`uv_scale.w` 标志位；WGSL 一次采样 G/B 通道；无新增 bind 槽 | `g1_metallic_roughness.png`、`g1_metallic_packed_scene.json`、`g1_noop.rhai`、`g1_metallic_packed.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；导入置位、uniform 标志位、shader 通道、场景材质推导测试均通过 |
+| emissive A 遮罩（通道复用候选） | **已完成（2026-12-07）** | `MaterialData.emissive_alpha_mask` + `PbrMapFlags` 贯通到 `emissive.a` 原保留位；shader 挂贴图时按开关把采样 `.a` 乘进 RGB；场景材质表 / RPC 跟进 `emissiveAlphaMask`；导入层恒 false 零迁移 | `emissive_mask_checker.png`（RGB 暖金 + A 棋盘）、`emissive_alpha_mask_scene.json`（左遮罩开 / 中遮罩关 / 右无图基准）、`emissive_alpha_mask.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；新增 `tests/emissive_alpha_mask.rs` 6 项全过；固定相机截图左镂空中均匀右暗基准 |
 
 **G1 前后对比（固定相机 A/B）**：为直观证明 B 通道真正参与金属度，另做改动前对照场景 `g1_metallic_before_scene.json` —— 三个立方体与验收场景完全同参数（同样的 `metallic=1.0 / roughness=0.4`、同样金色、同样相机灯光），唯一差别是左立方体**不挂** `metallicRoughness` 图。因为样例贴图 G 通道恒为 255（粗糙度乘数 = 1），去掉贴图后粗糙度不变，从而把差异严格限定在「B 通道是否驱动金属度」这一件事上。
 
@@ -177,3 +178,35 @@ PBR 表面材质系统**完全属于 r3e 引擎**，粒子编辑器没有对应�
 命令：`target/debug/r3e.exe assets/quality/stage3/g1_metallic_before_scene.json assets/quality/stage3/g1_noop.rhai --window-size 1000x600 --capture-frame assets/quality/stage3/g1_metallic_before.png --capture-after 30`。中、右立方体在两张图中完全一致，证明只有左立方体受 B 通道影响，排除了灯光/相机/曝光等干扰因素。
 
 G1 保持兼容底线：不挂 `metallicRoughness` 图、或独立粗糙度图（`roughness_is_packed=false`）时，`uv_scale.w=0`，shader 仍只走原标量/G 通道路径。G2–G7 尚未实施，继续按 §6 排期推进。
+
+### 通道复用候选：emissive A 遮罩（已完成 2026-12-07）
+
+**目标**：自发光贴图的 A 通道当遮罩用——暗区不发光，做出镂空发光的字形 / 图案 / 边缘衰减，而不新增贴图槽或 bind group。此前 shader 只读 `emissive_map.rgb` 并把 `.a` 丢掉，A 数据其实一直在 RGBA8 里上传着。
+
+**为什么这是最便宜的候选**：载体是 `MaterialUniform::emissive.a`——原本固定 0 的保留位。导入层和绑定层一行都不用改：像素早就上传了（sRGB 纹理的 A 通道线性存储，不受 gamma 扭曲），只需 uniform 一位 + shader 一行 + 上层声明。
+
+**改动落点**：
+
+| 层 | 改动 |
+|---|---|
+| 统一层 `r3e-core::MaterialData` | 加 `emissive_alpha_mask: bool`，默认 false |
+| 场景材质表 `SceneMaterialDecl` | 加同名字段（serde camelCase），`sanitized` / `to_material_data` 贯通 |
+| 渲染键 `SceneMaterialKey` | 字段进键：遮罩开/关必须分到两个 bind group |
+| 打包层 `PbrMapFlags` | 加 `emissive_alpha_mask`，写 `MaterialUniform::emissive.a`；`from_material` 仅在贴图挂载时认它 |
+| shader `shader.wgsl` | 挂贴图（`params2.w > 0.5`）时采样一次，`select(1.0, etex.a, emissive.a > 0.5)` 乘进 RGB；未挂时一次都不采样 |
+| 上层 API | `MaterialUpsert` + RPC `emissiveAlphaMask` + editor-host `list` 回包同步 |
+| 导入层 | glTF / FBX / AIR 恒 false（资产侧不解析此标志）→ 旧资产逐像素一致 |
+
+**样例与验收**（`assets/quality/stage3/`，固定相机 A/B/C 三立方体同参数）：
+
+| 图 | 文件 | 左 | 中 | 右 |
+|---|---|---|---|---|
+| 验收截图 | `emissive_alpha_mask.png` | 遮罩开：黄黑棋盘镂空（A=0 格不发光） | 遮罩关：均匀纯黄（旧行为） | 无自发光图：暗白基准 |
+
+贴图 `emissive_mask_checker.png`：RGB 恒为暖金 `(255,200,90)`，A 通道 16×16 棋盘（0 / 255 交替）。唯一变量是材质声明的 `emissiveAlphaMask`：左 `true` / 中 `false` / 右不挂图。截图证实只有左立方体被遮罩，中立方体与改动前逐像素一致，右立方体为对照锚点。
+
+命令：`target/x86_64-pc-windows-gnu/debug/r3e.exe assets/quality/stage3/emissive_alpha_mask_scene.json assets/quality/stage3/g1_noop.rhai --window-size 1000x600 --capture-frame assets/quality/stage3/emissive_alpha_mask.png --capture-after 30`。（注意仓库 `.cargo/config.toml` 设了交叉编译 target，实际二进制在 `target/x86_64-pc-windows-gnu/debug/`，不是 `target/debug/`。）
+
+**测试**：新增 `crates/r3e-render/tests/emissive_alpha_mask.rs` 6 项——缺省标志为 0（零迁移）、标志写进 emissive.a、`from_material` 需贴图挂载、场景材质表贯通、渲染键区分、shader 采样与 naga 解析。`cargo test --workspace` 全绿。
+
+**兼容底线**：不挂自发光贴图（`params2.w=0`）时 shader 完全不采样、贴图 A 被忽略；挂图但未开遮罩（`emissive.a=0`）时乘 1，与旧版逐像素一致。剩余候选按性价比排序：AO 合并 > alphaTest > normal A 视差（后两者要碰导入层或渲染管线状态）。

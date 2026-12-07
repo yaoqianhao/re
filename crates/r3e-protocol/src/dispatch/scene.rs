@@ -578,6 +578,7 @@ fn material_upsert_from(params: &Value) -> Result<MaterialUpsert, RpcFailure> {
         metallic_roughness: opt_str(params, "metallicRoughness")?.map(str::to_string),
         occlusion: opt_str(params, "occlusion")?.map(str::to_string),
         emissive_map: opt_str(params, "emissiveMap")?.map(str::to_string),
+        emissive_alpha_mask: opt_bool(params, "emissiveAlphaMask")?,
         uv_scale: opt_f32_array::<2>(params, "uvScale")?,
     })
 }

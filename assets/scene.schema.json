@@ -1788,6 +1788,11 @@
           "minItems": 3,
           "type": "array"
         },
+        "emissiveAlphaMask": {
+          "default": false,
+          "description": "自发光贴图是否用 alpha 通道做遮罩（乘进 RGB）。缺省 `false`。",
+          "type": "boolean"
+        },
         "emissiveMap": {
           "default": null,
           "description": "自发光贴图路径。",

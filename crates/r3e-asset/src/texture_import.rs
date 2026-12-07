@@ -198,7 +198,9 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         occlusion_texture: info.occlusion_texture.map(|t| (asset, t)),
         // 网格资产暂不解析自发光贴图（glTF / FBX 的该槽位还没进 `MaterialInfo`），
         // uv 也不带平铺因子 —— 这两项由场景材质的「路径 → AssetId」通道提供。
+        // 同理 emissive A 遮罩只在场景材质声明，资产侧恒 false（零迁移）。
         emissive_texture: None,
+        emissive_alpha_mask: false,
         uv_scale: [1.0, 1.0],
     }
 }

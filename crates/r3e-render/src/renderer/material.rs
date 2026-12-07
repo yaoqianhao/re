@@ -291,6 +291,8 @@ impl MaterialCache {
             emissive: emissive_map,
             // G1：合并图标志走 uniform 保留位，复用 roughness 绑定，不新增 bind group 槽位。
             metallic_packed: roughness_map && data.roughness_is_packed,
+            // emissive A 遮罩：只在挂了自发光贴图时有意义，走 emissive.a 保留位。
+            emissive_alpha_mask: emissive_map && data.emissive_alpha_mask,
         };
 
         // 自发光强度：场景材质自带一份，物件级覆盖只对旧路径生效

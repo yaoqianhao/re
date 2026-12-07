@@ -20,7 +20,7 @@
 //! `scene.material.list` 读到的值原样回传——这样「清掉贴图」与「别动贴图」
 //! 不再共用 JSON 的 `null`，调用方不可能手滑清空一堆贴图。
 
-use super::support::{optional_array, optional_f32, optional_str, required_str};
+use super::support::{optional_array, optional_bool, optional_f32, optional_str, required_str};
 use super::tx::map_doc;
 use super::*;
 use r3e_core::{SceneMaterialDecl, SCENE_MATERIAL_MAX, TEXTURE_SLOTS};
@@ -57,6 +57,7 @@ fn material_row_value(scene: &Scene, decl: &SceneMaterialDecl) -> Value {
         "metallic": decl.metallic,
         "roughness": decl.roughness,
         "emissive": decl.emissive,
+        "emissiveAlphaMask": decl.emissive_alpha_mask,
         "textures": Value::Object(textures),
         "uvScale": decl.uv_scale,
         "users": users,
@@ -95,6 +96,7 @@ pub(super) fn upsert_from_args(args: &Value) -> Result<MaterialUpsert, RpcFailur
         metallic_roughness: optional_str(args, "metallicRoughness")?,
         occlusion: optional_str(args, "occlusion")?,
         emissive_map: optional_str(args, "emissiveMap")?,
+        emissive_alpha_mask: optional_bool(args, "emissiveAlphaMask")?,
         uv_scale: optional_array::<2>(args, "uvScale")?,
     })
 }
@@ -116,6 +118,7 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
         metallic_roughness: decl.metallic_roughness,
         occlusion: decl.occlusion,
         emissive_map: decl.emissive_map,
+        emissive_alpha_mask: decl.emissive_alpha_mask.unwrap_or(defaults.emissive_alpha_mask),
         uv_scale: decl.uv_scale.unwrap_or(defaults.uv_scale),
     }
     .sanitized();

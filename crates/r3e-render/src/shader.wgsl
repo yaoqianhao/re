@@ -44,7 +44,7 @@ struct Material {
     base_color: vec4<f32>,
     // x = metallic，y = roughness，z = 是否有 base color 贴图，w 保留
     params: vec4<f32>,
-    // rgb = 自发光（线性 HDR，只加不减、不参与光照），a 保留
+    // rgb = 自发光（线性 HDR，只加不减、不参与光照），a = emissive A 遮罩开关（0/1）
     emissive: vec4<f32>,
     // 扩展二十一：x/y/z = 法线 / 粗糙度 / AO 贴图是否挂载（0/1），
     // 扩展 S4-A：w = 自发光贴图是否挂载。
@@ -1105,13 +1105,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 还会在灯内再乘一项局部阴影因子（点光立方 6 面 / 聚光单面），其余灯保持不投影。
     let local_term = local_lighting(n, v, in.world_position, albedo, metallic, roughness, f0);
 
+    // 自发光只加不减：不乘 n·l、不受阴影影响、不参与光照计算。
+    // 扩展 S4-A：自发光贴图是乘性贡献（glTF 语义），未挂时乘 vec3(1) → 与纯标量路径等价。
+    // emissive A 遮罩：emissive.a > 0.5 时把贴图 alpha 乘进 RGB（alpha 走线性 A 通道，
+    // 不受 sRGB 转换影响）；emissive.a = 0 时忽略 alpha → 与旧着色器逐像素一致。
+    // 只在挂了贴图（params2.w > 0.5）时才采样，未挂路径一次都不碰这张图。
+    var emissive_map_term = vec3<f32>(1.0);
+    if u_material.params2.w > 0.5 {
+        let etex = textureSample(t_emissive_map, s_uv, uv_tiled);
+        let mask = select(1.0, etex.a, u_material.emissive.a > 0.5);
+        emissive_map_term = etex.rgb * mask;
+    }
+
     let lit = (diffuse + specular) * radiance * ndl * shadow
         + local_term
         + ambient_term
-        // 自发光只加不减：不乘 n·l、不受阴影影响、不参与光照计算
-        // 扩展 S4-A：自发光贴图是乘性贡献（glTF 语义），未挂时乘 vec3(1) → 与纯标量路径等价。
-    + u_material.emissive.rgb
-        * select(vec3<f32>(1.0), textureSample(t_emissive_map, s_uv, uv_tiled).rgb, u_material.params2.w > 0.5);
+        + u_material.emissive.rgb * emissive_map_term;
 
     // L3 场景雾：主 pass fragment 末尾按视深/高度一次 mix（覆盖不透明+半透明网格）。
     // 远处偏色：把吸收色按雾因子混进散射色，再 mix(lit, fog_color, factor)。

@@ -322,6 +322,12 @@ pub struct MaterialData {
     pub occlusion_texture: Option<(AssetId, u32)>,
     /// 自发光贴图（sRGB 颜色图，与 `emissive` 标量相乘；M1-S4-A 起 RIS 场景材质可声明）。
     pub emissive_texture: Option<(AssetId, u32)>,
+    /// 自发光贴图是否用 alpha 通道做遮罩（乘进 RGB）。
+    ///
+    /// 只在 `emissive_texture` 挂载时有意义。alpha 走 `Rgba8UnormSrgb` 的线性 A 通道
+    /// （sRGB 转换只作用于 RGB），因此遮罩值不会被 gamma 扭曲。缺省 `false` 保证
+    /// 旧资产忽略 A、逐像素一致。标志透传到 `MaterialUniform::emissive.a`（原保留位）。
+    pub emissive_alpha_mask: bool,
     /// uv 缩放（xy 有效，zw 保留）。`[1.0, 1.0]` = 不平铺。
     ///
     /// 为什么放在材质而不是网格：同一张网格换一批材质就想换平铺密度，
@@ -342,6 +348,7 @@ impl Default for MaterialData {
             roughness_is_packed: false,
             occlusion_texture: None,
             emissive_texture: None,
+            emissive_alpha_mask: false,
             uv_scale: [1.0, 1.0],
         }
     }

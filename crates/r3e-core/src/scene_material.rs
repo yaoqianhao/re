@@ -78,6 +78,8 @@ pub struct SceneMaterialDecl {
     pub occlusion: Option<String>,
     /// 自发光贴图路径。
     pub emissive_map: Option<String>,
+    /// 自发光贴图是否用 alpha 通道做遮罩（乘进 RGB）。缺省 `false`。
+    pub emissive_alpha_mask: bool,
     /// uv 缩放，逐轴夹到 [`UV_SCALE_MIN`]`..=`[`UV_SCALE_MAX`]。
     pub uv_scale: [f32; 2],
 }
@@ -94,6 +96,7 @@ impl Default for SceneMaterialDecl {
             metallic_roughness: None,
             occlusion: None,
             emissive_map: None,
+            emissive_alpha_mask: false,
             uv_scale: default_uv_scale(),
         }
     }
@@ -136,6 +139,7 @@ impl SceneMaterialDecl {
             metallic_roughness: sanitize_path(self.metallic_roughness),
             occlusion: sanitize_path(self.occlusion),
             emissive_map: sanitize_path(self.emissive_map),
+            emissive_alpha_mask: self.emissive_alpha_mask,
             uv_scale: [
                 sanitize_uv_scale(self.uv_scale[0]),
                 sanitize_uv_scale(self.uv_scale[1]),
@@ -207,6 +211,7 @@ impl SceneMaterialDecl {
             roughness_is_packed: ids[2].is_some(),
             occlusion_texture: slot_handle(ids[3]),
             emissive_texture: slot_handle(ids[4]),
+            emissive_alpha_mask: self.emissive_alpha_mask,
             uv_scale: self.uv_scale,
         }
     }

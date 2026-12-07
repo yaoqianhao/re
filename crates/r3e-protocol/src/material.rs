@@ -38,6 +38,8 @@ pub struct MaterialUpsert {
     pub occlusion: Option<String>,
     /// 自发光贴图路径。
     pub emissive_map: Option<String>,
+    /// 自发光贴图是否用 alpha 通道做遮罩；`None` = 缺省 false。
+    pub emissive_alpha_mask: Option<bool>,
     /// uv 缩放；`None` = 不缩放。
     pub uv_scale: Option<[f32; 2]>,
 }
