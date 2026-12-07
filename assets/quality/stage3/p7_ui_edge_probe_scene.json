@@ -1,0 +1,350 @@
+{
+ "name": "p7-ui-edge-probe",
+ "background": [
+  0.02,
+  0.02,
+  0.04,
+  1.0
+ ],
+ "camera": {
+  "position": [
+   2.6,
+   2.0,
+   3.8
+  ],
+  "target": [
+   0.0,
+   1.4,
+   0.0
+  ],
+  "fov": 50.0
+ },
+ "light": {
+  "direction": [
+   -0.4,
+   -0.85,
+   -0.3
+  ],
+  "color": [
+   1.0,
+   0.96,
+   0.9
+  ],
+  "intensity": 0.4,
+  "ambient": [
+   0.0,
+   0.0,
+   0.0
+  ]
+ },
+ "objects": [],
+ "ui": [
+  {
+   "key": "p7_r",
+   "kind": "rect",
+   "anchor": "top_left",
+   "offset": [
+    {
+     "value": 40.0,
+     "unit": "px"
+    },
+    {
+     "value": 40.0,
+     "unit": "px"
+    }
+   ],
+   "size": [
+    {
+     "value": 160.0,
+     "unit": "px"
+    },
+    {
+     "value": 100.0,
+     "unit": "px"
+    }
+   ],
+   "color": [
+    1.0,
+    0.15,
+    0.15,
+    1.0
+   ],
+   "border_width": 2.0,
+   "image": "",
+   "uv": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ],
+   "slice_margin": [
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    }
+   ],
+   "layer": 0,
+   "visible": true
+  },
+  {
+   "key": "p7_g",
+   "kind": "rect",
+   "anchor": "top_left",
+   "offset": [
+    {
+     "value": 220.0,
+     "unit": "px"
+    },
+    {
+     "value": 40.0,
+     "unit": "px"
+    }
+   ],
+   "size": [
+    {
+     "value": 160.0,
+     "unit": "px"
+    },
+    {
+     "value": 100.0,
+     "unit": "px"
+    }
+   ],
+   "color": [
+    0.15,
+    1.0,
+    0.15,
+    1.0
+   ],
+   "border_width": 2.0,
+   "image": "",
+   "uv": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ],
+   "slice_margin": [
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    }
+   ],
+   "layer": 0,
+   "visible": true
+  },
+  {
+   "key": "p7_b",
+   "kind": "rect",
+   "anchor": "top_left",
+   "offset": [
+    {
+     "value": 400.0,
+     "unit": "px"
+    },
+    {
+     "value": 40.0,
+     "unit": "px"
+    }
+   ],
+   "size": [
+    {
+     "value": 160.0,
+     "unit": "px"
+    },
+    {
+     "value": 100.0,
+     "unit": "px"
+    }
+   ],
+   "color": [
+    0.2,
+    0.4,
+    1.0,
+    1.0
+   ],
+   "border_width": 2.0,
+   "image": "",
+   "uv": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ],
+   "slice_margin": [
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    }
+   ],
+   "layer": 0,
+   "visible": true
+  },
+  {
+   "key": "p7_border",
+   "kind": "border",
+   "anchor": "top_left",
+   "offset": [
+    {
+     "value": 40.0,
+     "unit": "px"
+    },
+    {
+     "value": 170.0,
+     "unit": "px"
+    }
+   ],
+   "size": [
+    {
+     "value": 520.0,
+     "unit": "px"
+    },
+    {
+     "value": 140.0,
+     "unit": "px"
+    }
+   ],
+   "color": [
+    0.3,
+    0.95,
+    1.0,
+    1.0
+   ],
+   "border_width": 4.0,
+   "image": "",
+   "uv": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ],
+   "slice_margin": [
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    }
+   ],
+   "layer": 0,
+   "visible": true
+  },
+  {
+   "key": "p7_thin",
+   "kind": "border",
+   "anchor": "top_left",
+   "offset": [
+    {
+     "value": 40.0,
+     "unit": "px"
+    },
+    {
+     "value": 330.0,
+     "unit": "px"
+    }
+   ],
+   "size": [
+    {
+     "value": 300.0,
+     "unit": "px"
+    },
+    {
+     "value": 20.0,
+     "unit": "px"
+    }
+   ],
+   "color": [
+    1.0,
+    0.9,
+    0.2,
+    1.0
+   ],
+   "border_width": 1.0,
+   "image": "",
+   "uv": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+   ],
+   "slice_margin": [
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    },
+    {
+     "value": 0.0,
+     "unit": "px"
+    }
+   ],
+   "layer": 0,
+   "visible": true
+  }
+ ],
+ "ui_above_text": true,
+ "postfx": {
+  "exposure": 0.35,
+  "tonemap": "aces",
+  "bloom": {
+   "enabled": true,
+   "threshold": 0.6,
+   "knee": 0.5,
+   "intensity": 0.4
+  },
+  "fxaa": true
+ }
+}
