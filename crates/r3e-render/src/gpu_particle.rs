@@ -76,7 +76,8 @@ struct DrawParams {
     fog2: [f32; 4],
     // x = fog_bottom, y = fog_top, z = fog_feather, w = fog_cone_angle(deg)
     fog3: [f32; 4],
-    // B3: x = fog_noise_scale, y = fog_noise_strength, z = time, w = spare
+    // B3: x = fog_noise_scale, y = fog_noise_strength, z = time
+    // B6 L2: w = fog_shadow_strength（0 = off），占用原 spare 槽
     fog4: [f32; 4],
     // B3: x = pulse_amplitude, y = pulse_frequency, z = pulse_speed, w = spare
     anim: [f32; 4],
@@ -505,7 +506,9 @@ impl GpuParticlePass {
             }
             if let Some(dt) = instance.frame.dt.take() {
                 // 阶段 2 透明排序首版：把相机视深行传给模拟层，
-                // render 索引按「远在前」分桶重排（见 particle_sort.wgsl）。
+                // render 索引按「远在前」分桶重排。排序 shader 在粒子库仓库：
+                // Particle/crates/particle-runtime/src/shaders/particle_sort.wgsl，
+                // 由 encode_step_with_sort_view 编码，本 crate 不含该文件。
                 // view 矩阵第 3 行（glam 列主序：第 3 行 = [m2, m6, m10, m14]）。
                 // view_z = dot(pos, row.xyz) + row.w；右手系相机空间 -Z 朝前。
                 let view = camera.view();
@@ -645,7 +648,7 @@ impl GpuParticlePass {
                         mat.fog_noise_scale,
                         mat.fog_noise_strength,
                         frame_time,
-                        mat.fog_shadow_strength, // B6 L2：阴影强度占 spare 槽
+                        mat.fog_shadow_strength, // 写入 fog4.w（B6 L2 阴影强度）
                     ],
                     anim: [
                         mat.fog_pulse_amplitude,

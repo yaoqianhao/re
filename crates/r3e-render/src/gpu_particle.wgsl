@@ -36,7 +36,8 @@ struct DrawParams {
     fog2: vec4<f32>,
     // x = fog_bottom, y = fog_top, z = fog_feather, w = fog_cone_angle(deg)
     fog3: vec4<f32>,
-    // B3: x = fog_noise_scale, y = fog_noise_strength, z = time, w = spare
+    // B3: x = fog_noise_scale, y = fog_noise_strength, z = time
+    // B6 L2: w = fog_shadow_strength（0 = off），占用原 spare 槽
     fog4: vec4<f32>,
     // B3: x = pulse_amplitude, y = pulse_frequency, z = pulse_speed, w = spare
     anim: vec4<f32>,
@@ -48,7 +49,6 @@ struct DrawParams {
     gobo: vec4<f32>,
     // B12: x = fog_density (emitter 级 alpha 乘子), y = fog_overlap_suppression (0 = off)
     density: vec4<f32>,
-    // B6: fog4.w = fog_shadow_strength (0 = off); fog4.xyz 仍为 noise_scale/strength/time
     emitter_index: u32,
     emitter_count: u32,
     size_multiplier: f32,
