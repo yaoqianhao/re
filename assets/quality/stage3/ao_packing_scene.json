@@ -1,0 +1,69 @@
+{
+  "name": "ao-packing-accept",
+  "background": [0.02, 0.02, 0.03, 1.0],
+  "camera": {
+    "position": [0.0, 0.6, 5.8],
+    "target": [0.0, 0.0, 0.0],
+    "fov": 45.0
+  },
+  "light": {
+    "direction": [-0.3, -0.5, -0.6],
+    "color": [0.35, 0.35, 0.4],
+    "intensity": 0.15,
+    "ambient": [0.85, 0.85, 0.9]
+  },
+  "postfx": {
+    "exposure": 1.0,
+    "tonemap": "none",
+    "bloom": { "enabled": false },
+    "fxaa": true
+  },
+  "materials": [
+    {
+      "name": "ao_packed",
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "metallicRoughness": "ao_orm.png",
+      "occlusion": "ao_orm.png"
+    },
+    {
+      "name": "ao_separate",
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "metallicRoughness": "ao_orm.png",
+      "occlusion": "ao_separate.png"
+    },
+    {
+      "name": "ao_off",
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "metallicRoughness": "ao_orm.png"
+    }
+  ],
+  "objects": [
+    {
+      "name": "packed_cube",
+      "mesh": "cube",
+      "position": [-1.8, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [0.82, 0.84, 0.88, 1.0],
+      "materialRef": "ao_packed"
+    },
+    {
+      "name": "separate_cube",
+      "mesh": "cube",
+      "position": [0.0, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [0.82, 0.84, 0.88, 1.0],
+      "materialRef": "ao_separate"
+    },
+    {
+      "name": "off_cube",
+      "mesh": "cube",
+      "position": [1.8, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [0.82, 0.84, 0.88, 1.0],
+      "materialRef": "ao_off"
+    }
+  ]
+}

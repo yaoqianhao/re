@@ -1,7 +1,7 @@
 # PBR 材质系统缺口与修复方案
 
 > 调查日期：2026-12-07　｜　范围：`E:/re`（r3e 引擎）＋对照 `E:/Particle`（粒子编辑器）
-> 状态：**G1 已实施并通过截图验收**；通道复用候选「emissive A 遮罩」已实施并通过截图验收；G2–G7 仍为调查与方案。文中路径均相对 `E:/re`。
+> 状态：**G1 已实施并通过截图验收**；通道复用候选「emissive A 遮罩」「AO 合并」均已实施并通过截图验收；G2–G7 仍为调查与方案。文中路径均相对 `E:/re`。
 
 ## 1. 归属确认：这是引擎功能
 
@@ -165,6 +165,7 @@ PBR 表面材质系统**完全属于 r3e 引擎**，粒子编辑器没有对应�
 |---|---|---|---|---|
 | G1 金属度贴图 | **已完成（2026-12-07）** | `roughness_is_packed` 贯通资产导入与场景材质表；`uv_scale.w` 标志位；WGSL 一次采样 G/B 通道；无新增 bind 槽 | `g1_metallic_roughness.png`、`g1_metallic_packed_scene.json`、`g1_noop.rhai`、`g1_metallic_packed.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；导入置位、uniform 标志位、shader 通道、场景材质推导测试均通过 |
 | emissive A 遮罩（通道复用候选） | **已完成（2026-12-07）** | `MaterialData.emissive_alpha_mask` + `PbrMapFlags` 贯通到 `emissive.a` 原保留位；shader 挂贴图时按开关把采样 `.a` 乘进 RGB；场景材质表 / RPC 跟进 `emissiveAlphaMask`；导入层恒 false 零迁移 | `emissive_mask_checker.png`（RGB 暖金 + A 棋盘）、`emissive_alpha_mask_scene.json`（左遮罩开 / 中遮罩关 / 右无图基准）、`emissive_alpha_mask.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；新增 `tests/emissive_alpha_mask.rs` 6 项全过；固定相机截图左镂空中均匀右暗基准 |
+| AO 合并（通道复用候选） | **已完成（2026-12-07）** | `MaterialData.ao_is_packed` 由「AO 与 roughness 同图」推导；`PbrMapFlags` 写 `uv_scale.z`；shader 复用粗糙那次采样读 `.r`、跳过 b5；导入层按图身份（glTF image_index / FBX 下标）置位；场景表同路径推导；键无需新字段 | `ao_orm.png`（R=AO 渐变 / G=roughness / B=metallic）、`ao_separate.png`、`ao_packing_scene.json`（左合并 / 中独立 / 右无 AO）、`ao_packing.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；新增 `tests/ao_packing_contract.rs` 6 项全过；像素扫描左/中渐变跨度均 118 且逐点差≤1，右恒定 255 |
 
 **G1 前后对比（固定相机 A/B）**：为直观证明 B 通道真正参与金属度，另做改动前对照场景 `g1_metallic_before_scene.json` —— 三个立方体与验收场景完全同参数（同样的 `metallic=1.0 / roughness=0.4`、同样金色、同样相机灯光），唯一差别是左立方体**不挂** `metallicRoughness` 图。因为样例贴图 G 通道恒为 255（粗糙度乘数 = 1），去掉贴图后粗糙度不变，从而把差异严格限定在「B 通道是否驱动金属度」这一件事上。
 
@@ -209,4 +210,42 @@ G1 保持兼容底线：不挂 `metallicRoughness` 图、或独立粗糙度图�
 
 **测试**：新增 `crates/r3e-render/tests/emissive_alpha_mask.rs` 6 项——缺省标志为 0（零迁移）、标志写进 emissive.a、`from_material` 需贴图挂载、场景材质表贯通、渲染键区分、shader 采样与 naga 解析。`cargo test --workspace` 全绿。
 
-**兼容底线**：不挂自发光贴图（`params2.w=0`）时 shader 完全不采样、贴图 A 被忽略；挂图但未开遮罩（`emissive.a=0`）时乘 1，与旧版逐像素一致。剩余候选按性价比排序：AO 合并 > alphaTest > normal A 视差（后两者要碰导入层或渲染管线状态）。
+**兼容底线**：不挂自发光贴图（`params2.w=0`）时 shader 完全不采样、贴图 A 被忽略；挂图但未开遮罩（`emissive.a=0`）时乘 1，与旧版逐像素一致。
+
+### 通道复用候选：AO 合并（已完成 2026-12-07）
+
+**目标**：glTF 的 ORM 合并图常把 AO 放在 R、roughness 放 G、metallic 放 B。此前导入层虽按 `image_index` 去重让 `roughness_texture` 与 `occlusion_texture` 指向同一张图，但渲染层仍绑定到 b4/b5 两槽、shader 采样两次。AO 合并让 shader 复用粗糙那次采样读 `.r`，**省掉一次纹理采样**。
+
+**省的是什么（重要）**：bind group 布局固定 9 槽，**不省绑定槽**、不改布局——省的是片元里第二次 `textureSample`。这是纯 GPU 采样数优化，不是内存或绑定优化。
+
+**图身份判定（导入层唯一的语义翻译点）**：
+
+| 来源 | 判定方式 | 落点 |
+|---|---|---|
+| glTF | `register_texture` 按 `image_index` 去重，同图两槽得同下标 → `r == a && roughness_is_packed` | `gltf_import.rs` for 循环后 |
+| FBX | `pick_pbr_textures` 按槽名分类后两下标相等 → `r == a && roughness_is_packed` | `lib.rs::pick_pbr_textures` |
+| AIR | 无 ORM 合并语义，恒 `false` | `air_import.rs` |
+| 场景材质表 | `metallicRoughness` 与 `occlusion` 声明**同路径** → `ids[2] == ids[3]` | `scene_material.rs::to_material_data` |
+
+`SceneMaterialKey` **无需新增字段**：AO 合并是路径相等的纯函数，键里已有的 `textures[2]` / `textures[3]` 让「合并」与「独立」天然是不同键，`to_material_data` 按同一口径推导即可。
+
+**改动落点**：`MaterialInfo` / `MaterialData` 加 `ao_is_packed`；`PbrMapFlags` 加 `ao_packed` 写 `uv_scale.z`（原保留位，与 metallic 的 `uv_scale.w` 相邻）；shader 在 packed 采样块里同时读 `.r` 给 ao，`params2.z > 0.5 && !ao_is_packed` 时才采样 b5。
+
+**样例与验收**（`assets/quality/stage3/`，固定相机三立方体同色同参数，仅材质声明不同）：
+
+- 贴图 `ao_orm.png`：R = AO 水平渐变（左 0.15 → 右 1.0）、G = roughness 恒 220、B = metallic 恒 0；`ao_separate.png`：只有 R 通道同款渐变。
+- 左 = `metallicRoughness` 与 `occlusion` 同为 `ao_orm.png`（合并）；中 = `metallicRoughness=ao_orm.png` + `occlusion=ao_separate.png`（独立）；右 = 只挂 `ao_orm.png` 不声明 occlusion（无 AO 基准）。
+
+沿正面水平中线的像素扫描（R 通道 0-255）：
+
+| 立方体 | X 扫描值 | 跨度 |
+|---|---|---|
+| 左（合并，读 ORM.R） | 137 → 255 渐变 | 118 |
+| 中（独立 AO 图） | 137 → 255 渐变 | 118 |
+| 右（无 AO） | 255 恒定 | 0 |
+
+左与中逐点最大差 ≤1，证明从合并图 R 通道读到的 AO 与独立 AO 图**逐像素等价**；右恒定满亮作为对照锚点。命令：`target/x86_64-pc-windows-gnu/debug/r3e.exe assets/quality/stage3/ao_packing_scene.json assets/quality/stage3/g1_noop.rhai --window-size 1000x600 --capture-frame assets/quality/stage3/ao_packing.png --capture-after 30`。
+
+**测试**：新增 `crates/r3e-render/tests/ao_packing_contract.rs` 6 项——缺省标志为 0、写进 uv_scale.z、需两图都挂、场景表同路径推导、渲染键靠 textures 区分、shader 复用采样与 naga 解析。`cargo test --workspace` 全绿。
+
+**兼容底线**：独立 AO 图（`uv_scale.z=0`）仍采样 b5，与旧版逐像素一致；合并图省掉 b5 采样但读到相同的 R 值。剩余候选按性价比排序：alphaTest（碰管线状态）> normal A 视差（碰导入层）。

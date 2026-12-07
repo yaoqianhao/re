@@ -210,6 +210,12 @@ impl SceneMaterialDecl {
             // G=roughness、B=metallic；只在挂了该贴图时置位，无贴图保持旧行为。
             roughness_is_packed: ids[2].is_some(),
             occlusion_texture: slot_handle(ids[3]),
+            // AO 合并：metallicRoughness 与 occlusion 声明了同一张图时，
+            // shader 复用那次采样读 R 通道；路径不同则各走各的绑定。
+            ao_is_packed: match (ids[2], ids[3]) {
+                (Some(mr), Some(ao)) => mr == ao,
+                _ => false,
+            },
             emissive_texture: slot_handle(ids[4]),
             emissive_alpha_mask: self.emissive_alpha_mask,
             uv_scale: self.uv_scale,

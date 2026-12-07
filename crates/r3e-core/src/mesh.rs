@@ -320,6 +320,13 @@ pub struct MaterialData {
     pub roughness_is_packed: bool,
     /// 环境光遮蔽贴图（线性数据，取 R 通道）。
     pub occlusion_texture: Option<(AssetId, u32)>,
+    /// AO 是否与 `roughness_texture` 共用同一张 ORM 图（R=AO、G=roughness、B=metallic）。
+    ///
+    /// 为 true 时 shader 复用粗糙度那次采样的 `.r`，不再对 b5 采样第二次；
+    /// 只有 `occlusion_texture` 与 `roughness_texture` 指向同一张图时才有意义。
+    /// 缺省 `false` 走独立 AO 图路径，旧资产逐像素一致。
+    /// 标志透传到 `MaterialUniform::uv_scale.z`。
+    pub ao_is_packed: bool,
     /// 自发光贴图（sRGB 颜色图，与 `emissive` 标量相乘；M1-S4-A 起 RIS 场景材质可声明）。
     pub emissive_texture: Option<(AssetId, u32)>,
     /// 自发光贴图是否用 alpha 通道做遮罩（乘进 RGB）。
@@ -347,6 +354,7 @@ impl Default for MaterialData {
             roughness_texture: None,
             roughness_is_packed: false,
             occlusion_texture: None,
+            ao_is_packed: false,
             emissive_texture: None,
             emissive_alpha_mask: false,
             uv_scale: [1.0, 1.0],

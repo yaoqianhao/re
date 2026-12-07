@@ -56,9 +56,9 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 | 16 | `params` | x = metallic；y = roughness；z = 有底色图(0/1)；w = 保留 |
 | 32 | `emissive` | r/g/b = 线性 HDR 自发光；**a = emissive A 遮罩开关（0/1，缺省 0）** |
 | 48 | `params2` | x = 有法线图；y = 有粗糙图；z = 有 AO 图；w = 有自发光图 |
-| 64 | `uv_scale` | x/y = uv 平铺倍率；z = 保留；**w = 合并图 metallic 标志（G1 启用）** |
+| 64 | `uv_scale` | x/y = uv 平铺倍率；**z = AO 合并标志**；w = 合并图 metallic 标志（G1） |
 
-有效位合计 18 个，保留位 2 个（`params.w`、`uv_scale.z`）。`emissive.a` 原为保留位（固定 0），现由 emissive A 遮罩占用。另有 `group(0)` 相机 uniform 提供光照 / IBL 参数 / 雾，不属于材质字段。
+有效位合计 19 个，保留位仅 1 个（`params.w`）。`emissive.a` 由 emissive A 遮罩占用，`uv_scale.z` 由 AO 合并占用。另有 `group(0)` 相机 uniform 提供光照 / IBL 参数 / 雾，不属于材质字段。
 
 ---
 
@@ -133,6 +133,7 @@ CPU 定义：`pbr.rs:33-47`；WGSL 镜像：`shader.wgsl:43-57`。`pbr.rs:359-36
 | `base_color_texture` / `normal_texture` | `(AssetId, u32)` 句柄 |
 | `roughness_texture` + `roughness_is_packed` | 粗糙度图句柄 + 合并图标志（缺省 `false` 保证旧资产逐像素一致） |
 | `occlusion_texture` / `emissive_texture` | AO / 自发光句柄 |
+| `ao_is_packed: bool` | AO 是否与 roughness 同图（同图时读 ORM.R 省 b5 采样，透传到 `uv_scale.z`） |
 | `emissive_alpha_mask: bool` | 自发光图 A 通道是否当遮罩（缺省 `false`，透传到 `emissive.a`） |
 | `uv_scale: [f32;2]` | 平铺倍率 |
 
@@ -211,7 +212,8 @@ RPC 的键名口径在协议层与宿主层各解析一遍但必须一致：`met
 | 粗糙度 | `MR.G` / `Roughness` | `roughness_texture` | `params2.y` | b4 | `.g` |
 | 金属度标量 | `metallicFactor` | `metallic` | `params.x` | b0 | × packed.b |
 | 金属度贴图 | `MR.B` | `roughness_is_packed` | `uv_scale.w` | b4 | `.b` |
-| AO | `Occlusion` | `occlusion_texture` | `params2.z` | b5 | `.r` |
+| AO（独立） | `Occlusion` | `occlusion_texture` | `params2.z` | b5 | `.r` |
+| AO（合并） | 同 `MetallicRoughness` 图 | `ao_is_packed` | `uv_scale.z` | b4（复用） | `.r` |
 | 自发光标量 | `emissiveFactor` | `SurfaceMaterial.emissive` | `emissive.rgb` | b0 | 加性 |
 | 自发光图 | `emissiveMap` | `emissive_texture` | `params2.w` | b7 | `.rgb` 乘性 |
 | 自发光 A 遮罩 | 场景材质 `emissiveAlphaMask` | `emissive_alpha_mask` | `emissive.a` | b7 | `.a` 乘进 emissive（开时） |

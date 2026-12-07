@@ -1173,6 +1173,8 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             // AIR 的 roughness_texture 是独立粗糙度图，不按 glTF 合并图解释。
             roughness_is_packed: false,
             occlusion_texture: material.occlusion_texture,
+            // 同理：AIR 没有 ORM 合并语义，AO 恒走独立图路径。
+            ao_is_packed: false,
         };
         for slot in [
             material.base_color_texture,

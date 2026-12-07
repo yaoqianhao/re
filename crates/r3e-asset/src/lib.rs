@@ -160,6 +160,8 @@ pub struct MaterialInfo {
     pub roughness_is_packed: bool,
     /// 环境光遮蔽贴图下标（扩展二十一；线性数据，取 R 通道）。
     pub occlusion_texture: Option<u32>,
+    /// AO 是否与 `roughness_texture` 共用同一张 ORM 图（两者下标相等时置位）。
+    pub ao_is_packed: bool,
 }
 
 /// 网格内的一个材质分区（连续三角形段）。
@@ -650,6 +652,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         mat.roughness_texture = pbr_maps.roughness;
         mat.roughness_is_packed = pbr_maps.roughness_is_packed;
         mat.occlusion_texture = pbr_maps.occlusion;
+        mat.ao_is_packed = pbr_maps.ao_is_packed;
         // FBX SDK 把 0.588 当「未设置」的缺省 diffuse 因子；带贴图时若仍是该值，
         // 归一成白色，避免 0.588²·² 的二次压暗（真实外观由贴图决定）。
         if mat.base_color_texture.is_some() && is_default_fbx_factor(mat.base_color) {
@@ -1075,6 +1078,7 @@ fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path) -> Materi
         roughness_texture: None,
         roughness_is_packed: false,
         occlusion_texture: None,
+        ao_is_packed: false,
     }
 }
 
@@ -1256,6 +1260,8 @@ pub struct PbrTextureSlots {
     /// 选中的粗糙度图是否来自 `MetallicRoughness` 合并槽（B 通道有金属度）。
     pub roughness_is_packed: bool,
     pub occlusion: Option<u32>,
+    /// AO 与粗糙度是否共用同一张图（两下标相等且来自合并槽）。
+    pub ao_is_packed: bool,
 }
 
 /// 按槽位名挑出法线 / 粗糙度 / AO 贴图（扩展二十一）。
@@ -1282,6 +1288,10 @@ pub fn pick_pbr_textures(textures: &[TextureInfo]) -> PbrTextureSlots {
             _ => {}
         }
     }
+    slots.ao_is_packed = match (slots.roughness, slots.occlusion) {
+        (Some(r), Some(a)) => r == a && slots.roughness_is_packed,
+        _ => false,
+    };
     slots
 }
 

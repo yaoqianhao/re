@@ -25,7 +25,7 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 ///     params:     vec4<f32>,   // offset 16  x = metallic, y = roughness, z = has_tex
 ///     emissive:   vec4<f32>,   // offset 32  rgb = 自发光（线性 HDR），a = emissive A 遮罩开关
 ///     params2:    vec4<f32>,   // offset 48  x/y/z = 法线/粗糙度/AO 贴图开关，w = 自发光贴图开关
-///     uv_scale:   vec4<f32>,   // offset 64  x/y = uv 平铺，z 保留，w = 合并图 metallic 标志
+///     uv_scale:   vec4<f32>,   // offset 64  x/y = uv 平铺，z = AO 合并标志，w = 合并图 metallic 标志
 /// };
 /// ```
 #[repr(C)]
@@ -38,8 +38,9 @@ pub struct MaterialUniform {
     pub emissive: [f32; 4],
     /// 扩展二十一：x/y/z = 法线 / 粗糙度 / AO 贴图开关（0/1），w 保留（扩展二十一）。
     pub params2: [f32; 4],
-    /// 扩展 S4-A：x/y = uv 缩放（平铺），z 保留，w = roughness 贴图是否为
-    /// glTF `metallicRoughness` 合并图（B 通道有 metallic）。
+    /// 扩展 S4-A：x/y = uv 缩放（平铺）。
+    /// z = AO 是否与粗糙度共用 ORM 图（读 R 通道，省 b5 采样）；
+    /// w = roughness 贴图是否为 glTF `metallicRoughness` 合并图（B 通道有 metallic）。
     ///
     /// 为什么单开一个 vec4 而不是塞进 `params.w`：uv 缩放是两个分量，
     /// 拆进现有的保留位会让「哪一位是什么」变得难读，也让 `params2.w` 被占用
@@ -64,6 +65,10 @@ pub struct PbrMapFlags {
     /// 自发光贴图是否用 alpha 做遮罩：只在 `emissive` 为真时有意义，
     /// 标志写入 `MaterialUniform::emissive.a`（原保留位，固定 0 → 天然零迁移）。
     pub emissive_alpha_mask: bool,
+    /// AO 是否与粗糙度共用同一张 ORM 图：只在 `occlusion` 与 `roughness` 同时为真时
+    /// 有意义，标志写入 `MaterialUniform::uv_scale.z`（保留位）。
+    /// shader 复用粗糙度那次采样读 R 通道，省掉 b5 的第二次采样。
+    pub ao_packed: bool,
 }
 
 impl PbrMapFlags {
@@ -76,6 +81,9 @@ impl PbrMapFlags {
             emissive: material.emissive_texture.is_some(),
             metallic_packed: material.roughness_texture.is_some() && material.roughness_is_packed,
             emissive_alpha_mask: material.emissive_texture.is_some() && material.emissive_alpha_mask,
+            ao_packed: material.occlusion_texture.is_some()
+                && material.roughness_texture.is_some()
+                && material.ao_is_packed,
         }
     }
 
@@ -87,6 +95,7 @@ impl PbrMapFlags {
             || self.emissive
             || self.metallic_packed
             || self.emissive_alpha_mask
+            || self.ao_packed
     }
 
     /// 合并图 metallic 标志（写入 `uv_scale.w`；不占 bind group 槽位）。
@@ -101,6 +110,15 @@ impl PbrMapFlags {
     /// 自发光 alpha 遮罩标志（写入 `emissive.a`；不占 bind group 槽位）。
     pub fn emissive_alpha_flag(self) -> f32 {
         if self.emissive_alpha_mask {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// AO 合并标志（写入 `uv_scale.z`；不占 bind group 槽位）。
+    pub fn ao_flag(self) -> f32 {
+        if self.ao_packed {
             1.0
         } else {
             0.0
@@ -219,7 +237,8 @@ impl MaterialUniform {
             uv_scale: [
                 uv(uv_scale[0]),
                 uv(uv_scale[1]),
-                0.0,
+                // 原保留位：AO 合并开关（0 = 独立 AO 图，旧行为）。
+                maps.ao_flag(),
                 maps.metallic_flag(),
             ],
         }
@@ -330,6 +349,12 @@ impl SceneMaterialKey {
             // 场景材质表第三槽固定为 metallicRoughness：挂了图就按合并图解释。
             roughness_is_packed: self.textures[2].is_some(),
             occlusion_texture: slot(self.textures[3]),
+            // AO 合并是路径相等的纯函数；键里已有 textures[2]/[3]，合并与独立
+            // 本就是不同的键，无需额外字段，这里按同一口径推导即可。
+            ao_is_packed: match (self.textures[2], self.textures[3]) {
+                (Some(mr), Some(ao)) => mr == ao,
+                _ => false,
+            },
             emissive_texture: slot(self.textures[4]),
             emissive_alpha_mask: self.emissive_alpha_mask,
             uv_scale: [f32::from_bits(self.uv[0]), f32::from_bits(self.uv[1])],

@@ -53,6 +53,7 @@ struct Material {
     // 扩展 S4-A：xy = 贴图平铺倍率（已夹到 [MIN, MAX]）。
     // 缺省 (1, 1) 表示不平铺，此时所有采样路径与扩展二十一逐像素相同。
     // G1：w = roughness 贴图是否为 glTF 合并图（1 时金属度取贴图 B 通道）。
+    // AO 合并：z = AO 是否与粗糙度共用该合并图（1 时 AO 取同一张图的 R 通道）。
     uv_scale: vec4<f32>,
 };
 
@@ -1032,6 +1033,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var roughness_scalar = u_material.params.y;
     let has_roughness_map = u_material.params2.y > 0.5;
     let has_metallic_map = u_material.uv_scale.w > 0.5;
+    // AO 合并（uv_scale.z）：AO 与粗糙度是同一张 ORM 图（R=AO、G=roughness、B=metallic），
+    // 复用下面那次 packed 采样读 .r，省掉 b5 的第二次采样。
+    let ao_is_packed = u_material.uv_scale.z > 0.5;
+    var ao = 1.0;
     if has_roughness_map || has_metallic_map {
         let packed = textureSample(t_roughness_map, s_uv, uv_tiled);
         if has_metallic_map {
@@ -1040,13 +1045,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if has_roughness_map {
             roughness_scalar = roughness_scalar * packed.g;
         }
+        // 同一张图：R 通道就是 AO，一次采样三用途。
+        if ao_is_packed {
+            ao = clamp(packed.r, 0.0, 1.0);
+        }
     }
     let metallic = metallic_scalar;
     let roughness = clamp(roughness_scalar, MIN_ROUGHNESS, 1.0);
     // AO 贴图（线性，取 R 通道）：只衰减环境光，直接光由阴影负责，
     // 否则 AO 与阴影会重复压暗、接触处出现脏黑边。
-    var ao = 1.0;
-    if u_material.params2.z > 0.5 {
+    // 独立 AO 图才采样 b5；合并图已在上面从 packed.r 取到，这里一次都不碰 b5。
+    if u_material.params2.z > 0.5 && !ao_is_packed {
         ao = clamp(textureSample(t_occlusion_map, s_uv, uv_tiled).r, 0.0, 1.0);
     }
 

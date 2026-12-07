@@ -358,6 +358,7 @@ fn import_materials(
             roughness_texture: None,
             roughness_is_packed: false,
             occlusion_texture: None,
+            ao_is_packed: false,
         };
 
         // glTF 的贴图槽位是显式字段（不像 FBX 靠槽名猜），逐个登记即可。
@@ -417,6 +418,12 @@ fn import_materials(
                 info.textures.push(tex.clone());
             }
         }
+        // AO 合并：register_texture 按 image_index 去重，ORM 合并图被两个槽位引用时
+        // roughness 与 occlusion 会得到相同下标 → shader 可复用那次采样读 R 通道。
+        info.ao_is_packed = match (info.roughness_texture, info.occlusion_texture) {
+            (Some(r), Some(a)) => r == a && info.roughness_is_packed,
+            _ => false,
+        };
         materials.push(info);
     }
     (materials, textures)
