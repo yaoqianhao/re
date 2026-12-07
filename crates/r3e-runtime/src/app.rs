@@ -42,6 +42,7 @@ use winit::window::{Window, WindowId};
 
 mod cli_options;
 mod particle_api;
+mod quality_capture_guard;
 
 /// UI 图片加载器：把「按路径取图」接到 r3e-asset 的解码链路（png / jpg / tga / bmp）。
 ///
@@ -2624,22 +2625,27 @@ impl ApplicationHandler for EngineApp {
             return;
         }
         if capturing {
-            let invalid = match &event {
-                WindowEvent::CloseRequested => Some("window closed"),
-                WindowEvent::Focused(false) => Some("window lost focus"),
-                WindowEvent::ScaleFactorChanged { .. } => Some("window scale changed"),
-                WindowEvent::Resized(size)
-                    if Some((size.width, size.height)) != self.window_size =>
-                {
-                    Some("window size changed")
-                }
-                WindowEvent::KeyboardInput { .. } => Some("keyboard input received"),
-                WindowEvent::MouseInput { .. } => Some("mouse input received"),
-                WindowEvent::MouseWheel { .. } => Some("mouse wheel input received"),
-                WindowEvent::CursorMoved { .. } => Some("cursor moved"),
-                _ => None,
+            // Unattended automation cannot keep OS focus/cursor completely still.
+            // Opt-in env var relaxes only those two validity rules; close, resize,
+            // scale and explicit input still fail the capture.
+            // 规则本体在 quality_capture_guard，供单元测试逐条锁定。
+            use quality_capture_guard::{capture_invalid_reason, CaptureEventClass};
+            let unattended = std::env::var_os("R3E_QUALITY_UNATTENDED").is_some();
+            let class = match &event {
+                WindowEvent::CloseRequested => CaptureEventClass::Close,
+                WindowEvent::Focused(false) => CaptureEventClass::FocusLost,
+                WindowEvent::ScaleFactorChanged { .. } => CaptureEventClass::ScaleChanged,
+                WindowEvent::Resized(size) => CaptureEventClass::Resized {
+                    width: size.width,
+                    height: size.height,
+                },
+                WindowEvent::KeyboardInput { .. } => CaptureEventClass::Keyboard,
+                WindowEvent::MouseInput { .. } => CaptureEventClass::MouseButton,
+                WindowEvent::MouseWheel { .. } => CaptureEventClass::MouseWheel,
+                WindowEvent::CursorMoved { .. } => CaptureEventClass::CursorMoved,
+                _ => CaptureEventClass::Other,
             };
-            if let Some(reason) = invalid {
+            if let Some(reason) = capture_invalid_reason(class, unattended, self.window_size) {
                 self.fail_quality(reason);
                 event_loop.exit();
                 return;
@@ -2687,11 +2693,13 @@ impl ApplicationHandler for EngineApp {
             }
             WindowEvent::RedrawRequested => {
                 if self.quality_capture.is_some() {
-                    if !self
+                    use quality_capture_guard::capture_focus_valid;
+                    let unattended = std::env::var_os("R3E_QUALITY_UNATTENDED").is_some();
+                    let focused = self
                         .window
                         .as_ref()
-                        .is_some_and(|window| window.has_focus())
-                    {
+                        .is_some_and(|window| window.has_focus());
+                    if !capture_focus_valid(focused, unattended) {
                         if capturing {
                             self.fail_quality("window is not focused");
                             event_loop.exit();
@@ -3033,3 +3041,7 @@ mod morph_bind_tests;
 #[cfg(test)]
 #[path = "app/key_event_tests.rs"]
 mod key_event_tests;
+
+#[cfg(test)]
+#[path = "app/quality_capture_guard_tests.rs"]
+mod quality_capture_guard_tests;
