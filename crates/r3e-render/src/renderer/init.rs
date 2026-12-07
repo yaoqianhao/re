@@ -595,6 +595,7 @@ impl Renderer {
         Ok(Self {
             particle_sprites: Vec::new(),
             particle_additive_sprites: Vec::new(),
+            textured_particle_sprites: Vec::new(),
             particle_pass: None,
             trail_ribbon_pass: None,
             trail_ribbon_vertices: Vec::new(),

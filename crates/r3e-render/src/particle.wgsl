@@ -8,6 +8,11 @@ struct Camera {
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 
+// CPU sprite 贴图路径：fs_main（旧路径）不使用本组，管线只含 group(0)；
+// fs_main_textured（带贴图的 CPU 粒子）需要 group(1) 的贴图与采样器。
+@group(1) @binding(0) var sprite_texture: texture_2d<f32>;
+@group(1) @binding(1) var sprite_sampler: sampler;
+
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) color: vec4<f32>,
@@ -48,8 +53,12 @@ fn vs_main(
     let half_length = stretch.w * 0.5;
     // 端点位移：quad 的 4 个角按 uv.x ∈ {-1,+1} 沿段方向偏移半长。
     let segment_offset = dir_projected * half_length * uv.x;
-    // 横向偏移：拉伸段用垂直方向（细丝），未拉伸用原 billboard 行为。
-    let lateral = lateral_dir * uv.y * position_size.w;
+    // 横向偏移：拉伸段用垂直方向（细丝）；未拉伸必须用 right/up 两个轴，
+    // 否则 quad 四点共线、面积为零，普通 sprite 永远画不出来。
+    var lateral = (camera.right.xyz * uv.x + camera.up.xyz * uv.y) * position_size.w;
+    if stretch.w > 0.0 {
+        lateral = lateral_dir * uv.y * position_size.w;
+    }
     let position = position_size.xyz + segment_offset + lateral;
     var output: VertexOutput;
     output.position = camera.view_projection * vec4<f32>(position, 1.0);
@@ -58,15 +67,33 @@ fn vs_main(
     return output;
 }
 
+// sprite 形状衰减：拉伸段按段方向/宽度方向分开算，未拉伸退化为各向同性圆。
+fn sprite_falloff(uv: vec2<f32>) -> f32 {
+    let rx = uv.x * uv.x;
+    let ry = uv.y * uv.y;
+    // 端部衰减 0.9（段端保留 ~41% 亮度，与相邻段搭接成连续细丝；
+    // 此前 2.2 使段端仅 11%，细丝化后视觉上断成虚线）。
+    return exp(-1.6 * rx - 3.5 * ry);
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // 拉伸段的高斯衰减：段方向（uv.x ∈ -1..1）与宽度方向（uv.y）分开算，
     // 端部平滑收口（对应世界空间段长的一端），宽度方向保持柔和光晕。
     // 未拉伸（长度 0）时退化回各向同性 exp(-3.5 r²)。
-    let rx = input.uv.x * input.uv.x;
-    let ry = input.uv.y * input.uv.y;
-    // 端部衰减 0.9（段端保留 ~41% 亮度，与相邻段搭接成连续细丝；
-    // 此前 2.2 使段端仅 11%，细丝化后视觉上断成虚线）。
-    let falloff = exp(-1.6 * rx - 3.5 * ry);
+    let falloff = sprite_falloff(input.uv);
     return vec4<f32>(input.color.rgb, input.color.a * falloff);
+}
+
+// 带贴图的 CPU sprite（方案 C 逐点雾）：贴图 alpha × 圆形软边 × 粒子 tint。
+// 贴图用 uv ∈ [-1,1] 映射到 [0,1]，与本引擎 gpu_particle.wgsl 的软雾口径一致。
+@fragment
+fn fs_main_textured(input: VertexOutput) -> @location(0) vec4<f32> {
+    let tex_uv = input.uv * 0.5 + vec2<f32>(0.5, 0.5);
+    let texel = textureSample(sprite_texture, sprite_sampler, tex_uv);
+    let falloff = sprite_falloff(input.uv);
+    return vec4<f32>(
+        input.color.rgb * texel.rgb,
+        input.color.a * texel.a * falloff,
+    );
 }

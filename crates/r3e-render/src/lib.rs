@@ -46,7 +46,7 @@ pub use occlusion::{
     OcclusionCuller, OcclusionStats, DEFAULT_READBACK_INTERVAL, MAX_READBACK_INTERVAL,
     MIN_READBACK_INTERVAL,
 };
-pub use particle::ParticleSprite;
+pub use particle::{ParticleSprite, TexturedSpriteGroup};
 pub use trail_ribbon::{build_ribbon_mesh, RibbonMesh, RibbonVertex};
 pub use pbr::{MaterialUniform, SceneMaterialKey, SurfaceKey};
 pub use postfx::{PostFxPass, PostFxStats, BLOOM_LEVELS, HDR_FORMAT};

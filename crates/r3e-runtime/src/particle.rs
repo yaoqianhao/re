@@ -9,7 +9,9 @@ use particle_core::{
 };
 use particle_runtime::{CpuParticleWorld, GpuEmitterSchedule, TrailSourceFrame};
 use r3e_core::{NodeId, Scene};
-use r3e_render::{build_ribbon_mesh, ParticleSprite, RibbonMesh, RibbonVertex};
+use r3e_render::{
+    build_ribbon_mesh, ParticleSprite, RibbonMesh, RibbonVertex, TexturedSpriteGroup,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ParticleInstanceId(u64);
@@ -598,6 +600,16 @@ impl ParticleSystem {
                     .iter()
                     .filter(|r| r.enabled && r.kind == "sprite")
                 {
+                    // CPU sprite 贴图路径：带 sprite_material.texture_path 的
+                    // renderer 由 textured_sprite_groups() 单独收集，避免重复绘制。
+                    if instance
+                        .effect
+                        .resolve_material(renderer)
+                        .texture_path
+                        .is_some()
+                    {
+                        continue;
+                    }
                     let sprite = ParticleSprite {
                         position: transform.transform_point3(particle.position).to_array(),
                         size: particle.size * renderer.size_multiplier * scale,
@@ -665,6 +677,79 @@ impl ParticleSystem {
             }
         }
         (sprites, additive_sprites)
+    }
+
+    /// CPU sprite 贴图路径：收集所有带 `sprite_material.texture_path` 的
+    /// CPU sprite，按贴图路径分组。每组内 alpha/additive 分桶，材质 tint
+    /// 直接乘进粒子颜色，使引擎 shader 的 `color × texel` 与 GPU 软雾口径一致。
+    ///
+    /// 与 `sprites()` 互斥：带贴图的 renderer 已在该方法里跳过；两者并集
+    /// 恰为旧 `sprites()` 的全集，因此无贴图资产逐位不变。
+    pub fn textured_sprite_groups(&self, scene: &Scene) -> Vec<TexturedSpriteGroup> {
+        let mut groups: BTreeMap<String, TexturedSpriteGroup> = BTreeMap::new();
+        for instance in self.instances.values() {
+            if instance.backend == ParticleBackend::Wgpu {
+                continue;
+            }
+            let transform = match &instance.node {
+                Some((id, name)) => match scene.get(*id) {
+                    Some(node) if node.name == *name && node.world.is_finite() => {
+                        node.world * instance.transform
+                    }
+                    _ => continue,
+                },
+                None => instance.transform,
+            };
+            let scale = transform
+                .x_axis
+                .truncate()
+                .length()
+                .max(transform.y_axis.truncate().length())
+                .max(transform.z_axis.truncate().length());
+            for particle in instance.world.particles.iter().filter(|p| p.alive) {
+                let emitter = &instance.effect.emitters[particle.emitter_index];
+                if emitter.hides_particle_body() {
+                    continue;
+                }
+                for renderer in emitter
+                    .renderers
+                    .iter()
+                    .filter(|r| r.enabled && r.kind == "sprite")
+                {
+                    let material = instance.effect.resolve_material(renderer);
+                    let Some(texture_path) = material.texture_path.as_deref() else {
+                        continue;
+                    };
+                    let mut color = particle.color.to_array();
+                    // 与 GPU 软雾同一口径：RGB 乘 emissive_intensity，
+                    // alpha 只走 tint.a + 贴图 alpha（不在 shader 里重复放大）。
+                    let emissive = material.emissive_intensity.max(0.0);
+                    for channel in 0..3 {
+                        color[channel] *= material.tint[channel] * emissive;
+                    }
+                    color[3] *= material.tint[3];
+                    let sprite = ParticleSprite {
+                        position: transform.transform_point3(particle.position).to_array(),
+                        size: particle.size * renderer.size_multiplier * scale,
+                        color,
+                        stretch: [0.0, 0.0, 0.0, 0.0],
+                    };
+                    let group = groups.entry(texture_path.to_owned()).or_insert_with(|| {
+                        TexturedSpriteGroup {
+                            texture_path: texture_path.to_owned(),
+                            alpha: Vec::new(),
+                            additive: Vec::new(),
+                        }
+                    });
+                    if material.blend_mode.eq_ignore_ascii_case("additive") {
+                        group.additive.push(sprite);
+                    } else {
+                        group.alpha.push(sprite);
+                    }
+                }
+            }
+        }
+        groups.into_values().collect()
     }
 
     /// 方案 C：收集所有启用 `trail_ribbon` 的 trail renderer，构建连续三角带。

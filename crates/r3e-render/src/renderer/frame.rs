@@ -106,7 +106,9 @@ impl Renderer {
         self.prepare_materials(&groups);
         // M2-C03b：地形通道的上传与 uniform。没有地形时这一步零动作。
         self.prepare_terrain(scene);
-        if (!self.particle_sprites.is_empty() || !self.particle_additive_sprites.is_empty())
+        if (!self.particle_sprites.is_empty()
+            || !self.particle_additive_sprites.is_empty()
+            || !self.textured_particle_sprites.is_empty())
             && self.particle_pass.is_none()
         {
             self.particle_pass = Some(crate::particle::ParticlePass::new(&self.device));
@@ -114,12 +116,18 @@ impl Renderer {
         if let Some(particles) = &mut self.particle_pass {
             let mut camera = scene.camera;
             camera.aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+            // 不能用 take：--capture-frame 会在本帧渲染后再离屏重渲一次，
+            // 取空后截图帧就丢掉贴图雾。prepare 只读这份数据，保留它即可。
+            let textured = &self.textured_particle_sprites;
+            let provider = self.particle_texture_provider.as_ref();
             particles.prepare(
                 &self.device,
                 &self.queue,
                 &camera,
                 &mut self.particle_sprites,
                 &mut self.particle_additive_sprites,
+                textured,
+                provider,
             );
         }
         // 方案 C：连续 ribbon 拖尾。有数据时按需创建 pass 并上传顶点/索引。

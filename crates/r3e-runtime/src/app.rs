@@ -866,8 +866,10 @@ impl EngineApp {
                     })
                     .unwrap_or_default();
                 log::info!(
-                    "[capture] 第 {} 帧截图完成: {}x{} {} bytes -> {}{}",
+                    "[capture] 第 {} 帧截图完成: t={:.3}s dt={:.3}ms {}x{} {} bytes -> {}{}",
                     self.frame_index,
+                    self.time,
+                    self.last_dt_ms,
                     info.width,
                     info.height,
                     info.bytes,
@@ -1037,6 +1039,8 @@ impl EngineApp {
                 self.particles.sprites(&self.scene.borrow());
             renderer.set_particle_sprites(sprites);
             renderer.set_particle_additive_sprites(additive_sprites);
+            let textured_groups = self.particles.textured_sprite_groups(&self.scene.borrow());
+            renderer.set_textured_particle_sprites(textured_groups);
             let (ribbon_vertices, ribbon_indices) =
                 self.particles.ribbon_meshes(&self.scene.borrow());
             renderer.set_trail_ribbons(ribbon_vertices, ribbon_indices);

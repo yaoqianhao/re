@@ -17,6 +17,8 @@ use super::*;
 pub struct Renderer {
     pub(crate) particle_sprites: Vec<crate::particle::ParticleSprite>,
     pub(crate) particle_additive_sprites: Vec<crate::particle::ParticleSprite>,
+    /// CPU sprite 贴图路径：按贴图分组的 sprite（方案 C 逐点雾）。
+    pub(crate) textured_particle_sprites: Vec<crate::particle::TexturedSpriteGroup>,
     pub(crate) particle_pass: Option<crate::particle::ParticlePass>,
     /// 方案 C：连续 ribbon 拖尾 pass（顶点+索引），缺省 None 零开销。
     pub(crate) trail_ribbon_pass: Option<crate::trail_ribbon::TrailRibbonPass>,
@@ -223,6 +225,14 @@ impl Renderer {
         sprites: Vec<crate::particle::ParticleSprite>,
     ) {
         self.particle_additive_sprites = sprites;
+    }
+
+    /// 设置带贴图的 CPU sprite 分组（按贴图路径分组）。空切片关闭该通道。
+    pub fn set_textured_particle_sprites(
+        &mut self,
+        groups: Vec<crate::particle::TexturedSpriteGroup>,
+    ) {
+        self.textured_particle_sprites = groups;
     }
 
     /// 方案 C：设置连续 ribbon 拖尾的顶点与索引（为空则本帧不绘制）。
