@@ -1,0 +1,64 @@
+{
+  "name": "g1-metallic-before-accept",
+  "background": [0.015, 0.015, 0.025, 1.0],
+  "camera": {
+    "position": [0.0, 0.9, 5.8],
+    "target": [0.0, 0.0, 0.0],
+    "fov": 45.0
+  },
+  "light": {
+    "direction": [-0.35, -0.75, -0.55],
+    "color": [1.0, 0.96, 0.88],
+    "intensity": 2.4,
+    "ambient": [0.06, 0.06, 0.08]
+  },
+  "postfx": {
+    "exposure": 1.0,
+    "tonemap": "none",
+    "bloom": { "enabled": false },
+    "fxaa": true
+  },
+  "materials": [
+    {
+      "name": "g1_packed",
+      "metallic": 1.0,
+      "roughness": 0.4
+    },
+    {
+      "name": "g1_dielectric",
+      "metallic": 0.0,
+      "roughness": 0.4
+    },
+    {
+      "name": "g1_full_metal",
+      "metallic": 1.0,
+      "roughness": 0.4
+    }
+  ],
+  "objects": [
+    {
+      "name": "g1_packed_cube",
+      "mesh": "cube",
+      "position": [-1.7, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [1.0, 0.82, 0.45, 1.0],
+      "materialRef": "g1_packed"
+    },
+    {
+      "name": "g1_dielectric_cube",
+      "mesh": "cube",
+      "position": [0.0, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [1.0, 0.82, 0.45, 1.0],
+      "materialRef": "g1_dielectric"
+    },
+    {
+      "name": "g1_full_metal_cube",
+      "mesh": "cube",
+      "position": [1.7, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "color": [1.0, 0.82, 0.45, 1.0],
+      "materialRef": "g1_full_metal"
+    }
+  ]
+}

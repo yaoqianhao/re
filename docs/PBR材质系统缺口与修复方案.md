@@ -165,4 +165,15 @@ PBR 表面材质系统**完全属于 r3e 引擎**，粒子编辑器没有对应�
 |---|---|---|---|---|
 | G1 金属度贴图 | **已完成（2026-12-07）** | `roughness_is_packed` 贯通资产导入与场景材质表；`uv_scale.w` 标志位；WGSL 一次采样 G/B 通道；无新增 bind 槽 | `g1_metallic_roughness.png`、`g1_metallic_packed_scene.json`、`g1_noop.rhai`、`g1_metallic_packed.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；导入置位、uniform 标志位、shader 通道、场景材质推导测试均通过 |
 
+**G1 前后对比（固定相机 A/B）**：为直观证明 B 通道真正参与金属度，另做改动前对照场景 `g1_metallic_before_scene.json` —— 三个立方体与验收场景完全同参数（同样的 `metallic=1.0 / roughness=0.4`、同样金色、同样相机灯光），唯一差别是左立方体**不挂** `metallicRoughness` 图。因为样例贴图 G 通道恒为 255（粗糙度乘数 = 1），去掉贴图后粗糙度不变，从而把差异严格限定在「B 通道是否驱动金属度」这一件事上。
+
+| 图 | 路径 | 左立方体表现 | 中 / 右立方体 |
+|---|---|---|---|
+| 改动前 | `g1_metallic_before.png` | 整块均匀暗金属（标量 metallic=1.0），与右立方体一致 | 绝缘体亮 / 全金属暗，作为不变锚点 |
+| 改动后 | `g1_metallic_packed.png` | 前表面被竖线分成亮左半（B=0 绝缘体）/ 暗右半（B=1 金属） | 与改动前逐像素一致 |
+| 并排对比 | `g1_metallic_before_after.png` | 左右两半并排，仅有左立方体变化 | — |
+| 局部放大 | `g1_metallic_left_cube_zoom.png` | 左立方体 2× 放大，分界更清晰 | — |
+
+命令：`target/debug/r3e.exe assets/quality/stage3/g1_metallic_before_scene.json assets/quality/stage3/g1_noop.rhai --window-size 1000x600 --capture-frame assets/quality/stage3/g1_metallic_before.png --capture-after 30`。中、右立方体在两张图中完全一致，证明只有左立方体受 B 通道影响，排除了灯光/相机/曝光等干扰因素。
+
 G1 保持兼容底线：不挂 `metallicRoughness` 图、或独立粗糙度图（`roughness_is_packed=false`）时，`uv_scale.w=0`，shader 仍只走原标量/G 通道路径。G2–G7 尚未实施，继续按 §6 排期推进。
