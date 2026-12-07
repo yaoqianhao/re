@@ -164,13 +164,23 @@ fn shader_builds_tbn_for_normal_map() {
     );
 }
 
-/// 粗糙度取 G 通道、AO 取 R 通道——与 glTF 的 metallicRoughness / occlusion 约定一致。
+/// 粗糙度取 G 通道、金属度取 B 通道、AO 取 R 通道——与 glTF 约定一致。
 #[test]
 fn shader_samples_expected_channels() {
     // S4-A 起采样走平铺 uv（`uv_tiled`）与 Repeat 采样器（`s_uv`），通道语义不变。
+    // G1 把合并图采样提取成 `packed`，一次采样同时供 G/B 两路使用。
     assert!(
-        SHADER.contains("textureSample(t_roughness_map, s_uv, uv_tiled).g"),
-        "粗糙度贴图应取 G 通道"
+        SHADER.contains("textureSample(t_roughness_map, s_uv, uv_tiled)"),
+        "粗糙度 / 金属度图应走平铺 uv 采样"
+    );
+    assert!(SHADER.contains("packed.g"), "粗糙度贴图应取 G 通道");
+    assert!(
+        SHADER.contains("metallic_scalar * packed.b"),
+        "glTF 合并图金属度应取 B 通道"
+    );
+    assert!(
+        SHADER.contains("u_material.uv_scale.w > 0.5"),
+        "合并图 metallic 标志应读 uv_scale.w"
     );
     assert!(
         SHADER.contains("textureSample(t_occlusion_map, s_uv, uv_tiled).r"),

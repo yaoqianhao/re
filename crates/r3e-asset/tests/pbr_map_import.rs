@@ -185,6 +185,10 @@ fn gltf_data_maps_land_in_their_slots() {
     let normal = mat.normal_texture.expect("法线贴图槽位丢失");
     let roughness = mat.roughness_texture.expect("粗糙度贴图槽位丢失");
     let occlusion = mat.occlusion_texture.expect("AO 贴图槽位丢失");
+    assert!(
+        mat.roughness_is_packed,
+        "glTF metallicRoughness 合并图必须置位，B 通道才会参与金属度"
+    );
     // metallicRoughness 合并图必须落到粗糙度槽位
     assert_eq!(
         Some(roughness),
@@ -249,12 +253,30 @@ fn fbx_slot_names_map_to_pbr_maps() {
     assert_eq!(slots.occlusion, None);
 }
 
+/// FBX 里的 `metallicRoughness` 槽位同样要置位；独立 roughness 不得置位。
+#[test]
+fn fbx_metallic_roughness_slot_marks_packed() {
+    let tex = |index: u32, slot: &str| TextureInfo {
+        index,
+        slot: slot.to_string(),
+        ..TextureInfo::default()
+    };
+    let slots = pick_pbr_textures(&[tex(2, "Maya|metallicRoughness")]);
+    assert_eq!(slots.roughness, Some(2));
+    assert!(slots.roughness_is_packed);
+
+    let plain = pick_pbr_textures(&[tex(3, "Maya|roughness")]);
+    assert_eq!(plain.roughness, Some(3));
+    assert!(!plain.roughness_is_packed);
+}
+
 /// 空材质列表也要构造出合法默认值，方便渲染层无脑取用。
 #[test]
 fn default_material_has_no_data_maps() {
     let mat = MaterialInfo::default();
     assert!(mat.normal_texture.is_none());
     assert!(mat.roughness_texture.is_none());
+    assert!(!mat.roughness_is_packed);
     assert!(mat.occlusion_texture.is_none());
 }
 

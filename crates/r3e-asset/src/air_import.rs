@@ -1170,6 +1170,8 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             base_color_texture: material.base_color_texture,
             normal_texture: material.normal_texture,
             roughness_texture: material.roughness_texture,
+            // AIR 的 roughness_texture 是独立粗糙度图，不按 glTF 合并图解释。
+            roughness_is_packed: false,
             occlusion_texture: material.occlusion_texture,
         };
         for slot in [

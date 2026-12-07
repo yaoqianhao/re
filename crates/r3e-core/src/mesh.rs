@@ -314,6 +314,10 @@ pub struct MaterialData {
     pub normal_texture: Option<(AssetId, u32)>,
     /// 粗糙度贴图（线性数据，取 G 通道；也承接 glTF 的 `metallicRoughness` 图）。
     pub roughness_texture: Option<(AssetId, u32)>,
+    /// `roughness_texture` 是否是 glTF 合并图（G = roughness，B = metallic）。
+    ///
+    /// `false` 表示独立粗糙度图，shader 只取 G；缺省 `false` 保证旧资产逐像素一致。
+    pub roughness_is_packed: bool,
     /// 环境光遮蔽贴图（线性数据，取 R 通道）。
     pub occlusion_texture: Option<(AssetId, u32)>,
     /// 自发光贴图（sRGB 颜色图，与 `emissive` 标量相乘；M1-S4-A 起 RIS 场景材质可声明）。
@@ -335,6 +339,7 @@ impl Default for MaterialData {
             base_color_texture: None,
             normal_texture: None,
             roughness_texture: None,
+            roughness_is_packed: false,
             occlusion_texture: None,
             emissive_texture: None,
             uv_scale: [1.0, 1.0],

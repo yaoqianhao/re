@@ -1,0 +1,168 @@
+# PBR 材质系统缺口与修复方案
+
+> 调查日期：2026-12-07　｜　范围：`E:/re`（r3e 引擎）＋对照 `E:/Particle`（粒子编辑器）
+> 状态：**G1 已实施并通过截图验收**；G2–G7 仍为调查与方案。文中路径均相对 `E:/re`。
+
+## 1. 归属确认：这是引擎功能
+
+PBR 表面材质系统**完全属于 r3e 引擎**，粒子编辑器没有对应实现，也不该有。
+
+| 证据 | 位置 | 说明 |
+|---|---|---|
+| 数据模型 | `crates/r3e-core/src/material.rs`、`scene_material.rs` | `SurfaceMaterial` 三旋钮、`SceneMaterialDecl` 场景材质表 |
+| BRDF 数学 | `crates/r3e-core/src/material.rs` | Cook-Torrance 纯函数参考实现，零 wgpu 依赖 |
+| GPU 侧 | `crates/r3e-render/src/pbr.rs`、`shader.wgsl` | `MaterialUniform`、8 个绑定槽、片元着色 |
+| 资产导入 | `crates/r3e-asset/src/gltf_import.rs`、`texture_slot.rs` | glTF / FBX 贴图槽位归一 |
+| 编辑器接口 | `crates/r3e-editor-host/src/api/material.rs` | `scene.material.list` / `upsert` RPC |
+| 粒子侧现状 | `E:/Particle/crates` 全量搜索 `pbr|metallic|roughness` | **零命中**；粒子侧只有 sprite / trail / fog 的参数模型 |
+
+结论：下文所有缺口都在 `E:/re` 内闭环，与粒子编辑器无关。编辑器若要提供材质面板，走的是 `r3e-editor` 的 RPC server，不是粒子编辑器的 GUI。
+
+## 2. 现状快照（已完成部分）
+
+- **三层材质模型**：资产 `MaterialData`（base color + 贴图句柄）→ 节点内联 `SurfaceMaterial`（覆盖 metallic/roughness/emissive）→ 场景材质表 `SceneMaterialDecl`（名字主键 + 同三旋钮 + 五贴图路径 + uvScale，上限 64，按 `materialRef` 引用）。
+- **写入前收敛**：`sanitized()` 统一处理 NaN / 越界 / 空名 / 路径斜杠 / uv 缩放，场景 JSON、Rhai 脚本、RPC 三条路径共用，非法值进不了场景；校验器 6 项规则兜底（`material.dup_name` / `ref_missing` / `ref_conflict` / `texture_missing` / `params_out_of_range` / `unreferenced`）。
+- **渲染全链路**：CPU 参考 BRDF 与 WGSL 逐函数同源；`MaterialUniform` 80 字节 5 个 vec4；`@group(1)` 9 个绑定（uniform、baseColor、sampler、normal、roughness、AO、envCube、emissiveMap、Repeat sampler）；直接光 + 局部光（16 盏，4 盏可投影）+ 解析 IBL / HDR 预滤波探针 + AO 只压环境 + 自发光只加不减。
+- **工具链**：场景材质表进 `StateHash`；`scene.material.upsert` 走命令层、支持事务暂存与撤销；glTF / FBX 导入按 `TextureSlot` 分类并按线性/sRGB 选格式。
+
+## 3. 开发交付表（可直接转派）
+
+| 编号 | 缺口 / 现象 | 根因 | 修复要点 | 主要改动点 | 验收口径 | 优先级 / 批次 |
+|---|---|---|---|---|---|---|
+| G1 | glTF `MetallicRoughness` 合并图只取 G 当 roughness，B 通道 metallic 被丢弃；金属/非金属混合材质做不出来 | `MaterialData` 丢失贴图来源槽位；`PbrMapFlags` 没有 metallic 位；`MaterialUniform::uv_scale.w` 是保留位 | 由导入层写 `roughness_is_packed` / `metallic_texture`；`PbrMapFlags` 加 metallic 并把标志写进 `uv_scale.w`；shader 用 `metallicFactor × texture(.b)`；复用 roughness 绑定，不新增 bind 槽 | `r3e-core::mesh::MaterialData`、`gltf_import.rs`、`r3e-render/src/pbr.rs`、`shader.wgsl` | CPU 锁 `uv_scale.w` 偏移为 80 字节；导入测试区分合并图/独立粗糙度图；固定相机半金属半绝缘对照图 | 已完成 / 第一批 |
+| G2 | 所有贴图共用一套 UV；只有全局 `uv_scale.xy`，无 offset / rotation / `KHR_texture_transform` / 第二套 UV | 顶点布局 72 字节，location 已接近 16 个上限；场景材质表 schema 没有 transform 字段 | 先做 2a：`MaterialUniform` 加 transform vec4 或复用 `uv_scale.zw` 放 offset，`SceneMaterialDecl` / 协议 DTO / 校验器同步；后做 2b：压缩 morph 权重腾 location，`Vertex` 加 `uv1`，stride 72→80，从 `TEXCOORD_1` 导入 | `pbr.rs`、`shader.wgsl`、`scene_material.rs`、`protocol/material.rs`、`validate/material.rs`、`gltf_import.rs` | offset/rotation 后法线与底色仍对齐；`gltf_conformance` 加 `TEXCOORD_1` 与 `KHR_texture_transform` 夹具 | 中高 / 第三批（2a）；第四批（2b） |
+| G3 | 材质数据贴图固定 `mip_level_count: 1`，sampler 未开各向异性；远景闪烁、斜视角发糊 | wgpu 无内置 mip generator；上传路径为简化一直直传；数据图降采样域未定义 | CPU 生成 mip 链：颜色图先 sRGB→线性再平均，法线图平均后归一化，粗糙度/AO 线性平均；descriptor 改 mip 层数并逐层 `write_texture`；探测 `FILTER_ANISOTROPIC` 后设 4/8，不支持退回 1 | `r3e-render/src/renderer/buffers.rs`、`init.rs`、`texture_import.rs` | CPU 单测锁 4×2 图 mip 层数=3、尺寸正确、中性法线稳定；远景斜视角截图对比闪烁改善 | 中 / 第二批 |
+| G4 | 反射只有静态 HDR 预滤波探针，整场景一张；无 SSR、平面反射、区域探针混合 | 当初选离线预滤波路线，避免六面 render pass 与卷积成本；`CameraUniform::env_probe` 只有一个 vec4 | ① 每 N 帧/dirty 做 cubemap 捕获并复用预滤波；② 水面/镜面加平面反射 RTT；③ `CameraUniform` 改探针数组，片元按世界位置混合最近 2~4 个；④ 可选 EXR/PFM | `envprobe.rs`、`init.rs`、`shader.wgsl`、CameraUniform、render pass | 同一金属球场景对比静态/动态探针；移动物体后金属面反射变化；两区域探针边界平滑过渡 | 中 / 第四批 |
+| G5 | `r3e-editor` 只有 RPC server，没有 egui/Web 面板；材质只能改 JSON 或调 RPC | M4 阶段“协议先行、UI 后置”；`scene.material.upsert` 是整行声明语义，不能套通用属性补丁面板 | 基于 `scene.material.list` 做表格 UI：name / 三旋钮 / 五贴图槽 / uvScale / users；编辑时全量回显，提交时整行回传；补 `scene.material.remove` 与贴图列举/上传 | `r3e-editor`、`r3e-editor-host/src/api/material.rs`、`protocol/material.rs` | 面板改 metallic → `scene.validate` 无 issue → 固定相机截图变化 → `undo` 后逐像素还原 | 高 / 第一批 |
+| G6 | 脚本侧只有 `set_material` / `set_emissive` / `material_of` / `clear_material` 四个节点内联 API；不能按材质名批量改 | 场景材质表是 M1-S4-A 后加功能，Rhai 绑定层没同步；命令层与 RPC 已完整 | 注册 `set_material_ref`、`material_ref_of`、`upsert_scene_material`、`material_decl`、`remove_scene_material`，复用 `sanitized()` 与 `CommandKind`，保持与 RPC 同语义 | `r3e-script/src/api/basic.rs`、`script/tests` | 往返测试、非法值收敛测试、与 RPC 写同一材质结果等价 | 中 / 第二批 |
+| G7 | `SurfaceMaterial` 节点内联材质没有贴图槽，只有 metallic / roughness / emissive 三旋钮 | 刻意的模型分层：贴图归资产层或场景材质表，内联材质只是覆盖层；`SurfaceKey` 只含五个数值 | **暂不修**。单物件临时换图走场景材质表 + `materialRef`；若强行加入贴图槽，会破坏 `SurfaceKey` 简洁性和覆盖层语义 | `r3e-core/src/material.rs`、`scene_material.rs` | 不排期；如后续确需，先出 RFC 与视觉回归影响评估 | 低 / 暂缓 |
+
+## 4. 逐项原因与修复方案
+
+### G1　金属度贴图（合并图 B 通道）
+
+**现状**：`TextureSlot` 已定义 `MetallicRoughness`（G=roughness、B=metallic），`gltf_import.rs:408` 也把合并图落到 `roughness_texture`，但 `shader.wgsl:1033` 只读 `.g`，`PbrMapFlags` 也没有 metallic 位。
+
+**根因**：扩展二十一设计 `params2.xyz` 三个开关时只覆盖法线/粗糙度/AO；随后 S4-A 把 `params2.w` 给了自发光贴图开关，`uv_scale.zw` 仍保留但没人用。合并图的 B 通道没有 uniform 位可标记，CPU 侧也没有"这张粗糙度图其实是合并图"的信息——`MaterialData` 只存了贴图句柄，丢了来源槽位。
+
+**修复方案**（分三步，保持旧场景逐像素一致）：
+1. `r3e-core::mesh::MaterialData` 增加 `metallic_texture: Option<(AssetId, u32)>` 或 `roughness_is_packed: bool`，由 `gltf_import` 在落 `MetallicRoughness` 时置位；FBX 的独立 `Roughness` 槽不置位。
+2. `PbrMapFlags` 加 `metallic` 字段，`pack()` 把它写进 `MaterialUniform::uv_scale.w`（当前保留位），`shader.wgsl` 的 `struct Material` 同步注释与字段语义。
+3. 片元里：`metallic = clamp(u_material.params.x * textureSample(t_roughness_map, s_uv, uv_tiled).b, 0.0, 1.0)`（glTF 语义是 `metallicFactor × 贴图 B`），无标志时保持原标量。复用已有 roughness 贴图绑定，**不新增 bind group 槽位**。
+
+**验收**：`pbr_maps_contract.rs` 加断言锁 `uv_scale.w` 偏移 80 字节；`pbr_map_import.rs` 加"合并图置位、独立粗糙度图不置位"；固定相机渲染一张金属度由贴图驱动的对照图（半边金属半边绝缘体）。
+
+**实施结果（2026-12-07，已完成）**：
+- `MaterialData` / `MaterialInfo` 新增 `roughness_is_packed`，glTF 与 FBX 的 `MetallicRoughness` 槽位置位，AIR 与独立粗糙度图保持 `false`；
+- `SceneMaterialDecl::to_material_data` 与 `SceneMaterialKey::to_material_data` 由 `metallicRoughness` 槽位推导 packed，场景材质表无需新增字段；
+- `PbrMapFlags::metallic_packed` 写入 `MaterialUniform::uv_scale.w`，`shader.wgsl` 一次采样 `packed`，G 给粗糙度、B 给金属度，不新增 bind group 槽位；
+- 样例：`assets/quality/stage3/g1_metallic_roughness.png`（G=255，B 左 0 / 右 255）、`g1_metallic_packed_scene.json`（左 packed / 中 dielectric / 右 full metal）、`g1_noop.rhai`；
+- 截图：`assets/quality/stage3/g1_metallic_packed.png`（1000×600，第 30 帧）。左立方体前表面呈亮/暗两半，分别匹配中介电与右全金属；画面无文字、UI 或额外演示方块。
+- 命令：`target/debug/r3e.exe assets/quality/stage3/g1_metallic_packed_scene.json assets/quality/stage3/g1_noop.rhai --window-size 1000x600 --capture-frame assets/quality/stage3/g1_metallic_packed.png --capture-after 30`。
+
+### G2　多 UV 与 `KHR_texture_transform`
+
+**现状**：`uv_tiled = in.uv * u_material.uv_scale.xy`（`shader.wgsl:987`），所有贴图共用一套 UV 和一个全局倍率；没有 offset / rotation，没有第二套 UV。
+
+**根因**：顶点布局已 72 字节（位置/法线/切线/UV/颜色/关节/权重等），且 `webgpu` 顶点属性 location 只有 16 个，按 `shader.wgsl` 注释"顶点侧 6 个 + 实例侧 model/色/元数据/三组 morph 权重 9 个 + 切线 1 个"已接近上限，塞 `uv1` 没有空位。
+
+**修复方案**：拆成两级，先做不需要新顶点属性的部分。
+- **2a　UV transform（先做）**：`MaterialUniform` 加一个 vec4（offset.xy + rotation + 保留），或复用 `uv_scale.zw` 放 offset，旋转另开一位；GLSL/WGSL 侧设 `uv' = rotate(uv - pivot) * scale + offset`。`SceneMaterialDecl` 增加对应字段（沿用 `sanitized` 夹取规则）、`scene.material.upsert` 与协议 DTO 同步、校验器加越界项。改 uv 时注意**所有贴图一起变换**，否则法线与底色错位（现有注释已强调这点）。
+- **2b　第二套 UV（后做）**：先腾 location——把三组 morph 权重（`@location(13..15)`）压成两组或改走 storage buffer，再把 `uv1` 放进腾出的 location；`Vertex` 加字段、顶点 stride 72→80，内置网格给缺省 `uv1 = uv0`，导入层从 glTF `TEXCOORD_1` 读取。最后给 `SceneMaterialDecl` 每个贴图槽加 `uvSet` 选择。
+
+**验收**：`uv_animation` 类截图已存在，可复用；新增"offset/rotation 后法线与底色仍对齐"的对照；`gltf_conformance` 加 `TEXCOORD_1` 与 `KHR_texture_transform` 夹具。
+
+### G3　mipmap 与各向异性过滤
+
+**现状**：`renderer/buffers.rs:209` 的 `upload_texture` 固定 `mip_level_count: 1`；材质采样器（binding 2/8）未设 `max_anisotropy`。
+
+**根因**：wgpu 没有内置 mipmap generator，当初为避免额外 pass 与 GPU 断言不确定性，统一用单 mip + `write_texture` 直传；HDR 探针那条线是例外（`init.rs:722` 自己建了 mip 链）。数据图生成 mip 需要决定降采样域（sRGB 图须在线性空间平均，法线图须归一化后平均），这在无 GPU 断言的测试策略下需要 CPU 侧可验证的实现。
+
+**修复方案**：
+1. 在 `upload_texture` 里按 `floor(log2(max(w,h)))+1` 建 mip 链，CPU 做 2×2 box filter：颜色图先 sRGB→线性再平均再编码回去；法线图平均后重新归一化；粗糙度/AO 直接线性平均。
+2. `TextureDescriptor::mip_level_count` 改为层数，逐层 `write_texture`。
+3. sampler 加 `max_anisotropy: NonZeroU32::new(4/8)`，先探测 adapter feature `FILTER_ANISOTROPIC`，不支持则退回 1。
+
+**验收**：CPU 单测锁"4×2 图的 mip 层数 = 3、每个 mip 尺寸正确、中性法线降采样后仍接近 (0,0,1)"；远景斜视角截图对比闪烁改善。
+
+### G4　动态反射与区域探针
+
+**现状**：`envprobe.rs` 离线预过滤 Radiance `.hdr` 成 mip 链立方体贴图（`Rgba16Float`），整场景一张、静态、只认 `.hdr`；无 SSR、平面反射、探针混合。
+
+**根因**：扩展二十三刻意选"离线预滤波"路线——当时没有产 cubemap 的资产管线，运行时抓场景需要六面 render pass + 每帧 GPU 拷贝 + 卷积，成本远高于解析天空；单探针是 `CameraUniform::env_probe` 只有一个 vec4 的直接结果。
+
+**修复方案**（按收益递增）：
+1. **运行时 cubemap 捕获**：每隔 N 帧（或场景 `dirty` 时）做一次六面 render pass 到 `Rgba16Float` cube，复用 `prefilter_specular` 的 CPU 卷积逻辑改为 compute shader；`env_probe` 增加启用/刷新标志。
+2. **平面反射**：对水面/镜面单独一个反射相机 + RTT，按平面法线裁剪几何，与主 pass 同一 BRDF。
+3. **区域探针**：`CameraUniform` 改为探针数组（位置 + 半径 + cube 索引），片元按世界位置选最近 2~4 个混合；需要 bind group 增加 texture array 与 storage buffer。
+4. 输入格式补 EXR / PFM（可选，收益小于前三项）。
+
+**验收**：同一金属球场景对比"静态探针 / 动态捕获"截图，移动物体后金属面反射应随之变化；探针阵列至少两区域，边界处平滑过渡。
+
+### G5　编辑器 GUI
+
+**现状**：`crates/r3e-editor` 只有 `lib.rs` / `server.rs`，是 RPC server；`r3e-editor-host` 实现 `list`/`upsert`；协议 224 个方法已就位，但没有任何 egui / Web 前端。`AI_ROADMAP.md` 把它列为 M4 高优先级。
+
+**根因**：M4 原则是"先做出一个能玩的东西"，协议先行、UI 后置是刻意的取舍；`scene.material.upsert` 是整行声明语义（不是补丁），前端必须能一次提交整行，所以不能直接套通用属性面板。
+
+**修复方案**：
+1. 材质面板基于 `scene.material.list` 渲染表格：name / 三旋钮 / 五贴图槽 / uvScale / `users`（反查引用者）。
+2. 编辑某行时先把 `list` 返回值整体回显，再允许改字段，提交时原样回传未改字段——避免 `null` 被误解为"清掉贴图"。
+3. 补两个 RPC：`scene.material.remove`（命令层已有 `RemoveMaterial`，协议层未暴露）与贴图文件列举/上传（目前只能填相对路径字符串）。
+4. 前端技术选型按 `AI_ROADMAP` 的 egui 或 Web 前端，走现有协议，不改宿主语义。
+
+**验收**：面板改 metallic → `scene.validate` 无 issue → 固定相机截图变化 → `undo` 后逐像素还原。
+
+### G6　脚本侧场景材质表 API
+
+**现状**：`r3e-script/src/api/basic.rs:226` 只注册 `set_material` / `set_emissive` / `material_of` / `clear_material` 四个**节点内联** API；没有 `materialRef` 与场景材质表的读写绑定。
+
+**根因**：场景材质表是 M1-S4-A 后加的功能，脚本 API 没同步跟进；RPC 与命令层已完整，缺的只是 Rhai 绑定层。
+
+**修复方案**：在 `basic.rs` 注册 `set_material_ref(name, material_name)` / `material_ref_of(name)` / `upsert_scene_material{...}` / `material_decl(name)` / `remove_scene_material(name)`，全部复用 `Scene` 已有的 `sanitized` 入口与 `CommandKind`，保持与 RPC 同语义。
+
+**验收**：`script/tests` 加往返测试 + 非法值收敛测试 + 与 RPC 写同一材质的等价性测试。
+
+### G7　节点内联材质无贴图槽
+
+**现状**：`SurfaceMaterial` 只有三旋钮；贴图来自资产或场景材质表。
+
+**根因**：设计上刻意分层——"材质只描述表面怎么反光，颜色与贴图归资产层"，这样一份材质能被不同颜色的物件复用，`SurfaceKey` 也只含五个数值。
+
+**修复方案**：**暂不修**。若确实需要单物件临时换图，优先用场景材质表 + `materialRef`（已有完整链路）；把贴图塞进内联材质会破坏 `SurfaceKey` 的简洁性和"覆盖层"语义，收益不抵复杂度。
+
+## 5. 过时笔记澄清（避免误判为缺口）
+
+| 笔记位置 | 原文口径 | 当前实际 | 处理 |
+|---|---|---|---|
+| `ARCHITECTURE.md` 坑位 33 | "三张贴图没有对应脚本 API 与 RPC，只能由导入的模型自带" | **已过时**：S4-A 的 `scene.material.upsert` 已能配置 albedo / normal / metallicRoughness / occlusion / emissiveMap 五张路径，运行期 `load_scene_material_textures` 会导入 | 脚本侧仍无 API（G6 成立），RPC 侧缺口不成立 |
+| `ARCHITECTURE.md` §5.14 | "切线在装配期一次算定，不随形变更新" | **部分过时**：扩展三十七已给 `MorphTarget` 加切线通道（每顶点 9 floats），morph 形变切线已修；蒙皮走关节矩阵近似变换，仍属边界 | 只在蒙皮极端形变场景成立 |
+| `shader.wgsl` 头部注释 | "布局与 `MaterialUniform` 逐字段一致（64 字节）" | **已过时**：S4-A 加了 `uv_scale` 第五个 vec4，实际 80 字节；`pbr.rs` 的测试已锁 80 字节 | 建议顺手改注释 |
+
+## 6. 排期建议
+
+| 批次 | 内容 | 理由 |
+|---|---|---|
+| 第一批 | G1 金属度贴图（**已完成**）+ 过时注释修正 + G5 材质面板（含 `scene.material.remove`，待做） | 贴图与 GUI 是美术产能的实际瓶颈；G1 不新增 bind 槽位，已按该低风险路径落地 |
+| 第二批 | G3 mipmap / 各向异性 + G6 脚本 API | 纯质量与易用性改进，不触及场景数据 schema |
+| 第三批 | G2a UV transform（offset/rotation） | 触及场景 schema、RPC DTO、校验器，需一次完整回归 |
+| 第四批 | G4 动态探针 / 区域混合 + G2b 第二套 UV | 成本高、需 GPU 侧验收，按项目需求再启动 |
+
+## 7. 验收口径
+
+- **CPU 可测项**：uniform 布局与偏移、贴图标志位、槽位分类、mip 层数与尺寸、参数收敛、场景材质表哈希与撤销。
+- **GPU 截图项**（必须固定相机、固定帧）：
+  - G1：合并图驱动的半金属半绝缘对照；
+  - G2：UV offset/rotation 后法线与底色对齐；
+  - G3：远景斜视角闪烁对比；
+  - G4：移动物体后金属面反射变化；
+  - G5：面板改值 → 截图变化 → `undo` 逐像素还原。
+- **兼容性底线**：不挂对应贴图、uvScale=(1,1)、无探针时，与当前画面**逐像素一致**；`R3E_VISUAL_REGRESSION=1` 基线无需重建。本次方案全部以满足该底线为设计前提。
+
+## 8. 实施归档
+
+| 缺口 | 状态 | 实现要点 | 样例 / 截图 | 测试结果 |
+|---|---|---|---|---|
+| G1 金属度贴图 | **已完成（2026-12-07）** | `roughness_is_packed` 贯通资产导入与场景材质表；`uv_scale.w` 标志位；WGSL 一次采样 G/B 通道；无新增 bind 槽 | `g1_metallic_roughness.png`、`g1_metallic_packed_scene.json`、`g1_noop.rhai`、`g1_metallic_packed.png`（均在 `assets/quality/stage3/`） | `cargo test --workspace` 全绿；导入置位、uniform 标志位、shader 通道、场景材质推导测试均通过 |
+
+G1 保持兼容底线：不挂 `metallicRoughness` 图、或独立粗糙度图（`roughness_is_packed=false`）时，`uv_scale.w=0`，shader 仍只走原标量/G 通道路径。G2–G7 尚未实施，继续按 §6 排期推进。

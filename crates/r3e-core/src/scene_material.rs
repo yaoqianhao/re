@@ -202,6 +202,9 @@ impl SceneMaterialDecl {
             base_color_texture: slot_handle(ids[0]),
             normal_texture: slot_handle(ids[1]),
             roughness_texture: slot_handle(ids[2]),
+            // 场景材质表的第三个槽位本身就叫 metallicRoughness，按 glTF 语义
+            // G=roughness、B=metallic；只在挂了该贴图时置位，无贴图保持旧行为。
+            roughness_is_packed: ids[2].is_some(),
             occlusion_texture: slot_handle(ids[3]),
             emissive_texture: slot_handle(ids[4]),
             uv_scale: self.uv_scale,
@@ -534,6 +537,24 @@ mod tests {
         let slots: Vec<&str> = d.textures().map(|(slot, _)| slot).collect();
         assert_eq!(slots, vec!["albedo", "emissiveMap"]);
         assert_eq!(d.texture_count(), 2);
+    }
+
+    #[test]
+    fn metallic_roughness槽位推导合并图标志() {
+        let mut d = decl("half-metal");
+        d.metallic = 1.0;
+        d.metallic_roughness = Some("tex/mr.png".to_string());
+        let data = d.to_material_data(None);
+        assert!(data.roughness_texture.is_some());
+        assert!(
+            data.roughness_is_packed,
+            "metallicRoughness 槽位应开启 B 通道金属度"
+        );
+
+        let mut plain = decl("rough-only");
+        plain.roughness = 0.4;
+        let data = plain.to_material_data(None);
+        assert!(!data.roughness_is_packed, "没挂合并图时保持旧行为");
     }
 
     #[test]

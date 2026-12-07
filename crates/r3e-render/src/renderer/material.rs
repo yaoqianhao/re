@@ -289,6 +289,8 @@ impl MaterialCache {
             roughness: roughness_map,
             occlusion: occlusion_map,
             emissive: emissive_map,
+            // G1：合并图标志走 uniform 保留位，复用 roughness 绑定，不新增 bind group 槽位。
+            metallic_packed: roughness_map && data.roughness_is_packed,
         };
 
         // 自发光强度：场景材质自带一份，物件级覆盖只对旧路径生效

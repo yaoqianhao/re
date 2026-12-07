@@ -156,6 +156,8 @@ pub struct MaterialInfo {
     /// 粗糙度贴图下标（扩展二十一）：独立粗糙度图取 G 通道；
     /// glTF 的 `metallicRoughness` 合并图也落到这里（粗糙度在 G、金属度在 B）。
     pub roughness_texture: Option<u32>,
+    /// `roughness_texture` 是否为 glTF 合并图（G=roughness、B=metallic）。
+    pub roughness_is_packed: bool,
     /// 环境光遮蔽贴图下标（扩展二十一；线性数据，取 R 通道）。
     pub occlusion_texture: Option<u32>,
 }
@@ -646,6 +648,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         let pbr_maps = pick_pbr_textures(&mat.textures);
         mat.normal_texture = pbr_maps.normal;
         mat.roughness_texture = pbr_maps.roughness;
+        mat.roughness_is_packed = pbr_maps.roughness_is_packed;
         mat.occlusion_texture = pbr_maps.occlusion;
         // FBX SDK 把 0.588 当「未设置」的缺省 diffuse 因子；带贴图时若仍是该值，
         // 归一成白色，避免 0.588²·² 的二次压暗（真实外观由贴图决定）。
@@ -1070,6 +1073,7 @@ fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path) -> Materi
         base_color_texture: None,
         normal_texture: None,
         roughness_texture: None,
+        roughness_is_packed: false,
         occlusion_texture: None,
     }
 }
@@ -1249,6 +1253,8 @@ fn pick_base_color_texture(textures: &[TextureInfo]) -> Option<u32> {
 pub struct PbrTextureSlots {
     pub normal: Option<u32>,
     pub roughness: Option<u32>,
+    /// 选中的粗糙度图是否来自 `MetallicRoughness` 合并槽（B 通道有金属度）。
+    pub roughness_is_packed: bool,
     pub occlusion: Option<u32>,
 }
 
@@ -1262,11 +1268,13 @@ pub fn pick_pbr_textures(textures: &[TextureInfo]) -> PbrTextureSlots {
     for tex in textures {
         match classify_slot(&tex.slot) {
             TextureSlot::Normal if slots.normal.is_none() => slots.normal = Some(tex.index),
-            // 独立粗糙度图与 glTF 风格的 metallicRoughness 合并图都落到粗糙度槽位
-            TextureSlot::Roughness | TextureSlot::MetallicRoughness
-                if slots.roughness.is_none() =>
-            {
+            TextureSlot::Roughness if slots.roughness.is_none() => {
                 slots.roughness = Some(tex.index)
+            }
+            // 合并图也落到粗糙度槽位，但额外记下 B 通道有金属度，供 shader 读取。
+            TextureSlot::MetallicRoughness if slots.roughness.is_none() => {
+                slots.roughness = Some(tex.index);
+                slots.roughness_is_packed = true;
             }
             TextureSlot::Occlusion if slots.occlusion.is_none() => {
                 slots.occlusion = Some(tex.index)

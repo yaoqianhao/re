@@ -15,7 +15,7 @@ use bytemuck::{Pod, Zeroable};
 use r3e_core::mesh::MaterialData;
 use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 
-/// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关。64 字节，16 字节对齐。
+/// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关 + uv 缩放。80 字节，16 字节对齐。
 ///
 /// 布局必须与 `shader.wgsl` 的 `Material` 结构逐字段一致：
 ///
@@ -24,7 +24,8 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 ///     base_color: vec4<f32>,   // offset 0
 ///     params:     vec4<f32>,   // offset 16  x = metallic, y = roughness, z = has_tex
 ///     emissive:   vec4<f32>,   // offset 32  rgb = 自发光（线性 HDR），a 保留
-///     params2:    vec4<f32>,   // offset 48  x/y/z = 法线/粗糙度/AO 贴图开关
+///     params2:    vec4<f32>,   // offset 48  x/y/z = 法线/粗糙度/AO 贴图开关，w = 自发光贴图开关
+///     uv_scale:   vec4<f32>,   // offset 64  x/y = uv 平铺，z 保留，w = 合并图 metallic 标志
 /// };
 /// ```
 #[repr(C)]
@@ -37,7 +38,8 @@ pub struct MaterialUniform {
     pub emissive: [f32; 4],
     /// 扩展二十一：x/y/z = 法线 / 粗糙度 / AO 贴图开关（0/1），w 保留（扩展二十一）。
     pub params2: [f32; 4],
-    /// 扩展 S4-A：x/y = uv 缩放（平铺），zw 保留。
+    /// 扩展 S4-A：x/y = uv 缩放（平铺），z 保留，w = roughness 贴图是否为
+    /// glTF `metallicRoughness` 合并图（B 通道有 metallic）。
     ///
     /// 为什么单开一个 vec4 而不是塞进 `params.w`：uv 缩放是两个分量，
     /// 拆进现有的保留位会让「哪一位是什么」变得难读，也让 `params2.w` 被占用
@@ -56,6 +58,9 @@ pub struct PbrMapFlags {
     pub occlusion: bool,
     /// 自发光贴图（S4-A）：`emissive` 标量当强度、贴图当颜色，两者相乘。
     pub emissive: bool,
+    /// roughness 贴图是 glTF 合并图：G=roughness、B=metallic（G1）。
+    /// 只在 `roughness` 为真时有意义，标志写入 `MaterialUniform::uv_scale.w`。
+    pub metallic_packed: bool,
 }
 
 impl PbrMapFlags {
@@ -66,12 +71,22 @@ impl PbrMapFlags {
             roughness: material.roughness_texture.is_some(),
             occlusion: material.occlusion_texture.is_some(),
             emissive: material.emissive_texture.is_some(),
+            metallic_packed: material.roughness_texture.is_some() && material.roughness_is_packed,
         }
     }
 
     /// 挂了任意一张数据贴图。
     pub fn any(self) -> bool {
-        self.normal || self.roughness || self.occlusion || self.emissive
+        self.normal || self.roughness || self.occlusion || self.emissive || self.metallic_packed
+    }
+
+    /// 合并图 metallic 标志（写入 `uv_scale.w`；不占 bind group 槽位）。
+    pub fn metallic_flag(self) -> f32 {
+        if self.metallic_packed {
+            1.0
+        } else {
+            0.0
+        }
     }
 
     /// 打包成 `params2`（缺省位补 0，保持与着色器 vec4 对位）。
@@ -182,7 +197,12 @@ impl MaterialUniform {
                 0.0,
             ],
             params2: maps.pack(),
-            uv_scale: [uv(uv_scale[0]), uv(uv_scale[1]), 0.0, 0.0],
+            uv_scale: [
+                uv(uv_scale[0]),
+                uv(uv_scale[1]),
+                0.0,
+                maps.metallic_flag(),
+            ],
         }
     }
 }
@@ -285,6 +305,8 @@ impl SceneMaterialKey {
             base_color_texture: slot(self.textures[0]),
             normal_texture: slot(self.textures[1]),
             roughness_texture: slot(self.textures[2]),
+            // 场景材质表第三槽固定为 metallicRoughness：挂了图就按合并图解释。
+            roughness_is_packed: self.textures[2].is_some(),
             occlusion_texture: slot(self.textures[3]),
             emissive_texture: slot(self.textures[4]),
             uv_scale: [f32::from_bits(self.uv[0]), f32::from_bits(self.uv[1])],
@@ -373,6 +395,63 @@ mod tests {
             PbrMapFlags::from_material(&only_ao).pack(),
             [0.0, 0.0, 1.0, 0.0]
         );
+    }
+
+    /// G1：合并图标志写进 `uv_scale.w`，不新增 bind group 槽位；独立粗糙度图保持 0。
+    #[test]
+    fn uniform_packs_metallic_packed_flag_in_uv_scale_w() {
+        let packed = MaterialData {
+            roughness_texture: Some((r3e_core::AssetId(7), 5)),
+            roughness_is_packed: true,
+            ..MaterialData::default()
+        };
+        let flags = PbrMapFlags::from_material(&packed);
+        assert!(flags.metallic_packed);
+        assert_eq!(flags.pack(), [0.0, 1.0, 0.0, 0.0], "params2 布局不变");
+        let uniform = MaterialUniform::build_full(
+            [1.0; 4],
+            1.0,
+            0.4,
+            [0.0; 3],
+            false,
+            flags,
+            [2.0, 3.0],
+        );
+        assert_eq!(uniform.uv_scale, [2.0, 3.0, 0.0, 1.0]);
+
+        let standalone = MaterialData {
+            roughness_texture: Some((r3e_core::AssetId(7), 6)),
+            ..MaterialData::default()
+        };
+        let flags = PbrMapFlags::from_material(&standalone);
+        assert!(!flags.metallic_packed, "独立粗糙度图不得开启 B 通道");
+        let uniform = MaterialUniform::build_full(
+            [1.0; 4],
+            1.0,
+            0.4,
+            [0.0; 3],
+            false,
+            flags,
+            [1.0, 1.0],
+        );
+        assert_eq!(uniform.uv_scale[3], 0.0);
+    }
+
+    /// 场景材质表的 `metallicRoughness` 槽位经由 `SceneMaterialKey` 仍能还原 packed 标志。
+    #[test]
+    fn scene_material_key_keeps_metallic_packed_flag() {
+        let mut decl = r3e_core::SceneMaterialDecl::from_params(
+            "half-metal",
+            SurfaceMaterial::new(1.0, 0.4),
+        );
+        decl.metallic_roughness = Some("tex/mr.png".to_string());
+        let data = SceneMaterialKey::new(&decl, None).to_material_data();
+        assert!(data.roughness_texture.is_some());
+        assert!(data.roughness_is_packed);
+
+        decl.metallic_roughness = None;
+        let data = SceneMaterialKey::new(&decl, None).to_material_data();
+        assert!(!data.roughness_is_packed);
     }
 
     /// 物件级材质覆盖不得丢掉资产上的三张数据贴图（否则一改粗糙度就没法线）。

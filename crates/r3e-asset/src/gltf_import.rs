@@ -356,6 +356,7 @@ fn import_materials(
             base_color_texture: None,
             normal_texture: None,
             roughness_texture: None,
+            roughness_is_packed: false,
             occlusion_texture: None,
         };
 
@@ -406,7 +407,10 @@ fn import_materials(
                 "BaseColor" => info.base_color_texture = Some(index),
                 "Normal" => info.normal_texture = Some(index),
                 // metallicRoughness 合并图落到粗糙度槽位：粗糙度在 G、金属度在 B
-                "MetallicRoughness" => info.roughness_texture = Some(index),
+                "MetallicRoughness" => {
+                    info.roughness_texture = Some(index);
+                    info.roughness_is_packed = true;
+                }
                 _ => info.occlusion_texture = Some(index),
             }
             if let Some(tex) = textures.get(index as usize) {

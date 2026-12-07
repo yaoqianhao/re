@@ -39,7 +39,7 @@ struct Camera {
 var<uniform> u_camera: Camera;
 
 // P2：每材质一组 —— base color 染色 + PBR 标量 + 可选贴图。
-// 布局必须与 `r3e-render::pbr::MaterialUniform` 逐字段一致（64 字节）。
+// 布局必须与 `r3e-render::pbr::MaterialUniform` 逐字段一致（80 字节）。
 struct Material {
     base_color: vec4<f32>,
     // x = metallic，y = roughness，z = 是否有 base color 贴图，w 保留
@@ -52,6 +52,7 @@ struct Material {
     params2: vec4<f32>,
     // 扩展 S4-A：xy = 贴图平铺倍率（已夹到 [MIN, MAX]）。
     // 缺省 (1, 1) 表示不平铺，此时所有采样路径与扩展二十一逐像素相同。
+    // G1：w = roughness 贴图是否为 glTF 合并图（1 时金属度取贴图 B 通道）。
     uv_scale: vec4<f32>,
 };
 
@@ -1025,13 +1026,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         n = normalize(t * tangent_normal.x + b * tangent_normal.y + geometric_n * tangent_normal.z);
     }
 
-    let metallic = clamp(u_material.params.x, 0.0, 1.0);
-    // 粗糙度贴图（线性，取 G 通道：独立灰度图与 glTF 的 metallicRoughness 合并图
-    // 都把粗糙度放在 G）。标量因子是乘数，缺贴图时退化为 params.y 本身。
+    var metallic_scalar = clamp(u_material.params.x, 0.0, 1.0);
+    // 粗糙度贴图（线性，取 G 通道）；glTF 的 metallicRoughness 合并图同时在 B 通道
+    // 存金属度。合并图标志走 uv_scale.w，不新增 bind group 槽位。
     var roughness_scalar = u_material.params.y;
-    if u_material.params2.y > 0.5 {
-        roughness_scalar = roughness_scalar * textureSample(t_roughness_map, s_uv, uv_tiled).g;
+    let has_roughness_map = u_material.params2.y > 0.5;
+    let has_metallic_map = u_material.uv_scale.w > 0.5;
+    if has_roughness_map || has_metallic_map {
+        let packed = textureSample(t_roughness_map, s_uv, uv_tiled);
+        if has_metallic_map {
+            metallic_scalar = clamp(metallic_scalar * packed.b, 0.0, 1.0);
+        }
+        if has_roughness_map {
+            roughness_scalar = roughness_scalar * packed.g;
+        }
     }
+    let metallic = metallic_scalar;
     let roughness = clamp(roughness_scalar, MIN_ROUGHNESS, 1.0);
     // AO 贴图（线性，取 R 通道）：只衰减环境光，直接光由阴影负责，
     // 否则 AO 与阴影会重复压暗、接触处出现脏黑边。
