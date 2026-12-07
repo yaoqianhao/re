@@ -37,10 +37,15 @@ const CORNERS: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
     vec2<f32>(0.0, 1.0),
 );
 
-// 圆角矩形有符号距离场（radius = 0 即普通矩形）
-fn rounded_box(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
+// 边技术原语（P7）：以下函数体逐字来自 edge_common.wgsl 真源，
+// 由 edge_common_contract.rs 锁定；单边修改会让测试变红。
+fn edge_sd_rounded_box(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
     let q = abs(p) - half_size + vec2<f32>(radius, radius);
     return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+fn edge_coverage(dist: f32, aa: f32) -> f32 {
+    return 1.0 - smoothstep(-aa, aa, dist);
 }
 
 @vertex
@@ -62,7 +67,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
 
     let half_size = inst.size * 0.5;
     let p = (corner - vec2<f32>(0.5, 0.5)) * inst.size;
-    out.dist = rounded_box(p, half_size, 0.0);
+    out.dist = edge_sd_rounded_box(p, half_size, 0.0);
     return out;
 }
 
@@ -73,7 +78,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // 边缘 1px 过渡：内部 dist < 0 → alpha 1，外部 → 0
     let aa = 0.75;
-    let coverage = 1.0 - smoothstep(-aa, aa, in.dist);
+    let coverage = edge_coverage(in.dist, aa);
     let alpha = clamp(tint.a * coverage, 0.0, 1.0);
     return vec4<f32>(tint.rgb, alpha);
 }
