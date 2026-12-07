@@ -1,0 +1,37 @@
+{
+ "name": "fx21a-profile-capture",
+ "background": [0.0, 0.0, 0.0, 1.0],
+ "camera": {
+  "position": [2.6, 2.0, 3.8],
+  "target": [0.0, 1.4, 0.0],
+  "fov": 50.0
+ },
+ "light": {
+  "direction": [-0.4, -0.85, -0.3],
+  "color": [1.0, 0.96, 0.9],
+  "intensity": 0.4,
+  "ambient": [0.0, 0.0, 0.0]
+ },
+ "postfx": {
+  "exposure": 0.35,
+  "tonemap": "aces",
+  "bloom": {
+   "enabled": true,
+   "threshold": 0.6,
+   "knee": 0.5,
+   "intensity": 0.4
+  },
+  "fxaa": true
+ },
+ "objects": [
+  {
+   "name": "energy_anchor",
+   "mesh": "cube",
+   "position": [0.0, 0.0, 0.0],
+   "scale": [1.0, 1.0, 1.0],
+   "visible": false,
+   "color": [0.0, 0.0, 0.0, 1.0],
+   "material": {"metallic": 0.0, "roughness": 1.0}
+  }
+ ]
+}
