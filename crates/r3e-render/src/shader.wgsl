@@ -977,12 +977,8 @@ fn planar_specular(world_pos: vec3<f32>, roughness: f32, n: vec3<f32>) -> vec3<f
         if abs(signed_dist) > window { continue; }
         let extra = u_camera.planar_extra[i];
         if extra.x <= 0.0 { continue; }
-        // G4-P3 材质名过滤：extra.z=0 表示所有材质；非 0 时按 8 位掩码匹配
-        // 当前材质的 u_material.uv_transform.w（场景材质名派生的掩码）。
-        // G4-P3 材质名过滤：extra.z=0 表示所有材质；非 0 时按 8 位掩码匹配
-        // 当前材质的 u_material.uv_transform.w（场景材质名派生的掩码）。
         // G4-P3 材质名过滤：extra.z=0 → 所有材质；非 0 → 必须与当前材质
-        // 的 8 位名掩码**相等**（用按位与会因 hash 低位重叠误放行其他材质）。
+        // 的 8 位名掩码**相等**（按位与会因 hash 低位重叠误放行其他材质）。
         let want = u32(extra.z);
         if want != 0u && u32(u_material.uv_transform.w) != want { continue; }
 
