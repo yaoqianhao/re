@@ -101,3 +101,65 @@ fn cpu_wave_matches_shader_formula_at_anchors() {
     assert!((mdex_wave_cpu(5, 0.0) - 1.0).abs() < 1e-6);
     assert!(mdex_wave_cpu(5, tau * 0.99) < -0.9);
 }
+
+#[test]
+fn d2_key_identity_ignores_channels_even_when_packed() {
+    // D2：pack_channels_with_base 产生的通道随 key 携带，但相等性/散列必须忽略它。
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let hash_of = |k: &SceneMaterialKey| {
+        let mut h = DefaultHasher::new();
+        k.hash(&mut h);
+        h.finish()
+    };
+    let plain = SceneMaterialDecl {
+        name: "m".to_string(),
+        ..Default::default()
+    };
+    let animated = SceneMaterialDecl {
+        name: "m".to_string(),
+        animations: MaterialAnimations {
+            emissive: Some(ChannelDecl {
+                amp: 0.5,
+                speed: 2.0,
+                wave: 0,
+                phase: 0.0,
+            }),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let k1 = SceneMaterialKey::new(&plain, None);
+    let k2 = SceneMaterialKey::new(&animated, None);
+    assert_eq!(k1, k2, "静态相同、通道不同的材质必须同键");
+    assert_eq!(hash_of(&k1), hash_of(&k2), "散列也必须忽略通道");
+    // 但通道数据确实不同（随键携带到 ensure）。
+    assert_ne!(k1.channels(), k2.channels());
+    assert_eq!(k2.channels()[0][1], 0.5, "emissive 槽振幅应为 0.5");
+}
+
+#[test]
+fn d2_pack_with_base_is_neutral_when_no_animations() {
+    // 零迁移：无动画声明时，每通道 (base,0,0,0)，mdex_channel 直接返回 base。
+    let decl = SceneMaterialDecl {
+        name: "m".to_string(),
+        metallic: 0.3,
+        roughness: 0.7,
+        alpha_cutoff: 0.5,
+        ..Default::default()
+    };
+    let packed = pack_channels(&decl.animations);
+    for ch in packed {
+        assert_eq!(ch[1], 0.0, "amp 必须为 0");
+        assert_eq!(ch[2], 0.0, "speed 必须为 0");
+    }
+    let with_base = r3e_render::pbr::pack_channels_with_base(&decl.animations, &decl);
+    assert_eq!(with_base[1], [decl.metallic, 0.0, 0.0, 0.0]);
+    assert_eq!(with_base[2], [decl.roughness, 0.0, 0.0, 0.0]);
+    assert_eq!(with_base[3], [decl.alpha_cutoff, 0.0, 0.0, 0.0]);
+    assert_eq!(with_base[0], [1.0, 0.0, 0.0, 0.0], "emissive mul base=1");
+    // 每个通道求值都等于 base。
+    for ch in with_base {
+        assert_eq!(mdex_channel_cpu(ch, 123.0), ch[0]);
+    }
+}

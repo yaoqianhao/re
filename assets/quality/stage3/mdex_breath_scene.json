@@ -1,0 +1,95 @@
+{
+ "name": "mdex-d2-probe",
+ "background": [
+  0.05,
+  0.06,
+  0.09,
+  1.0
+ ],
+ "camera": {
+  "position": [
+   0.0,
+   0.3,
+   4.2
+  ],
+  "target": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "fov": 45.0
+ },
+ "light": {
+  "direction": [
+   -0.4,
+   -0.6,
+   -0.5
+  ],
+  "color": [
+   0.45,
+   0.5,
+   0.55
+  ],
+  "intensity": 0.8,
+  "ambient": [
+   0.06,
+   0.06,
+   0.07
+  ]
+ },
+ "postfx": {
+  "exposure": 1.0,
+  "tonemap": "none",
+  "bloom": {
+   "enabled": false
+  },
+  "fxaa": true,
+  "edge": {
+   "outlineIntensity": 0.0,
+   "occludeIntensity": 0.0
+  }
+ },
+ "materials": [
+  {
+   "name": "breath",
+   "metallic": 0.0,
+   "roughness": 0.7,
+   "emissive": [
+    0.9,
+    0.12,
+    0.02
+   ],
+   "animations": {
+    "emissive": {
+     "amp": 1.0,
+     "speed": 6.0,
+     "wave": 0,
+     "phase": 0.0
+    }
+   }
+  }
+ ],
+ "objects": [
+  {
+   "name": "sphere",
+   "mesh": "sphere",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.4,
+    1.4,
+    1.4
+   ],
+   "color": [
+    0.25,
+    0.25,
+    0.3,
+    1.0
+   ],
+   "materialRef": "breath"
+  }
+ ]
+}

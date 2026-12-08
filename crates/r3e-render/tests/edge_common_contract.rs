@@ -451,3 +451,38 @@ fn dynamic_dissolve_time_drive_and_camera_layout() {
     let terrain = include_str!("../src/terrain.wgsl");
     assert!(terrain.contains("frame_time: vec4<f32>,"), "terrain.wgsl Camera 缺 frame_time");
 }
+
+#[test]
+fn mdex_primitives_match_main_shader() {
+    // MDEX1/MDEX2 在 shader.wgsl 内嵌（D2 接线），函数名与真源一致，无别名。
+    for name in ["mdex_wave", "mdex_channel"] {
+        assert_eq!(
+            body(MAIN, name, &[]),
+            body(COMMON, name, &[]),
+            "shader.wgsl 的 {name} 与真源不一致"
+        );
+    }
+}
+
+#[test]
+fn main_shader_wires_d2_four_channels() {
+    // D2 接 4 通道：emissive(0) / roughness(2) / uv_u(8) / uv_v(9)。
+    let lines: Vec<&str> = MAIN
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| {
+            l.contains("u_material.channels[0]")
+                || l.contains("u_material.channels[2]")
+                || l.contains("u_material.channels[8]")
+                || l.contains("u_material.channels[9]")
+                || l.contains("dyn_roughness")
+                || l.contains("dyn_emissive")
+                || l.contains("mdex_uv_u, mdex_uv_v")
+        })
+        .collect();
+    assert_eq!(lines.len(), 7, "D2 四通道接线被改动：{lines:?}");
+    // 四个替换点必须生效：roughness 与 emissive 走 dyn 值，uv 加偏移。
+    assert!(MAIN.contains("var roughness_scalar = dyn_roughness;"));
+    assert!(MAIN.contains("+ u_material.emissive.rgb * emissive_map_term * dyn_emissive;"));
+    assert!(MAIN.contains("+ vec2<f32>(mdex_uv_u, mdex_uv_v)"));
+}
