@@ -49,6 +49,12 @@ pub const PARALLAX_STRENGTH_MAX: f32 = 0.25;
 /// 0 = 不裁剪（缺省，旧画面逐像素一致）；>0 时片元 alpha 小于阈值即丢弃。
 pub const ALPHA_CUTOFF_MAX: f32 = 1.0;
 
+/// 造边 RIM 强度上限（P9）：0..1，作为自发光色的混合权重。
+pub const RIM_INTENSITY_MAX: f32 = 1.0;
+/// 造边 RIM 幂次范围（P9）：[0.5, 16]，越大边缘越窄。
+pub const RIM_POWER_MIN: f32 = 0.5;
+pub const RIM_POWER_MAX: f32 = 16.0;
+
 /// 材质行的五个贴图槽名（顺序即文件里的书写顺序，也是校验 / 哈希的遍历顺序）。
 pub const TEXTURE_SLOTS: [&str; 5] = [
     "albedo",
@@ -100,6 +106,12 @@ pub struct SceneMaterialDecl {
     /// 关闭时贴图 a 完全不参与，旧画面逐像素一致。夹到 `[0, ALPHA_CUTOFF_MAX]`。
     /// 值本身就是开关，不额外占标志位；透传到 `MaterialUniform::alpha.x`。
     pub alpha_cutoff: f32,
+    /// 造边 RIM 强度（P9）：0 = 关闭（缺省，旧画面逐像素一致），>0 时按
+    /// 掠射角把边缘染成自发光色。透传到 `MaterialUniform::alpha.y`。
+    pub rim_intensity: f32,
+    /// 造边 RIM 收束幂次（P9）：越大边缘越窄。仅 intensity>0 时有意义。
+    /// 透传到 `MaterialUniform::alpha.z`。
+    pub rim_power: f32,
 }
 
 impl Default for SceneMaterialDecl {
@@ -118,6 +130,8 @@ impl Default for SceneMaterialDecl {
             uv_scale: default_uv_scale(),
             parallax_strength: 0.0,
             alpha_cutoff: 0.0,
+            rim_intensity: 0.0,
+            rim_power: 3.0,
         }
     }
 }
@@ -166,6 +180,8 @@ impl SceneMaterialDecl {
             ],
             parallax_strength: sanitize_parallax_strength(self.parallax_strength),
             alpha_cutoff: sanitize_alpha_cutoff(self.alpha_cutoff),
+            rim_intensity: sanitize_rim_intensity(self.rim_intensity),
+            rim_power: sanitize_rim_power(self.rim_power),
         }
     }
 
@@ -326,6 +342,23 @@ fn sanitize_alpha_cutoff(v: f32) -> f32 {
         return 0.0;
     }
     v.min(ALPHA_CUTOFF_MAX)
+}
+
+/// RIM 强度收敛：非有限值 / 负值回到 `0.0`（关闭 RIM），超上限夹到
+/// [`RIM_INTENSITY_MAX`]。与打包层第二道收敛同口径。
+fn sanitize_rim_intensity(v: f32) -> f32 {
+    if !v.is_finite() || v < 0.0 {
+        return 0.0;
+    }
+    v.min(RIM_INTENSITY_MAX)
+}
+
+/// RIM 幂次收敛：非有限值回到 `RIM_POWER_MIN` 缺省，夹到 [MIN, MAX]。
+fn sanitize_rim_power(v: f32) -> f32 {
+    if !v.is_finite() {
+        return RIM_POWER_MIN;
+    }
+    v.clamp(RIM_POWER_MIN, RIM_POWER_MAX)
 }
 
 /// 按 `char` 边界截断到 `max` 个字符（不切坏 UTF-8）。

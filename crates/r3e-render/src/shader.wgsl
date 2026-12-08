@@ -924,6 +924,13 @@ fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(c, 5.0);
 }
 
+// 造边原语 E6（P9）：函数体逐字来自 edge_common.wgsl 真源，由契约测试锁定。
+// 掠射角因子：cos_theta=dot(n,v)，正对为 0、掠射为 1；power 控制收束。
+fn edge_apply_rim(cos_theta: f32, power: f32) -> f32 {
+    let c = clamp(1.0 - cos_theta, 0.0, 1.0);
+    return pow(c, max(power, 1e-4));
+}
+
 // L3 场景雾因子：与 r3e_core::scene_fog_factor 逐字对应。
 // dist = 视点到片元世界距离，world_y = 片元世界高度。返回 [0,1] 混合权重。
 fn scene_fog_factor(dist: f32, world_y: f32) -> f32 {
@@ -1191,6 +1198,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if vol.w > 0.0 {
             final_rgb = mix(final_rgb, vol.rgb, vol.w);
         }
+    }
+
+    // 造边 RIM（P9）：alpha.y = 强度，z = 幂次；0 时整段跳过，旧画面逐像素一致。
+    // 用自发光色作为边缘色，避免新增材质字段；只加不减，不参与雾与曝光以外的项。
+    if u_material.alpha.y > 0.0 {
+        let rim_factor = edge_apply_rim(ndv, u_material.alpha.z);
+        final_rgb = final_rgb + u_material.emissive.rgb * rim_factor * u_material.alpha.y;
     }
 
     return vec4<f32>(final_rgb, surface_alpha);

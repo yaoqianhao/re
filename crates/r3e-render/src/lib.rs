@@ -24,6 +24,7 @@ pub mod upload_staging;
 pub mod fluid_smoke;
 pub mod froxel;
 pub mod god_rays;
+pub mod edge_pass;
 pub mod volfog;
 
 pub use envprobe::{

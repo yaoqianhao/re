@@ -302,6 +302,10 @@ impl MaterialCache {
             Some(material) => material.emissive(),
             None => surface.map(|s| s.emissive()).unwrap_or([0.0; 3]),
         };
+        // 造边 RIM（P9）：场景材质专属，缺省 0 / 3 = 关闭且旧画面逐像素一致。
+        let (rim_intensity, rim_power) = scene_material
+            .map(|m| m.rim())
+            .unwrap_or((0.0, 3.0));
         let uniform = MaterialUniform::build_full(
             data.base_color,
             data.metallic,
@@ -314,6 +318,9 @@ impl MaterialCache {
             if maps.normal { data.parallax_strength } else { 0.0 },
             // alphaTest 阈值：0 时 shader 完全不读底色贴图 alpha，旧画面逐像素一致。
             data.alpha_cutoff,
+            // 造边 RIM（P9）：0 时 shader 一段都不执行，旧画面逐像素一致。
+            rim_intensity,
+            rim_power,
         );
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),

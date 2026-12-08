@@ -5,7 +5,7 @@
 //! 单边修改都会变红。做法与 `fog_formula_parity.rs` 一致：零 GPU、零像素回归。
 //!
 //! 锁定的内容：
-//! * 真源五函数齐全，且能被 naga 解析（语法正确）；
+//! * 真源七函数齐全，且能被 naga 解析（语法正确）；
 //! * UI shader 内嵌的 E1/E2 与真源逐字一致（保证 UI 渲染零变化）；
 //! * shader.wgsl 的 fresnel_schlick 与真源 E3 同源（造边 RIM 底座）；
 //! * E4 噪声阈值的关键常量与单调性锚点；
@@ -66,13 +66,15 @@ fn body(src: &str, name: &str, aliases: &[(&str, &str)]) -> String {
 }
 
 #[test]
-fn common_has_all_five_primitives() {
+fn common_has_all_seven_primitives() {
     for name in [
         "edge_sd_rounded_box",
         "edge_coverage",
         "edge_fresnel_schlick",
         "edge_noise_threshold",
         "edge_quad_feather",
+        "edge_apply_rim",
+        "edge_depth_outline",
     ] {
         assert!(
             COMMON.contains(&format!("fn {}(", name)),
@@ -84,7 +86,7 @@ fn common_has_all_five_primitives() {
 #[test]
 fn common_parses_with_naga() {
     match naga::front::wgsl::parse_str(COMMON) {
-        Ok(module) => assert_eq!(module.functions.len(), 5, "真源应恰好五个纯函数"),
+        Ok(module) => assert_eq!(module.functions.len(), 7, "真源应恰好七个纯函数"),
         Err(e) => panic!("edge_common.wgsl 解析失败：\n{}", e.emit_to_string(COMMON)),
     }
 }
@@ -234,4 +236,85 @@ fn quad_feather_edge_zero_center_one_and_monotonic() {
         assert!(v >= prev - 1e-6, "遮罩应单调不减：uv.x={x}");
         prev = v;
     }
+}
+
+#[test]
+fn rim_primitive_matches_main_shader() {
+    // E6 在 shader.wgsl 内嵌，函数名与真源一致，无别名。
+    assert_eq!(
+        body(MAIN, "edge_apply_rim", &[]),
+        body(COMMON, "edge_apply_rim", &[]),
+        "shader.wgsl 的 E6 与真源不一致"
+    );
+}
+
+#[test]
+fn main_shader_rim_uses_reserved_alpha_slots() {
+    // RIM 走 alpha.yzw 保留位，默认 0 时整段跳过（零迁移）。
+    // 按行归一化，避免 CRLF/LF 差异造成假阴性。
+    let rim_lines: Vec<&str> = MAIN
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| {
+            l.contains("if u_material.alpha.y > 0.0")
+                || l.contains("let rim_factor = edge_apply_rim(ndv, u_material.alpha.z)")
+                || l.contains("final_rgb = final_rgb + u_material.emissive.rgb * rim_factor")
+        })
+        .collect();
+    assert_eq!(
+        rim_lines.len(),
+        3,
+        "shader.wgsl 的 RIM 叠加段被改动或缺失：{rim_lines:?}"
+    );
+    // alpha.x 仍是 alphaTest 阈值，不得挪位。
+    assert!(MAIN.contains("let alpha_cutoff = u_material.alpha.x;"));
+}
+
+#[test]
+fn rim_and_depth_outline_numeric_anchors() {
+    // E6：正对 (cos=1) → 0，掠射 (cos=0) → 1，幂次越大收束越窄。
+    fn rim(cos_theta: f32, power: f32) -> f32 {
+        (1.0 - cos_theta.clamp(0.0, 1.0)).powf(power.max(1e-4))
+    }
+    assert!(rim(1.0, 3.0).abs() < 1e-6, "正对 RIM 应为 0");
+    assert!((rim(0.0, 3.0) - 1.0).abs() < 1e-6, "掠射 RIM 应为 1");
+    let mid = 0.5;
+    assert!(rim(mid, 6.0) < rim(mid, 2.0), "幂次越大边缘越窄");
+    // E7：中心与四邻深度相等 → 0；出现断崖 → 接近 1；阈值以下视为 0。
+    fn outline(c: f32, n: f32, s: f32, e: f32, w: f32, threshold: f32) -> f32 {
+        let d = (c - n).abs().max((c - s).abs()).max((c - e).abs()).max((c - w).abs());
+        let t = ((d - threshold) / threshold).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+    assert!(outline(0.5, 0.5, 0.5, 0.5, 0.5, 0.01).abs() < 1e-6);
+    assert!(outline(0.5, 0.9, 0.5, 0.5, 0.5, 0.01) > 0.99);
+    assert!(outline(0.5, 0.501, 0.5, 0.5, 0.5, 0.01).abs() < 1e-6);
+}
+
+#[test]
+fn edge_pass_shader_embeds_e7_verbatim() {
+    // E7 在 edge.wgsl 内嵌（描边后处理），函数名与真源一致，无别名。
+    let edge_shader = include_str!("../src/edge.wgsl");
+    assert_eq!(
+        body(edge_shader, "edge_depth_outline", &[]),
+        body(COMMON, "edge_depth_outline", &[]),
+        "edge.wgsl 的 E7 与真源不一致"
+    );
+}
+
+#[test]
+fn edge_settings_neutral_by_default() {
+    // 缺省造边设置必须全关，保证老场景逐像素不变（零迁移）。
+    let s = r3e_core::EdgeSettings::default();
+    assert!(s.is_neutral(), "EdgeSettings 缺省应关闭");
+    assert_eq!(s.outline_intensity, 0.0);
+    assert_eq!(s.occlude_intensity, 0.0);
+    // sanitized 不得把 NaN 变成开启状态。
+    let bad = r3e_core::EdgeSettings {
+        outline_intensity: f32::NAN,
+        occlude_intensity: f32::INFINITY,
+        ..Default::default()
+    }
+    .sanitized();
+    assert!(bad.is_neutral(), "非法强度不得开启造边");
 }

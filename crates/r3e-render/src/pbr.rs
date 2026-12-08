@@ -195,6 +195,8 @@ impl MaterialUniform {
             [1.0, 1.0],
             0.0,
             0.0,
+            0.0,
+            3.0,
         )
     }
 
@@ -214,6 +216,8 @@ impl MaterialUniform {
         uv_scale: [f32; 2],
         parallax_strength: f32,
         alpha_cutoff: f32,
+        rim_intensity: f32,
+        rim_power: f32,
     ) -> Self {
         let surface = SurfaceMaterial {
             metallic,
@@ -264,7 +268,24 @@ impl MaterialUniform {
                 maps.ao_flag(),
                 maps.metallic_flag(),
             ],
-            alpha: [cutoff, 0.0, 0.0, 0.0],
+            // y = RIM 强度（0 关闭），z = RIM 幂次。第二道收敛与
+            // scene_material::sanitize_rim_* 同口径，绕过文档层也不会收到 NaN。
+            // RIM 关闭（强度=0）时 y/z 都写 0，保持 alpha 保留位全 0 的旧契约；
+            // 只有真正开启才把幂次写进 z（避免"没开却留下非零"的假状态）。
+            alpha: [
+                cutoff,
+                if rim_intensity.is_finite() {
+                    rim_intensity.clamp(0.0, r3e_core::RIM_INTENSITY_MAX)
+                } else {
+                    0.0
+                },
+                if rim_intensity.is_finite() && rim_intensity > 0.0 && rim_power.is_finite() {
+                    rim_power.clamp(r3e_core::RIM_POWER_MIN, r3e_core::RIM_POWER_MAX)
+                } else {
+                    0.0
+                },
+                0.0,
+            ],
         }
     }
 }
@@ -349,6 +370,10 @@ pub struct SceneMaterialKey {
     /// alpha 裁剪阈值（按位存，保持 `Eq + Hash`）。进键：
     /// 裁剪开/关或阈值不同的两份材质必须分到两个 bind group。
     alpha_cutoff_bits: u32,
+    /// 造边 RIM 强度 / 幂次（P9，按位存）。进键：RIM 不同的两份材质
+    /// 必须分到两个 bind group，否则后画的会覆盖前面的 uniform。
+    rim_intensity_bits: u32,
+    rim_power_bits: u32,
 }
 
 impl SceneMaterialKey {
@@ -363,6 +388,8 @@ impl SceneMaterialKey {
             emissive_alpha_mask: decl.emissive_alpha_mask,
             parallax_bits: decl.parallax_strength.to_bits(),
             alpha_cutoff_bits: decl.alpha_cutoff.to_bits(),
+            rim_intensity_bits: decl.rim_intensity.to_bits(),
+            rim_power_bits: decl.rim_power.to_bits(),
         }
     }
 
@@ -398,6 +425,14 @@ impl SceneMaterialKey {
     /// 自发光强度（场景材质自带，不必再经物件级覆盖）。
     pub fn emissive(self) -> [f32; 3] {
         self.params.emissive()
+    }
+
+    /// 造边 RIM 参数（P9）：(强度, 幂次)。
+    pub fn rim(self) -> (f32, f32) {
+        (
+            f32::from_bits(self.rim_intensity_bits),
+            f32::from_bits(self.rim_power_bits),
+        )
     }
 }
 
@@ -503,6 +538,8 @@ mod tests {
             [2.0, 3.0],
             0.0,
             0.0,
+            0.0,
+            3.0,
         );
         assert_eq!(uniform.uv_scale, [2.0, 3.0, 0.0, 1.0]);
 
@@ -522,6 +559,8 @@ mod tests {
             [1.0, 1.0],
             0.0,
             0.0,
+            0.0,
+            3.0,
         );
         assert_eq!(uniform.uv_scale[3], 0.0);
     }

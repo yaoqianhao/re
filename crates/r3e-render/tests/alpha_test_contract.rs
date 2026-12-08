@@ -45,6 +45,8 @@ fn cutoff_written_to_alpha_x_at_offset_80() {
         [1.0, 1.0],
         0.0,
         0.5,
+        0.0,
+        3.0,
     );
     let base = &uniform as *const MaterialUniform as usize;
     let alpha = &uniform.alpha as *const [f32; 4] as usize;
@@ -68,6 +70,8 @@ fn build_full_sanitizes_cutoff() {
             [1.0, 1.0],
             0.0,
             bad,
+            0.0,
+            3.0,
         );
         assert_eq!(u.alpha[0], 0.0, "非法阈值 {bad} 应归零");
     }
@@ -81,6 +85,8 @@ fn build_full_sanitizes_cutoff() {
         [1.0, 1.0],
         0.0,
         9.0,
+        0.0,
+        3.0,
     );
     assert_eq!(u.alpha[0], r3e_core::ALPHA_CUTOFF_MAX, "超上限应夹紧到 1");
 }
@@ -110,6 +116,8 @@ fn scene_decl_cutoff_reaches_uniform() {
         material.uv_scale,
         material.parallax_strength,
         material.alpha_cutoff,
+        0.0,
+        3.0,
     );
     assert_eq!(uniform.alpha[0], 0.35);
 }

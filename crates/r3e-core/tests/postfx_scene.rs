@@ -108,6 +108,7 @@ fn postfx_survives_json_roundtrip() {
             },
             fxaa: true,
             ssao: Default::default(),
+            edge: r3e_core::EdgeSettings::default(),
         }
         .sanitized(),
     );

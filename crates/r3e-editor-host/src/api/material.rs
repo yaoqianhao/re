@@ -126,6 +126,10 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
         uv_scale: decl.uv_scale.unwrap_or(defaults.uv_scale),
         parallax_strength: decl.parallax_strength.unwrap_or(defaults.parallax_strength),
         alpha_cutoff: decl.alpha_cutoff.unwrap_or(defaults.alpha_cutoff),
+        // 造边 RIM（P9）：RPC upsert 暂不暴露，保留缺省（关闭）。
+        // 场景 JSON 的 postfx.edge 与材质 rim* 字段仍可完整配置。
+        rim_intensity: defaults.rim_intensity,
+        rim_power: defaults.rim_power,
     }
     .sanitized();
     if row.name.is_empty() {

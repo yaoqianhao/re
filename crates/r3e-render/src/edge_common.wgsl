@@ -1,4 +1,5 @@
-// 边技术原语库（P7 起）：SDF / 抗锯齿覆盖 / Fresnel / 噪声阈值 / quad 边缘羽化。
+// 边技术原语库（P7 起）：SDF / 抗锯齿覆盖 / Fresnel / 噪声阈值 / quad 边缘羽化 /
+// 造边 RIM / 深度描边。
 //
 // WGSL 没有 include 机制。本文件是这些纯函数的唯一真源；消费端 shader
 // （ui.wgsl / particle.wgsl 等）内嵌同名同体的副本，由 `edge_common_contract.rs`
@@ -54,4 +55,24 @@ fn edge_noise_threshold(p: vec2<f32>, threshold: f32, softness: f32) -> f32 {
 fn edge_quad_feather(uv: vec2<f32>, feather: f32) -> f32 {
     let edge_dist = 1.0 - max(abs(uv.x), abs(uv.y));
     return smoothstep(0.0, feather, edge_dist);
+}
+
+// ---------------------------------------------------------------------------
+// E6 · 造边 RIM 因子（P9）：Fresnel 的掠射角项标量化。
+// cos_theta = dot(n, v)，正对时为 1（因子 0），掠射时趋近 0（因子 1）。
+// power 控制收束锐度。E3 的 (1-f0) 幂律形状在此标量化，便于当遮罩叠加。
+// ---------------------------------------------------------------------------
+fn edge_apply_rim(cos_theta: f32, power: f32) -> f32 {
+    let c = clamp(1.0 - cos_theta, 0.0, 1.0);
+    return pow(c, max(power, 1e-4));
+}
+
+// ---------------------------------------------------------------------------
+// E7 · 深度描边信号（P9）：中心像素与四邻的深度差，归一化成 [0,1] 边强度。
+// depth ∈ [0,1] 非线性深度；直接比较相邻差，threshold 以下视为 0。
+// 用 max 聚合四邻，保证任意方向出现断崖都能检出。
+// ---------------------------------------------------------------------------
+fn edge_depth_outline(center: f32, n: f32, s: f32, e: f32, w: f32, threshold: f32) -> f32 {
+    let d = max(max(abs(center - n), abs(center - s)), max(abs(center - e), abs(center - w)));
+    return smoothstep(threshold, threshold * 2.0, d);
 }

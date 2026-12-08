@@ -372,6 +372,72 @@
       },
       "type": "object"
     },
+    "EdgeSettings": {
+      "description": "造边设置。缺省全 0 = 两效果都关，旧场景逐像素一致。",
+      "properties": {
+        "depthThreshold": {
+          "default": 0.009999999776482582,
+          "description": "深度梯度阈值：相邻深度差低于它视为同面。夹到 [0,0.5]。",
+          "format": "float",
+          "type": "number"
+        },
+        "occludeIntensity": {
+          "default": 0.0,
+          "description": "遮挡高亮强度，0 = 关闭。夹到 [0,1]。",
+          "format": "float",
+          "type": "number"
+        },
+        "occludeThreshold": {
+          "default": 0.009999999776482582,
+          "description": "遮挡深度阈值。夹到 [0,0.5]。",
+          "format": "float",
+          "type": "number"
+        },
+        "occludeTint": {
+          "default": [
+            1.0,
+            0.30000001192092896,
+            0.10000000149011612
+          ],
+          "description": "遮挡高亮颜色（线性 HDR）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "outlineIntensity": {
+          "default": 0.0,
+          "description": "描边强度，0 = 关闭。夹到 [0,1]。",
+          "format": "float",
+          "type": "number"
+        },
+        "outlineTint": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "描边颜色（线性 HDR）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "outlineWidth": {
+          "default": 1.0,
+          "description": "描边采样宽度（像素）。夹到 [0,8]。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "EnvironmentMapSettings": {
       "description": "场景 `environment_map` 段（扩展二十三）：HDR 立方体反射探针的资产声明与旋钮。\n\n未配置（`Scene::environment_map == None`）、`enabled = false`、或者两种来源都没写\n路径时，[`EnvironmentMapSettings::is_active`] 为 false，渲染层完全沿用扩展十二的\n解析 IBL（三色天空 + SH 9 系数），画面逐像素不变。",
       "properties": {
@@ -1580,6 +1646,27 @@
           },
           "description": "泛光参数。"
         },
+        "edge": {
+          "$ref": "#/$defs/EdgeSettings",
+          "default": {
+            "depthThreshold": 0.009999999776482582,
+            "occludeIntensity": 0.0,
+            "occludeThreshold": 0.009999999776482582,
+            "occludeTint": [
+              1.0,
+              0.30000001192092896,
+              0.10000000149011612
+            ],
+            "outlineIntensity": 0.0,
+            "outlineTint": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "outlineWidth": 1.0
+          },
+          "description": "造边（P9）：描边 + 遮挡高亮，缺省关闭时零 GPU 命令。"
+        },
         "exposure": {
           "default": 0.0,
           "description": "曝光（EV）。0 = 不缩放。",
@@ -1845,6 +1932,18 @@
         "parallaxStrength": {
           "default": 0.0,
           "description": "normal A 视差强度：`0` = 关闭（缺省），`>0` 时取 normal 贴图 A 通道作高度，\n按切线空间视线方向偏移 uv，影响全部贴图采样。夹到 `[0, PARALLAX_STRENGTH_MAX]`。\n需要挂了 normal 贴图才有意义；强度值本身就是开关，不额外占保留位。",
+          "format": "float",
+          "type": "number"
+        },
+        "rimIntensity": {
+          "default": 0.0,
+          "description": "造边 RIM 强度（P9）：0 = 关闭（缺省，旧画面逐像素一致），>0 时按\n掠射角把边缘染成自发光色。透传到 `MaterialUniform::alpha.y`。",
+          "format": "float",
+          "type": "number"
+        },
+        "rimPower": {
+          "default": 3.0,
+          "description": "造边 RIM 收束幂次（P9）：越大边缘越窄。仅 intensity>0 时有意义。\n透传到 `MaterialUniform::alpha.z`。",
           "format": "float",
           "type": "number"
         },

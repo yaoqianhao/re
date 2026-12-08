@@ -203,6 +203,9 @@ pub struct PostFxSettings {
     /// 屏幕空间环境光遮蔽（扩展十七）：缺省关闭，composite 乘 1。
     #[serde(default)]
     pub ssao: SsaoSettings,
+    /// 造边（P9）：描边 + 遮挡高亮，缺省关闭时零 GPU 命令。
+    #[serde(default)]
+    pub edge: crate::edge::EdgeSettings,
 }
 
 fn default_exposure() -> f32 {
@@ -217,6 +220,7 @@ impl Default for PostFxSettings {
             bloom: BloomSettings::default(),
             fxaa: false,
             ssao: SsaoSettings::default(),
+            edge: crate::edge::EdgeSettings::default(),
         }
     }
 }
@@ -235,6 +239,7 @@ impl PostFxSettings {
             bloom: self.bloom.sanitized(),
             fxaa: self.fxaa,
             ssao: self.ssao.sanitized(),
+            edge: self.edge.sanitized(),
         }
     }
 
@@ -398,6 +403,7 @@ mod tests {
             },
             fxaa: true,
             ssao: Default::default(),
+            edge: crate::edge::EdgeSettings::default(),
         }
         .sanitized();
         assert_eq!(s.exposure, DEFAULT_EXPOSURE_EV);
@@ -524,6 +530,7 @@ mod tests {
             },
             fxaa: true,
             ssao: Default::default(),
+            edge: crate::edge::EdgeSettings::default(),
         }
         .sanitized();
         let hdr = Vec3::new(2.0, 0.5, 0.25);

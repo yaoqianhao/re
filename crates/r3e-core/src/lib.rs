@@ -16,6 +16,7 @@ pub mod character;
 pub mod cmd_spec;
 pub mod env;
 pub mod envmap;
+pub mod edge;
 pub mod fog_volume;
 pub mod frustum;
 pub mod glyph_atlas;
@@ -179,7 +180,8 @@ pub use volumetric_fog::{
 pub use scene::prefab::ERR_UNKNOWN_TEMPLATE;
 pub use scene_material::{
     normalize_material_ref, resolve_texture_path, SceneMaterialDecl, ALPHA_CUTOFF_MAX,
-    PARALLAX_STRENGTH_MAX, SCENE_MATERIAL_MAX, SCENE_MATERIAL_NAME_MAX_LEN, TEXTURE_PATH_MAX_LEN,
+    PARALLAX_STRENGTH_MAX, RIM_INTENSITY_MAX, RIM_POWER_MAX, RIM_POWER_MIN,
+    SCENE_MATERIAL_MAX, SCENE_MATERIAL_NAME_MAX_LEN, TEXTURE_PATH_MAX_LEN,
     TEXTURE_SLOTS, UV_SCALE_MAX, UV_SCALE_MIN,
 };
 pub use scene_stack::{
@@ -198,6 +200,7 @@ pub use skin_align::{
     world_aabb_center, AlignAnchor, AlignProbe, AlignStats, AlignVerdict, LocomotionKind,
     ALIGN_FLYING_THRESHOLD, ALIGN_GROUND_THRESHOLD, ALIGN_SAMPLE_EVERY,
 };
+pub use edge::EdgeSettings;
 pub use spawn::{SpawnDecl, SPAWN_MAX, SPAWN_NAME_MAX_LEN};
 pub use ssao::{
     ao_from_occlusion, hash_u32, hemisphere_kernel, is_occluded, kernel_dir, kernel_scale,
