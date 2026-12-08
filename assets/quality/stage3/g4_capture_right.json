@@ -1,0 +1,144 @@
+{
+ "name": "g4 runtime capture",
+ "camera": {
+  "position": [
+   0.0,
+   2.0,
+   7.0
+  ],
+  "target": [
+   0.0,
+   0.5,
+   0.0
+  ],
+  "fov": 50.0
+ },
+ "light": {
+  "direction": [
+   0.5,
+   1.0,
+   0.4
+  ],
+  "color": [
+   1.0,
+   0.95,
+   0.9
+  ],
+  "intensity": 1.0,
+  "ambient": [
+   0.05,
+   0.05,
+   0.05
+  ]
+ },
+ "environment": {
+  "skyZenith": [
+   0.1,
+   0.15,
+   0.25
+  ],
+  "skyHorizon": [
+   0.2,
+   0.2,
+   0.25
+  ],
+  "ground": [
+   0.1,
+   0.1,
+   0.1
+  ],
+  "intensity": 0.1
+ },
+ "environment_map": {
+  "equirect": "g4_cold.hdr",
+  "face_size": 32,
+  "mip_levels": 4,
+  "intensity": 1.0,
+  "enabled": true
+ },
+ "materials": [
+  {
+   "name": "mirror",
+   "metallic": 1.0,
+   "roughness": 0.05,
+   "emissive": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "name": "red",
+   "metallic": 0.0,
+   "roughness": 0.6,
+   "emissive": [
+    8.0,
+    0.1,
+    0.1
+   ]
+  }
+ ],
+ "objects": [
+  {
+   "name": "ball",
+   "mesh": "sphere",
+   "position": [
+    0.0,
+    0.6,
+    0.0
+   ],
+   "scale": [
+    1.2,
+    1.2,
+    1.2
+   ],
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "materialRef": "mirror"
+  },
+  {
+   "name": "block",
+   "mesh": "cube",
+   "position": [
+    1.5,
+    0.8,
+    0.0
+   ],
+   "scale": [
+    0.9,
+    0.9,
+    0.9
+   ],
+   "color": [
+    1,
+    0.1,
+    0.1,
+    1
+   ],
+   "materialRef": "red"
+  }
+ ],
+ "probes": [
+  {
+   "name": "capture",
+   "position": [
+    0.0,
+    0.6,
+    3.0
+   ],
+   "radius": 8.0,
+   "source": {
+    "kind": "capture",
+    "face_size": 32,
+    "refresh_every": 0,
+    "mip_levels": 4
+   },
+   "intensity": 1.0,
+   "lod_bias": 0.0
+  }
+ ]
+}
