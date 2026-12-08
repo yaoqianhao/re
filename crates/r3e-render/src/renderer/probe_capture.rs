@@ -430,18 +430,34 @@ impl Renderer {
     ) -> bool {
         self.probe_frame_counter = self.probe_frame_counter.wrapping_add(1);
         let _ = frame;
-        let mut target = None;
+        // 每个 capture 探针独立计帧；refresh=0 的探针只在 tick==0 时捕获一次。
         for (i, d) in self.probe_data.iter().enumerate() {
             if d[6] < 0.5 { continue; }
+            if let Some(tick) = self.probe_capture_ticks.get_mut(i) {
+                *tick = tick.wrapping_add(1);
+            }
+        }
+        // 轮转：从游标之后扫描一圈，避免第一个探针永远抢占、后面的探针饥饿。
+        // 每帧最多捕获一个探针，开销可控。
+        let n = self.probe_data.len();
+        if n == 0 { return false; }
+        let start = self.probe_capture_cursor % n;
+        let mut target = None;
+        for step in 0..n {
+            let i = (start + step) % n;
+            let d = self.probe_data[i];
+            if d[6] < 0.5 { continue; }
             let refresh = d[7] as u64;
+            let tick = self.probe_capture_ticks[i];
             let due = if refresh == 0 {
-                self.probe_captures == 0 && self.probe_envs.get(i + 1).is_some()
+                tick == 1 // 仅首帧：tick 从 1 开始，捕获后不再 due
             } else {
-                self.probe_frame_counter % refresh == 0
+                tick % refresh == 0
             };
             if due { target = Some((i, d)); break; }
         }
         let Some((slot, data)) = target else { return false };
+        self.probe_capture_cursor = (slot + 1) % n;
         self.pending_capture_slot = Some(slot);
 
         let (face_size, mip_levels) = self

@@ -187,6 +187,11 @@ pub struct Renderer {
     pub(crate) probe_captures: u64,
     /// G4-P2：独立的捕获帧计数（每帧 +1），避免依赖 scene.frame 的 headless 异常。
     pub(crate) probe_frame_counter: u64,
+    /// G4-P2：每个局部捕获探针独立的帧计数（与 probe_data 下标对齐）。
+    /// 多探针时各自的 refresh_every 独立生效。
+    pub(crate) probe_capture_ticks: Vec<u64>,
+    /// G4-P2：轮转游标——每帧只捕获一个探针，从游标之后开始找 due 者，避免饥饿。
+    pub(crate) probe_capture_cursor: usize,
     /// G4-P2：本帧已编码的捕获目标槽位（主 submit 后 finish）。
     pub(crate) pending_capture_slot: Option<usize>,
     /// G4-P2：建 capture pipeline 所需的布局/着色器引用（与主 pipeline 同源）。

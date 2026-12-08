@@ -688,6 +688,8 @@ impl Renderer {
             probe_envs: Vec::new(),
             probe_captures: 0,
             probe_frame_counter: 0,
+            probe_capture_ticks: Vec::new(),
+            probe_capture_cursor: 0,
             pending_capture_slot: None,
             probe_capture_resources: Some((
                 pipeline_layout.clone(),
@@ -879,6 +881,9 @@ impl Renderer {
             .collect();
         // data[0] 是全局探针，不参与混合；局部从 data[1] 开始。
         self.probe_data = data[1..layers as usize].to_vec();
+        // G4-P2：探针集合变化时重置各探针的独立计数与轮转游标。
+        self.probe_capture_ticks = vec![0; self.probe_data.len()];
+        self.probe_capture_cursor = 0;
     }
 
     /// G4-P1：卸载局部探针数组，回到兜底（probe_meta.x=0 走单探针路径）。
@@ -886,6 +891,8 @@ impl Renderer {
         self.probe_array_texture = None;
         self.probe_data.clear();
         self.probe_envs.clear();
+        self.probe_capture_ticks.clear();
+        self.probe_capture_cursor = 0;
         self.probe_capture = None;
         self.material_cache.reset_env_cube_array();
     }

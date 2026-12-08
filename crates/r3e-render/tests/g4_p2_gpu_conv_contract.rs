@@ -74,3 +74,28 @@ fn g4_p2_storage_view_single_mip() {
     assert!(CAPTURE.contains("mip_level_count: Some(1)"));
     assert!(CAPTURE.contains("base_array_layer: target_layer * envprobe::CUBE_FACES as u32 + face as u32"));
 }
+
+/// G4-P2 多探针轮转：每个 capture 探针独立计帧 + 游标轮转，避免第二个永不刷新。
+#[test]
+fn g4_p2_multi_probe_rotation() {
+    let capture = include_str!("../src/renderer/probe_capture.rs");
+    let state = include_str!("../src/renderer/state.rs");
+
+    // 每个探针独立计数，而不是全局 probe_captures == 0（曾导致第二个探针永不刷新）。
+    assert!(state.contains("probe_capture_ticks: Vec<u64>"));
+    assert!(capture.contains("for (i, d) in self.probe_data.iter().enumerate()"));
+    assert!(capture.contains("*tick = tick.wrapping_add(1);"));
+    assert!(!capture.contains("self.probe_captures == 0 && self.probe_envs.get(i + 1).is_some()"),
+        "不得再用全局计数判断 refresh=0");
+
+    // 轮转游标：从游标之后扫描一圈，选中后推进游标。
+    assert!(state.contains("probe_capture_cursor: usize"));
+    assert!(capture.contains("let start = self.probe_capture_cursor % n;"));
+    assert!(capture.contains("for step in 0..n {"));
+    assert!(capture.contains("let i = (start + step) % n;"));
+    assert!(capture.contains("self.probe_capture_cursor = (slot + 1) % n;"));
+
+    // refresh=0 的语义：每个探针只在自己的 tick==1 时捕获一次。
+    assert!(capture.contains("tick == 1 // 仅首帧"));
+    assert!(capture.contains("tick % refresh == 0"));
+}
