@@ -52,13 +52,14 @@ fn cutoff_written_to_alpha_x_at_offset_80() {
         0.05,
         0.0,
         [[0.0; 4]; 12],
+        [f32::MIN; 12],
     );
     let base = &uniform as *const MaterialUniform as usize;
     let alpha = &uniform.alpha as *const [f32; 4] as usize;
     assert_eq!(alpha - base, 80, "alpha 必须落在 offset 80");
     assert_eq!(uniform.alpha[0], 0.5, "阈值必须写进 alpha.x");
     assert_eq!(&uniform.alpha[1..], &[0.0, 0.0, 0.0], "y/z/w 保留位不变");
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 304);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 352);
 }
 
 /// 第二道收敛：负值 / NaN / 无穷 → 0，超 1 夹到 1。
@@ -82,6 +83,7 @@ fn build_full_sanitizes_cutoff() {
             0.05,
             0.0,
             [[0.0; 4]; 12],
+            [f32::MIN; 12],
         );
         assert_eq!(u.alpha[0], 0.0, "非法阈值 {bad} 应归零");
     }
@@ -102,6 +104,7 @@ fn build_full_sanitizes_cutoff() {
         0.05,
         0.0,
         [[0.0; 4]; 12],
+        [f32::MIN; 12],
     );
     assert_eq!(u.alpha[0], r3e_core::ALPHA_CUTOFF_MAX, "超上限应夹紧到 1");
 }
@@ -138,6 +141,7 @@ fn scene_decl_cutoff_reaches_uniform() {
         0.05,
         0.0,
         [[0.0; 4]; 12],
+        [f32::MIN; 12],
     );
     assert_eq!(uniform.alpha[0], 0.35);
 }
@@ -197,7 +201,7 @@ fn shader_implements_alpha_test() {
     let _ = parsed();
     // D5：阈值经 MDEX 槽 3 求值（base 来自 alpha.x），零通道时逐像素等价旧行为。
     assert!(
-        SHADER.contains("let dyn_alpha = mdex_channel(u_material.channels[3], mdex_time)")
+        SHADER.contains("let dyn_alpha = mdex_channel(u_material.channels[3], mdex_time_3)")
             && SHADER.contains("let alpha_cutoff = dyn_alpha"),
         "shader 必须经 MDEX 槽 3 读 alpha 阈值"
     );

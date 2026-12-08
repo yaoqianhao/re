@@ -9,14 +9,16 @@ use r3e_core::{
 use r3e_render::pbr::{pack_channels, MaterialUniform, SceneMaterialKey};
 
 #[test]
-fn uniform_layout_is_304_bytes_with_channels_at_offset_112() {
-    // 7 vec4(112B) + 12 vec4(192B) = 304B，16 字节对齐。
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 304);
+fn uniform_layout_is_352_bytes_with_channels_at_offset_112() {
+    // 7 vec4(112B) + 12 vec4(192B) + 3 vec4(48B) = 352B，16 字节对齐。
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 352);
     assert_eq!(std::mem::size_of::<MaterialUniform>() % 16, 0);
     let u = MaterialUniform::default();
     let base = &u as *const MaterialUniform as usize;
     let channels = &u.channels as *const [[f32; 4]; 12] as usize;
     assert_eq!(channels - base, 112, "通道表必须紧跟 edge 之后（offset 112）");
+    let triggers = &u.triggers as *const [[f32; 4]; 3] as usize;
+    assert_eq!(triggers - base, 304, "触发时刻表必须紧跟通道表之后（offset 304）");
 }
 
 #[test]
@@ -292,6 +294,7 @@ fn static_scene_is_bitwise_identical() {
             decl.edge_softness,
             decl.edge_speed,
             channels,
+            [f32::MIN; 12],
         )
     };
     let u_legacy = build(&legacy, ch_legacy);
@@ -302,5 +305,28 @@ fn static_scene_is_bitwise_identical() {
         bytes_legacy, bytes_explicit,
         "零迁移失败：显式全零通道与缺省animations 的 uniform 必须逐字节相同"
     );
-    assert_eq!(bytes_legacy.len(), 304);
+    assert_eq!(bytes_legacy.len(), 352);
+}
+
+#[test]
+fn d5_shader_uses_triggered_time_for_all_twelve_channels() {
+    // D5：12 槽必须用「自触发以来的时间」求值，未触发时退化为 now（零迁移）。
+    let shader = include_str!("../src/shader.wgsl");
+    for i in 0..12 {
+        assert!(
+            shader.contains(&format!("mdex_triggered_time(mdex_now, mdex_trigger_at({i}u))")),
+            "槽 {i} 未接触发时刻换算"
+        );
+    }
+    assert!(shader.contains("triggers: array<vec4<f32>, 3>"));
+}
+
+#[test]
+fn d5_uniform_carries_trigger_times_at_offset_304() {
+    // D5：触发时刻表 12 个 f32 打包成 3 个 vec4，位于通道表之后。
+    let u = MaterialUniform::default();
+    let base = &u as *const MaterialUniform as usize;
+    let triggers = &u.triggers as *const [[f32; 4]; 3] as usize;
+    assert_eq!(triggers - base, 304);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 352);
 }

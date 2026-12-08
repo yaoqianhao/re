@@ -345,3 +345,27 @@ fn mdex_d4_slot_bounds_and_envelope_nonnegative() {
         assert!(v <= 1.0 + 1e-6, "envelope 不得超 1：t={t}");
     }
 }
+
+#[test]
+fn mdex_d5_trigger_time_table_roundtrip() {
+    // D5：一次性触发时刻按材质名+槽位记录，未触发为 f32::MIN。
+    use r3e_core::mdex_triggered_time_cpu;
+    let mut scene = Scene::new();
+    assert!(scene.upsert_scene_material(SceneMaterialDecl {
+        name: "hit".to_string(),
+        ..Default::default()
+    }));
+    assert_eq!(scene.material_trigger_times("hit"), [f32::MIN; 12]);
+    assert!(scene.set_material_trigger_time("hit", 0, 12.5));
+    assert_eq!(scene.material_trigger_times("hit")[0], 12.5);
+    assert!(!scene.set_material_trigger_time("typo", 0, 1.0));
+    assert!(!scene.set_material_trigger_time("hit", 12, 1.0));
+
+    // 未触发时用绝对时间，与 D4 一致；触发后用相对时间且恒非负。
+    assert_eq!(mdex_triggered_time_cpu(10.0, f32::MIN), 10.0);
+    assert_eq!(mdex_triggered_time_cpu(15.0, 12.5), 2.5);
+    assert_eq!(mdex_triggered_time_cpu(10.0, 12.5), 0.0, "触发前不得为负");
+
+    scene.reset_material_trigger_times("hit");
+    assert_eq!(scene.material_trigger_times("hit"), [f32::MIN; 12]);
+}

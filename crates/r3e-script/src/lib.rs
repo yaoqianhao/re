@@ -2030,6 +2030,7 @@ mod scene_binding_tests {
                 speed,
                 wave,
                 phase,
+                trigger_now,
             }) => {
                 assert_eq!(material, "glow");
                 assert_eq!(slot, 0);
@@ -2037,6 +2038,7 @@ mod scene_binding_tests {
                 assert!((speed.unwrap() - 2.0).abs() < 1e-6);
                 assert_eq!(wave, Some(1));
                 assert!((phase.unwrap() - 0.25).abs() < 1e-6);
+                assert!(!trigger_now, "常规 set 不该重置触发时刻");
             }
             other => panic!("应排入 MaterialSetChannel，实际: {other:?}"),
         }
@@ -2045,11 +2047,16 @@ mod scene_binding_tests {
         assert!(eval_bool(&mut h, "pulse_material(\"glow\", 0, 2.0, 4.0)"));
         match h.take_scene_command() {
             Some(SceneCommand::MaterialSetChannel {
-                wave, phase, amp, ..
+                wave,
+                phase,
+                amp,
+                trigger_now,
+                ..
             }) => {
                 assert_eq!(wave, Some(5));
                 assert_eq!(phase, Some(0.0));
                 assert_eq!(amp, Some(2.0));
+                assert!(trigger_now, "pulse_material 必须打触发标志");
             }
             other => panic!("应排入 envelope MaterialSetChannel，实际: {other:?}"),
         }

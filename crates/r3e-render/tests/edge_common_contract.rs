@@ -66,7 +66,7 @@ fn body(src: &str, name: &str, aliases: &[(&str, &str)]) -> String {
 }
 
 #[test]
-fn common_has_all_thirteen_primitives() {
+fn common_has_all_fourteen_primitives() {
     for name in [
         "edge_sd_rounded_box",
         "edge_coverage",
@@ -81,6 +81,7 @@ fn common_has_all_thirteen_primitives() {
         "mdex_wave",
         "mdex_channel",
         "mdex_hue_rotate",
+        "mdex_triggered_time",
     ] {
         assert!(
             COMMON.contains(&format!("fn {}(", name)),
@@ -92,7 +93,7 @@ fn common_has_all_thirteen_primitives() {
 #[test]
 fn common_parses_with_naga() {
     match naga::front::wgsl::parse_str(COMMON) {
-        Ok(module) => assert_eq!(module.functions.len(), 13, "真源应恰好十三个纯函数"),
+        Ok(module) => assert_eq!(module.functions.len(), 14, "真源应恰好十四个纯函数"),
         Err(e) => panic!("edge_common.wgsl 解析失败：\n{}", e.emit_to_string(COMMON)),
     }
 }
@@ -275,7 +276,7 @@ fn main_shader_rim_uses_reserved_alpha_slots() {
         "shader.wgsl 的 RIM 叠加段被改动或缺失：{rim_lines:?}"
     );
     // alpha.x 的静态值仍是槽 3 的 base，不得挪位。
-    assert!(MAIN.contains("let dyn_alpha = mdex_channel(u_material.channels[3], mdex_time)"));
+    assert!(MAIN.contains("let dyn_alpha = mdex_channel(u_material.channels[3], mdex_time_3)"));
 }
 
 #[test]
@@ -458,7 +459,7 @@ fn dynamic_dissolve_time_drive_and_camera_layout() {
 #[test]
 fn mdex_primitives_match_main_shader() {
     // MDEX1/MDEX2 在 shader.wgsl 内嵌（D2 接线），函数名与真源一致，无别名。
-    for name in ["mdex_wave", "mdex_channel", "mdex_hue_rotate"] {
+    for name in ["mdex_wave", "mdex_channel", "mdex_hue_rotate", "mdex_triggered_time"] {
         assert_eq!(
             body(MAIN, name, &[]),
             body(COMMON, name, &[]),

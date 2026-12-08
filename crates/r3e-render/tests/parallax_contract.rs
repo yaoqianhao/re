@@ -52,6 +52,7 @@ fn strength_written_to_params_w() {
         0.05,
         0.0,
         [[0.0; 4]; 12],
+        [f32::MIN; 12],
     );
     assert!((uniform.params[3] - 0.08).abs() < 1e-6, "强度应写进 params.w");
     assert_eq!(uniform.params2, [1.0, 0.0, 0.0, 0.0], "params2 布局不变");
@@ -80,6 +81,7 @@ fn build_full_sanitizes_strength() {
             0.05,
             0.0,
             [[0.0; 4]; 12],
+            [f32::MIN; 12],
         );
         assert_eq!(u.params[3], 0.0, "非法强度 {bad} 应归零");
     }
@@ -100,6 +102,7 @@ fn build_full_sanitizes_strength() {
         0.05,
         0.0,
         [[0.0; 4]; 12],
+        [f32::MIN; 12],
     );
     assert_eq!(u.params[3], PARALLAX_STRENGTH_MAX, "超上限应夹紧");
 }
@@ -159,7 +162,7 @@ fn shader_applies_parallax_to_all_samples() {
     let _ = parsed(); // naga 解析通过即语法合法
     // D5：视差强度经 MDEX 槽 10 求值（base 来自 params.w），零通道时逐像素等价旧行为。
     assert!(
-        SHADER.contains("let dyn_parallax = mdex_channel(u_material.channels[10], mdex_time)")
+        SHADER.contains("let dyn_parallax = mdex_channel(u_material.channels[10], mdex_time_10)")
             && SHADER.contains("let parallax_strength = dyn_parallax"),
         "视差强度应经 MDEX 槽 10 读 params.w 的静态值"
     );
