@@ -118,6 +118,13 @@ impl Scene {
         scene.occlusion = file.occlusion.unwrap_or_default().sanitized();
         // HDR 反射探针：缺段 = None（沿用解析 IBL），有段则收敛路径与旋钮
         scene.environment_map = file.environment_map.map(|m| m.sanitized());
+        // G4-P1：局部探针逐个收敛，超上限截断（与 shader 的 8 槽容量对齐）。
+        scene.probes = file
+            .probes
+            .into_iter()
+            .take(MAX_SCENE_PROBES)
+            .map(|p| p.sanitized())
+            .collect();
         // 局部光源：逐盏收敛 + 按 key 去重（后者覆盖前者），超上限的截断。
         // 空 key 是无效光源（脚本 / RPC 拿不到它），直接跳过而不是静默塞个默认名。
         for light in file.lights {
@@ -225,6 +232,7 @@ impl Scene {
             } else {
                 Some(self.physics.clone())
             },
+            probes: self.probes.clone(),
             assets: self.assets.clone(),
             texts: self.texts.clone(),
             ui: self.ui.clone(),

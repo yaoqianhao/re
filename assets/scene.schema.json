@@ -2215,6 +2215,60 @@
       },
       "type": "object"
     },
+    "SceneProbe": {
+      "description": "G4-P1：场景级局部反射探针。\n\n`environment_map` 仍是索引 0 的**全局兜底探针**；这里是叠加的局部探针，\n片元按世界位置选最近若干个平滑混合。`#[serde(default)]` 保证老场景零迁移。",
+      "properties": {
+        "intensity": {
+          "default": 1.0,
+          "description": "相对全局探针强度的倍率，缺省 1。",
+          "format": "float",
+          "type": "number"
+        },
+        "lodBias": {
+          "default": 0.0,
+          "description": "该探针的镜面 LOD 偏移（正=更糊，负=更清晰），夹到 [-4, 4]。",
+          "format": "float",
+          "type": "number"
+        },
+        "name": {
+          "default": "",
+          "description": "唯一名字（仅作诊断/编辑器寻址）。",
+          "type": "string"
+        },
+        "position": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "探针中心（世界坐标，单位米）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "radius": {
+          "default": 1.0,
+          "description": "影响半径；混合权重按 `distance/radius` 衰减。`>0`，否则视为无效。",
+          "format": "float",
+          "type": "number"
+        },
+        "source": {
+          "$ref": "#/$defs/EnvironmentMapSettings",
+          "default": {
+            "enabled": true,
+            "face_size": 128,
+            "intensity": 1.0,
+            "mip_levels": 6
+          },
+          "description": "HDR 源文件（equirect 或六面）。复用 EnvironmentMapSettings，\n只取 equirect/faces/face_size/mip_levels/intensity，忽略 enabled。"
+        }
+      },
+      "type": "object"
+    },
     "ScreenText": {
       "description": "一条屏幕空间文本。\n\n这些字段全部来自场景文件 / 脚本，渲染层每帧按当前值重新排版 —— 场景是唯一真源。",
       "properties": {
@@ -3080,6 +3134,13 @@
         }
       ],
       "description": "HDR 后处理链（扩展十三）。缺省表示直通（曝光 0 / 不调色 / 无泛光 / 无 FXAA），\n画面与「没有 postfx 段」的旧场景逐像素一致。"
+    },
+    "probes": {
+      "description": "G4-P1：局部反射探针表。空表示只有上面的全局探针，画面与旧场景逐像素一致。",
+      "items": {
+        "$ref": "#/$defs/SceneProbe"
+      },
+      "type": "array"
     },
     "spawns": {
       "description": "出生点声明（M1-S4-B）：导航验证的起点来源。空表示场景没有声明出生点，\n导航层只能按「调用方给的起点」判定可达性。**不新增节点种类**——出生点不是物件。",

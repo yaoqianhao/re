@@ -126,6 +126,17 @@ impl Renderer {
             fog_volumes: super::pack_fog_volumes(&scene.fog_volumes).1,
             // 动态消融：x = 场景时间（秒），material.edge.w>0 时据此自动推进阈值。
             frame_time: [scene.time.max(0.0), 0.0, 0.0, 0.0],
+            // G4-P1：局部探针数组。data[i] = [px,py,pz,radius, intensity,lodBias,_,_]
+            // → shader 的 2 个 vec4。probe_data 为空时 probe_meta.x=0 → 走旧单探针路径。
+            probe_meta: [self.probe_data.len() as f32, 0.0, 0.0, 0.0],
+            probes: {
+                let mut packed = [[0.0_f32; 4]; 16];
+                for (slot, d) in self.probe_data.iter().take(8).enumerate() {
+                    packed[slot * 2] = [d[0], d[1], d[2], d[3]];
+                    packed[slot * 2 + 1] = [d[4], d[5], 0.0, 0.0];
+                }
+                packed
+            },
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));

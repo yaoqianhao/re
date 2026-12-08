@@ -43,6 +43,10 @@ pub(crate) struct MaterialCache {
     pub(crate) env_cube: wgpu::TextureView,
     /// 兜底黑立方体（卸载探针时用它填回 binding 6）。
     pub(crate) fallback_env_cube: wgpu::TextureView,
+    /// G4-P1：局部探针立方体数组视图（layer 0 = 全局探针，1..N = 局部）。
+    pub(crate) env_cube_array: wgpu::TextureView,
+    /// G4-P1：兜底 cube array（没有局部探针时填 binding 9）。
+    pub(crate) fallback_env_cube_array: wgpu::TextureView,
     pub(crate) materials: HashMap<MaterialKey, GpuMaterial>,
     pub(crate) textures: HashMap<(AssetId, u32, TextureColorSpace), wgpu::TextureView>,
     pub(crate) max_texture_dim: u32,
@@ -142,6 +146,17 @@ impl MaterialCache {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // G4-P1：局部探针 cube array。`Rgba16Float` 线性过滤，与 binding 6 同格式。
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::CubeArray,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -175,6 +190,8 @@ impl MaterialCache {
         let flat_normal = create_flat_normal_texture(device, queue);
         let env_cube = create_black_cube_texture(device, queue);
         let fallback_env_cube = env_cube.clone();
+        let env_cube_array = create_black_cube_array_texture(device, queue);
+        let fallback_env_cube_array = env_cube_array.clone();
 
         let mut cache = Self {
             layout,
@@ -184,6 +201,8 @@ impl MaterialCache {
             flat_normal,
             env_cube,
             fallback_env_cube,
+            env_cube_array,
+            fallback_env_cube_array,
             materials: HashMap::new(),
             textures: HashMap::new(),
             max_texture_dim: 8192,
@@ -206,6 +225,19 @@ impl MaterialCache {
     /// 扩展二十三：卸探针，回到兜底黑立方体。同样清空材质缓存。
     pub(crate) fn reset_env_cube(&mut self) {
         self.env_cube = self.fallback_env_cube.clone();
+        self.materials.clear();
+    }
+
+    /// G4-P1：设置局部探针 cube array（layer 0 必须是全局探针副本）。
+    /// 与 set_env_cube 同理，换图要清空材质缓存重建 bind group。
+    pub(crate) fn set_env_cube_array(&mut self, view: wgpu::TextureView) {
+        self.env_cube_array = view;
+        self.materials.clear();
+    }
+
+    /// G4-P1：卸局部探针，回到兜底数组。
+    pub(crate) fn reset_env_cube_array(&mut self) {
+        self.env_cube_array = self.fallback_env_cube_array.clone();
         self.materials.clear();
     }
 
@@ -439,6 +471,11 @@ impl MaterialCache {
                 wgpu::BindGroupEntry {
                     binding: 8,
                     resource: wgpu::BindingResource::Sampler(&self.repeat_sampler),
+                },
+                // G4-P1：局部探针 cube array。
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&self.env_cube_array),
                 },
             ],
         });

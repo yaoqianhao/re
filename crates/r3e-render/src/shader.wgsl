@@ -35,6 +35,11 @@ struct Camera {
     fog_volumes: array<vec4<f32>, 12>,
     // 动态消融：x = scene.time（秒）；material.edge.w>0 时阈值按 time×speed 自动推进。
     frame_time: vec4<f32>,
+    // G4-P1：区域反射探针。x = 局部探针数（0 时走旧单探针路径），
+    // y = 保留，z = 保留，w = 保留。
+    probe_meta: vec4<f32>,
+    // 每个局部探针 2 个 vec4：position.xyz + radius / intensity + lodBias + 保留 + 保留。
+    probes: array<vec4<f32>, 16>,
 };
 
 @group(0) @binding(0)
@@ -109,6 +114,11 @@ var t_emissive_map: texture_2d<f32>;
 // （存量画面靠它保证 uv 越界不出接缝），平铺时必须走 Repeat 才有正确语义。
 @group(1) @binding(8)
 var s_uv: sampler;
+
+// G4-P1：局部反射探针立方体数组。layer 0 保留给全局探针，
+// layer 1..N 对应 u_camera.probes[0..N]；只有 probe_meta.x > 0 时采样。
+@group(1) @binding(9)
+var t_env_cube_array: texture_cube_array<f32>;
 
 // P4：关节矩阵表。所有蒙皮实例共用一块 storage buffer，实例用 `joint_base`
 // 指出自己那段起点；非蒙皮实例权重全 0，不会读到这些槽位。
@@ -890,11 +900,37 @@ fn env_brdf(roughness: f32, ndv: f32) -> vec2<f32> {
 /// （`roughness × (层数-1)`），粗糙度越大取越糊的层；`Rgba16Float` 立方体贴图
 /// 走 `textureSampleLevel` 显式给层号，GPU 在相邻两层之间做三线性插值。
 /// 强度只乘在镜面项上（与 `EnvironmentMapSettings::intensity` 的语义一致）。
-fn probe_specular(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
+fn probe_specular(dir: vec3<f32>, roughness: f32, world_pos: vec3<f32>) -> vec3<f32> {
     let levels = max(u_camera.env_probe.y, 1.0);
     let lod = clamp(roughness, 0.0, 1.0) * (levels - 1.0);
-    let sampled = textureSampleLevel(t_env_cube, s_base_color, dir, lod);
-    return max(sampled.rgb, vec3<f32>(0.0)) * u_camera.env_probe.z;
+    // 零迁移：没有局部探针时走原有单 cube 路径，逐像素与旧版一致。
+    if u_camera.probe_meta.x < 0.5 {
+        let sampled = textureSampleLevel(t_env_cube, s_base_color, dir, lod);
+        return max(sampled.rgb, vec3<f32>(0.0)) * u_camera.env_probe.z;
+    }
+    // G4-P1：全局探针（layer 0）作为兜底，权重 1。
+    var sum = textureSampleLevel(t_env_cube_array, s_base_color, dir, 0u, lod).rgb
+        * u_camera.env_probe.z;
+    var weight_sum = 1.0;
+    // 粗糙度感知降权，与 core::roughness_probe_factor 逐字同源。
+    let rough_factor = 1.0 - 0.5 * clamp(roughness, 0.0, 1.0);
+    let count = min(u32(u_camera.probe_meta.x), 8u);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let center = u_camera.probes[i * 2u].xyz;
+        let radius = max(u_camera.probes[i * 2u].w, 1e-3);
+        let extra = u_camera.probes[i * 2u + 1u];
+        let d = distance(world_pos, center) / radius;
+        if d >= 1.0 { continue; }
+        // smoothstep 平滑核，与 core::probe_weight 逐字同源。
+        let t = d * d * (3.0 - 2.0 * d);
+        let w = (1.0 - t) * extra.x * rough_factor;
+        if w <= 0.0 { continue; }
+        let probe_lod = clamp(lod + extra.y, 0.0, levels - 1.0);
+        let sampled = textureSampleLevel(t_env_cube_array, s_base_color, dir, i + 1u, probe_lod);
+        sum = sum + max(sampled.rgb, vec3<f32>(0.0)) * w;
+        weight_sum = weight_sum + w;
+    }
+    return sum / max(weight_sum, 1e-4);
 }
 
 // ---------------- Cook-Torrance 直接光照 ----------------
@@ -1312,7 +1348,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // 分支条件是 uniform 常量，同一次 draw 内所有像素走同一条路径，没有散度代价。
         var env_specular = env_radiance(dominant, roughness);
         if u_camera.env_probe.x > 0.5 {
-            env_specular = probe_specular(reflect_dir, roughness);
+            env_specular = probe_specular(reflect_dir, roughness, in.world_position);
         }
         let specular_ibl = env_specular * (f0 * ab.x + ab.y);
         ambient_term = (diffuse_ibl + specular_ibl) * u_camera.env_zenith.w;

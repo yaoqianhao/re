@@ -135,6 +135,10 @@ pub(crate) struct CameraUniform {
     pub(crate) fog_volumes: [[f32; 4]; MAX_FOG_VOLUMES * 3],
     /// 动态消融时间：x = scene.time（秒），y/z/w 保留。缺省 0 = 不推进。
     pub(crate) frame_time: [f32; 4],
+    // G4-P1：x = 局部探针数，其余保留。0 = 走旧单探针路径（零迁移）。
+    pub(crate) probe_meta: [f32; 4],
+    // G4-P1：每个探针 2 个 vec4：position.xyz+radius / intensity+lodBias+保留+保留。
+    pub(crate) probes: [[f32; 4]; 16],
 }
 
 /// 把场景雾体积打包成 uniform。关闭态 / 超上限的体积被过滤，count 写实际数量。
@@ -215,6 +219,8 @@ impl Default for CameraUniform {
             fog_volume_count: [0.0; 4],
             fog_volumes: [[0.0; 4]; MAX_FOG_VOLUMES * 3],
             frame_time: [0.0; 4],
+            probe_meta: [0.0; 4],
+            probes: [[0.0; 4]; 16],
         }
     }
 }
@@ -460,8 +466,8 @@ mod fog_tests {
     #[test]
     fn camera_uniform_fog_tail_size_and_neutral_default() {
         // 368 + 3 vec4 场景雾(48) + 13 vec4 B6 雾体积(208) + 1 vec4 frame_time(16)
-        // = 640；16 字节对齐。
-        assert_eq!(std::mem::size_of::<CameraUniform>(), 640);
+        // = 912（+ G4-P1 探针 17 vec4 = 272）；16 字节对齐。
+        assert_eq!(std::mem::size_of::<CameraUniform>(), 912);
         assert_eq!(std::mem::size_of::<CameraUniform>() % 16, 0);
         let d = CameraUniform::default();
         // 动态消融时间缺省 0：无时间驱动时旧画面逐像素一致。
@@ -501,5 +507,24 @@ mod fog_tests {
             .collect();
         let (count, _) = pack_fog_volumes(&many);
         assert_eq!(count[0], MAX_FOG_VOLUMES as f32);
+    }
+}
+
+#[cfg(test)]
+mod g4_p1_probe_tests {
+    use super::*;
+
+    #[test]
+    fn g4_p1_camera_uniform_probe_tail() {
+        // 17 vec4 探针字段追加在末尾：旧字段偏移不动，总长 912。
+        assert_eq!(std::mem::size_of::<CameraUniform>(), 912);
+        let d = CameraUniform::default();
+        assert_eq!(d.probe_meta, [0.0; 4], "缺省 0 个探针 → 走旧单探针路径");
+        assert_eq!(d.probes, [[0.0; 4]; 16]);
+        let base = &d as *const CameraUniform as usize;
+        let meta = &d.probe_meta as *const [f32; 4] as usize;
+        let probes = &d.probes as *const [[f32; 4]; 16] as usize;
+        assert_eq!(meta - base, 640, "probe_meta 应紧跟 frame_time 之后");
+        assert_eq!(probes - meta, 16);
     }
 }

@@ -144,12 +144,12 @@ fn specular_branch_falls_back_to_analytic_sky() {
     );
     assert!(
         body.contains("env_radiance(dominant, roughness)")
-            && body.contains("probe_specular(reflect_dir, roughness)"),
+            && body.contains("probe_specular(reflect_dir, roughness, in.world_position)"),
         "未激活时走 env_radiance、激活时走 probe_specular"
     );
     // 默认值：解析天空在前，探针赋值在后（赋值顺序反了等于探针永远不生效）
     let default_at = body.find("env_radiance(dominant, roughness)").unwrap();
-    let branch_at = body.find("probe_specular(reflect_dir, roughness)").unwrap();
+    let branch_at = body.find("probe_specular(reflect_dir, roughness, in.world_position)").unwrap();
     assert!(
         default_at < branch_at,
         "env_radiance 必须是默认值，探针只能覆盖它"
@@ -291,4 +291,36 @@ fn renderer_src() -> &'static str {
             .collect::<Vec<_>>()
             .join("\n")
     })
+}
+
+/// G4-P1：区域探针混合的四处契约——camera 字段、cube array 绑定、
+/// 采样参数顺序（index 在前、lod 在后）、与 core 同源的 smoothstep 权重。
+#[test]
+fn g4_p1_zone_probe_shader_contract() {
+    // naga 能解析 + 验证（texture_cube_array 采样索引必须是整数标量且排第 4 位）。
+    let module = parsed_module();
+    let mut validator = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    );
+    validator.validate(&module).unwrap_or_else(|e| panic!("G4-P1 shader 验证失败：{e}"));
+
+    assert!(SHADER.contains("var t_env_cube_array: texture_cube_array<f32>;"));
+    assert!(SHADER.contains("@group(1) @binding(9)"));
+    assert!(SHADER.contains("probe_meta: vec4<f32>"));
+    assert!(SHADER.contains("probes: array<vec4<f32>, 16>"));
+    // 零迁移：probe_meta.x < 0.5 时必须走旧单 cube 路径。
+    assert!(SHADER.contains("if u_camera.probe_meta.x < 0.5"));
+    // 采样顺序：array_index（整数）在 lod 之前（wgpu30/naga 的实际签名）。
+    assert!(SHADER.contains("s_base_color, dir, 0u, lod"));
+    assert!(!SHADER.contains("dir, lod, 0.0"), "不能把 index 放 lod 之后");
+
+    // CPU 与 shader 的 smoothstep 权重逐点一致。
+    for d in [0.0_f32, 0.25, 0.5, 0.75, 1.0, 1.5] {
+        let cpu = r3e_core::probe_weight(d, 1.0);
+        let t = d * d * (3.0 - 2.0 * d);
+        let shader = if d >= 1.0 || d < 0.0 { 0.0 } else { 1.0 - t };
+        assert!((cpu - shader).abs() < 1e-6, "d={d} CPU/SHADER 权重不一致");
+    }
+    assert_eq!(r3e_core::MAX_SCENE_PROBES, 8);
 }

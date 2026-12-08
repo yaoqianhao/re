@@ -170,6 +170,11 @@ pub struct Renderer {
     /// `None` = 没有探针，着色器 `env_probe.x = 0`，镜面走解析天空（画面与扩展十二一致）。
     /// `Some` 里握着 GPU 立方体的所有权（view 已交给材质缓存）与本帧统计。
     pub(crate) env_probe: Option<EnvProbeGpu>,
+    /// G4-P1：局部探针 cube array 的所有者。view 已交给材质缓存，这里保活纹理。
+    pub(crate) probe_array_texture: Option<wgpu::Texture>,
+    /// G4-P1：当前生效的局部探针参数（position.xyz+radius / intensity+lodBias），
+    /// 每帧填进 CameraUniform，索引与 array layer 1..N 对应。
+    pub(crate) probe_data: Vec<[f32; 8]>,
     /// 扩展二十五：遮挡体的层级树缓存。
     ///
     /// 拓扑（父子关系）随场景结构走，只在 `Scene::layout_version` 前进时重建；

@@ -353,6 +353,8 @@ pub struct EngineApp {
     /// 上次**加载失败**的探针配置。用同一份配置再试只会再失败一次，
     /// 记在这里就能保证坏图只在切换时刷一条日志，而不是每帧一条。
     env_map_error: Option<r3e_core::envmap::EnvironmentMapSettings>,
+    /// G4-P1：已应用的局部探针配置。等于场景当前值时不重做预滤波（昂贵）。
+    applied_probes: Vec<r3e_core::envmap::SceneProbe>,
     /// 地形上 GPU 的接线器（M2-C03b）：装配与判重都在 `terrain_draw`。
     terrain_draw: TerrainDrawer,
 }
@@ -678,6 +680,7 @@ impl EngineApp {
             capture_done: false,
             applied_env_map: None,
             env_map_error: None,
+            applied_probes: Vec::new(),
             terrain_draw: TerrainDrawer::default(),
         }
     }
@@ -1030,6 +1033,7 @@ impl EngineApp {
         // 反射探针（扩展二十三）：必须在 render 之前同步。配置没变就什么都不做，
         // 因此未配置探针的场景这一步恒为空转，画面与扩展十二逐像素一致。
         self.sync_env_probe();
+        self.sync_local_probes();
         self.sync_terrain_draw();
 
         let mut quality_render_error = None;
@@ -1191,6 +1195,91 @@ impl EngineApp {
             [eye.x, eye.z],
             &scene.terrain,
         );
+    }
+
+    /// G4-P1：把场景的局部探针表同步到渲染器的 cube array。
+    ///
+    /// 约束（P1）：必须有全局 `environment_map` 作为 layer 0 兜底，且所有局部探针
+    /// 的 face_size / mip_levels 与全局一致（cube array 每层同尺寸）。配置没变
+    /// 就什么都不做——预滤波是几百毫秒的重活。
+    fn sync_local_probes(&mut self) {
+        let (global, locals) = {
+            let scene = self.scene.borrow();
+            (
+                scene.environment_map.as_ref().map(|m| m.clone().sanitized()),
+                scene.probes.clone(),
+            )
+        };
+        let Some(global) = global else {
+            if !self.applied_probes.is_empty() || self.renderer.as_ref().map_or(false, |r| r.has_probe_array()) {
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.clear_probe_array();
+                }
+                self.applied_probes.clear();
+                log::info!("局部探针已卸载：没有全局探针作为兜底");
+            }
+            return;
+        };
+        if self.applied_probes == locals {
+            return;
+        }
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        if locals.is_empty() {
+            renderer.clear_probe_array();
+            self.applied_probes.clear();
+            return;
+        }
+
+        let base_dir = self
+            .assets_root
+            .clone()
+            .or_else(|| self.scene_path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."));
+
+        // layer 0 = 全局探针；用已加载的全局配置重新构造 source（复用缓存）。
+        let mut sources = Vec::with_capacity(1 + locals.len());
+        let mut data = Vec::with_capacity(1 + locals.len());
+        if let Ok(pf) = load_env_probe(&global, &base_dir) {
+            sources.push(r3e_render::EnvProbeSource::from_settings(pf, &global));
+            data.push([0.0_f32; 8]);
+        } else {
+            log::warn!("G4-P1：全局探针加载失败，跳过局部探针数组");
+            renderer.clear_probe_array();
+            self.applied_probes.clear();
+            return;
+        }
+
+        let mut ok = true;
+        for probe in &locals {
+            let mut settings = probe.source.clone().sanitized();
+            // cube array 每层同尺寸：强制对齐全局探针的 face_size / mip_levels。
+            settings.face_size = global.face_size;
+            settings.mip_levels = global.mip_levels;
+            match load_env_probe(&settings, &base_dir) {
+                Ok(pf) => {
+                    sources.push(r3e_render::EnvProbeSource::from_settings(pf, &settings));
+                    data.push([
+                        probe.position[0], probe.position[1], probe.position[2], probe.radius,
+                        probe.intensity, probe.lod_bias, 0.0, 0.0,
+                    ]);
+                }
+                Err(e) => {
+                    log::warn!("G4-P1：局部探针 `{}` 加载失败（{e}）：整组跳过", probe.name);
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            renderer.set_probe_array(&sources, &data);
+            self.applied_probes = locals;
+            log::info!("G4-P1：局部探针数组已装载 {} 个", self.applied_probes.len());
+        } else {
+            renderer.clear_probe_array();
+            self.applied_probes.clear();
+        }
     }
 
     /// 反射探针（扩展二十三）：把场景的 `environment_map` 段同步到渲染器。

@@ -1286,3 +1286,171 @@ mod tests {
         assert_eq!(sparse.faces.unwrap().len(), 2);
     }
 }
+
+// ---------------------------------------------------------------------------
+// G4-P1：区域反射探针（多探针 + 位置/半径 + 平滑混合）
+// ---------------------------------------------------------------------------
+
+/// 局部探针数量上限。与 shader 的 `probes: array<vec4<f32>, 2*8>` 对应。
+pub const MAX_SCENE_PROBES: usize = 8;
+
+/// G4-P1：场景级局部反射探针。
+///
+/// `environment_map` 仍是索引 0 的**全局兜底探针**；这里是叠加的局部探针，
+/// 片元按世界位置选最近若干个平滑混合。`#[serde(default)]` 保证老场景零迁移。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SceneProbe {
+    /// 唯一名字（仅作诊断/编辑器寻址）。
+    pub name: String,
+    /// 探针中心（世界坐标，单位米）。
+    pub position: [f32; 3],
+    /// 影响半径；混合权重按 `distance/radius` 衰减。`>0`，否则视为无效。
+    pub radius: f32,
+    /// HDR 源文件（equirect 或六面）。复用 EnvironmentMapSettings，
+    /// 只取 equirect/faces/face_size/mip_levels/intensity，忽略 enabled。
+    pub source: EnvironmentMapSettings,
+    /// 相对全局探针强度的倍率，缺省 1。
+    pub intensity: f32,
+    /// 该探针的镜面 LOD 偏移（正=更糊，负=更清晰），夹到 [-4, 4]。
+    pub lod_bias: f32,
+}
+
+impl Default for SceneProbe {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            position: [0.0; 3],
+            radius: 1.0,
+            source: EnvironmentMapSettings::default(),
+            intensity: 1.0,
+            lod_bias: 0.0,
+        }
+    }
+}
+
+impl SceneProbe {
+    /// 与场景其他数据同口径的收敛：非有限归零/缺省、半径与强度夹到合法区间。
+    pub fn sanitized(self) -> Self {
+        let finite3 = |v: [f32; 3], fallback: [f32; 3]| -> [f32; 3] {
+            [
+                if v[0].is_finite() { v[0] } else { fallback[0] },
+                if v[1].is_finite() { v[1] } else { fallback[1] },
+                if v[2].is_finite() { v[2] } else { fallback[2] },
+            ]
+        };
+        Self {
+            name: self.name.trim().to_string(),
+            position: finite3(self.position, [0.0; 3]),
+            radius: if self.radius.is_finite() {
+                self.radius.clamp(1e-3, 1e6)
+            } else {
+                1.0
+            },
+            source: self.source,
+            intensity: if self.intensity.is_finite() {
+                self.intensity.max(0.0).min(1e4)
+            } else {
+                1.0
+            },
+            lod_bias: if self.lod_bias.is_finite() {
+                self.lod_bias.clamp(-4.0, 4.0)
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
+/// G4-P1：平滑权重核，与 shader 的 `probe_weight` 逐字同源。
+/// `d = distance / radius`：`d>=1` 权重 0，中心权重 1，`smoothstep` 保证边界平滑。
+pub fn probe_weight(d: f32, intensity: f32) -> f32 {
+    if !d.is_finite() || d >= 1.0 || d < 0.0 {
+        return 0.0;
+    }
+    let t = d * d * (3.0 - 2.0 * d);
+    (1.0 - t) * intensity
+}
+
+/// G4-P1：粗糙度感知降权。粗糙表面的高频反射本就该被 mip 抹平，
+/// 局部探针的贡献随粗糙度降低，避免高频噪声与边界闪烁。
+/// 与 shader 的 `roughness_probe_factor` 逐字同源。
+pub fn roughness_probe_factor(roughness: f32) -> f32 {
+    let r = roughness.clamp(0.0, 1.0);
+    1.0 - 0.5 * r
+}
+
+/// G4-P1：把一组距离/半径/强度折算成归一化混合权重（含全局兜底权重 1）。
+/// 返回 `Vec<(weight, lod_bias)>`，长度 = 局部探针数，权重可直接与全局探针混合。
+pub fn probe_blend_weights(
+    world_pos: [f32; 3],
+    probes: &[SceneProbe],
+    roughness: f32,
+) -> Vec<(f32, f32)> {
+    let rough_factor = roughness_probe_factor(roughness);
+    probes
+        .iter()
+        .map(|p| {
+            let dx = world_pos[0] - p.position[0];
+            let dy = world_pos[1] - p.position[1];
+            let dz = world_pos[2] - p.position[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            let w = probe_weight(dist / p.radius, p.intensity) * rough_factor;
+            (w, p.lod_bias)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod g4_p1_probe_tests {
+    use super::*;
+
+    #[test]
+    fn g4_p1_weight_smoothstep_and_bounds() {
+        assert_eq!(probe_weight(0.0, 1.0), 1.0, "中心权重满");
+        assert_eq!(probe_weight(1.0, 1.0), 0.0, "边界权重 0");
+        assert_eq!(probe_weight(1.5, 1.0), 0.0, "范围外权重 0");
+        assert_eq!(probe_weight(f32::NAN, 1.0), 0.0, "NaN 权重 0");
+        let mid = probe_weight(0.5, 1.0);
+        assert!((mid - 0.5).abs() < 1e-6, "smoothstep 中点应 0.5：{mid}");
+        assert_eq!(probe_weight(0.5, 0.4), mid * 0.4, "intensity 线性缩放");
+    }
+
+    #[test]
+    fn g4_p1_roughness_factor_and_blend() {
+        assert_eq!(roughness_probe_factor(0.0), 1.0, "镜面不降权");
+        assert_eq!(roughness_probe_factor(1.0), 0.5, "粗糙降权一半");
+        let probes = vec![
+            SceneProbe { position: [0.0, 0.0, 0.0], radius: 2.0, intensity: 1.0, ..Default::default() },
+            SceneProbe { position: [10.0, 0.0, 0.0], radius: 2.0, ..Default::default() },
+        ];
+        let w = probe_blend_weights([0.0, 0.0, 0.0], &probes, 0.0);
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0].0, 1.0, "位于探针中心：满权重");
+        assert_eq!(w[1].0, 0.0, "远处探针：零权重");
+        let w_rough = probe_blend_weights([0.0, 0.0, 0.0], &probes, 1.0);
+        assert!((w_rough[0].0 - 0.5).abs() < 1e-6, "粗糙时权重减半");
+    }
+
+    #[test]
+    fn g4_p1_probe_sanitizes_and_json_roundtrip() {
+        let p = SceneProbe {
+            name: "  zone  ".to_string(),
+            position: [f32::NAN, 1.0, 2.0],
+            radius: -3.0,
+            intensity: -1.0,
+            lod_bias: 99.0,
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(p.name, "zone");
+        assert_eq!(p.position[0], 0.0);
+        assert!(p.radius > 0.0);
+        assert_eq!(p.intensity, 0.0);
+        assert_eq!(p.lod_bias, 4.0);
+
+        let json = serde_json::to_string(&p).unwrap();
+        let back: SceneProbe = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, p);
+    }
+}
