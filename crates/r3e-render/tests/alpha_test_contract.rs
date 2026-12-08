@@ -195,9 +195,11 @@ fn cutoff_distinguishes_scene_material_key() {
 #[test]
 fn shader_implements_alpha_test() {
     let _ = parsed();
+    // D5：阈值经 MDEX 槽 3 求值（base 来自 alpha.x），零通道时逐像素等价旧行为。
     assert!(
-        SHADER.contains("let alpha_cutoff = u_material.alpha.x"),
-        "shader 必须读 alpha.x 作为阈值"
+        SHADER.contains("let dyn_alpha = mdex_channel(u_material.channels[3], mdex_time)")
+            && SHADER.contains("let alpha_cutoff = dyn_alpha"),
+        "shader 必须经 MDEX 槽 3 读 alpha 阈值"
     );
     assert!(
         SHADER.contains("if alpha_cutoff > 0.0 && surface_alpha < alpha_cutoff"),

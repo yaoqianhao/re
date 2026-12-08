@@ -66,7 +66,7 @@ fn body(src: &str, name: &str, aliases: &[(&str, &str)]) -> String {
 }
 
 #[test]
-fn common_has_all_twelve_primitives() {
+fn common_has_all_thirteen_primitives() {
     for name in [
         "edge_sd_rounded_box",
         "edge_coverage",
@@ -80,6 +80,7 @@ fn common_has_all_twelve_primitives() {
         "edge_inset_mask",
         "mdex_wave",
         "mdex_channel",
+        "mdex_hue_rotate",
     ] {
         assert!(
             COMMON.contains(&format!("fn {}(", name)),
@@ -91,7 +92,7 @@ fn common_has_all_twelve_primitives() {
 #[test]
 fn common_parses_with_naga() {
     match naga::front::wgsl::parse_str(COMMON) {
-        Ok(module) => assert_eq!(module.functions.len(), 12, "真源应恰好十二个纯函数"),
+        Ok(module) => assert_eq!(module.functions.len(), 13, "真源应恰好十三个纯函数"),
         Err(e) => panic!("edge_common.wgsl 解析失败：\n{}", e.emit_to_string(COMMON)),
     }
 }
@@ -257,13 +258,15 @@ fn rim_primitive_matches_main_shader() {
 fn main_shader_rim_uses_reserved_alpha_slots() {
     // RIM 走 alpha.yzw 保留位，默认 0 时整段跳过（零迁移）。
     // 按行归一化，避免 CRLF/LF 差异造成假阴性。
+    // D5 补齐后：RIM 强度/幂次走 MDEX 槽 4/5（dyn_rim / dyn_rim_power），
+    // base 取自静态 alpha.y/z，零通道时逐像素等价旧行为。
     let rim_lines: Vec<&str> = MAIN
         .lines()
         .map(|l| l.trim_end_matches('\r'))
         .filter(|l| {
-            l.contains("if u_material.alpha.y > 0.0")
-                || l.contains("let rim_factor = edge_apply_rim(ndv, u_material.alpha.z)")
-                || l.contains("final_rgb = final_rgb + u_material.emissive.rgb * rim_factor")
+            l.contains("if dyn_rim > 0.0")
+                || l.contains("edge_apply_rim(ndv, dyn_rim_power)")
+                || l.contains("rim_factor * dyn_rim")
         })
         .collect();
     assert_eq!(
@@ -271,8 +274,8 @@ fn main_shader_rim_uses_reserved_alpha_slots() {
         3,
         "shader.wgsl 的 RIM 叠加段被改动或缺失：{rim_lines:?}"
     );
-    // alpha.x 仍是 alphaTest 阈值，不得挪位。
-    assert!(MAIN.contains("let alpha_cutoff = u_material.alpha.x;"));
+    // alpha.x 的静态值仍是槽 3 的 base，不得挪位。
+    assert!(MAIN.contains("let dyn_alpha = mdex_channel(u_material.channels[3], mdex_time)"));
 }
 
 #[test]
@@ -441,7 +444,7 @@ fn dynamic_dissolve_time_drive_and_camera_layout() {
         .map(|l| l.trim_end_matches('\r'))
         .filter(|l| {
             l.contains("u_camera.frame_time.x * u_material.edge.w")
-                || l.contains("let threshold = u_material.edge.y + progress")
+                || l.contains("let threshold = dyn_dissolve + progress")
                 || l.contains("mask = edge_inset_mask(in.uv)")
         })
         .collect();
@@ -455,7 +458,7 @@ fn dynamic_dissolve_time_drive_and_camera_layout() {
 #[test]
 fn mdex_primitives_match_main_shader() {
     // MDEX1/MDEX2 在 shader.wgsl 内嵌（D2 接线），函数名与真源一致，无别名。
-    for name in ["mdex_wave", "mdex_channel"] {
+    for name in ["mdex_wave", "mdex_channel", "mdex_hue_rotate"] {
         assert_eq!(
             body(MAIN, name, &[]),
             body(COMMON, name, &[]),

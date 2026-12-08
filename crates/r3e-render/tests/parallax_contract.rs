@@ -157,7 +157,12 @@ fn scene_decl_to_material_data_keeps_strength() {
 #[test]
 fn shader_applies_parallax_to_all_samples() {
     let _ = parsed(); // naga 解析通过即语法合法
-    assert!(SHADER.contains("u_material.params.w"), "视差强度应读 params.w");
+    // D5：视差强度经 MDEX 槽 10 求值（base 来自 params.w），零通道时逐像素等价旧行为。
+    assert!(
+        SHADER.contains("let dyn_parallax = mdex_channel(u_material.channels[10], mdex_time)")
+            && SHADER.contains("let parallax_strength = dyn_parallax"),
+        "视差强度应经 MDEX 槽 10 读 params.w 的静态值"
+    );
     assert!(
         SHADER.contains("textureSample(t_normal_map, s_uv, uv_tiled).a"),
         "视差高度应取 normal 贴图 A 通道（原始 uv，避免递归）"

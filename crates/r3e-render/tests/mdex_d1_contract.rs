@@ -97,10 +97,11 @@ fn cpu_wave_matches_shader_formula_at_anchors() {
     assert!((mdex_wave_cpu(2, 0.0) + 1.0).abs() < 1e-6, "saw(0)=-1");
     assert_eq!(mdex_wave_cpu(3, 0.0), -1.0, "pulse 前半=-1");
     assert_eq!(mdex_wave_cpu(3, tau * 0.6), 1.0, "pulse 后半=+1");
-    // envelope：t=0 时 exp(0)=1（爆发）；周期末衰减到接近 0，且恒非负。
+    // envelope 一次性：t=0 爆发=1；一个周期后精确归零并保持（不再周期重复）。
     assert!((mdex_wave_cpu(5, 0.0) - 1.0).abs() < 1e-6);
     assert!(mdex_wave_cpu(5, tau * 0.99) < 0.02);
-    assert!(mdex_wave_cpu(5, tau * 0.99) >= 0.0);
+    assert_eq!(mdex_wave_cpu(5, tau * 1.5), 0.0, "一次性：周期后必须恒 0");
+    assert_eq!(mdex_wave_cpu(5, tau * 5.0), 0.0, "一次性：不得重复爆发");
 }
 
 #[test]
@@ -163,4 +164,51 @@ fn d2_pack_with_base_is_neutral_when_no_animations() {
     for ch in with_base {
         assert_eq!(mdex_channel_cpu(ch, 123.0), ch[0]);
     }
+}
+
+#[test]
+fn d5_different_names_static_equal_get_distinct_keys() {
+    // D5 补齐 B：静态参数完全相同、名字不同的两份材质必须分到不同 key，
+    // 否则 runtime 通道覆盖会写进同一份 buffer 互相干扰。
+    let a = SceneMaterialDecl {
+        name: "left".to_string(),
+        roughness: 0.6,
+        ..Default::default()
+    };
+    let b = SceneMaterialDecl {
+        name: "right".to_string(),
+        roughness: 0.6,
+        ..Default::default()
+    };
+    let ka = SceneMaterialKey::new(&a, None);
+    let kb = SceneMaterialKey::new(&b, None);
+    assert_ne!(ka, kb, "不同名字的材质必须不同 key（独立通道 buffer）");
+    // 同名仍相等（含通道变化时不进身份）。
+    let a2 = SceneMaterialDecl {
+        name: "left".to_string(),
+        roughness: 0.6,
+        ..Default::default()
+    };
+    assert_eq!(ka, SceneMaterialKey::new(&a2, None));
+}
+
+#[test]
+fn d5_all_twelve_channels_are_wired_in_shader() {
+    // D5 补齐 A：12 槽必须在 shader 里全部求值，不留"写了 buffer 但 shader 不读"的槽。
+    let shader = include_str!("../src/shader.wgsl");
+    for i in 0..12 {
+        assert!(
+            shader.contains(&format!("u_material.channels[{i}]")),
+            "shader 未接通道槽 {i}"
+        );
+    }
+}
+
+#[test]
+fn d5_envelope_is_one_shot_in_cpu_reference() {
+    // D5 补齐 C：envelope 一个周期后恒 0，不得重复爆发。
+    let tau = std::f32::consts::TAU;
+    assert_eq!(mdex_wave_cpu(5, tau * 1.2), 0.0);
+    assert_eq!(mdex_wave_cpu(5, tau * 3.7), 0.0);
+    assert!(mdex_wave_cpu(5, tau * 0.1) > 0.5, "爆发段仍应明亮");
 }
