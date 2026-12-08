@@ -180,6 +180,9 @@ fn scene_material_table_survives_json_roundtrip() {
         alpha_cutoff: 0.5,
         rim_intensity: 0.0,
         rim_power: 3.0,
+        edge_mode: 0,
+        edge_threshold: 0.0,
+        edge_softness: 0.05,
     }));
     assert!(scene.set_node_material_ref("wall", Some("brick")));
 

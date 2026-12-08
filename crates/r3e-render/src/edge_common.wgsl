@@ -76,3 +76,23 @@ fn edge_depth_outline(center: f32, n: f32, s: f32, e: f32, w: f32, threshold: f3
     let d = max(max(abs(center - n), abs(center - s)), max(abs(center - e), abs(center - w)));
     return smoothstep(threshold, threshold * 2.0, d);
 }
+
+// ---------------------------------------------------------------------------
+// E8 · 消融灼烧带（P10）：溶解边缘的窄带强度。
+// mask ∈ [0,1] 是 E4 噪声覆盖率；threshold 是溶解阈值。返回 [0,1]：
+// 刚要被烧穿的一侧最亮，远离阈值归 0，形成灼烧发光边。
+// ---------------------------------------------------------------------------
+fn edge_burn_band(mask: f32, threshold: f32, width: f32) -> f32 {
+    let d = abs(mask - threshold);
+    let w = max(width, 1e-4);
+    return 1.0 - smoothstep(0.0, w, d);
+}
+
+// ---------------------------------------------------------------------------
+// E9 · 卡通硬边覆盖率（P10）：把软过渡重映射成阶梯。
+// coverage ∈ [0,1]；steps=2 是两档硬边，steps=0/1 退化为直通。
+// ---------------------------------------------------------------------------
+fn edge_toon_coverage(coverage: f32, steps: f32) -> f32 {
+    let n = max(floor(steps), 1.0);
+    return floor(clamp(coverage, 0.0, 1.0) * n + 0.5) / n;
+}

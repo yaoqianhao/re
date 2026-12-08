@@ -27,7 +27,7 @@ fn parsed() -> naga::Module {
 /// 第六个（`alpha`）到 96。既有字段偏移保持不变，旧语义没有被追加破坏。
 #[test]
 fn material_uniform_keeps_its_layout() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 96);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 112);
     assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
     let uniform = MaterialUniform::default();
     let base = &uniform as *const MaterialUniform as usize;

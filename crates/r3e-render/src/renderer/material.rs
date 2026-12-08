@@ -306,6 +306,10 @@ impl MaterialCache {
         let (rim_intensity, rim_power) = scene_material
             .map(|m| m.rim())
             .unwrap_or((0.0, 3.0));
+        // 换边（P10）：场景材质专属，缺省 (0,0,0.05) = 关闭且旧画面逐像素一致。
+        let (edge_mode, edge_threshold, edge_softness) = scene_material
+            .map(|m| m.edge())
+            .unwrap_or((0, 0.0, 0.05));
         let uniform = MaterialUniform::build_full(
             data.base_color,
             data.metallic,
@@ -321,6 +325,9 @@ impl MaterialCache {
             // 造边 RIM（P9）：0 时 shader 一段都不执行，旧画面逐像素一致。
             rim_intensity,
             rim_power,
+            edge_mode,
+            edge_threshold,
+            edge_softness,
         );
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),

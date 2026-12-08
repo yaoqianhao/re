@@ -1866,6 +1866,25 @@
           "format": "float",
           "type": "number"
         },
+        "edgeMode": {
+          "default": 0,
+          "description": "换边模式（P10）：0 = 关闭（缺省），1 = 溶解，2 = 消融灼烧边，3 = 卡通硬边。\n透传到 `MaterialUniform::edge.x`。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "edgeSoftness": {
+          "default": 0.05000000074505806,
+          "description": "换边软度 / 灼烧带宽 / 卡通档数（P10）。透传到 `MaterialUniform::edge.z`。",
+          "format": "float",
+          "type": "number"
+        },
+        "edgeThreshold": {
+          "default": 0.0,
+          "description": "换边阈值 / 溶解进度（P10）：0..1。透传到 `MaterialUniform::edge.y`。",
+          "format": "float",
+          "type": "number"
+        },
         "emissive": {
           "default": [
             0.0,

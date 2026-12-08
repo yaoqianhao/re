@@ -130,6 +130,10 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
         // 场景 JSON 的 postfx.edge 与材质 rim* 字段仍可完整配置。
         rim_intensity: defaults.rim_intensity,
         rim_power: defaults.rim_power,
+        // 换边（P10）：RPC upsert 暂不暴露，保留缺省（关闭）。
+        edge_mode: defaults.edge_mode,
+        edge_threshold: defaults.edge_threshold,
+        edge_softness: defaults.edge_softness,
     }
     .sanitized();
     if row.name.is_empty() {

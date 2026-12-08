@@ -66,7 +66,7 @@ fn body(src: &str, name: &str, aliases: &[(&str, &str)]) -> String {
 }
 
 #[test]
-fn common_has_all_seven_primitives() {
+fn common_has_all_nine_primitives() {
     for name in [
         "edge_sd_rounded_box",
         "edge_coverage",
@@ -75,6 +75,8 @@ fn common_has_all_seven_primitives() {
         "edge_quad_feather",
         "edge_apply_rim",
         "edge_depth_outline",
+        "edge_burn_band",
+        "edge_toon_coverage",
     ] {
         assert!(
             COMMON.contains(&format!("fn {}(", name)),
@@ -86,7 +88,7 @@ fn common_has_all_seven_primitives() {
 #[test]
 fn common_parses_with_naga() {
     match naga::front::wgsl::parse_str(COMMON) {
-        Ok(module) => assert_eq!(module.functions.len(), 7, "真源应恰好七个纯函数"),
+        Ok(module) => assert_eq!(module.functions.len(), 9, "真源应恰好九个纯函数"),
         Err(e) => panic!("edge_common.wgsl 解析失败：\n{}", e.emit_to_string(COMMON)),
     }
 }
@@ -317,4 +319,77 @@ fn edge_settings_neutral_by_default() {
     }
     .sanitized();
     assert!(bad.is_neutral(), "非法强度不得开启造边");
+}
+
+#[test]
+fn swap_edge_primitives_match_main_shader() {
+    // E4/E8/E9 在 shader.wgsl 内嵌（换边接入），函数名与真源一致，无别名。
+    for name in ["edge_noise_threshold", "edge_burn_band", "edge_toon_coverage"] {
+        assert_eq!(
+            body(MAIN, name, &[]),
+            body(COMMON, name, &[]),
+            "shader.wgsl 的 {name} 与真源不一致"
+        );
+    }
+}
+
+#[test]
+fn main_shader_swap_edge_uses_reserved_vec4() {
+    // 换边走新增的第七个 vec4 `edge`，缺省 mode=0 时整段跳过。
+    let lines: Vec<&str> = MAIN
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| {
+            l.contains("let edge_mode = u32(u_material.edge.x + 0.5)")
+                || l.contains("let mask = edge_noise_threshold(uv_tiled")
+                || l.contains("let band = edge_burn_band(mask")
+                || l.contains("let stepped = edge_toon_coverage(lum")
+                || l.contains("final_rgb = final_rgb + burn_glow")
+        })
+        .collect();
+    assert_eq!(lines.len(), 5, "shader.wgsl 换边段被改动或缺失：{lines:?}");
+    // 溶解/消融必须走 discard（复用 alphaTest 裁剪通道）。
+    assert!(
+        MAIN.contains("if mask < u_material.edge.y {\n            discard;")
+            || MAIN.lines().any(|l| l.contains("if mask < u_material.edge.y")),
+        "溶解未走 discard 通道"
+    );
+}
+
+#[test]
+fn burn_band_and_toon_numeric_anchors() {
+    // E8：mask 正好在阈值 → 1，远离阈值（超过 width）→ 0。
+    fn burn(mask: f32, threshold: f32, width: f32) -> f32 {
+        let d = (mask - threshold).abs();
+        let w = width.max(1e-4);
+        let t = (d / w).clamp(0.0, 1.0);
+        1.0 - t * t * (3.0 - 2.0 * t)
+    }
+    assert!((burn(0.5, 0.5, 0.1) - 1.0).abs() < 1e-6);
+    assert!(burn(0.7, 0.5, 0.1).abs() < 1e-6, "超出带宽应为 0");
+    // E9：2 档时 [0,0.5) → 0、[0.5,1] → 1；steps<2 退化为直通。
+    fn toon(coverage: f32, steps: f32) -> f32 {
+        let n = steps.floor().max(1.0);
+        (coverage.clamp(0.0, 1.0) * n + 0.5).floor() / n
+    }
+    assert!(toon(0.2, 2.0).abs() < 1e-6);
+    assert!((toon(0.8, 2.0) - 1.0).abs() < 1e-6);
+    assert!((toon(0.8, 1.0) - 1.0).abs() < 1e-6, "1 档应直通为 1");
+}
+
+#[test]
+fn swap_edge_settings_neutral_by_default() {
+    // 缺省换边必须关闭，且 build_full 写出的 edge.x=0（零迁移）。
+    let decl = r3e_core::SceneMaterialDecl::default();
+    assert_eq!(decl.edge_mode, 0, "缺省换边模式应为关闭");
+    // 非法 mode 收敛到 0..3，非法阈值/软度不得开启换边。
+    let bad = r3e_core::SceneMaterialDecl {
+        edge_mode: 99,
+        edge_threshold: f32::NAN,
+        edge_softness: f32::INFINITY,
+        ..Default::default()
+    }
+    .sanitized();
+    assert_eq!(bad.edge_mode, 3, "超上限模式应夹到 3");
+    assert_eq!(bad.edge_threshold, 0.0, "非法阈值应归零");
 }

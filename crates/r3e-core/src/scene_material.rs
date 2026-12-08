@@ -112,6 +112,13 @@ pub struct SceneMaterialDecl {
     /// 造边 RIM 收束幂次（P9）：越大边缘越窄。仅 intensity>0 时有意义。
     /// 透传到 `MaterialUniform::alpha.z`。
     pub rim_power: f32,
+    /// 换边模式（P10）：0 = 关闭（缺省），1 = 溶解，2 = 消融灼烧边，3 = 卡通硬边。
+    /// 透传到 `MaterialUniform::edge.x`。
+    pub edge_mode: u32,
+    /// 换边阈值 / 溶解进度（P10）：0..1。透传到 `MaterialUniform::edge.y`。
+    pub edge_threshold: f32,
+    /// 换边软度 / 灼烧带宽 / 卡通档数（P10）。透传到 `MaterialUniform::edge.z`。
+    pub edge_softness: f32,
 }
 
 impl Default for SceneMaterialDecl {
@@ -132,6 +139,9 @@ impl Default for SceneMaterialDecl {
             alpha_cutoff: 0.0,
             rim_intensity: 0.0,
             rim_power: 3.0,
+            edge_mode: 0,
+            edge_threshold: 0.0,
+            edge_softness: 0.05,
         }
     }
 }
@@ -182,6 +192,13 @@ impl SceneMaterialDecl {
             alpha_cutoff: sanitize_alpha_cutoff(self.alpha_cutoff),
             rim_intensity: sanitize_rim_intensity(self.rim_intensity),
             rim_power: sanitize_rim_power(self.rim_power),
+            edge_mode: self.edge_mode.min(3),
+            edge_threshold: sanitize_rim_intensity(self.edge_threshold),
+            edge_softness: if !self.edge_softness.is_finite() || self.edge_softness < 0.0 {
+                0.05
+            } else {
+                self.edge_softness.min(1.0)
+            },
         }
     }
 

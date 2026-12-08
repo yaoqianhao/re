@@ -56,9 +56,12 @@ struct Material {
     // G1：w = roughness 贴图是否为 glTF 合并图（1 时金属度取贴图 B 通道）。
     // AO 合并：z = AO 是否与粗糙度共用该合并图（1 时 AO 取同一张图的 R 通道）。
     uv_scale: vec4<f32>,
-    // alphaTest：x = 裁剪阈值（0 = 关闭，旧行为）；y/z/w 保留。
+    // alphaTest：x = 裁剪阈值（0 = 关闭，旧行为）；y/z = RIM 强度/幂次（P9）；w 保留。
     // 关闭时底色贴图的 A 完全不参与，输出 alpha 仍只来自顶点色 × 染色因子。
     alpha: vec4<f32>,
+    // 换边（P10）：x = 模式（0 关闭 / 1 溶解 / 2 消融 / 3 卡通硬边），
+    // y = 阈值，z = 软度 / 灼烧带宽 / 卡通档数，w 保留。
+    edge: vec4<f32>,
 };
 
 @group(1) @binding(0)
@@ -931,6 +934,26 @@ fn edge_apply_rim(cos_theta: f32, power: f32) -> f32 {
     return pow(c, max(power, 1e-4));
 }
 
+// 换边原语 E4/E8/E9（P10）：函数体逐字来自 edge_common.wgsl 真源。
+// E4 确定性噪声阈值：溶解 / 消融的通用遮罩。
+fn edge_noise_threshold(p: vec2<f32>, threshold: f32, softness: f32) -> f32 {
+    let h = fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+    return smoothstep(threshold - softness, threshold + softness, h);
+}
+
+// E8 消融灼烧带：mask 接近 threshold 的窄带强度。
+fn edge_burn_band(mask: f32, threshold: f32, width: f32) -> f32 {
+    let d = abs(mask - threshold);
+    let w = max(width, 1e-4);
+    return 1.0 - smoothstep(0.0, w, d);
+}
+
+// E9 卡通硬边覆盖率：把软过渡重映射成阶梯。
+fn edge_toon_coverage(coverage: f32, steps: f32) -> f32 {
+    let n = max(floor(steps), 1.0);
+    return floor(clamp(coverage, 0.0, 1.0) * n + 0.5) / n;
+}
+
 // L3 场景雾因子：与 r3e_core::scene_fog_factor 逐字对应。
 // dist = 视点到片元世界距离，world_y = 片元世界高度。返回 [0,1] 混合权重。
 fn scene_fog_factor(dist: f32, world_y: f32) -> f32 {
@@ -1046,6 +1069,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // alphaTest：阈值 0（缺省）时底色贴图 A 完全不参与，输出 alpha 仍走旧公式。
     // 开启后按 glTF MASK 语义乘上贴图 A：顶点色.a × 染色.a × 贴图.a。
     var surface_alpha = in.color.a * u_material.base_color.a;
+    // 换边（P10）：消融灼烧色在出口叠加；缺省 0（零迁移）。
+    var burn_glow = vec3<f32>(0.0);
+    let edge_mode = u32(u_material.edge.x + 0.5);
+    if edge_mode == 1u || edge_mode == 2u {
+        // 溶解 / 消融：E4 噪声遮罩，低于阈值即 discard（复用 alphaTest 的裁剪通道）。
+        let mask = edge_noise_threshold(uv_tiled, 0.5, u_material.edge.z);
+        if mask < u_material.edge.y {
+            discard;
+        }
+        // 消融：在 mask 刚过阈值的窄带染固定橙红灼烧色（强度走 edge.w，缺省 1）。
+        if edge_mode == 2u {
+            let band = edge_burn_band(mask, u_material.edge.y, u_material.edge.z);
+            let burn_strength = select(1.0, u_material.edge.w, u_material.edge.w > 0.0);
+            burn_glow = vec3<f32>(1.0, 0.18, 0.03) * band * burn_strength;
+        }
+    }
     let alpha_cutoff = u_material.alpha.x;
     if u_material.params.z > 0.5 {
         let sampled = textureSample(t_base_color, s_uv, uv_parallax);
@@ -1205,6 +1244,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if u_material.alpha.y > 0.0 {
         let rim_factor = edge_apply_rim(ndv, u_material.alpha.z);
         final_rgb = final_rgb + u_material.emissive.rgb * rim_factor * u_material.alpha.y;
+    }
+    // 消融灼烧边（P10）：只加不减，不受光照与雾影响。
+    final_rgb = final_rgb + burn_glow;
+    // 卡通硬边（P10）：用 E9 对亮度阶梯化，保持色相（cel shading 的色阶）。
+    if edge_mode == 3u {
+        let lum = dot(final_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let stepped = edge_toon_coverage(lum, u_material.edge.z);
+        if lum > 1e-4 {
+            final_rgb = final_rgb * (stepped / lum);
+        }
     }
 
     return vec4<f32>(final_rgb, surface_alpha);

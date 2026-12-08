@@ -26,7 +26,8 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 ///     emissive:   vec4<f32>,   // offset 32  rgb = 自发光（线性 HDR），a = emissive A 遮罩开关
 ///     params2:    vec4<f32>,   // offset 48  x/y/z = 法线/粗糙度/AO 贴图开关，w = 自发光贴图开关
 ///     uv_scale:   vec4<f32>,   // offset 64  x/y = uv 平铺，z = AO 合并标志，w = 合并图 metallic 标志
-///     alpha:      vec4<f32>,   // offset 80  x = alpha 裁剪阈值（0=关闭），y/z/w 保留
+///     alpha:      vec4<f32>,   // offset 80  x = alpha 裁剪阈值, y/z = RIM, w 保留
+///     edge:       vec4<f32>,   // offset 96  x = 换边模式, y = 阈值, z = 软度, w 保留
 /// };
 /// ```
 #[repr(C)]
@@ -48,9 +49,13 @@ pub struct MaterialUniform {
     /// 拆进现有的保留位会让「哪一位是什么」变得难读，也让 `params2.w` 被占用
     /// （那位留给自发光贴图开关）。96 字节仍是 16 字节对齐，没有额外成本。
     pub uv_scale: [f32; 4],
-    /// alpha 裁剪：x = 阈值（0 = 关闭，旧行为），y/z/w 保留。
+    /// alpha 裁剪：x = 阈值（0 = 关闭，旧行为），y/z = RIM 强度/幂次（P9），w 保留。
     /// 第六个 vec4 由 alphaTest 启用；增加的是 uniform 长度，不占 bind group 槽位。
     pub alpha: [f32; 4],
+    /// 换边（P10）：x = 模式（0 关闭 / 1 溶解 / 2 消融 / 3 卡通硬边），
+    /// y = 阈值，z = 软度 / 灼烧带宽 / 卡通档数，w 保留。
+    /// 第七个 vec4；与第六个同口径，只增加 uniform 长度，不占 bind group 槽位。
+    pub edge: [f32; 4],
 }
 
 /// 一张材质挂了哪些 PBR 数据贴图（扩展二十一）。
@@ -197,6 +202,9 @@ impl MaterialUniform {
             0.0,
             0.0,
             3.0,
+            0,
+            0.0,
+            0.05,
         )
     }
 
@@ -218,6 +226,9 @@ impl MaterialUniform {
         alpha_cutoff: f32,
         rim_intensity: f32,
         rim_power: f32,
+        edge_mode: u32,
+        edge_threshold: f32,
+        edge_softness: f32,
     ) -> Self {
         let surface = SurfaceMaterial {
             metallic,
@@ -283,6 +294,20 @@ impl MaterialUniform {
                     rim_power.clamp(r3e_core::RIM_POWER_MIN, r3e_core::RIM_POWER_MAX)
                 } else {
                     0.0
+                },
+                0.0,
+            ],
+            edge: [
+                edge_mode.min(3) as f32,
+                if edge_threshold.is_finite() {
+                    edge_threshold.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+                if edge_softness.is_finite() && edge_softness >= 0.0 {
+                    edge_softness.min(1.0)
+                } else {
+                    0.05
                 },
                 0.0,
             ],
@@ -374,6 +399,10 @@ pub struct SceneMaterialKey {
     /// 必须分到两个 bind group，否则后画的会覆盖前面的 uniform。
     rim_intensity_bits: u32,
     rim_power_bits: u32,
+    /// 换边模式 / 阈值 / 软度（P10，按位存）。进键：不同换边的材质必须分 bind group。
+    edge_mode: u32,
+    edge_threshold_bits: u32,
+    edge_softness_bits: u32,
 }
 
 impl SceneMaterialKey {
@@ -390,6 +419,9 @@ impl SceneMaterialKey {
             alpha_cutoff_bits: decl.alpha_cutoff.to_bits(),
             rim_intensity_bits: decl.rim_intensity.to_bits(),
             rim_power_bits: decl.rim_power.to_bits(),
+            edge_mode: decl.edge_mode,
+            edge_threshold_bits: decl.edge_threshold.to_bits(),
+            edge_softness_bits: decl.edge_softness.to_bits(),
         }
     }
 
@@ -434,6 +466,15 @@ impl SceneMaterialKey {
             f32::from_bits(self.rim_power_bits),
         )
     }
+
+    /// 换边参数（P10）：(模式, 阈值, 软度)。
+    pub fn edge(self) -> (u32, f32, f32) {
+        (
+            self.edge_mode,
+            f32::from_bits(self.edge_threshold_bits),
+            f32::from_bits(self.edge_softness_bits),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -470,7 +511,7 @@ mod tests {
     /// 平铺倍率或裁剪阈值会静默变成 0。
     #[test]
     fn uniform_layout_matches_shader() {
-        assert_eq!(std::mem::size_of::<MaterialUniform>(), 96);
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 112);
         assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
         let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false);
         let base = &uniform as *const MaterialUniform as usize;
@@ -540,6 +581,9 @@ mod tests {
             0.0,
             0.0,
             3.0,
+            0,
+            0.0,
+            0.05,
         );
         assert_eq!(uniform.uv_scale, [2.0, 3.0, 0.0, 1.0]);
 
@@ -561,6 +605,9 @@ mod tests {
             0.0,
             0.0,
             3.0,
+            0,
+            0.0,
+            0.05,
         );
         assert_eq!(uniform.uv_scale[3], 0.0);
     }
