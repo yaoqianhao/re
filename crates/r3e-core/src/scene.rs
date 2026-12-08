@@ -374,6 +374,11 @@ pub struct Scene {
     /// 与覆盖表同为会话状态、不进序列化。shader 的 envelope 用它把
     /// `x = time*speed` 改成 `x = (time - trigger)*speed`，实现"从调用那一刻爆发"。
     pub material_trigger_times: std::collections::HashMap<String, [f32; 12]>,
+    /// MDEX D6：质量档位限流，每份材质最多保留几个活跃通道（0..=12，缺省 12 = 不限）。
+    ///
+    /// 会话状态、不进序列化；按槽位优先级截断（见 `MaterialAnimations::capped`）。
+    /// 低档位设 4 只留 emissive/metallic/roughness/alpha，省 shader ALU。
+    pub dynamics_channel_budget: usize,
     /// 场景材质贴图相对路径的基准目录（M1-S4-A）。
     ///
     /// 为什么放在场景上而不是只放在 `Document` 上：渲染层要拿它把 `materials[]` 里的
@@ -442,6 +447,7 @@ impl Scene {
             materials: Vec::new(),
             material_channel_overrides: std::collections::HashMap::new(),
             material_trigger_times: std::collections::HashMap::new(),
+            dynamics_channel_budget: 12,
             texture_base_dir: None,
             occlusion: OcclusionSettings::default(),
             environment_map: None,

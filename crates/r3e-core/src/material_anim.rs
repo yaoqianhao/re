@@ -166,6 +166,56 @@ pub struct MaterialAnimations {
 }
 
 impl MaterialAnimations {
+    /// MDEX D6：质量档位限流。按槽位优先级（数组顺序 = emissive → … → tintHue）
+    /// 保留前 `max_channels` 个活跃通道，其余置 None。
+    ///
+    /// 为什么不按"振幅大小"排：那会让低档位下画面随参数漂移，档位切换不直观。
+    /// 槽位顺序即语义优先级（发光 > 相变 > 流动 > 细节），是稳定口径。
+    /// `max_channels=0` 返回全静态（等价于关掉 MDEX，零迁移）。
+    pub fn capped(self, max_channels: usize) -> Self {
+        if max_channels >= 12 {
+            return self;
+        }
+        let mut slots = [
+            self.emissive,
+            self.metallic,
+            self.roughness,
+            self.alpha,
+            self.rim,
+            self.rim_power,
+            self.dissolve,
+            self.dissolve_softness,
+            self.uv_u,
+            self.uv_v,
+            self.parallax,
+            self.tint_hue,
+        ];
+        let mut kept = 0usize;
+        for slot in slots.iter_mut() {
+            if slot.is_some() {
+                if kept < max_channels {
+                    kept += 1;
+                } else {
+                    *slot = None;
+                }
+            }
+        }
+        Self {
+            emissive: slots[0],
+            metallic: slots[1],
+            roughness: slots[2],
+            alpha: slots[3],
+            rim: slots[4],
+            rim_power: slots[5],
+            dissolve: slots[6],
+            dissolve_softness: slots[7],
+            uv_u: slots[8],
+            uv_v: slots[9],
+            parallax: slots[10],
+            tint_hue: slots[11],
+        }
+    }
+
     /// 是否所有通道都静止（缺省或全 amp=0）。
     pub fn is_neutral(&self) -> bool {
         [
@@ -307,6 +357,43 @@ pub fn mdex_channel_cpu(ch: [f32; 4], time: f32) -> f32 {
     ch[0] + ch[1] * mdex_wave_cpu(ch[3].floor() as u32, x)
 }
 
+/// MDEX D6：12 槽的静态 base 值，与 shader `pack_channels_with_base` 同源。
+/// 引擎打包与编辑器曲线预览都从这张表取 base，避免两处口径分叉。
+pub fn channel_bases(decl: &crate::SceneMaterialDecl) -> [f32; 12] {
+    [
+        1.0, // 槽0 emissive 强度倍率（mul，base=1 表示不放大）
+        decl.metallic,
+        decl.roughness,
+        decl.alpha_cutoff,
+        decl.rim_intensity,
+        decl.rim_power,
+        decl.edge_threshold,
+        decl.edge_softness,
+        0.0, // 槽8 uv_u（add）
+        0.0, // 槽9 uv_v
+        decl.parallax_strength,
+        0.0, // 槽11 tint_hue（add）
+    ]
+}
+
+/// MDEX D6：12 槽的名字与波形名，供编辑器 UI 与诊断 RPC 使用。
+pub const CHANNEL_NAMES: [&str; 12] = [
+    "emissive",
+    "metallic",
+    "roughness",
+    "alpha",
+    "rim",
+    "rimPower",
+    "dissolve",
+    "dissolveSoftness",
+    "uvU",
+    "uvV",
+    "parallax",
+    "tintHue",
+];
+
+pub const WAVE_NAMES: [&str; 6] = ["sine", "triangle", "saw", "pulse", "noise", "envelope"];
+
 /// MDEX4（D5）：把绝对时间映射到"自触发以来的时间"的 CPU 参考。
 /// `trigger <= -1e30`（f32::MIN）表示未触发，原样返回 now。
 pub fn mdex_triggered_time_cpu(now: f32, trigger: f32) -> f32 {
@@ -409,5 +496,29 @@ mod tests {
         .sanitized();
         assert_eq!(a.active_count(), 1, "静止通道应在收敛时被丢弃");
         assert!(a.roughness.is_none());
+    }
+
+    #[test]
+    fn d6_capped_keeps_highest_priority_channels() {
+        // D6：质量档位按槽位优先级截断，不是按振幅大小（档位切换不漂移）。
+        let a = MaterialAnimations {
+            emissive: Some(ChannelDecl { amp: 0.1, ..Default::default() }),
+            metallic: Some(ChannelDecl { amp: 0.1, ..Default::default() }),
+            roughness: Some(ChannelDecl { amp: 0.9, ..Default::default() }),
+            tint_hue: Some(ChannelDecl { amp: 0.9, ..Default::default() }),
+            ..Default::default()
+        };
+        assert_eq!(a.active_count(), 4);
+        let capped = a.capped(2);
+        assert_eq!(capped.active_count(), 2, "只保留前两个高优先级槽");
+        assert!(capped.emissive.is_some());
+        assert!(capped.metallic.is_some());
+        assert!(capped.roughness.is_none(), "振幅再大也要被截断");
+        assert!(capped.tint_hue.is_none());
+
+        assert!(a.capped(0).is_neutral(), "budget=0 等价于关掉动态");
+        assert_eq!(a.capped(12), a, "budget>=12 不变");
+        assert_eq!(CHANNEL_NAMES.len(), 12);
+        assert_eq!(WAVE_NAMES, ["sine", "triangle", "saw", "pulse", "noise", "envelope"]);
     }
 }

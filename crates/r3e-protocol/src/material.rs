@@ -46,4 +46,10 @@ pub struct MaterialUpsert {
     pub parallax_strength: Option<f32>,
     /// alpha 裁剪阈值（glTF `alphaMode=MASK`）；`None` = 缺省 0（关闭）。
     pub alpha_cutoff: Option<f32>,
+    /// MDEX D6：12 通道动态声明，原样 JSON（`MaterialAnimations` 的 camelCase 形态）。
+    ///
+    /// 协议层**不依赖 r3e-core**（见 crate 文档），所以这里只搬 `Value`；
+    /// 形状校验在宿主侧用 `serde_json::from_value::<MaterialAnimations>` 做。
+    /// `None` = 取缺省（全静态，零迁移）。
+    pub animations: Option<serde_json::Value>,
 }

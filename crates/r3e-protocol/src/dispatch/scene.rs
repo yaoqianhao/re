@@ -485,6 +485,40 @@ pub(super) fn dispatch_scene(
         // 材质表（M1-S4-D）：`name` 是主键，读写都以「行」为单位。
         // 与上面的 `scene.setMaterial`（节点内联材质补丁）是两件事：那个改某个节点
         // 自己的覆盖值，这两条改全场景共享的材质表。
+        "scene.material.dynamics" => {
+            let name = match require_str(params, "name") {
+                Ok(s) => s.to_string(),
+                Err(f) => return Response::fail(id, f),
+            };
+            let samples = match param(params, "samples") {
+                Some(Value::Number(n)) => n.as_u64().unwrap_or(24).min(256) as u32,
+                _ => 24,
+            };
+            let time = match param(params, "time") {
+                Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0) as f32,
+                _ => 0.0,
+            };
+            match api.material_dynamics(&name, samples, time) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
+        "scene.material.setbudget" => {
+            let budget = match param(params, "budget") {
+                Some(Value::Number(n)) => n.as_u64().unwrap_or(13) as u32,
+                _ => 13,
+            };
+            if budget > 12 {
+                return Response::fail(
+                    id,
+                    RpcFailure::invalid_params("budget 必须在 0..=12"),
+                );
+            }
+            match api.material_setbudget(budget) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
         "scene.material.list" => match api.material_list() {
             Ok(r) => Response::ok(id, r),
             Err(f) => Response::fail(id, f),
@@ -582,6 +616,8 @@ fn material_upsert_from(params: &Value) -> Result<MaterialUpsert, RpcFailure> {
         uv_scale: opt_f32_array::<2>(params, "uvScale")?,
         parallax_strength: opt_num(params, "parallaxStrength")?,
         alpha_cutoff: opt_num(params, "alphaCutoff")?,
+        // D6：animations 是对象（camelCase 的 12 通道声明），原样交给宿主校验。
+        animations: params.get("animations").cloned(),
     })
 }
 

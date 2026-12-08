@@ -108,20 +108,8 @@ pub fn pack_channels_with_base(
     decl: &r3e_core::SceneMaterialDecl,
 ) -> [[f32; 4]; 12] {
     let a = animations;
-    let bases: [f32; 12] = [
-        1.0, // 槽0 emissive 强度倍率（mul 语义，base=1 表示不放大）
-        decl.metallic,
-        decl.roughness,
-        decl.alpha_cutoff,
-        decl.rim_intensity,
-        decl.rim_power,
-        decl.edge_threshold,
-        decl.edge_softness,
-        0.0, // 槽8 uv_u（add 语义，0 = 不偏移）
-        0.0, // 槽9 uv_v
-        decl.parallax_strength,
-        0.0, // 槽11 tint_hue（add 语义，0 = 不旋转）
-    ];
+    // D6：base 表由 core 提供，编辑器曲线预览取同一张表，避免两处口径分叉。
+    let bases = r3e_core::channel_bases(decl);
     let decls: [Option<r3e_core::ChannelDecl>; 12] = [
         a.emissive,
         a.metallic,

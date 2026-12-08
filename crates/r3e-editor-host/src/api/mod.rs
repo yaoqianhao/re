@@ -323,6 +323,12 @@ impl EngineApi for LocalEngineApi<'_> {
     fn material_list(&mut self) -> Result<Value, RpcFailure> {
         material::material_list(self)
     }
+    fn material_dynamics(&mut self, name: &str, samples: u32, time: f32) -> Result<Value, RpcFailure> {
+        material::material_dynamics(self, name, samples, time)
+    }
+    fn material_setbudget(&mut self, budget: u32) -> Result<Value, RpcFailure> {
+        material::material_setbudget(self, budget)
+    }
     fn material_upsert(&mut self, decl: MaterialUpsert) -> Result<Value, RpcFailure> {
         material::material_upsert(self, decl)
     }

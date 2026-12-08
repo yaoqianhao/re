@@ -259,7 +259,10 @@ impl Renderer {
             let scene_material = scene.node_scene_material(node.id).map(|decl| {
                 // D4：runtime 覆盖的通道随 key 携带（但 channels 不参与身份），
                 // 于 ensure() 命中时原地写 buffer，不重建 bind group。
-                let anim = scene.effective_material_animations(&decl.name);
+                // D6：质量档位限流。按槽位优先级截断活跃通道，低档位省 shader ALU。
+                let anim = scene
+                    .effective_material_animations(&decl.name)
+                    .map(|a| a.capped(scene.dynamics_channel_budget));
                 crate::pbr::SceneMaterialKey::new_with_override(
                     decl,
                     scene.texture_base_dir.as_deref(),

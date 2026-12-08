@@ -62,8 +62,27 @@ fn material_row_value(scene: &Scene, decl: &SceneMaterialDecl) -> Value {
         "uvScale": decl.uv_scale,
         "parallaxStrength": decl.parallax_strength,
         "alphaCutoff": decl.alpha_cutoff,
+        "animations": animations_value(&decl.animations),
         "users": users,
     })
+}
+
+/// D6：把 12 通道声明投影成 RPC 值。只保留已声明（`Some`）的通道，
+/// 未声明的不输出——编辑器据此知道哪些槽是活跃的，不必逐个判 null。
+fn animations_value(anim: &r3e_core::MaterialAnimations) -> Value {
+    let full = match serde_json::to_value(anim) {
+        Ok(v) => v,
+        Err(_) => return json!({}),
+    };
+    let mut out = serde_json::Map::new();
+    if let Some(obj) = full.as_object() {
+        for (k, v) in obj {
+            if !v.is_null() {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    Value::Object(out)
 }
 
 /// `scene.material.list`：整表只读投影。
@@ -102,6 +121,7 @@ pub(super) fn upsert_from_args(args: &Value) -> Result<MaterialUpsert, RpcFailur
         uv_scale: optional_array::<2>(args, "uvScale")?,
         parallax_strength: optional_f32(args, "parallaxStrength")?,
         alpha_cutoff: optional_f32(args, "alphaCutoff")?,
+        animations: args.get("animations").cloned(),
     })
 }
 
@@ -135,7 +155,19 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
         edge_threshold: defaults.edge_threshold,
         edge_softness: defaults.edge_softness,
         edge_speed: defaults.edge_speed,
-        animations: defaults.animations,
+        // D6：编辑器配置的 12 通道声明。协议层只搬 Value，这里做形状校验 +
+        // core 侧 sanitize（非有限归零、wave 越界回 0、amp=0 时 speed 归零），
+        // 与场景 JSON 走同一条收敛口径。
+        animations: match decl.animations {
+            Some(ref value) => serde_json::from_value::<r3e_core::MaterialAnimations>(
+                value.clone(),
+            )
+            .map_err(|e| {
+                RpcFailure::invalid_params(format!("animations 格式错误：{e}"))
+            })?
+            .sanitized(),
+            None => defaults.animations,
+        },
     }
     .sanitized();
     if row.name.is_empty() {
@@ -192,4 +224,105 @@ pub(super) fn material_upsert(
         "count": document.materials.len(),
         "material": material,
     }))
+}
+
+/// MDEX D6：`scene.material.dynamics` —— 12 通道诊断 + 曲线预览（只读）。
+///
+/// 曲线用 core 的 `mdex_channel_cpu` 求值，与 shader 的 `mdex_channel` 同源：
+/// 编辑器画出来的波形就是引擎跑出来的波形。base 取 `channel_bases`，
+/// 与 `pack_channels_with_base` 同一张表。
+pub(super) fn material_dynamics(
+    api: &mut LocalEngineApi<'_>,
+    name: &str,
+    samples: u32,
+    time: f32,
+) -> Result<Value, RpcFailure> {
+    use r3e_core::{channel_bases, mdex_channel_cpu, CHANNEL_NAMES, WAVE_NAMES};
+
+    let document = api.scene.borrow();
+    let scene: &Scene = &document;
+    let decl = scene
+        .scene_material(name)
+        .ok_or_else(|| RpcFailure::engine(format!("材质 `{name}` 不存在")))?;
+    let budget = scene.dynamics_channel_budget;
+    let anim = decl.animations.capped(budget);
+    let bases = channel_bases(decl);
+    let slots = [
+        anim.emissive,
+        anim.metallic,
+        anim.roughness,
+        anim.alpha,
+        anim.rim,
+        anim.rim_power,
+        anim.dissolve,
+        anim.dissolve_softness,
+        anim.uv_u,
+        anim.uv_v,
+        anim.parallax,
+        anim.tint_hue,
+    ];
+
+    let mut channels = Vec::new();
+    let mut active_count = 0usize;
+    for (i, slot) in slots.iter().enumerate() {
+        let active = slot.is_some();
+        if active {
+            active_count += 1;
+        }
+        let wave = slot.map(|d| d.wave).unwrap_or(0);
+        let (at, curve) = match slot {
+            Some(d) => {
+                let ch = d.pack(bases[i]);
+                let at = mdex_channel_cpu(ch, time);
+                let n = samples.max(2);
+                // 采样一个完整波周期（2π / speed；speed=0 时退化成一个常量窗口）。
+                let period = if d.speed.abs() > 1e-6 {
+                    std::f32::consts::TAU / d.speed.abs()
+                } else {
+                    std::f32::consts::TAU
+                };
+                let curve: Vec<f32> = (0..n)
+                    .map(|k| {
+                        let t = period * k as f32 / n as f32;
+                        mdex_channel_cpu(ch, t)
+                    })
+                    .collect();
+                (at, curve)
+            }
+            None => (bases[i], Vec::new()),
+        };
+        channels.push(json!({
+            "slot": i,
+            "name": CHANNEL_NAMES[i],
+            "active": active,
+            "wave": WAVE_NAMES.get(wave as usize).copied().unwrap_or("unknown"),
+            "amp": slot.map(|d| d.amp).unwrap_or(0.0),
+            "speed": slot.map(|d| d.speed).unwrap_or(0.0),
+            "phase": slot.map(|d| d.phase).unwrap_or(0.0),
+            "at": at,
+            "curve": curve,
+        }));
+    }
+
+    Ok(json!({
+        "name": name,
+        "activeCount": active_count,
+        "capacity": budget,
+        "budgetLimited": decl.animations.active_count() > active_count,
+        "channels": channels,
+    }))
+}
+
+/// MDEX D6：`scene.material.setbudget` —— 设置动态通道上限（会话状态）。
+/// 不推版本、不进撤销栈；只影响之后的 pack（下帧生效）。
+pub(super) fn material_setbudget(
+    api: &mut LocalEngineApi<'_>,
+    budget: u32,
+) -> Result<Value, RpcFailure> {
+    if budget > 12 {
+        return Err(RpcFailure::invalid_params("budget 必须在 0..=12"));
+    }
+    let mut document = api.scene.borrow_mut();
+    document.write(|scene| scene.dynamics_channel_budget = budget as usize);
+    Ok(json!({ "budget": budget }))
 }

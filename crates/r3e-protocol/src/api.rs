@@ -597,6 +597,29 @@ pub trait EngineApi: NavApi + PrefabApi + AnimApi {
         Err(RpcFailure::unsupported("scene.material.upsert"))
     }
 
+    /// MDEX D6：材质动态通道诊断 + 曲线预览（只读，不推版本）。
+    ///
+    /// 参数：`name`（材质名，必填）、`samples`（曲线采样点数，默认 24）、
+    /// `time`（求值时刻，默认 0）。
+    /// 回包：`{ "name", "activeCount", "channels": [{ "slot", "name", "active",
+    /// "wave", "amp", "speed", "phase", "at": f32, "curve": [f32...] }...] }`。
+    /// 曲线用与 shader 同源的 CPU 纯函数求值，保证编辑器预览与引擎一致。
+    fn material_dynamics(
+        &mut self,
+        _name: &str,
+        _samples: u32,
+        _time: f32,
+    ) -> Result<Value, RpcFailure> {
+        Err(RpcFailure::unsupported("scene.material.dynamics"))
+    }
+
+    /// MDEX D6：设置质量档位的动态通道上限（0..=12，12 = 不限）。
+    /// 会话状态、不进撤销栈、不推版本（与运行时覆盖同性质）。
+    /// 回包：`{ "budget": usize }`。
+    fn material_setbudget(&mut self, _budget: u32) -> Result<Value, RpcFailure> {
+        Err(RpcFailure::unsupported("scene.material.setbudget"))
+    }
+
     /// 三层体检（M1-S4-F）：静态近似 → 物理精确 → 导航可达，合成一份报告。
     ///
     /// 回包契约：`{ "ok": bool, "passed": bool, "counts": { "error": usize,

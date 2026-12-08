@@ -478,6 +478,29 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Cheap,
         since: "M1-S4-D",
     },
+    // ---- MDEX D6 编辑器数据面两条 ----
+    CommandSpec {
+        name: "scene.material.dynamics",
+        rpc: Some("scene.material.dynamics"),
+        domain: Domain::Meta,
+        params: &[],
+        returns: "Value",
+        reversible: true,
+        // 只读采样：一次按名查表 + 12 槽求值，不推进任何状态。
+        cost: Cost::Linear,
+        since: "MDEX-D6",
+    },
+    CommandSpec {
+        name: "scene.material.setbudget",
+        rpc: Some("scene.material.setbudget"),
+        domain: Domain::Meta,
+        params: &[],
+        returns: "Value",
+        // 会话状态，不推版本、不进撤销栈，故按不可逆计。
+        reversible: false,
+        cost: Cost::Cheap,
+        since: "MDEX-D6",
+    },
     // ---- M1-S4-F 协议面一条：三层体检 ----
     //
     // 同 `query.*` / `physics.*` 的口径：归 `Meta` 域、无脚本函数（脚本里直接调
