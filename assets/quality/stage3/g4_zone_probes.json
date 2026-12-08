@@ -1,0 +1,176 @@
+{
+ "name": "g4 zone probes",
+ "camera": {
+  "position": [
+   0.0,
+   2.0,
+   9.0
+  ],
+  "target": [
+   0.0,
+   0.3,
+   0.0
+  ],
+  "fov": 50.0
+ },
+ "light": {
+  "direction": [
+   0.5,
+   1.0,
+   0.4
+  ],
+  "color": [
+   1.0,
+   0.95,
+   0.9
+  ],
+  "intensity": 1.0,
+  "ambient": [
+   0.05,
+   0.05,
+   0.05
+  ]
+ },
+ "environment": {
+  "skyZenith": [
+   0.1,
+   0.15,
+   0.25
+  ],
+  "skyHorizon": [
+   0.2,
+   0.2,
+   0.25
+  ],
+  "ground": [
+   0.1,
+   0.1,
+   0.1
+  ],
+  "intensity": 0.1
+ },
+ "materials": [
+  {
+   "name": "mirror",
+   "metallic": 1.0,
+   "roughness": 0.08,
+   "emissive": [
+    0,
+    0,
+    0
+   ]
+  }
+ ],
+ "objects": [
+  {
+   "name": "ball0",
+   "mesh": "sphere",
+   "position": [
+    -3.0,
+    0.5,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "materialRef": "mirror"
+  },
+  {
+   "name": "ball1",
+   "mesh": "sphere",
+   "position": [
+    0.0,
+    0.5,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "materialRef": "mirror"
+  },
+  {
+   "name": "ball2",
+   "mesh": "sphere",
+   "position": [
+    3.0,
+    0.5,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "materialRef": "mirror"
+  }
+ ],
+ "probes": [
+  {
+   "name": "warm",
+   "position": [
+    -3.0,
+    0.5,
+    0.0
+   ],
+   "radius": 2.2,
+   "source": {
+    "equirect": "g4_warm.hdr",
+    "face_size": 32,
+    "mip_levels": 4,
+    "intensity": 1.0,
+    "enabled": true
+   },
+   "intensity": 1.0,
+   "lod_bias": 0.0
+  },
+  {
+   "name": "green",
+   "position": [
+    3.0,
+    0.5,
+    0.0
+   ],
+   "radius": 2.2,
+   "source": {
+    "equirect": "g4_green.hdr",
+    "face_size": 32,
+    "mip_levels": 4,
+    "intensity": 1.0,
+    "enabled": true
+   },
+   "intensity": 1.0,
+   "lod_bias": 0.0
+  }
+ ],
+ "environment_map": {
+  "equirect": "g4_cold.hdr",
+  "faceSize": 32,
+  "mipLevels": 4,
+  "intensity": 1.0,
+  "enabled": true,
+  "face_size": 32,
+  "mip_levels": 4
+ }
+}
