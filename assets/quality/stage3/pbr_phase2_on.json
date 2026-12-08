@@ -1,0 +1,233 @@
+{
+ "name": "pbr phase2 validation",
+ "camera": {
+  "position": [
+   0.0,
+   2.0,
+   7.5
+  ],
+  "target": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "fov": 50.0
+ },
+ "light": {
+  "direction": [
+   0.4,
+   1.0,
+   0.4
+  ],
+  "color": [
+   1.0,
+   0.97,
+   0.94
+  ],
+  "intensity": 1.4,
+  "ambient": [
+   0.15,
+   0.15,
+   0.18
+  ]
+ },
+ "environment": {
+  "skyZenith": [
+   0.3,
+   0.4,
+   0.6
+  ],
+  "skyHorizon": [
+   0.55,
+   0.58,
+   0.65
+  ],
+  "ground": [
+   0.2,
+   0.18,
+   0.16
+  ],
+  "intensity": 1.0
+ },
+ "background": [
+  0.2,
+  0.25,
+  0.35,
+  1.0
+ ],
+ "materials": [
+  {
+   "name": "base",
+   "metallic": 0.0,
+   "roughness": 0.35,
+   "emissive": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "name": "cc",
+   "metallic": 0.0,
+   "roughness": 0.35,
+   "emissive": [
+    0,
+    0,
+    0
+   ],
+   "extras": {
+    "clearcoat": 1.0,
+    "clearcoatRoughness": 0.05
+   }
+  },
+  {
+   "name": "aniso",
+   "metallic": 1.0,
+   "roughness": 0.25,
+   "emissive": [
+    0,
+    0,
+    0
+   ],
+   "extras": {
+    "anisotropy": 1.0
+   }
+  },
+  {
+   "name": "trans",
+   "metallic": 0.0,
+   "roughness": 0.1,
+   "emissive": [
+    0,
+    0,
+    0
+   ],
+   "extras": {
+    "transmission": 1.0,
+    "ior": 1.5
+   }
+  },
+  {
+   "name": "sheen",
+   "metallic": 0.0,
+   "roughness": 0.6,
+   "emissive": [
+    0,
+    0,
+    0
+   ],
+   "extras": {
+    "sheen": 1.0,
+    "sheenRoughness": 0.3,
+    "sheenTint": 1.0
+   }
+  }
+ ],
+ "objects": [
+  {
+   "name": "base",
+   "mesh": "sphere",
+   "position": [
+    -3.2,
+    1.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    0.5,
+    0.5,
+    0.5,
+    1
+   ],
+   "materialRef": "base"
+  },
+  {
+   "name": "cc",
+   "mesh": "sphere",
+   "position": [
+    -1.6,
+    1.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    0.1,
+    0.3,
+    0.6,
+    1
+   ],
+   "materialRef": "cc"
+  },
+  {
+   "name": "aniso",
+   "mesh": "sphere",
+   "position": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    0.8,
+    0.75,
+    0.5,
+    1
+   ],
+   "materialRef": "aniso"
+  },
+  {
+   "name": "trans",
+   "mesh": "sphere",
+   "position": [
+    1.6,
+    1.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    0.6,
+    0.8,
+    0.9,
+    1
+   ],
+   "materialRef": "trans"
+  },
+  {
+   "name": "sheen",
+   "mesh": "sphere",
+   "position": [
+    3.2,
+    1.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    0.7,
+    0.2,
+    0.3,
+    1
+   ],
+   "materialRef": "sheen"
+  }
+ ]
+}
