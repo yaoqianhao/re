@@ -474,6 +474,17 @@ impl SurfaceKey {
 ///
 /// - 两份材质只要视觉等价就共用一个 bind group；
 /// - 值一旦不同就是不同键，热重载时自然重建，无需失效通知。
+/// 材质名 → u64 的确定性哈希（FNV-1a）。
+/// 只用于 `SceneMaterialKey` 的身份区分，不用于安全用途。
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
 // 注意：PartialEq / Eq / Hash 手工实现，**排除 channels 字段**。
 // channels 是随 key 一起携带的动态状态（D2 静态声明 / D4 runtime 改写），
 // 不参与缓存身份——否则每帧值变都会重建 bind group。见下方 impl。
@@ -502,6 +513,11 @@ pub struct SceneMaterialKey {
     edge_threshold_bits: u32,
     edge_softness_bits: u32,
     edge_speed_bits: u32,
+    /// 材质名的 FNV-1a 哈希（D4 补齐 B）。参与身份：动态材质时代，
+    /// 名字就是通道状态的身份——两份静态相同但名字不同的材质必须分到
+    /// 不同 bind group，否则 runtime 覆盖会写进同一份 buffer 互相覆盖。
+    /// 用 u64 哈希而非 String 是为了保持 Copy（绘制路径按值拷贝 key）。
+    name_hash: u64,
     /// 动态通道（D2）：随键携带但**不参与身份**。
     /// 由 `SceneMaterialDecl::animations` 在 `new()` 时打包，供 ensure 写入 uniform。
     channels: [[f32; 4]; 12],
@@ -521,6 +537,7 @@ impl PartialEq for SceneMaterialKey {
             && self.edge_threshold_bits == other.edge_threshold_bits
             && self.edge_softness_bits == other.edge_softness_bits
             && self.edge_speed_bits == other.edge_speed_bits
+            && self.name_hash == other.name_hash
     }
 }
 impl Eq for SceneMaterialKey {}
@@ -538,6 +555,7 @@ impl std::hash::Hash for SceneMaterialKey {
         self.edge_threshold_bits.hash(state);
         self.edge_softness_bits.hash(state);
         self.edge_speed_bits.hash(state);
+        self.name_hash.hash(state);
         // 故意不 hash channels。
     }
 }
@@ -572,6 +590,7 @@ impl SceneMaterialKey {
             edge_threshold_bits: decl.edge_threshold.to_bits(),
             edge_softness_bits: decl.edge_softness.to_bits(),
             edge_speed_bits: decl.edge_speed.to_bits(),
+            name_hash: fnv1a_64(decl.name.as_bytes()),
             channels: pack_channels_with_base(&anim, decl),
         }
     }

@@ -278,7 +278,14 @@ pub fn mdex_wave_cpu(wave: u32, x: f32) -> f32 {
             }
         }
         4 => (((t * 64.0).floor() * 12.9898).sin() * 43758.5453).fract() * 2.0 - 1.0,
-        _ => (-4.0 * t).exp(),
+        _ => {
+            let elapsed = x / std::f32::consts::TAU;
+            if elapsed >= 1.0 {
+                0.0
+            } else {
+                (-4.0 * elapsed.max(0.0)).exp()
+            }
+        }
     }
 }
 

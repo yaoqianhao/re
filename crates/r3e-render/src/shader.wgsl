@@ -974,7 +974,11 @@ fn mdex_wave(wave: f32, x: f32) -> f32 {
         case 2u:  { return t * 2.0 - 1.0; }
         case 3u:  { return step(0.5, t) * 2.0 - 1.0; }
         case 4u:  { return fract(sin(floor(t * 64.0) * 12.9898) * 43758.5453) * 2.0 - 1.0; }
-        default:  { return exp(-4.0 * t); }
+        default:  {
+            let elapsed = x / 6.2831853;
+            if elapsed >= 1.0 { return 0.0; }
+            return exp(-4.0 * max(elapsed, 0.0));
+        }
     }
 }
 
@@ -984,6 +988,30 @@ fn mdex_channel(ch: vec4<f32>, time: f32) -> f32 {
     }
     let x = time * ch.z + fract(ch.w) * 6.2831853;
     return ch.x + ch.y * mdex_wave(floor(ch.w), x);
+}
+
+// MDEX3（D5）：函数体逐字来自 edge_common.wgsl 真源。
+fn mdex_hue_rotate(rgb: vec3<f32>, angle: f32) -> vec3<f32> {
+    if angle == 0.0 {
+        return rgb;
+    }
+    let c = cos(angle);
+    let s = sin(angle);
+    let yiq = vec3<f32>(
+        dot(rgb, vec3<f32>(0.299, 0.587, 0.114)),
+        dot(rgb, vec3<f32>(0.596, -0.274, -0.322)),
+        dot(rgb, vec3<f32>(0.211, -0.523, 0.312)),
+    );
+    let rotated = vec3<f32>(
+        yiq.x,
+        yiq.y * c - yiq.z * s,
+        yiq.y * s + yiq.z * c,
+    );
+    return vec3<f32>(
+        rotated.x + 0.956 * rotated.y + 0.621 * rotated.z,
+        rotated.x - 0.272 * rotated.y - 0.647 * rotated.z,
+        rotated.x - 1.106 * rotated.y + 1.703 * rotated.z,
+    );
 }
 
 // L3 场景雾因子：与 r3e_core::scene_fog_factor 逐字对应。
@@ -1070,13 +1098,21 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 扩展 S4-A：平铺 uv。倍率为 (1,1) 时 `uv_tiled == in.uv`（逐像素相同），
     // 倍率不为 1 时所有贴图采样一起平铺 —— 只平铺部分贴图会让法线与底色错位。
     // 采样器走 Repeat：平铺后 uv 会超出 0..1，ClampToEdge 会把边缘拉成条带。
-    // MDEX（D2）：4 个通道集中求值。amp=0 && speed=0 时 mdex_channel 直接返回
-    // base，与未接通道的旧画面逐像素一致（零迁移）。
+    // MDEX（D2 接 4 槽 / D5 补齐剩余 8 槽）：12 个通道集中求值。
+    // amp=0 && speed=0 时 mdex_channel 直接返回 base，与未接通道的旧画面逐像素一致。
     let mdex_time = u_camera.frame_time.x;
     let dyn_emissive = mdex_channel(u_material.channels[0], mdex_time); // mul 语义，base=1
-    let dyn_roughness = mdex_channel(u_material.channels[2], mdex_time); // set 语义
+    let dyn_metallic = mdex_channel(u_material.channels[1], mdex_time); // set
+    let dyn_roughness = mdex_channel(u_material.channels[2], mdex_time); // set
+    let dyn_alpha = mdex_channel(u_material.channels[3], mdex_time);     // set
+    let dyn_rim = mdex_channel(u_material.channels[4], mdex_time);       // mul
+    let dyn_rim_power = mdex_channel(u_material.channels[5], mdex_time); // set
+    let dyn_dissolve = mdex_channel(u_material.channels[6], mdex_time);  // set
+    let dyn_dissolve_soft = mdex_channel(u_material.channels[7], mdex_time); // set
     let mdex_uv_u = mdex_channel(u_material.channels[8], mdex_time);     // add 语义，base=0
     let mdex_uv_v = mdex_channel(u_material.channels[9], mdex_time);
+    let dyn_parallax = mdex_channel(u_material.channels[10], mdex_time); // set
+    let dyn_tint_hue = mdex_channel(u_material.channels[11], mdex_time); // add，色相旋转角
     let uv_tiled = in.uv * u_material.uv_scale.xy + vec2<f32>(mdex_uv_u, mdex_uv_v);
     let l = normalize(-u_camera.light_dir.xyz);
     let v = normalize(u_camera.camera_pos.xyz - in.world_position);
@@ -1090,7 +1126,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 底色/法线/粗糙/AO/自发光彼此错位，比不做视差更难看。
     // 强度为 0 或没挂法线图时 uv_parallax == uv_tiled，逐像素回到旧路径。
     var uv_parallax = uv_tiled;
-    let parallax_strength = u_material.params.w;
+    let parallax_strength = dyn_parallax;
     if parallax_strength > 0.0 && u_material.params2.x > 0.5 {
         let height = textureSample(t_normal_map, s_uv, uv_tiled).a;
         let tbn = tangent_basis(geometric_n, in.world_tangent, in.tangent_handedness);
@@ -1104,7 +1140,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // base color：贴图（若存在）乘以材质染色因子，再乘物件颜色。
     // 贴图是 sRGB 纹理，采样后已是线性值；材质因子按线性因子直接相乘。
-    var albedo = in.color.rgb * u_material.base_color.rgb;
+    var albedo = mdex_hue_rotate(in.color.rgb * u_material.base_color.rgb, dyn_tint_hue);
     // alphaTest：阈值 0（缺省）时底色贴图 A 完全不参与，输出 alpha 仍走旧公式。
     // 开启后按 glTF MASK 语义乘上贴图 A：顶点色.a × 染色.a × 贴图.a。
     var surface_alpha = in.color.a * u_material.base_color.a;
@@ -1114,9 +1150,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if edge_mode == 1u || edge_mode == 2u || edge_mode == 4u {
         // 阈值：静态 edge.y；edge.w>0 时按 scene.time × speed 自动推进（动态消融）。
         let progress = select(0.0, u_camera.frame_time.x * u_material.edge.w, u_material.edge.w > 0.0);
-        let threshold = u_material.edge.y + progress;
+        let threshold = dyn_dissolve + progress;
         // mask 源：mode 4 = 边缘距离（从边缘向中心）；mode 1/2 = E4 随机噪声。
-        var mask = edge_noise_threshold(uv_tiled, 0.5, u_material.edge.z);
+        var mask = edge_noise_threshold(uv_tiled, 0.5, dyn_dissolve_soft);
         if edge_mode == 4u {
             mask = edge_inset_mask(in.uv);
         }
@@ -1125,11 +1161,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
         // 消融（mode 2/4）：在 mask 刚过阈值的窄带染固定橙红灼烧色。
         if edge_mode == 2u || edge_mode == 4u {
-            let band = edge_burn_band(mask, threshold, u_material.edge.z);
+            let band = edge_burn_band(mask, threshold, dyn_dissolve_soft);
             burn_glow = vec3<f32>(1.0, 0.18, 0.03) * band;
         }
     }
-    let alpha_cutoff = u_material.alpha.x;
+    let alpha_cutoff = dyn_alpha;
     if u_material.params.z > 0.5 {
         let sampled = textureSample(t_base_color, s_uv, uv_parallax);
         albedo = albedo * sampled.rgb;
@@ -1157,7 +1193,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         n = normalize(tbn * tangent_normal);
     }
 
-    var metallic_scalar = clamp(u_material.params.x, 0.0, 1.0);
+    var metallic_scalar = clamp(dyn_metallic, 0.0, 1.0);
     // 粗糙度贴图（线性，取 G 通道）；glTF 的 metallicRoughness 合并图同时在 B 通道
     // 存金属度。合并图标志走 uv_scale.w，不新增 bind group 槽位。
     var roughness_scalar = dyn_roughness;
@@ -1285,16 +1321,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // 造边 RIM（P9）：alpha.y = 强度，z = 幂次；0 时整段跳过，旧画面逐像素一致。
     // 用自发光色作为边缘色，避免新增材质字段；只加不减，不参与雾与曝光以外的项。
-    if u_material.alpha.y > 0.0 {
-        let rim_factor = edge_apply_rim(ndv, u_material.alpha.z);
-        final_rgb = final_rgb + u_material.emissive.rgb * rim_factor * u_material.alpha.y;
+    if dyn_rim > 0.0 {
+        let rim_factor = edge_apply_rim(ndv, dyn_rim_power);
+        final_rgb = final_rgb + u_material.emissive.rgb * rim_factor * dyn_rim;
     }
     // 消融灼烧边（P10）：只加不减，不受光照与雾影响。
     final_rgb = final_rgb + burn_glow;
     // 卡通硬边（P10）：用 E9 对亮度阶梯化，保持色相（cel shading 的色阶）。
     if edge_mode == 3u {
         let lum = dot(final_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let stepped = edge_toon_coverage(lum, u_material.edge.z);
+        let stepped = edge_toon_coverage(lum, dyn_dissolve_soft);
         if lum > 1e-4 {
             final_rgb = final_rgb * (stepped / lum);
         }

@@ -120,7 +120,12 @@ fn mdex_wave(wave: f32, x: f32) -> f32 {
         case 2u:  { return t * 2.0 - 1.0; }
         case 3u:  { return step(0.5, t) * 2.0 - 1.0; }
         case 4u:  { return fract(sin(floor(t * 64.0) * 12.9898) * 43758.5453) * 2.0 - 1.0; }
-        default:  { return exp(-4.0 * t); }
+        default:  {
+            // envelope 一次性：只跑第一个周期，之后恒 0，不随 fract 重复爆发。
+            let elapsed = x / 6.2831853;
+            if elapsed >= 1.0 { return 0.0; }
+            return exp(-4.0 * max(elapsed, 0.0));
+        }
     }
 }
 
@@ -135,4 +140,30 @@ fn mdex_channel(ch: vec4<f32>, time: f32) -> f32 {
     }
     let x = time * ch.z + fract(ch.w) * 6.2831853;
     return ch.x + ch.y * mdex_wave(floor(ch.w), x);
+}
+
+// ---------------------------------------------------------------------------
+// MDEX3 · 色相旋转（D5）：对线性 RGB 做 YIQ 空间旋转。angle=0 时逐位直通。
+// ---------------------------------------------------------------------------
+fn mdex_hue_rotate(rgb: vec3<f32>, angle: f32) -> vec3<f32> {
+    if angle == 0.0 {
+        return rgb;
+    }
+    let c = cos(angle);
+    let s = sin(angle);
+    let yiq = vec3<f32>(
+        dot(rgb, vec3<f32>(0.299, 0.587, 0.114)),
+        dot(rgb, vec3<f32>(0.596, -0.274, -0.322)),
+        dot(rgb, vec3<f32>(0.211, -0.523, 0.312)),
+    );
+    let rotated = vec3<f32>(
+        yiq.x,
+        yiq.y * c - yiq.z * s,
+        yiq.y * s + yiq.z * c,
+    );
+    return vec3<f32>(
+        rotated.x + 0.956 * rotated.y + 0.621 * rotated.z,
+        rotated.x - 0.272 * rotated.y - 0.647 * rotated.z,
+        rotated.x - 1.106 * rotated.y + 1.703 * rotated.z,
+    );
 }
