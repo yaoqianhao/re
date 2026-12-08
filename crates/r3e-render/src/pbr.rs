@@ -29,6 +29,7 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 ///     alpha:      vec4<f32>,   // offset 80  x = alpha 裁剪阈值, y/z = RIM, w 保留
 ///     edge:       vec4<f32>,   // offset 96  x = 换边模式, y = 阈值, z = 软度, w 保留
 ///     channels:   array<vec4<f32>, 12>, // offset 112  MDEX 动态通道，不进 key
+///     triggers:   array<vec4<f32>, 3>,  // offset 304  D5 一次性触发时刻（12 f32）
 /// };
 /// ```
 ///
@@ -64,6 +65,8 @@ pub struct MaterialUniform {
     /// 槽位顺序见 `r3e_core::MaterialAnimations`。不进 `SceneMaterialKey`，
     /// D1 阶段恒为全零（零迁移），D2+ 由 `pack_channels` 填充。
     pub channels: [[f32; 4]; 12],
+    /// D5：12 槽一次性触发时刻（3 个 vec4 对齐）。`f32::MIN` = 未触发。
+    pub triggers: [[f32; 4]; 3],
 }
 
 /// 把场景材质的动画声明打包成 12 个通道（D1；D2+ 接线时用）。
@@ -292,6 +295,7 @@ impl MaterialUniform {
             0.05,
             0.0,
             [[0.0; 4]; 12],
+            [f32::MIN; 12],
         )
     }
 
@@ -318,6 +322,7 @@ impl MaterialUniform {
         edge_softness: f32,
         edge_speed: f32,
         channels: [[f32; 4]; 12],
+        triggers: [f32; 12],
     ) -> Self {
         let surface = SurfaceMaterial {
             metallic,
@@ -406,6 +411,12 @@ impl MaterialUniform {
             ],
             // D2：通道由调用方提供（场景材质声明）；无场景材质时全零 = 零迁移。
             channels,
+            // D5：12 个触发时刻打包成 3 个 vec4；f32::MIN = 未触发。
+            triggers: [
+                [triggers[0], triggers[1], triggers[2], triggers[3]],
+                [triggers[4], triggers[5], triggers[6], triggers[7]],
+                [triggers[8], triggers[9], triggers[10], triggers[11]],
+            ],
         }
     }
 }
@@ -521,6 +532,9 @@ pub struct SceneMaterialKey {
     /// 动态通道（D2）：随键携带但**不参与身份**。
     /// 由 `SceneMaterialDecl::animations` 在 `new()` 时打包，供 ensure 写入 uniform。
     channels: [[f32; 4]; 12],
+    /// D5：一次性触发的绝对时刻（不进身份，同 channels）。
+    /// `f32::MIN` = 未触发；其他值让 shader 用 `(time - trigger)` 算包络。
+    triggers: [f32; 12],
 }
 
 impl PartialEq for SceneMaterialKey {
@@ -592,6 +606,7 @@ impl SceneMaterialKey {
             edge_speed_bits: decl.edge_speed.to_bits(),
             name_hash: fnv1a_64(decl.name.as_bytes()),
             channels: pack_channels_with_base(&anim, decl),
+            triggers: [f32::MIN; 12],
         }
     }
 
@@ -599,6 +614,17 @@ impl SceneMaterialKey {
     /// 注意此字段不参与 key 的相等性与散列。
     pub fn channels(self) -> [[f32; 4]; 12] {
         self.channels
+    }
+
+    /// D5：一次性触发时刻表（不进身份）。
+    pub fn triggers(self) -> [f32; 12] {
+        self.triggers
+    }
+
+    /// D5：携带触发时刻的构造。静态身份字段仍取自 `decl`。
+    pub fn with_triggers(mut self, triggers: [f32; 12]) -> Self {
+        self.triggers = triggers;
+        self
     }
 
     /// 还原成渲染层直吃的材质数据（贴图下标固定 0：独立图片资产里只有一条贴图记录）。
@@ -688,7 +714,7 @@ mod tests {
     /// 平铺倍率或裁剪阈值会静默变成 0。
     #[test]
     fn uniform_layout_matches_shader() {
-        assert_eq!(std::mem::size_of::<MaterialUniform>(), 304);
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 352);
         assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
         let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false);
         let base = &uniform as *const MaterialUniform as usize;
@@ -763,6 +789,7 @@ mod tests {
             0.05,
             0.0,
             [[0.0; 4]; 12],
+            [f32::MIN; 12],
         );
         assert_eq!(uniform.uv_scale, [2.0, 3.0, 0.0, 1.0]);
 
@@ -789,6 +816,7 @@ mod tests {
             0.05,
             0.0,
             [[0.0; 4]; 12],
+            [f32::MIN; 12],
         );
         assert_eq!(uniform.uv_scale[3], 0.0);
     }

@@ -167,3 +167,14 @@ fn mdex_hue_rotate(rgb: vec3<f32>, angle: f32) -> vec3<f32> {
         rotated.x - 1.106 * rotated.y + 1.703 * rotated.z,
     );
 }
+
+// ---------------------------------------------------------------------------
+// MDEX4 · 触发时刻换算（D5）：把绝对时间映射到"自触发以来的时间"。
+// trigger = f32::MIN 表示未触发，原样返回 now（行为与 D4 一致）。
+// ---------------------------------------------------------------------------
+fn mdex_triggered_time(now: f32, trigger: f32) -> f32 {
+    if trigger <= -1.0e30 {
+        return now;
+    }
+    return max(now - trigger, 0.0);
+}

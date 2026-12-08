@@ -15,6 +15,8 @@ pub(crate) struct GpuMaterial {
     /// D4：当前已写入 GPU 的通道表（offset 112 起的 192B）。
     /// ensure 命中时比对，变化则只写通道区，不重建 bind group。
     pub(crate) channels: [[f32; 4]; 12],
+    /// D5：当前 GPU 的触发时刻表（offset 304 起的 48B）。
+    pub(crate) triggers: [f32; 12],
 }
 
 /// 材质缓存：材质键 → bind group；贴图按 `(资产, 贴图下标)` 单独缓存，避免重复上传。
@@ -214,6 +216,10 @@ impl MaterialCache {
             MaterialKey::Scene(scene_key) => Some(scene_key.channels()),
             _ => None,
         };
+        let new_triggers = match key {
+            MaterialKey::Scene(scene_key) => Some(scene_key.triggers()),
+            _ => None,
+        };
         if let Some(existing) = self.materials.get_mut(&key) {
             if let Some(channels) = new_channels {
                 if existing.channels != channels {
@@ -226,6 +232,16 @@ impl MaterialCache {
                     }
                     queue.write_buffer(&existing._uniform, 112, &bytes);
                     existing.channels = channels;
+                }
+                if let Some(triggers) = new_triggers {
+                    if existing.triggers != triggers {
+                        let mut bytes = Vec::with_capacity(48);
+                        for t in triggers {
+                            bytes.extend_from_slice(&t.to_ne_bytes());
+                        }
+                        queue.write_buffer(&existing._uniform, 304, &bytes);
+                        existing.triggers = triggers;
+                    }
                 }
             }
             return;
@@ -335,6 +351,9 @@ impl MaterialCache {
             .unwrap_or((0, 0.0, 0.05, 0.0));
         // MDEX 通道（D2）：随 scene key 携带但不参与身份；无场景材质时全零。
         let channels = scene_material.map(|m| m.channels()).unwrap_or([[0.0; 4]; 12]);
+        let triggers = scene_material
+            .map(|m| m.triggers())
+            .unwrap_or([f32::MIN; 12]);
         let uniform = MaterialUniform::build_full(
             data.base_color,
             data.metallic,
@@ -355,6 +374,7 @@ impl MaterialCache {
             edge_softness,
             edge_speed,
             channels,
+            triggers,
         );
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),
@@ -415,6 +435,7 @@ impl MaterialCache {
                 bind_group,
                 _uniform: buffer,
                 channels: new_channels.unwrap_or([[0.0; 4]; 12]),
+                triggers: new_triggers.unwrap_or([f32::MIN; 12]),
             },
         );
     }

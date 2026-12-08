@@ -307,6 +307,16 @@ pub fn mdex_channel_cpu(ch: [f32; 4], time: f32) -> f32 {
     ch[0] + ch[1] * mdex_wave_cpu(ch[3].floor() as u32, x)
 }
 
+/// MDEX4（D5）：把绝对时间映射到"自触发以来的时间"的 CPU 参考。
+/// `trigger <= -1e30`（f32::MIN）表示未触发，原样返回 now。
+pub fn mdex_triggered_time_cpu(now: f32, trigger: f32) -> f32 {
+    if trigger <= -1.0e30 {
+        now
+    } else {
+        (now - trigger).max(0.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

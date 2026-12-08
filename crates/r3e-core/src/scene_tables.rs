@@ -125,4 +125,30 @@ impl Scene {
     pub fn reset_material_channel_override(&mut self, name: &str) -> bool {
         self.material_channel_overrides.remove(name).is_some()
     }
+
+    /// MDEX D5：记录某槽的一次性触发时刻。`f32::MIN` 表示未触发。
+    pub fn set_material_trigger_time(&mut self, name: &str, slot: u32, time: f32) -> bool {
+        if slot >= 12 || self.scene_material(name).is_none() {
+            return false;
+        }
+        let entry = self
+            .material_trigger_times
+            .entry(name.to_string())
+            .or_insert([f32::MIN; 12]);
+        entry[slot as usize] = time;
+        true
+    }
+
+    /// MDEX D5：取材质的 12 槽触发时刻（未触发的槽为 `f32::MIN`）。
+    pub fn material_trigger_times(&self, name: &str) -> [f32; 12] {
+        self.material_trigger_times
+            .get(name)
+            .copied()
+            .unwrap_or([f32::MIN; 12])
+    }
+
+    /// MDEX D5：清除触发时刻（与 reset 覆盖一起调用）。
+    pub fn reset_material_trigger_times(&mut self, name: &str) {
+        self.material_trigger_times.remove(name);
+    }
 }

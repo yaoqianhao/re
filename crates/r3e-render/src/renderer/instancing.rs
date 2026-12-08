@@ -265,6 +265,7 @@ impl Renderer {
                     scene.texture_base_dir.as_deref(),
                     anim,
                 )
+                .with_triggers(scene.material_trigger_times(&decl.name))
             });
             let surface = node.material.map(SurfaceKey::new);
             let surface = if scene_material.is_some() {

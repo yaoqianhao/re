@@ -180,7 +180,7 @@ pub use volumetric_fog::{
 // 那里是 `Scene` 的实例化实现，前缀由它签出（E02 判据⑪），这里只是转出来。
 pub use scene::prefab::ERR_UNKNOWN_TEMPLATE;
 pub use material_anim::{
-    mdex_channel_cpu, mdex_wave_cpu, ChannelDecl, MaterialAnimations, WaveKind,
+    mdex_channel_cpu, mdex_triggered_time_cpu, mdex_wave_cpu, ChannelDecl, MaterialAnimations, WaveKind,
 };
 pub use scene_material::{
     normalize_material_ref, resolve_texture_path, SceneMaterialDecl, ALPHA_CUTOFF_MAX,

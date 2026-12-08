@@ -83,14 +83,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
             }
             queue_scene_cmd(
                 &c,
-                SceneCommand::material_set_channel(
-                    material.trim(),
-                    slot as u32,
-                    Some(amp as f32),
-                    Some(speed as f32),
-                    Some(5),
-                    Some(0.0),
-                ),
+                SceneCommand::material_pulse(material.trim(), slot as u32, amp as f32, speed as f32),
             )
         },
     );

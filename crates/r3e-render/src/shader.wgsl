@@ -65,8 +65,9 @@ struct Material {
     // y = 阈值，z = 软度 / 灼烧带宽 / 卡通档数，w 保留。
     edge: vec4<f32>,
     // MDEX 动态通道（D1）：12 个 (base, amp, speed, phase)。
-    // D1 阶段恒为全零，mdex_channel 原语已在真源但本 shader 尚未调用（D2+ 接）。
     channels: array<vec4<f32>, 12>,
+    // D5 一次性触发时刻：3 个 vec4 装 12 个 f32；-3.4e38 (f32::MIN) = 未触发。
+    triggers: array<vec4<f32>, 3>,
 };
 
 @group(1) @binding(0)
@@ -990,6 +991,21 @@ fn mdex_channel(ch: vec4<f32>, time: f32) -> f32 {
     return ch.x + ch.y * mdex_wave(floor(ch.w), x);
 }
 
+// MDEX4（D5）：函数体逐字来自 edge_common.wgsl 真源。
+fn mdex_triggered_time(now: f32, trigger: f32) -> f32 {
+    if trigger <= -1.0e30 {
+        return now;
+    }
+    return max(now - trigger, 0.0);
+}
+
+fn mdex_trigger_at(slot: u32) -> f32 {
+    let g = slot / 4u;
+    let c = slot % 4u;
+    let v = u_material.triggers[g];
+    return select(select(v.x, v.y, c == 1u), select(v.z, v.w, c == 3u), c >= 2u);
+}
+
 // MDEX3（D5）：函数体逐字来自 edge_common.wgsl 真源。
 fn mdex_hue_rotate(rgb: vec3<f32>, angle: f32) -> vec3<f32> {
     if angle == 0.0 {
@@ -1100,19 +1116,33 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 采样器走 Repeat：平铺后 uv 会超出 0..1，ClampToEdge 会把边缘拉成条带。
     // MDEX（D2 接 4 槽 / D5 补齐剩余 8 槽）：12 个通道集中求值。
     // amp=0 && speed=0 时 mdex_channel 直接返回 base，与未接通道的旧画面逐像素一致。
-    let mdex_time = u_camera.frame_time.x;
-    let dyn_emissive = mdex_channel(u_material.channels[0], mdex_time); // mul 语义，base=1
-    let dyn_metallic = mdex_channel(u_material.channels[1], mdex_time); // set
-    let dyn_roughness = mdex_channel(u_material.channels[2], mdex_time); // set
-    let dyn_alpha = mdex_channel(u_material.channels[3], mdex_time);     // set
-    let dyn_rim = mdex_channel(u_material.channels[4], mdex_time);       // mul
-    let dyn_rim_power = mdex_channel(u_material.channels[5], mdex_time); // set
-    let dyn_dissolve = mdex_channel(u_material.channels[6], mdex_time);  // set
-    let dyn_dissolve_soft = mdex_channel(u_material.channels[7], mdex_time); // set
-    let mdex_uv_u = mdex_channel(u_material.channels[8], mdex_time);     // add 语义，base=0
-    let mdex_uv_v = mdex_channel(u_material.channels[9], mdex_time);
-    let dyn_parallax = mdex_channel(u_material.channels[10], mdex_time); // set
-    let dyn_tint_hue = mdex_channel(u_material.channels[11], mdex_time); // add，色相旋转角
+    let mdex_now = u_camera.frame_time.x;
+    // D5：每槽用「自触发以来的时间」求值。未触发（f32::MIN）时等于 now，
+    // 与 D2/D4 逐像素一致；一次性脉冲从调用那一刻重新爆发。
+    let mdex_time_0 = mdex_triggered_time(mdex_now, mdex_trigger_at(0u));
+    let mdex_time_1 = mdex_triggered_time(mdex_now, mdex_trigger_at(1u));
+    let mdex_time_2 = mdex_triggered_time(mdex_now, mdex_trigger_at(2u));
+    let mdex_time_3 = mdex_triggered_time(mdex_now, mdex_trigger_at(3u));
+    let mdex_time_4 = mdex_triggered_time(mdex_now, mdex_trigger_at(4u));
+    let mdex_time_5 = mdex_triggered_time(mdex_now, mdex_trigger_at(5u));
+    let mdex_time_6 = mdex_triggered_time(mdex_now, mdex_trigger_at(6u));
+    let mdex_time_7 = mdex_triggered_time(mdex_now, mdex_trigger_at(7u));
+    let mdex_time_8 = mdex_triggered_time(mdex_now, mdex_trigger_at(8u));
+    let mdex_time_9 = mdex_triggered_time(mdex_now, mdex_trigger_at(9u));
+    let mdex_time_10 = mdex_triggered_time(mdex_now, mdex_trigger_at(10u));
+    let mdex_time_11 = mdex_triggered_time(mdex_now, mdex_trigger_at(11u));
+    let dyn_emissive = mdex_channel(u_material.channels[0], mdex_time_0); // mul 语义，base=1
+    let dyn_metallic = mdex_channel(u_material.channels[1], mdex_time_1); // set
+    let dyn_roughness = mdex_channel(u_material.channels[2], mdex_time_2); // set
+    let dyn_alpha = mdex_channel(u_material.channels[3], mdex_time_3);     // set
+    let dyn_rim = mdex_channel(u_material.channels[4], mdex_time_4);       // mul
+    let dyn_rim_power = mdex_channel(u_material.channels[5], mdex_time_5); // set
+    let dyn_dissolve = mdex_channel(u_material.channels[6], mdex_time_6);  // set
+    let dyn_dissolve_soft = mdex_channel(u_material.channels[7], mdex_time_7); // set
+    let mdex_uv_u = mdex_channel(u_material.channels[8], mdex_time_8);     // add 语义，base=0
+    let mdex_uv_v = mdex_channel(u_material.channels[9], mdex_time_9);
+    let dyn_parallax = mdex_channel(u_material.channels[10], mdex_time_10); // set
+    let dyn_tint_hue = mdex_channel(u_material.channels[11], mdex_time_11); // add，色相旋转角
     let uv_tiled = in.uv * u_material.uv_scale.xy + vec2<f32>(mdex_uv_u, mdex_uv_v);
     let l = normalize(-u_camera.light_dir.xyz);
     let v = normalize(u_camera.camera_pos.xyz - in.world_position);

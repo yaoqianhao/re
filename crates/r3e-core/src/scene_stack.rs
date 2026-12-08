@@ -563,6 +563,11 @@ pub enum SceneCommand {
         speed: Option<f32>,
         wave: Option<u32>,
         phase: Option<f32>,
+        /// D5：true 表示"从命令执行的这一刻重新触发"。
+        /// 宿主用当前 scene.time 把 phase 换算成时间偏移，
+        /// 使 envelope 从调用时刻爆发而不是从场景 0 开始衰减。
+        /// 仅对 wave=5 生效，其他波形忽略。
+        trigger_now: bool,
     },
     /// MDEX D4：清除材质的 runtime 通道覆盖，恢复场景 JSON 的静态声明。
     MaterialResetChannels { material: String },
@@ -639,6 +644,25 @@ impl SceneCommand {
             speed,
             wave,
             phase,
+            trigger_now: false,
+        }
+    }
+
+    /// D5 一次性触发：宿主执行时以当前 scene.time 重置 envelope 相位。
+    pub fn material_pulse(
+        material: impl Into<String>,
+        slot: u32,
+        amp: f32,
+        speed: f32,
+    ) -> Self {
+        Self::MaterialSetChannel {
+            material: material.into(),
+            slot,
+            amp: Some(amp),
+            speed: Some(speed),
+            wave: Some(5),
+            phase: Some(0.0),
+            trigger_now: true,
         }
     }
 

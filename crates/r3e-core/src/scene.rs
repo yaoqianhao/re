@@ -369,6 +369,11 @@ pub struct Scene {
     /// 渲染层在 `SceneMaterialKey::new_with_override` 里把它叠加到静态声明上，
     /// 而不改 key 身份（channels 已被 Eq/Hash 排除），因此不会重建 bind group。
     pub material_channel_overrides: std::collections::HashMap<String, crate::MaterialAnimations>,
+    /// MDEX D5：一次性触发的绝对时刻表（材质名 → 12 槽触发时刻；`f32::MIN` = 未触发）。
+    ///
+    /// 与覆盖表同为会话状态、不进序列化。shader 的 envelope 用它把
+    /// `x = time*speed` 改成 `x = (time - trigger)*speed`，实现"从调用那一刻爆发"。
+    pub material_trigger_times: std::collections::HashMap<String, [f32; 12]>,
     /// 场景材质贴图相对路径的基准目录（M1-S4-A）。
     ///
     /// 为什么放在场景上而不是只放在 `Document` 上：渲染层要拿它把 `materials[]` 里的
@@ -436,6 +441,7 @@ impl Scene {
             spawns: Vec::new(),
             materials: Vec::new(),
             material_channel_overrides: std::collections::HashMap::new(),
+            material_trigger_times: std::collections::HashMap::new(),
             texture_base_dir: None,
             occlusion: OcclusionSettings::default(),
             environment_map: None,

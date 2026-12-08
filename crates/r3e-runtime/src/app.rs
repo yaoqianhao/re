@@ -2143,6 +2143,7 @@ impl EngineApp {
                 speed,
                 wave,
                 phase,
+                trigger_now,
             } => {
                 // 先只读取出基线，再一次性写回，避免在 Document 的只读 guard 上取可变引用。
                 let base = self.scene.borrow().effective_material_animations(material);
@@ -2172,6 +2173,13 @@ impl EngineApp {
                     }
                     decl.phase = *v;
                 }
+                // D5：一次性触发的绝对时刻由 runtime 单独记录到触发时间表
+                // （见 trigger_times），phase 仍按用户传值走常规语义。
+                let trigger_time = if *trigger_now && decl.wave == 5 {
+                    Some(self.scene.borrow().time)
+                } else {
+                    None
+                };
                 if !anim.set_slot(*slot, Some(decl.sanitized())) {
                     return Err(format!("通道槽 {slot} 越界（应为 0..=11）"));
                 }
@@ -2180,7 +2188,13 @@ impl EngineApp {
                     decl.amp, decl.speed, decl.wave, decl.phase
                 );
                 let applied = self.scene.borrow_mut().write(|scene| {
-                    scene.set_material_channel_override(material, anim)
+                    let ok = scene.set_material_channel_override(material, anim);
+                    if ok {
+                        if let Some(t) = trigger_time {
+                            scene.set_material_trigger_time(material, *slot, t);
+                        }
+                    }
+                    ok
                 });
                 if !applied {
                     return Err(format!("材质 `{material}` 不存在"));
@@ -2188,10 +2202,11 @@ impl EngineApp {
                 Ok(note)
             }
             SceneCommand::MaterialResetChannels { material } => {
-                let removed = self
-                    .scene
-                    .borrow_mut()
-                    .write(|scene| scene.reset_material_channel_override(material));
+                let removed = self.scene.borrow_mut().write(|scene| {
+                    let ok = scene.reset_material_channel_override(material);
+                    scene.reset_material_trigger_times(material);
+                    ok
+                });
                 if !removed {
                     return Ok(format!("材质 `{material}` 没有 runtime 覆盖（无需重置）"));
                 }
