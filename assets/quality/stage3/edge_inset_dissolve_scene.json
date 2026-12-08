@@ -1,0 +1,91 @@
+{
+ "name": "edge_inset_dissolve",
+ "background": [
+  0.06,
+  0.09,
+  0.13,
+  1.0
+ ],
+ "camera": {
+  "position": [
+   0.0,
+   0.3,
+   4.2
+  ],
+  "target": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "fov": 45.0
+ },
+ "light": {
+  "direction": [
+   -0.3,
+   -0.5,
+   -0.6
+  ],
+  "color": [
+   0.5,
+   0.55,
+   0.6
+  ],
+  "intensity": 0.6,
+  "ambient": [
+   0.08,
+   0.08,
+   0.09
+  ]
+ },
+ "postfx": {
+  "exposure": 1.0,
+  "tonemap": "none",
+  "bloom": {
+   "enabled": false
+  },
+  "fxaa": true,
+  "edge": {
+   "outlineIntensity": 0.0,
+   "occludeIntensity": 0.0
+  }
+ },
+ "materials": [
+  {
+   "name": "dissolving",
+   "metallic": 0.0,
+   "roughness": 0.7,
+   "emissive": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "edgeMode": 4,
+   "edgeThreshold": 0.0,
+   "edgeSoftness": 0.06,
+   "edgeSpeed": 0.16
+  }
+ ],
+ "objects": [
+  {
+   "name": "subject",
+   "mesh": "cube",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.6,
+    1.6,
+    1.6
+   ],
+   "color": [
+    0.55,
+    0.72,
+    0.95,
+    1.0
+   ],
+   "materialRef": "dissolving"
+  }
+ ]
+}
