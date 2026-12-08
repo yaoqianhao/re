@@ -348,6 +348,11 @@ pub(crate) struct ShadowBindInputs<'a> {
     pub(crate) lights: &'a wgpu::Buffer,
     pub(crate) local_view: &'a wgpu::TextureView,
     pub(crate) local_uniform: &'a wgpu::Buffer,
+    /// P0 透射采样资源：场景颜色快照 / 场景深度 / 采样器。
+    /// 缺省传 placeholder（白图 + 零深度 + linear），零迁移。
+    pub(crate) scene_color: &'a wgpu::TextureView,
+    pub(crate) scene_depth: &'a wgpu::TextureView,
+    pub(crate) trans_sampler: &'a wgpu::Sampler,
 }
 
 pub(crate) fn create_shadow_bind_group(
@@ -387,8 +392,36 @@ pub(crate) fn create_shadow_bind_group(
                 binding: 7,
                 resource: inputs.local_uniform.as_entire_binding(),
             },
+            // P0：透射采样资源（placeholder 时零迁移）。
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: wgpu::BindingResource::TextureView(inputs.scene_color),
+            },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: wgpu::BindingResource::TextureView(inputs.scene_depth),
+            },
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::Sampler(inputs.trans_sampler),
+            },
         ],
     })
+}
+
+/// P0：1×1 深度 placeholder（0 = 远平面，采样结果等价于"背后没有几何"）。
+pub(crate) fn create_depth_placeholder(device: &wgpu::Device) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("r3e-depth-placeholder"),
+        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 /// 扩展十九：创建 MSAA 附件组（4× 颜色 + 4× 深度）。

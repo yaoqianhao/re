@@ -118,6 +118,10 @@ pub struct Renderer {
     pub(crate) shadow_layout: wgpu::BindGroupLayout,
     pub(crate) shadow_bind_group: wgpu::BindGroup,
     pub(crate) shadow_uniform: wgpu::Buffer,
+    /// P0 透射采样资源（group 3 binding 8/9/10）。P1 会替换为 scene_snapshot。
+    pub(crate) trans_white_view: wgpu::TextureView,
+    pub(crate) trans_depth_placeholder: wgpu::TextureView,
+    pub(crate) trans_sampler: wgpu::Sampler,
     /// 扩展十五：局部光源表 uniform（1 个计数 + 16 盏灯）——随 `shadow_bind_group`
     /// 一起以 group(3) binding(4) 绑定，不单开绑定组。
     pub(crate) lights_buffer: wgpu::Buffer,

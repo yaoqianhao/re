@@ -571,6 +571,17 @@ var local_shadow_sampler: sampler_comparison;
 @group(3) @binding(7)
 var<uniform> u_local_shadow: LocalShadow;
 
+// P0 transmission samplers (group 3 binding 8/9/10). Declared but unused in P0: pixel-identical.
+// P1 will replace these with scene_snapshot (resolved HDR) and single-sampled scene depth.
+@group(3) @binding(8)
+var scene_color_tex: texture_2d<f32>;
+
+@group(3) @binding(9)
+var scene_depth_tex: texture_depth_2d;
+
+@group(3) @binding(10)
+var s_transmission: sampler;
+
 // 层数上界（与 CPU 侧 MAX_LOCAL_SHADOW_LAYERS 一致，作为下标夹取的上限）
 const MAX_LOCAL_SHADOW_LAYERS: i32 = 24;
 

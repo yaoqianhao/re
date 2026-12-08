@@ -246,6 +246,33 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // P0：透射采样资源（scene_snapshot / depth / sampler）。
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
 
@@ -357,6 +384,19 @@ impl Renderer {
             })
             .collect();
 
+        // P0：透射采样 placeholder（P1 会替换为 scene_snapshot / 真实深度）。
+        let trans_white_view = create_white_texture(&device);
+        let trans_depth_placeholder = create_depth_placeholder(&device);
+        let trans_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("r3e-transmission-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let shadow_bind_group = create_shadow_bind_group(
             &device,
             &shadow_layout,
@@ -367,6 +407,9 @@ impl Renderer {
                 lights: &lights_buffer,
                 local_view: &local_shadow_view,
                 local_uniform: &local_shadow_uniform,
+                scene_color: &trans_white_view,
+                scene_depth: &trans_depth_placeholder,
+                trans_sampler: &trans_sampler,
             },
         );
 
@@ -657,6 +700,9 @@ impl Renderer {
             shadow_layout,
             shadow_bind_group,
             shadow_uniform: shadow_uniform_buffer,
+            trans_white_view,
+            trans_depth_placeholder,
+            trans_sampler,
             lights_buffer,
             shadow_pass_bind_groups,
             shadow_pass_uniforms,

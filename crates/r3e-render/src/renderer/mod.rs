@@ -50,7 +50,7 @@ pub(crate) use crate::pbr::SceneMaterialKey;
 pub(crate) use buffers::{
     create_black_cube_array_texture, create_black_cube_texture, create_depth_target, create_flat_normal_texture,
     create_local_shadow_target, create_msaa_targets, create_shadow_bind_group,
-    create_shadow_target, create_white_texture, upload_texture, ShadowBindInputs,
+    create_depth_placeholder, create_shadow_target, create_white_texture, upload_texture, ShadowBindInputs,
     TextureColorSpace,
 };
 pub(crate) use material::MaterialCache;
