@@ -130,6 +130,7 @@ impl Scene {
             .reflection_enhancements
             .unwrap_or_default()
             .sanitized();
+        scene.pbr_improvements = file.pbr_improvements.unwrap_or_default().sanitized();
         scene.planar_reflections = file
             .planar_reflections
             .into_iter()
@@ -249,6 +250,11 @@ impl Scene {
                 None
             } else {
                 Some(self.reflection_enhancements.sanitized())
+            },
+            pbr_improvements: if self.pbr_improvements.is_neutral() {
+                None
+            } else {
+                Some(self.pbr_improvements.sanitized())
             },
             assets: self.assets.clone(),
             texts: self.texts.clone(),

@@ -150,6 +150,13 @@ impl Renderer {
                 scene.reflection_enhancements.temporal_alpha,
                 0.0,
             ],
+            // PBR 第一阶段：物理正确性补齐（缺省全 0 → 逐像素旧行为）。
+            pbr_improve: [
+                scene.pbr_improvements.multiscatter,
+                scene.pbr_improvements.burley_diffuse,
+                scene.pbr_improvements.brdf_lut,
+                scene.pbr_improvements.diffuse_clamp,
+            ],
         };
         self.last_camera_uniform = uniform;
         self.queue

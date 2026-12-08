@@ -1719,6 +1719,38 @@
       },
       "type": "object"
     },
+    "PbrImprovements": {
+      "description": "PBR 第一阶段：物理正确性补齐的统一配置（全部缺省 0 = 关闭，老场景零迁移）。\n\n四项都只作用于\"有 PBR 光照\"的片元；全部 0 时 shader 逐像素走旧路径。",
+      "properties": {
+        "brdf_lut": {
+          "description": "精确 BRDF LUT 混合 `[0, 1]`：0 = Karis 解析近似（旧行为）；1 = LUT。",
+          "format": "float",
+          "type": "number"
+        },
+        "burley_diffuse": {
+          "description": "Burley 漫反射混合 `[0, 1]`：0 = Lambert（旧行为）；1 = 完全 Burley diffuse。",
+          "format": "float",
+          "type": "number"
+        },
+        "diffuse_clamp": {
+          "description": "IBL 漫反射高频修正 `[0, 1]`：0 = 纯 SH9；1 = 完全钳制到平均辐照度上界。",
+          "format": "float",
+          "type": "number"
+        },
+        "multiscatter": {
+          "description": "多散射能量补偿强度 `[0, 1]`：0 = 关闭；1 = 完全补偿 GGX 高粗糙度能量损失。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "multiscatter",
+        "burley_diffuse",
+        "brdf_lut",
+        "diffuse_clamp"
+      ],
+      "type": "object"
+    },
     "PhysicsDesc": {
       "description": "物理刚体描述（预留）。当前 `NullBackend` 会忽略，`rapier` 后端会消费。",
       "properties": {
@@ -3240,6 +3272,17 @@
         }
       ],
       "description": "遮挡剔除（扩展二十二）。缺省 / `enabled = false` 表示不剔除：渲染层不建深度\n金字塔、不发深度读回，GPU 提交量与旧场景完全一致。"
+    },
+    "pbr_improvements": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PbrImprovements"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "PBR 第一阶段：物理正确性补齐。缺省全 0，零迁移。"
     },
     "physics": {
       "anyOf": [

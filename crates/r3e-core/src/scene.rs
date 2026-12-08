@@ -13,7 +13,7 @@ use crate::anim_blend::{
 };
 use crate::blend_space::BlendSpace;
 use crate::light::{self, LocalLight};
-use crate::envmap::{PlanarReflection, ReflectionEnhancements, SceneProbe, MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES};
+use crate::envmap::{PlanarReflection, PbrImprovements, ReflectionEnhancements, SceneProbe, MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES};
 use crate::morph::{MorphInstance, NO_EXCLUSIVE_GROUP};
 use crate::prefab::{PrefabInstance, PrefabTable, PrefabTemplate};
 use crate::text::ScreenText;
@@ -240,6 +240,9 @@ pub struct SceneFile {
     /// G4-P4：反射增强（漏光钳制 / 掠射增强 / 时序稳定）。缺省全 0，零迁移。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reflection_enhancements: Option<ReflectionEnhancements>,
+    /// PBR 第一阶段：物理正确性补齐。缺省全 0，零迁移。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pbr_improvements: Option<PbrImprovements>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<ObjectDesc>,
     /// Prefab 实例表（M2-E02）。每项 = 实例名 + 模板 ID + 父名 + **相对模板的差异**；
@@ -409,6 +412,8 @@ pub struct Scene {
     pub planar_reflections: Vec<PlanarReflection>,
     /// G4-P4：反射增强（运行时副本，来自 SceneFile.reflection_enhancements）。
     pub reflection_enhancements: ReflectionEnhancements,
+    /// PBR 第一阶段：物理正确性补齐（运行时副本）。
+    pub pbr_improvements: PbrImprovements,
     /// 场景**结构**的版本号（扩展二十五）：增删节点时自增，变换 / 可见性变化不碰它。
     ///
     /// 渲染层据此缓存遮挡体的层级树——拓扑不变时树可以跨帧复用，只需刷新节点盒。
@@ -470,6 +475,7 @@ impl Scene {
             probes: Vec::new(),
             planar_reflections: Vec::new(),
             reflection_enhancements: ReflectionEnhancements::default(),
+            pbr_improvements: PbrImprovements::default(),
         }
     }
 

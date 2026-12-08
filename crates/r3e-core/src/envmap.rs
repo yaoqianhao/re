@@ -1311,6 +1311,44 @@ pub const MAX_SCENE_PROBES: usize = 8;
 /// G4-P3：单场景最多 4 个平面反射（对应 shader 的 4 张 RTT 纹理绑定）。
 pub const MAX_PLANAR_REFLECTIONS: usize = 4;
 
+/// PBR 第一阶段：物理正确性补齐的统一配置（全部缺省 0 = 关闭，老场景零迁移）。
+///
+/// 四项都只作用于"有 PBR 光照"的片元；全部 0 时 shader 逐像素走旧路径。
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct PbrImprovements {
+    /// 多散射能量补偿强度 `[0, 1]`：0 = 关闭；1 = 完全补偿 GGX 高粗糙度能量损失。
+    pub multiscatter: f32,
+    /// Burley 漫反射混合 `[0, 1]`：0 = Lambert（旧行为）；1 = 完全 Burley diffuse。
+    pub burley_diffuse: f32,
+    /// 精确 BRDF LUT 混合 `[0, 1]`：0 = Karis 解析近似（旧行为）；1 = LUT。
+    pub brdf_lut: f32,
+    /// IBL 漫反射高频修正 `[0, 1]`：0 = 纯 SH9；1 = 完全钳制到平均辐照度上界。
+    pub diffuse_clamp: f32,
+}
+
+impl Default for PbrImprovements {
+    fn default() -> Self {
+        Self { multiscatter: 0.0, burley_diffuse: 0.0, brdf_lut: 0.0, diffuse_clamp: 0.0 }
+    }
+}
+
+impl PbrImprovements {
+    pub fn is_neutral(&self) -> bool {
+        self.multiscatter <= 0.0 && self.burley_diffuse <= 0.0
+            && self.brdf_lut <= 0.0 && self.diffuse_clamp <= 0.0
+    }
+
+    pub fn sanitized(&self) -> Self {
+        let c = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        Self {
+            multiscatter: c(self.multiscatter),
+            burley_diffuse: c(self.burley_diffuse),
+            brdf_lut: c(self.brdf_lut),
+            diffuse_clamp: c(self.diffuse_clamp),
+        }
+    }
+}
+
 /// G4-P4：反射增强项的统一配置（全部缺省 0 = 关闭，老场景零迁移）。
 ///
 /// 这三项都只作用于"有反射"的画面：没有 HDR 探针 / 局部探针 / 平面反射时

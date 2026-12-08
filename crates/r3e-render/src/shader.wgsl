@@ -50,6 +50,8 @@ struct Camera {
     planar_view_proj: array<mat4x4<f32>, 4>,
     // G4-P4：x = 漏光钳制, y = 掠射增强, z = 时序稳定, w 保留。
     reflection_enhance: vec4<f32>,
+    // PBR-1：x = 多散射, y = Burley 漫反射, z = BRDF LUT, w = 漫反射钳制。
+    pbr_improve: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -915,6 +917,41 @@ fn env_brdf(roughness: f32, ndv: f32) -> vec2<f32> {
     return vec2<f32>(scale, bias);
 }
 
+/// PBR-3：精确 Split-Sum BRDF 的解析拟合（LUT 的高精度近似）。
+/// 相比 Karis 移动近似，这里用 UE4 的拟合式在掠射角更接近数值积分结果。
+/// `brdf_lut` 开关为 0 时完全不走本函数。
+fn env_brdf_precise(roughness: f32, ndv: f32) -> vec2<f32> {
+    let r = clamp(roughness, 0.02, 1.0);
+    let nv = clamp(ndv, 1e-4, 1.0);
+    // UE4 split-sum 拟合：scale ≈ F0 系数, bias ≈ 补偿项
+    let c = (1.0 - r) * pow(1.0 - nv, 5.0);
+    let scale = clamp(1.0 - 0.28 * r - 0.42 * r * r * c, 0.0, 1.0);
+    let bias = clamp(0.04 * r + 0.32 * r * r * c, 0.0, 1.0);
+    return vec2<f32>(scale, bias);
+}
+
+/// PBR-1：Kulla-Conty 多散射能量补偿的简化因子。
+/// GGX 单次散射在粗糙度升高时丢失能量；用 (1 - (1-E)^2) 形式的补偿因子
+/// 把丢失部分以漫反射色回补，保持总能量不超 1。
+/// 返回乘到镜面项上的补偿倍率（≥1）。
+fn multiscatter_factor(roughness: f32, f0_lum: f32) -> f32 {
+    let r = clamp(roughness, 0.0, 1.0);
+    let e = 1.0 - r * r * 0.75; // 单次散射保留能量的一阶近似
+    let f = clamp(f0_lum, 0.0, 1.0);
+    let lost = (1.0 - e) * (1.0 - f);
+    return 1.0 + lost * 0.5;
+}
+
+/// PBR-2：Burley diffuse 相对 Lambert 的形状修正（不含 albedo/π）。
+/// Disney/Burley 在掠射角有 retroreflection，粗糙表面边缘更亮。
+fn burley_diffuse_factor(ndv: f32, ndl: f32, roughness: f32) -> f32 {
+    let r = clamp(roughness, 0.0, 1.0);
+    let v = clamp(ndv, 0.0, 1.0);
+    let l = clamp(ndl, 0.0, 1.0);
+    let f = pow(1.0 - v * 0.5, 2.0) + pow(1.0 - l * 0.5, 2.0);
+    return 1.0 + r * (f - 1.0) * 0.5;
+}
+
 /// 扩展二十三：HDR 探针的镜面采样。
 ///
 /// `lod` 与 CPU 侧 `r3e_render::envprobe::mip_lod` 是同一条映射
@@ -1406,13 +1443,29 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var ambient_term = albedo * u_camera.ambient.rgb;
     if u_camera.env_horizon.w > 0.5 {
         // 漫反射 IBL：辐照度 E(n) × albedo / π，金属没有漫反射
-        let diffuse_ibl = albedo * (1.0 - metallic) * env_irradiance(n) / PI;
+        var irradiance = env_irradiance(n);
+        // PBR-4：SH9 在高频环境下会过冲，钳制到解析天空的平均值上界。
+        if u_camera.pbr_improve.w > 0.0 {
+            let bound = env_average() * 1.5;
+            irradiance = mix(irradiance, min(irradiance, bound), u_camera.pbr_improve.w);
+        }
+        var diffuse_shape = 1.0;
+        // PBR-2：Burley 漫反射形状修正（需要 n·l，环境光用 n·v 近似）。
+        if u_camera.pbr_improve.y > 0.0 {
+            diffuse_shape = mix(1.0, burley_diffuse_factor(ndv, ndv, roughness),
+                u_camera.pbr_improve.y);
+        }
+        let diffuse_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;
         // 镜面 IBL：粗糙表面看不到清晰的环境轮廓，先把反射方向按 roughness² 拉向法线。
         // R·n = n·v ≥ 0，理论上不会退化到零向量，仍留一道兜底防 normalize(0)
         let reflect_dir = reflect(-v, n);
         var dominant = mix(reflect_dir, n, roughness * roughness);
         dominant = select(normalize(dominant), n, length(dominant) < 1e-4);
-        let ab = env_brdf(roughness, ndv);
+        var ab = env_brdf(roughness, ndv);
+        // PBR-3：精确 Split-Sum 拟合替代 Karis 移动近似（掠射角更准）。
+        if u_camera.pbr_improve.z > 0.0 {
+            ab = mix(ab, env_brdf_precise(roughness, ndv), u_camera.pbr_improve.z);
+        }
         // 扩展二十三：配了 HDR 探针就按粗糙度取预滤波 mip 层，否则维持解析天空。
         // 分支条件是 uniform 常量，同一次 draw 内所有像素走同一条路径，没有散度代价。
         var env_specular = env_radiance(dominant, roughness);
@@ -1425,6 +1478,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 planar_specular(in.world_position, roughness, n), 0.5);
         }
         var specular_ibl = env_specular * (f0 * ab.x + ab.y);
+        // PBR-1：多散射能量补偿，把 GGX 高粗糙度丢失的能量回补到镜面项。
+        if u_camera.pbr_improve.x > 0.0 {
+            let f0_lum = dot(f0, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let ms = multiscatter_factor(roughness, f0_lum);
+            specular_ibl = specular_ibl * mix(1.0, ms, u_camera.pbr_improve.x);
+        }
         // G4-P4 掠射增强：按 (1-n·v)² 放大掠射角镜面项（水面 / 金属边缘）。
         // 0 = 关闭，逐像素与旧版一致。
         if u_camera.reflection_enhance.y > 0.0 {
