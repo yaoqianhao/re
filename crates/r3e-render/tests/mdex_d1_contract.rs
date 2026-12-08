@@ -212,3 +212,95 @@ fn d5_envelope_is_one_shot_in_cpu_reference() {
     assert_eq!(mdex_wave_cpu(5, tau * 3.7), 0.0);
     assert!(mdex_wave_cpu(5, tau * 0.1) > 0.5, "爆发段仍应明亮");
 }
+
+/// 方案 §11 / §10 点名的零迁移契约。
+///
+/// 同一份场景材质，"完全不写 animations 段"（老场景口径）与
+/// "显式写满 12 个 amp=0/speed=0 通道"必须生成**逐字节相同**的
+/// MaterialUniform —— uniform 相同则片元着色结果必然相同。
+///
+/// D3 曾以外链截图 + PNG 解码验证过像素等价（6 张 PNG 落盘）；
+/// 本测试把等价性下沉到 uniform 字节层并纳入 cargo test，防止回归。
+#[test]
+fn static_scene_is_bitwise_identical() {
+    use r3e_core::ChannelDecl;
+
+    // 老场景口径：animations 全缺省。
+    let legacy = SceneMaterialDecl {
+        name: "zero".to_string(),
+        metallic: 0.25,
+        roughness: 0.6,
+        edge_softness: 0.05,
+        ..Default::default()
+    };
+    // 显式全零：12 槽都写 amp=0 / speed=0。
+    let zero = ChannelDecl {
+        amp: 0.0,
+        speed: 0.0,
+        wave: 0,
+        phase: 0.0,
+    };
+    let explicit = SceneMaterialDecl {
+        name: "zero".to_string(),
+        metallic: 0.25,
+        roughness: 0.6,
+        edge_softness: 0.05,
+        animations: r3e_core::MaterialAnimations {
+            emissive: Some(zero),
+            metallic: Some(zero),
+            roughness: Some(zero),
+            alpha: Some(zero),
+            rim: Some(zero),
+            rim_power: Some(zero),
+            dissolve: Some(zero),
+            dissolve_softness: Some(zero),
+            uv_u: Some(zero),
+            uv_v: Some(zero),
+            parallax: Some(zero),
+            tint_hue: Some(zero),
+        },
+        ..Default::default()
+    };
+
+    // 静态身份必须相同（通道/animations 不进 key）。
+    assert_eq!(
+        SceneMaterialKey::new(&legacy, None),
+        SceneMaterialKey::new(&explicit, None)
+    );
+
+    // 两份 decl 打包出的通道字节必须相同。
+    let ch_legacy = SceneMaterialKey::new(&legacy, None).channels();
+    let ch_explicit = SceneMaterialKey::new(&explicit, None).channels();
+    assert_eq!(ch_legacy, ch_explicit, "显式全零与缺省的通道表必须逐位相同");
+
+    // 用相同静态参数 + 各自通道构造 uniform，比对 304B 原始字节。
+    let build = |decl: &SceneMaterialDecl, channels: [[f32; 4]; 12]| {
+        MaterialUniform::build_full(
+            [1.0; 4],
+            decl.metallic,
+            decl.roughness,
+            decl.emissive,
+            false,
+            r3e_render::pbr::PbrMapFlags::default(),
+            decl.uv_scale,
+            decl.parallax_strength,
+            decl.alpha_cutoff,
+            decl.rim_intensity,
+            decl.rim_power,
+            decl.edge_mode,
+            decl.edge_threshold,
+            decl.edge_softness,
+            decl.edge_speed,
+            channels,
+        )
+    };
+    let u_legacy = build(&legacy, ch_legacy);
+    let u_explicit = build(&explicit, ch_explicit);
+    let bytes_legacy = bytemuck::bytes_of(&u_legacy);
+    let bytes_explicit = bytemuck::bytes_of(&u_explicit);
+    assert_eq!(
+        bytes_legacy, bytes_explicit,
+        "零迁移失败：显式全零通道与缺省animations 的 uniform 必须逐字节相同"
+    );
+    assert_eq!(bytes_legacy.len(), 304);
+}

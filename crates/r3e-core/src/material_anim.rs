@@ -93,6 +93,11 @@ impl Default for ChannelDecl {
 
 impl ChannelDecl {
     /// 收敛到合法区间：非有限归零、wave 超范围回 0、phase 夹到 [0,1)。
+    ///
+    /// 方案 §10：amp=0 时求值恒为 base，speed 再大也只是白算一遍波形。
+    /// 这里顺手把 speed 也归零，走 shader 的 `amp==0 && speed==0` 直通分支，
+    /// 省掉整段 wave 计算；`MaterialAnimations::sanitized()` 还会把这类
+    /// 通道整个丢弃（Option=None），两层都不留死参数。
     pub fn sanitized(self) -> Self {
         let finite = |v: f32, fallback: f32| {
             if v.is_finite() {
@@ -101,9 +106,11 @@ impl ChannelDecl {
                 fallback
             }
         };
+        let amp = finite(self.amp, 0.0);
         Self {
-            amp: finite(self.amp, 0.0),
-            speed: finite(self.speed, 0.0),
+            amp,
+            // amp==0 时 speed 无意义，归零以走直通分支。
+            speed: if amp == 0.0 { 0.0 } else { finite(self.speed, 0.0) },
             wave: if self.wave <= 5 { self.wave } else { 0 },
             phase: finite(self.phase, 0.0).clamp(0.0, 0.999999),
         }
@@ -335,6 +342,40 @@ mod tests {
         assert_eq!(bad.speed, 0.0);
         assert_eq!(bad.wave, 0);
         assert_eq!(bad.phase, 0.0);
+    }
+
+    #[test]
+    fn sanitize_zero_amp_drops_speed_to_skip_wave_alu() {
+        // 方案 §10：amp=0 时 speed 无意义，收敛后必须归零，
+        // 好让 shader 的 `amp==0 && speed==0` 直通分支生效。
+        let s = ChannelDecl {
+            amp: 0.0,
+            speed: 5.0,
+            wave: 3,
+            phase: 0.25,
+        }
+        .sanitized();
+        assert_eq!(s.amp, 0.0);
+        assert_eq!(s.speed, 0.0, "amp=0 时 speed 必须归零省 ALU");
+        assert!(s.is_static());
+
+        // 非有限 amp 也走同一分支（NAN → 0 → speed 归零）。
+        let s2 = ChannelDecl {
+            amp: f32::NAN,
+            speed: 2.0,
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(s2.speed, 0.0);
+
+        // 有振幅时 speed 必须保留。
+        let s3 = ChannelDecl {
+            amp: 0.5,
+            speed: 2.0,
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(s3.speed, 2.0);
     }
 
     #[test]
