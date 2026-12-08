@@ -1,8 +1,9 @@
-// 边技术原语库（P7）：SDF / 抗锯齿覆盖 / Fresnel / 噪声阈值。
+// 边技术原语库（P7 起）：SDF / 抗锯齿覆盖 / Fresnel / 噪声阈值 / quad 边缘羽化。
 //
-// WGSL 没有 include 机制。本文件是四个纯函数的唯一真源；消费端 shader
-// （ui.wgsl 等）内嵌同名同体的副本，由 `edge_common_contract.rs` 抽取函数体
-// 归一化后逐字比对，任何单边修改都会让测试变红。做法与 fog_formula_parity 一致。
+// WGSL 没有 include 机制。本文件是这些纯函数的唯一真源；消费端 shader
+// （ui.wgsl / particle.wgsl 等）内嵌同名同体的副本，由 `edge_common_contract.rs`
+// 抽取函数体归一化后逐字比对，任何单边修改都会让测试变红。
+// 做法与 fog_formula_parity 一致。
 //
 // 约束：
 // * 只放纯函数，不声明任何 bind group / uniform / 入口点；
@@ -42,4 +43,15 @@ fn edge_fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
 fn edge_noise_threshold(p: vec2<f32>, threshold: f32, softness: f32) -> f32 {
     let h = fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
     return smoothstep(threshold - softness, threshold + softness, h);
+}
+
+// ---------------------------------------------------------------------------
+// E5 · quad 四边羽化（P8）：修掉贴图粒子 sprite 的方形拼块。
+// uv ∈ [-1,1]，到最近边的有符号距离 = 1 - max(|uv.x|, |uv.y|)：
+// 四边处为 0（遮罩 0），内部为正，feather 内平滑过渡到 1。
+// P8 接入 particle.wgsl 的 fs_main_textured，只影响带贴图粒子路径。
+// ---------------------------------------------------------------------------
+fn edge_quad_feather(uv: vec2<f32>, feather: f32) -> f32 {
+    let edge_dist = 1.0 - max(abs(uv.x), abs(uv.y));
+    return smoothstep(0.0, feather, edge_dist);
 }

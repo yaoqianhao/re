@@ -5,15 +5,17 @@
 //! 单边修改都会变红。做法与 `fog_formula_parity.rs` 一致：零 GPU、零像素回归。
 //!
 //! 锁定的内容：
-//! * 真源四函数齐全，且能被 naga 解析（语法正确）；
+//! * 真源五函数齐全，且能被 naga 解析（语法正确）；
 //! * UI shader 内嵌的 E1/E2 与真源逐字一致（保证 UI 渲染零变化）；
 //! * shader.wgsl 的 fresnel_schlick 与真源 E3 同源（造边 RIM 底座）；
 //! * E4 噪声阈值的关键常量与单调性锚点；
-//! * E2 覆盖率与 UI 原内联公式数值等价（CPU 参考，逐点比对）。
+//! * E2 覆盖率与 UI 原内联公式数值等价（CPU 参考，逐点比对）；
+//! * 粒子 shader 内嵌的 E5 与真源逐字一致，且 fs_main_textured 已接入修边（P8）。
 
 const COMMON: &str = include_str!("../src/edge_common.wgsl");
 const UI: &str = include_str!("../src/ui.wgsl");
 const MAIN: &str = include_str!("../src/shader.wgsl");
+const PARTICLE: &str = include_str!("../src/particle.wgsl");
 
 /// 从源码中截取 `fn name(..) { ... }` 的完整函数体，用大括号配平找右边界。
 fn extract_fn(src: &str, name: &str) -> String {
@@ -64,12 +66,13 @@ fn body(src: &str, name: &str, aliases: &[(&str, &str)]) -> String {
 }
 
 #[test]
-fn common_has_all_four_primitives() {
+fn common_has_all_five_primitives() {
     for name in [
         "edge_sd_rounded_box",
         "edge_coverage",
         "edge_fresnel_schlick",
         "edge_noise_threshold",
+        "edge_quad_feather",
     ] {
         assert!(
             COMMON.contains(&format!("fn {}(", name)),
@@ -81,7 +84,7 @@ fn common_has_all_four_primitives() {
 #[test]
 fn common_parses_with_naga() {
     match naga::front::wgsl::parse_str(COMMON) {
-        Ok(module) => assert_eq!(module.functions.len(), 4, "真源应恰好四个纯函数"),
+        Ok(module) => assert_eq!(module.functions.len(), 5, "真源应恰好五个纯函数"),
         Err(e) => panic!("edge_common.wgsl 解析失败：\n{}", e.emit_to_string(COMMON)),
     }
 }
@@ -169,4 +172,66 @@ fn coverage_matches_original_inline_formula() {
         UI.contains("let aa = 0.75;"),
         "UI 抗锯齿宽度被改动（原为 0.75）"
     );
+}
+
+#[test]
+fn particle_embedded_e5_matches_common() {
+    // E5 在 particle.wgsl 内嵌，函数名与真源一致，无别名。
+    assert_eq!(
+        body(PARTICLE, "edge_quad_feather", &[]),
+        body(COMMON, "edge_quad_feather", &[]),
+        "particle.wgsl 的 E5 与真源不一致：单边修改会破坏修边口径"
+    );
+}
+
+#[test]
+fn particle_textured_path_uses_e5() {
+    // 调用点必须落在 fs_main_textured 的 alpha 上，且四边遮罩生效。
+    // 无贴图路径 fs_main 不得被误改（P8 只影响带贴图粒子）。
+    let textured = extract_fn(PARTICLE, "fs_main_textured");
+    assert!(
+        textured.contains("edge_quad_feather(input.uv, TEXTURED_EDGE_FEATHER)"),
+        "fs_main_textured 未调用 E5 四边羽化"
+    );
+    assert!(
+        textured.contains("texel.a * falloff * edge_mask"),
+        "fs_main_textured 的 alpha 未乘边缘遮罩"
+    );
+    let plain = extract_fn(PARTICLE, "fs_main");
+    assert!(
+        !plain.contains("edge_quad_feather"),
+        "无贴图路径 fs_main 不应接入 E5"
+    );
+    assert!(
+        PARTICLE.contains("const TEXTURED_EDGE_FEATHER: f32 = 0.12;"),
+        "修边羽化宽度被改动（P8 验收值 0.12）"
+    );
+}
+
+#[test]
+fn quad_feather_edge_zero_center_one_and_monotonic() {
+    // CPU 参考：与 E5 同式的实现，锁定边界 → 0、中心 → 1、过渡单调。
+    fn edge_quad_feather(uvx: f32, uvy: f32, feather: f32) -> f32 {
+        let edge_dist = 1.0 - uvx.abs().max(uvy.abs());
+        let t = (edge_dist / feather).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+    let f = 0.12f32;
+    // 四边：max(|uv|)=1 → edge_dist=0 → 遮罩 0。
+    for uv in [(1.0, 0.0), (-1.0, 0.5), (0.3, -1.0), (0.0, 1.0)] {
+        assert!(
+            edge_quad_feather(uv.0, uv.1, f).abs() < 1e-6,
+            "四边 uv={uv:?} 遮罩应为 0"
+        );
+    }
+    // 中心：edge_dist=1 → 遮罩 1。
+    assert!((edge_quad_feather(0.0, 0.0, f) - 1.0).abs() < 1e-6);
+    // 沿 uv.x 从边到中心单调不减。
+    let mut prev = -1.0;
+    for i in 0..=100 {
+        let x = 1.0 - i as f32 / 100.0;
+        let v = edge_quad_feather(x, 0.0, f);
+        assert!(v >= prev - 1e-6, "遮罩应单调不减：uv.x={x}");
+        prev = v;
+    }
 }

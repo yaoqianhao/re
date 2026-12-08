@@ -85,15 +85,25 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(input.color.rgb, input.color.a * falloff);
 }
 
+// 边技术原语 E5（P8）：quad 四边羽化，函数体逐字来自 edge_common.wgsl 真源，
+// 由 edge_common_contract.rs 锁定；只用于 fs_main_textured，无贴图粒子不受影响。
+fn edge_quad_feather(uv: vec2<f32>, feather: f32) -> f32 {
+    let edge_dist = 1.0 - max(abs(uv.x), abs(uv.y));
+    return smoothstep(0.0, feather, edge_dist);
+}
+
 // 带贴图的 CPU sprite（方案 C 逐点雾）：贴图 alpha × 圆形软边 × 粒子 tint。
 // 贴图用 uv ∈ [-1,1] 映射到 [0,1]，与本引擎 gpu_particle.wgsl 的软雾口径一致。
+// P8 修边：乘 edge_quad_feather 把 quad 四边 alpha 压到 0，消除贴图方形拼块。
+const TEXTURED_EDGE_FEATHER: f32 = 0.12;
 @fragment
 fn fs_main_textured(input: VertexOutput) -> @location(0) vec4<f32> {
     let tex_uv = input.uv * 0.5 + vec2<f32>(0.5, 0.5);
     let texel = textureSample(sprite_texture, sprite_sampler, tex_uv);
     let falloff = sprite_falloff(input.uv);
+    let edge_mask = edge_quad_feather(input.uv, TEXTURED_EDGE_FEATHER);
     return vec4<f32>(
         input.color.rgb * texel.rgb,
-        input.color.a * texel.a * falloff,
+        input.color.a * texel.a * falloff * edge_mask,
     );
 }
