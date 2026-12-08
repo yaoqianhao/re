@@ -682,3 +682,66 @@ fn nav新命令在无槽位时同样报未烘焙() {
         );
     }
 }
+
+/// MDEX D6：material.upsert 能写 animations，list 能读回，dynamics 报告活跃通道。
+#[test]
+fn material_d6_animations_roundtrip_and_dynamics() {
+    let (scene, physics, mut scripts) = fixture();
+    let mut api = api(&scene, &physics, &mut scripts);
+
+    api.material_upsert(MaterialUpsert {
+        animations: Some(json!({
+            "emissive": { "amp": 0.5, "speed": 2.0, "wave": 0, "phase": 0.0 },
+            "roughness": { "amp": 0.3, "speed": 1.0, "wave": 2, "phase": 0.0 }
+        })),
+        ..material_decl("glow")
+    })
+    .expect("带 animations 的 upsert 应成功");
+
+    let listed = api.material_list().expect("list 应成功");
+    let anim = &listed["materials"][0]["animations"];
+    assert_eq!(anim["emissive"]["amp"], 0.5, "{listed}");
+    assert_eq!(anim["roughness"]["wave"], 2, "{listed}");
+    assert!(anim.get("metallic").is_none(), "未声明的通道不该输出");
+
+    let dynamics = api
+        .material_dynamics("glow", 8, 0.0)
+        .expect("dynamics 应成功");
+    assert_eq!(dynamics["activeCount"], 2, "{dynamics}");
+    assert_eq!(dynamics["capacity"], 12, "{dynamics}");
+    assert_eq!(dynamics["channels"].as_array().map(|a| a.len()), Some(12));
+    assert_eq!(dynamics["channels"][0]["wave"], "sine", "{dynamics}");
+    assert_eq!(dynamics["channels"][0]["name"], "emissive", "{dynamics}");
+    assert_eq!(
+        dynamics["channels"][0]["curve"].as_array().map(|a| a.len()),
+        Some(8),
+        "曲线采样点数应等于请求值"
+    );
+}
+
+/// MDEX D6：质量档位限流按槽位优先级截断，诊断报告 budgetLimited。
+#[test]
+fn material_d6_budget_caps_channels() {
+    let (scene, physics, mut scripts) = fixture();
+    let mut api = api(&scene, &physics, &mut scripts);
+
+    api.material_upsert(MaterialUpsert {
+        animations: Some(json!({
+            "emissive": { "amp": 0.1, "speed": 1.0, "wave": 0, "phase": 0.0 },
+            "roughness": { "amp": 0.9, "speed": 1.0, "wave": 0, "phase": 0.0 },
+            "tintHue": { "amp": 0.9, "speed": 1.0, "wave": 0, "phase": 0.0 }
+        })),
+        ..material_decl("cap")
+    })
+    .expect("upsert 应成功");
+
+    let set = api.material_setbudget(2).expect("setbudget 应成功");
+    assert_eq!(set["budget"], 2);
+
+    let dynamics = api.material_dynamics("cap", 4, 0.0).expect("dynamics 应成功");
+    assert_eq!(dynamics["activeCount"], 2, "3 个活跃通道应被截到 2：{dynamics}");
+    assert_eq!(dynamics["capacity"], 2, "{dynamics}");
+    assert_eq!(dynamics["budgetLimited"], true, "{dynamics}");
+    assert_eq!(dynamics["channels"][2]["active"], true, "roughness 是第二活跃槽，应保留：{dynamics}");
+    assert_eq!(dynamics["channels"][11]["active"], false, "tintHue 应被截断：{dynamics}");
+}

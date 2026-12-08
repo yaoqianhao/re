@@ -8,7 +8,7 @@
 //!
 //! 四条判据的口径（`M2_E_PLAN` §7.3）：
 //!
-//! 1. `commands == 429`（E03 的 413 + prefab 六条 + M2-F05 动画诊断六条 + M4 三条
+//! 1. `commands == 431`（E03 的 413 + prefab 六条 + M2-F05 动画诊断六条 + M4 三条
 //!    + M2-F09 的 `anim_ik_sole`），且六条 prefab 的 `since` 均为 `M2-E`。
 //! 2. 六条**全部归 `Domain::Scene`**：prefab 改的是场景装配结果，不新增域，
 //!    `domains` 计数保持 18。
@@ -44,10 +44,10 @@ fn prefab_specs() -> Vec<&'static CommandSpec> {
 fn commands_are_425_and_prefab_has_six_entries() {
     assert_eq!(
         cmd_spec::all().count(),
-        429,
-        "commands 应为 429（E03 的 413 + prefab 六条 + M2-F05 动画诊断六条 + M4 的 \
+        431,
+        "commands 应为 431（E03 的 413 + prefab 六条 + M2-F05 动画诊断六条 + M4 的 \
          character_mode / character_hover / character_flight 三条 + M2-F09 的 \
-         anim_ik_sole）；改本数等于 \
+         anim_ik_sole + MDEX-D6 编辑器数据面两条）；改本数等于 \
          改门禁口径，须同步 M2_E_PLAN §11.2 / M2_F_PLAN 与 xtask 的 EXPECTED_COMMANDS"
     );
 

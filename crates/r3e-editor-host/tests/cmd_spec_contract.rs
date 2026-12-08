@@ -128,8 +128,8 @@ fn 宿主实现的每个方法都能在表里找到rpc() {
     let methods = host_methods();
     assert_eq!(
         methods.len(),
-        90,
-        "宿主实现方法数应为 90（M1-S1-D 起 `scene.snapshot` / `mesh.stats` / `scene.validate` / `physics.simulate` 也在内；M2-B01 加 `character.*` 六条；M2-C06 加 `terrain.*` 八条；M2-D04 加 `nav.*` 七条；M2-E04 加 `prefab.spawn` / `prefab.info` 两条，另四条只有脚本侧入口；M2-F05 加 `anim.events` / `anim.ik` 两条，另四条动画诊断命令只有脚本侧入口；M4 加 `character_mode` / `character_hover` / `character_flight` 三条，带 RPC），实际 {}",
+        92,
+        "宿主实现方法数应为 92（M1-S1-D 起 `scene.snapshot` / `mesh.stats` / `scene.validate` / `physics.simulate` 也在内；M2-B01 加 `character.*` 六条；M2-C06 加 `terrain.*` 八条；M2-D04 加 `nav.*` 七条；M2-E04 加 `prefab.spawn` / `prefab.info` 两条，另四条只有脚本侧入口；M2-F05 加 `anim.events` / `anim.ik` 两条，另四条动画诊断命令只有脚本侧入口；M4 加 `character_mode` / `character_hover` / `character_flight` 三条，带 RPC；MDEX-D6 加 scene.material.dynamics / scene.material.setbudget 两条），实际 {}",
         methods.len()
     );
 
