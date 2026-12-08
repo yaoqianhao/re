@@ -1,6 +1,6 @@
 //! alphaTest（glTF alphaMode=MASK）的 CPU-GPU 契约。
 //!
-//! 载体是新增的第六个 vec4 `MaterialUniform::alpha.x`（96B uniform，不占 bind group 槽），
+//! 载体是新增的第六个 vec4 `MaterialUniform::alpha.x`（uniform 前段，不占 bind group 槽），
 //! 因此：
 //! * 缺省 0 必须走旧路径（贴图 A 不参与、输出 alpha 不变）→ 零像素回归；
 //! * 开启时 shader 必须真的按 baseColor 贴图 A 做 discard，不能只改 CPU 侧值；
@@ -53,13 +53,14 @@ fn cutoff_written_to_alpha_x_at_offset_80() {
         0.0,
         [[0.0; 4]; 12],
         [f32::MIN; 12],
+        [0.0, 0.0], 0.0,
     );
     let base = &uniform as *const MaterialUniform as usize;
     let alpha = &uniform.alpha as *const [f32; 4] as usize;
     assert_eq!(alpha - base, 80, "alpha 必须落在 offset 80");
     assert_eq!(uniform.alpha[0], 0.5, "阈值必须写进 alpha.x");
     assert_eq!(&uniform.alpha[1..], &[0.0, 0.0, 0.0], "y/z/w 保留位不变");
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 352);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 368);
 }
 
 /// 第二道收敛：负值 / NaN / 无穷 → 0，超 1 夹到 1。
@@ -84,6 +85,7 @@ fn build_full_sanitizes_cutoff() {
             0.0,
             [[0.0; 4]; 12],
             [f32::MIN; 12],
+            [0.0, 0.0], 0.0,
         );
         assert_eq!(u.alpha[0], 0.0, "非法阈值 {bad} 应归零");
     }
@@ -105,6 +107,7 @@ fn build_full_sanitizes_cutoff() {
         0.0,
         [[0.0; 4]; 12],
         [f32::MIN; 12],
+        [0.0, 0.0], 0.0,
     );
     assert_eq!(u.alpha[0], r3e_core::ALPHA_CUTOFF_MAX, "超上限应夹紧到 1");
 }
@@ -142,6 +145,7 @@ fn scene_decl_cutoff_reaches_uniform() {
         0.0,
         [[0.0; 4]; 12],
         [f32::MIN; 12],
+        [0.0, 0.0], 0.0,
     );
     assert_eq!(uniform.alpha[0], 0.35);
 }

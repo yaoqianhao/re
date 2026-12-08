@@ -53,6 +53,7 @@ fn strength_written_to_params_w() {
         0.0,
         [[0.0; 4]; 12],
         [f32::MIN; 12],
+        [0.0, 0.0], 0.0,
     );
     assert!((uniform.params[3] - 0.08).abs() < 1e-6, "强度应写进 params.w");
     assert_eq!(uniform.params2, [1.0, 0.0, 0.0, 0.0], "params2 布局不变");
@@ -82,6 +83,7 @@ fn build_full_sanitizes_strength() {
             0.0,
             [[0.0; 4]; 12],
             [f32::MIN; 12],
+            [0.0, 0.0], 0.0,
         );
         assert_eq!(u.params[3], 0.0, "非法强度 {bad} 应归零");
     }
@@ -103,6 +105,7 @@ fn build_full_sanitizes_strength() {
         0.0,
         [[0.0; 4]; 12],
         [f32::MIN; 12],
+        [0.0, 0.0], 0.0,
     );
     assert_eq!(u.params[3], PARALLAX_STRENGTH_MAX, "超上限应夹紧");
 }

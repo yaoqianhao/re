@@ -109,14 +109,14 @@ fn 统计与测绘口径一致() {
     // `docs/m0/M0S2_API_SPLIT.md` 的口径表。
     assert_eq!(
         counts.len(),
-        382,
-        "唯一命令数应为 382（M0 测绘口径 + M2-B01 六条 + M2-C06 七条 + M2-E04 六条 \
-         + M2-F05 六条 + M4 的 character_mode/hover/flight 三条 + M2-F09 的 anim_ik_sole）"
+        387,
+        "唯一命令数应为 387（M0 测绘口径 + M2-B01 六条 + M2-C06 七条 + M2-E04 六条 \
+         + M2-F05 六条 + M4 的 character_mode/hover/flight 三条 + M2-F09 的 anim_ik_sole + PBR-G6 场景材质表五条）"
     );
-    assert_eq!(total, 394, "注册次数应为 394（含 12 处重载）");
+    assert_eq!(total, 399, "注册次数应为 399（含 12 处重载 + PBR-G6 五条）");
     assert_eq!(
         cmd_spec::script_names().count(),
-        382,
+        387,
         "命令表脚本条目数应与注册唯一名一致"
     );
 }

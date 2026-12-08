@@ -21,13 +21,13 @@ fn parsed() -> naga::Module {
     }
 }
 
-/// uniform 布局：六个 vec4 = 96 字节，前五个 vec4 的偏移不能被挤动。
+/// uniform 布局：前六个 vec4 的偏移不能被后续扩展挤动（总长现已 352 字节）。
 ///
 /// S4-A 追加第五个 vec4（`uv_scale`）后总长从 64 变 80，alphaTest 再追加
 /// 第六个（`alpha`）到 96。既有字段偏移保持不变，旧语义没有被追加破坏。
 #[test]
 fn material_uniform_keeps_its_layout() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 352);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 368);
     assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
     let uniform = MaterialUniform::default();
     let base = &uniform as *const MaterialUniform as usize;

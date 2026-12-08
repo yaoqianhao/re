@@ -9,9 +9,9 @@ use r3e_core::{
 use r3e_render::pbr::{pack_channels, MaterialUniform, SceneMaterialKey};
 
 #[test]
-fn uniform_layout_is_352_bytes_with_channels_at_offset_112() {
-    // 7 vec4(112B) + 12 vec4(192B) + 3 vec4(48B) = 352B，16 字节对齐。
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 352);
+fn uniform_layout_is_368_bytes_with_channels_at_offset_112() {
+    // 7 vec4(112B) + 12 vec4(192B) + 3 vec4(48B) = 368B，16 字节对齐。
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 368);
     assert_eq!(std::mem::size_of::<MaterialUniform>() % 16, 0);
     let u = MaterialUniform::default();
     let base = &u as *const MaterialUniform as usize;
@@ -295,6 +295,7 @@ fn static_scene_is_bitwise_identical() {
             decl.edge_speed,
             channels,
             [f32::MIN; 12],
+            [0.0, 0.0], 0.0,
         )
     };
     let u_legacy = build(&legacy, ch_legacy);
@@ -305,7 +306,7 @@ fn static_scene_is_bitwise_identical() {
         bytes_legacy, bytes_explicit,
         "零迁移失败：显式全零通道与缺省animations 的 uniform 必须逐字节相同"
     );
-    assert_eq!(bytes_legacy.len(), 352);
+    assert_eq!(bytes_legacy.len(), 368);
 }
 
 #[test]
@@ -328,5 +329,50 @@ fn d5_uniform_carries_trigger_times_at_offset_304() {
     let base = &u as *const MaterialUniform as usize;
     let triggers = &u.triggers as *const [[f32; 4]; 3] as usize;
     assert_eq!(triggers - base, 304);
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 352);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 368);
+}
+
+#[test]
+fn g2_uv_transform_identity_is_noop_and_key_distinguishes_changes() {
+    use r3e_core::SceneMaterialDecl;
+
+    let base = SceneMaterialDecl {
+        name: "uv".to_string(),
+        uv_scale: [2.0, 3.0],
+        ..Default::default()
+    };
+    let rotated = SceneMaterialDecl {
+        uv_offset: [0.25, -0.1],
+        uv_rotation: 0.5,
+        ..base.clone()
+    };
+    let key_base = SceneMaterialKey::new(&base, None);
+    let key_rot = SceneMaterialKey::new(&rotated, None);
+
+    // 变换进身份：不同变换必须分到不同 bind group。
+    assert_ne!(key_base, key_rot, "uv 变换不同必须分 bind group");
+    assert_eq!(key_base, SceneMaterialKey::new(&base, None));
+
+    // 缺省恒等：offset=0, rotation=0 的材质与"字段不存在"的旧场景 key 相同。
+    let legacy = SceneMaterialDecl {
+        name: "uv".to_string(),
+        uv_scale: [2.0, 3.0],
+        ..Default::default()
+    };
+    assert_eq!(key_base, SceneMaterialKey::new(&legacy, None));
+
+    // uniform 确实写入变换值。
+    let u = MaterialUniform::build_full(
+        [1.0; 4], 0.0, 0.5, [0.0; 3], false,
+        Default::default(), [2.0, 3.0], 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.05, 0.0,
+        [[0.0; 4]; 12], [f32::MIN; 12], [0.25, -0.1], 0.5,
+    );
+    assert_eq!(u.uv_transform[0], 0.25);
+    assert_eq!(u.uv_transform[1], -0.1);
+    assert_eq!(u.uv_transform[2], 0.5);
+    // offset 352，总长 368。
+    let b = &u as *const MaterialUniform as usize;
+    let t = &u.uv_transform as *const [f32; 4] as usize;
+    assert_eq!(t - b, 352);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 368);
 }

@@ -176,6 +176,8 @@ fn scene_material_table_survives_json_roundtrip() {
         emissive_map: Some("tex/brick_emissive.png".to_string()),
         emissive_alpha_mask: true,
         uv_scale: [2.0, 3.0],
+        uv_offset: [0.0, 0.0],
+        uv_rotation: 0.0,
         parallax_strength: 0.08,
         alpha_cutoff: 0.5,
         rim_intensity: 0.0,

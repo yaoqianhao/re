@@ -58,7 +58,7 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// 而不是动画参数）。RPC 87 → 90——三条都跨进程，P2=A+C 与 P3 开放命令面都要求脚本
 /// 与编辑器面板看到**同一份**运行态；`script_only` 338 不变（三条确有 `register_fn`
 /// 注册点，属「脚本 + RPC 双面」）；域数 18 不变。
-const EXPECTED_COMMANDS: usize = 431;
+const EXPECTED_COMMANDS: usize = 436;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[
