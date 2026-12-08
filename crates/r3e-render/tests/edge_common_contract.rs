@@ -66,7 +66,7 @@ fn body(src: &str, name: &str, aliases: &[(&str, &str)]) -> String {
 }
 
 #[test]
-fn common_has_all_ten_primitives() {
+fn common_has_all_twelve_primitives() {
     for name in [
         "edge_sd_rounded_box",
         "edge_coverage",
@@ -78,6 +78,8 @@ fn common_has_all_ten_primitives() {
         "edge_burn_band",
         "edge_toon_coverage",
         "edge_inset_mask",
+        "mdex_wave",
+        "mdex_channel",
     ] {
         assert!(
             COMMON.contains(&format!("fn {}(", name)),
@@ -89,7 +91,7 @@ fn common_has_all_ten_primitives() {
 #[test]
 fn common_parses_with_naga() {
     match naga::front::wgsl::parse_str(COMMON) {
-        Ok(module) => assert_eq!(module.functions.len(), 10, "真源应恰好十个纯函数"),
+        Ok(module) => assert_eq!(module.functions.len(), 12, "真源应恰好十二个纯函数"),
         Err(e) => panic!("edge_common.wgsl 解析失败：\n{}", e.emit_to_string(COMMON)),
     }
 }
