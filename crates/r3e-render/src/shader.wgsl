@@ -48,6 +48,8 @@ struct Camera {
     planar_extra: array<vec4<f32>, 4>,
     // 每个反射相机的 view_proj（把 world_pos 投到 RTT 屏幕 uv）。
     planar_view_proj: array<mat4x4<f32>, 4>,
+    // G4-P4：x = 漏光钳制, y = 掠射增强, z = 时序稳定, w 保留。
+    reflection_enhance: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -946,7 +948,14 @@ fn probe_specular(dir: vec3<f32>, roughness: f32, world_pos: vec3<f32>) -> vec3<
         if w <= 0.0 { continue; }
         let probe_lod = clamp(lod + extra.y, 0.0, levels - 1.0);
         let sampled = textureSampleLevel(t_env_cube_array, s_base_color, dir, i + 1u, probe_lod);
-        sum = sum + max(sampled.rgb, vec3<f32>(0.0)) * w;
+        var value = max(sampled.rgb, vec3<f32>(0.0));
+        // G4-P4 漏光钳制：局部探针边界处会采到背面几何（漏光），
+        // 用球谐漫反射辐照度 × PI 做辐亮度上界；0 = 关闭（旧行为）。
+        if u_camera.reflection_enhance.x > 0.0 {
+            let bound = env_irradiance(dir) * PI;
+            value = min(value, mix(value, bound, u_camera.reflection_enhance.x));
+        }
+        sum = sum + value * w;
         weight_sum = weight_sum + w;
     }
     return sum / max(weight_sum, 1e-4);
@@ -1419,7 +1428,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             env_specular = mix(env_specular,
                 planar_specular(in.world_position, roughness, n), 0.5);
         }
-        let specular_ibl = env_specular * (f0 * ab.x + ab.y);
+        var specular_ibl = env_specular * (f0 * ab.x + ab.y);
+        // G4-P4 掠射增强：按 (1-n·v)² 放大掠射角镜面项（水面 / 金属边缘）。
+        // 0 = 关闭，逐像素与旧版一致。
+        if u_camera.reflection_enhance.y > 0.0 {
+            let grazing = 1.0 - clamp(ndv, 0.0, 1.0);
+            specular_ibl = specular_ibl * (1.0 + u_camera.reflection_enhance.y * grazing * grazing);
+        }
         ambient_term = (diffuse_ibl + specular_ibl) * u_camera.env_zenith.w;
     }
     // 扩展二十一：AO 只压环境光（直接光已由阴影负责），emissive 不受影响

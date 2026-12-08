@@ -97,5 +97,5 @@ fn g4_p2_multi_probe_rotation() {
 
     // refresh=0 的语义：每个探针只在自己的 tick==1 时捕获一次。
     assert!(capture.contains("tick == 1 // 仅首帧"));
-    assert!(capture.contains("tick % refresh == 0"));
+    assert!(capture.contains("(tick + phase) % refresh == 0"));
 }

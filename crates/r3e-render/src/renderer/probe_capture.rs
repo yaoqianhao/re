@@ -452,7 +452,15 @@ impl Renderer {
             let due = if refresh == 0 {
                 tick == 1 // 仅首帧：tick 从 1 开始，捕获后不再 due
             } else {
-                tick % refresh == 0
+                // G4-P4 时序稳定：temporal_alpha > 0 时给每个探针一个稳定的相位偏移，
+                // 让多探针捕获分散到不同帧，避免同帧刷新造成画面跳变。
+                let alpha = self.last_camera_uniform.reflection_enhance[2];
+                let phase = if alpha > 0.0 {
+                    ((i * 37 + 11) as u64 % refresh) as u64
+                } else {
+                    0
+                };
+                (tick + phase) % refresh == 0
             };
             if due { target = Some((i, d)); break; }
         }

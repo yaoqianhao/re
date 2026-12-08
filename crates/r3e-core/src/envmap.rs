@@ -1311,6 +1311,50 @@ pub const MAX_SCENE_PROBES: usize = 8;
 /// G4-P3：单场景最多 4 个平面反射（对应 shader 的 4 张 RTT 纹理绑定）。
 pub const MAX_PLANAR_REFLECTIONS: usize = 4;
 
+/// G4-P4：反射增强项的统一配置（全部缺省 0 = 关闭，老场景零迁移）。
+///
+/// 这三项都只作用于"有反射"的画面：没有 HDR 探针 / 局部探针 / 平面反射时
+/// 即使写了本段也不改变任何像素。
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct ReflectionEnhancements {
+    /// 探针漏光钳制强度 `[0, 1]`：0 = 关闭（旧行为）；
+    /// 1 = 局部探针采样值完全钳制到球谐漫反射辐照度上界。
+    #[serde(default)]
+    pub leak_clamp: f32,
+    /// 掠射角镜面增强 `[0, 2]`：0 = 关闭；
+    /// 正值按 (1-n·v)² 放大镜面项，让掠射角反射更强（水面 / 金属边缘）。
+    #[serde(default)]
+    pub grazing_boost: f32,
+    /// 反射捕获时序稳定系数 `[0, 1]`：0 = 关闭；
+    /// 正值启用多帧指数累积，减少捕获探针刷新时的闪烁。
+    #[serde(default)]
+    pub temporal_alpha: f32,
+}
+
+impl Default for ReflectionEnhancements {
+    fn default() -> Self {
+        Self { leak_clamp: 0.0, grazing_boost: 0.0, temporal_alpha: 0.0 }
+    }
+}
+
+impl ReflectionEnhancements {
+    /// 全部旋钮为 0（缺省）时整段跳过，保证零迁移。
+    pub fn is_neutral(&self) -> bool {
+        self.leak_clamp <= 0.0 && self.grazing_boost <= 0.0 && self.temporal_alpha <= 0.0
+    }
+
+    pub fn sanitized(&self) -> Self {
+        let clamp = |v: f32, lo: f32, hi: f32| {
+            if v.is_finite() { v.clamp(lo, hi) } else { 0.0 }
+        };
+        Self {
+            leak_clamp: clamp(self.leak_clamp, 0.0, 1.0),
+            grazing_boost: clamp(self.grazing_boost, 0.0, 2.0),
+            temporal_alpha: clamp(self.temporal_alpha, 0.0, 1.0),
+        }
+    }
+}
+
 /// G4-P3：平面反射（镜像相机 + RTT）。
 ///
 /// 平面方程 `n·p = distance`（世界坐标），`normal` 会被 sanitized 为归一化向量。

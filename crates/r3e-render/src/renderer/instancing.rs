@@ -143,6 +143,13 @@ impl Renderer {
             planar_params: [[0.0; 4]; 4],
             planar_extra: [[0.0; 4]; 4],
             planar_view_proj: [[0.0; 16]; 4],
+            // G4-P4：反射增强（全缺省 0 → 逐像素旧行为）。
+            reflection_enhance: [
+                scene.reflection_enhancements.leak_clamp,
+                scene.reflection_enhancements.grazing_boost,
+                scene.reflection_enhancements.temporal_alpha,
+                0.0,
+            ],
         };
         self.last_camera_uniform = uniform;
         self.queue
