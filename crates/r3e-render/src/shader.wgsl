@@ -64,6 +64,9 @@ struct Material {
     // 换边（P10）：x = 模式（0 关闭 / 1 溶解 / 2 消融 / 3 卡通硬边），
     // y = 阈值，z = 软度 / 灼烧带宽 / 卡通档数，w 保留。
     edge: vec4<f32>,
+    // MDEX 动态通道（D1）：12 个 (base, amp, speed, phase)。
+    // D1 阶段恒为全零，mdex_channel 原语已在真源但本 shader 尚未调用（D2+ 接）。
+    channels: array<vec4<f32>, 12>,
 };
 
 @group(1) @binding(0)

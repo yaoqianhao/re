@@ -184,6 +184,7 @@ fn scene_material_table_survives_json_roundtrip() {
         edge_threshold: 0.0,
         edge_softness: 0.05,
         edge_speed: 0.0,
+        animations: r3e_core::MaterialAnimations::default(),
     }));
     assert!(scene.set_node_material_ref("wall", Some("brick")));
 
@@ -269,4 +270,26 @@ fn upsert_scene_material_overwrites_by_name() {
     }));
     assert_eq!(scene.materials.len(), 1, "同名覆盖不应追加新条目");
     assert_eq!(scene.scene_material("wood").unwrap().roughness, 0.3);
+}
+
+#[test]
+fn mdex_animations_default_and_json_roundtrip() {
+    // D1：animations 段缺省为全静态，且可 JSON 往返。
+    let decl = SceneMaterialDecl {
+        name: "anim".to_string(),
+        ..Default::default()
+    };
+    assert!(decl.animations.is_neutral());
+    let json = serde_json::to_string(&decl).expect("serialize");
+    let back: SceneMaterialDecl = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(back.animations, decl.animations);
+}
+
+#[test]
+fn mdex_legacy_json_without_animations_is_neutral() {
+    // 老场景（无 animations 字段）必须能解析为全静态。
+    let json = r#"{"name":"legacy","metallic":0.0,"roughness":0.9,"alphaCutoff":0.5}"#;
+    let decl: SceneMaterialDecl = serde_json::from_str(json).expect("legacy material");
+    assert!(decl.animations.is_neutral(), "缺省 animations 必须全静态");
+    assert_eq!(decl.alpha_cutoff, 0.5);
 }

@@ -1,0 +1,312 @@
+//! 动态材质通道（MDEX D1）。
+//!
+//! 一套统一机制描述"材质的任意标量参数如何随时间变化"，供场景 PBR 材质
+//! `SceneMaterialDecl::animations` 使用。设计要点：
+//!
+//! - 通道是 `(base, amp, speed, phase)` 四元组；`base` 取对应静态参数，
+//!   `amp=0 && speed=0` 时求值恒等于 base —— 这是零迁移的硬件保证。
+//! - `phase` 整数部分 = 波形编号（见 [`WaveKind`]），小数部分 = 初始相位 [0,1)。
+//! - CPU 求值 [`mdex_channel_cpu`] 与 shader 真源 `edge_common.wgsl::mdex_channel`
+//!   同公式，契约测试逐字锁定，保证编辑器预览与引擎渲染一致。
+//!
+//! 本模块只定义 D1 的**数据结构与纯函数**，不接线到渲染路径（D2+ 的事）。
+
+use serde::{Deserialize, Serialize};
+
+/// 波形编号。数值与 shader 真源 `mdex_wave` 的 switch case 一一对应，不可改动。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaveKind {
+    /// 0 · 正弦：呼吸、脉动、水波。
+    Sine = 0,
+    /// 1 · 三角：往复、扫描。
+    Triangle = 1,
+    /// 2 · 锯齿：线性推进、显影。
+    Saw = 2,
+    /// 3 · 方波：闪烁、开关。
+    Pulse = 3,
+    /// 4 · 值噪声：随机跳变、干扰。
+    Noise = 4,
+    /// 5 · 指数包络：一次性爆发、衰减。
+    Envelope = 5,
+}
+
+impl WaveKind {
+    pub const ALL: [Self; 6] = [
+        Self::Sine,
+        Self::Triangle,
+        Self::Saw,
+        Self::Pulse,
+        Self::Noise,
+        Self::Envelope,
+    ];
+
+    pub fn as_u32(self) -> u32 {
+        self as u32
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sine => "Sine",
+            Self::Triangle => "Triangle",
+            Self::Saw => "Saw",
+            Self::Pulse => "Pulse",
+            Self::Noise => "Noise",
+            Self::Envelope => "Envelope",
+        }
+    }
+}
+
+impl Default for WaveKind {
+    fn default() -> Self {
+        Self::Sine
+    }
+}
+
+/// 一个动画通道的声明（不含 base —— base 来自场景材质的静态参数）。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ChannelDecl {
+    /// 振幅。0 = 该通道关闭（缺省）。可为负（反向调制）。
+    pub amp: f32,
+    /// 角速度（rad/s）。0 = 静止（缺省）。
+    pub speed: f32,
+    /// 波形编号 0..5，对应 [`WaveKind`]。序列化为数字，与 shader 一致。
+    pub wave: u32,
+    /// 初始相位 [0,1)。缺省 0。
+    pub phase: f32,
+}
+
+impl Default for ChannelDecl {
+    fn default() -> Self {
+        Self {
+            amp: 0.0,
+            speed: 0.0,
+            wave: 0,
+            phase: 0.0,
+        }
+    }
+}
+
+impl ChannelDecl {
+    /// 收敛到合法区间：非有限归零、wave 超范围回 0、phase 夹到 [0,1)。
+    pub fn sanitized(self) -> Self {
+        let finite = |v: f32, fallback: f32| {
+            if v.is_finite() {
+                v
+            } else {
+                fallback
+            }
+        };
+        Self {
+            amp: finite(self.amp, 0.0),
+            speed: finite(self.speed, 0.0),
+            wave: if self.wave <= 5 { self.wave } else { 0 },
+            phase: finite(self.phase, 0.0).clamp(0.0, 0.999999),
+        }
+    }
+
+    /// 是否完全静止（amp 与 speed 都为 0）。
+    pub fn is_static(self) -> bool {
+        self.amp == 0.0 && self.speed == 0.0
+    }
+
+    /// 打包成 shader 用的 `(base, amp, speed, phase)`，phase 整数部分编码波形。
+    pub fn pack(self, base: f32) -> [f32; 4] {
+        let s = self.sanitized();
+        [
+            base,
+            s.amp,
+            s.speed,
+            s.wave as f32 + s.phase,
+        ]
+    }
+}
+
+/// 12 个可动通道的声明集合。全部 `None` = 完全静态（缺省，零迁移）。
+///
+/// 字段顺序与 shader `Material.channels[12]` 槽位一一对应，不要重排。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaterialAnimations {
+    /// 槽 0 · 自发光强度（mul）。
+    pub emissive: Option<ChannelDecl>,
+    /// 槽 1 · 金属度（set）。
+    pub metallic: Option<ChannelDecl>,
+    /// 槽 2 · 粗糙度（set）。
+    pub roughness: Option<ChannelDecl>,
+    /// 槽 3 · alpha 裁剪阈值（set）。
+    pub alpha: Option<ChannelDecl>,
+    /// 槽 4 · RIM 强度（mul）。
+    pub rim: Option<ChannelDecl>,
+    /// 槽 5 · RIM 幂次（set）。
+    pub rim_power: Option<ChannelDecl>,
+    /// 槽 6 · 溶解阈值（set）。
+    pub dissolve: Option<ChannelDecl>,
+    /// 槽 7 · 溶解软度（set）。
+    pub dissolve_softness: Option<ChannelDecl>,
+    /// 槽 8 · uv 偏移 u（add）。
+    pub uv_u: Option<ChannelDecl>,
+    /// 槽 9 · uv 偏移 v（add）。
+    pub uv_v: Option<ChannelDecl>,
+    /// 槽 10 · 视差强度（set）。
+    pub parallax: Option<ChannelDecl>,
+    /// 槽 11 · 色相旋转（add）。
+    pub tint_hue: Option<ChannelDecl>,
+}
+
+impl MaterialAnimations {
+    /// 是否所有通道都静止（缺省或全 amp=0）。
+    pub fn is_neutral(&self) -> bool {
+        [
+            self.emissive,
+            self.metallic,
+            self.roughness,
+            self.alpha,
+            self.rim,
+            self.rim_power,
+            self.dissolve,
+            self.dissolve_softness,
+            self.uv_u,
+            self.uv_v,
+            self.parallax,
+            self.tint_hue,
+        ]
+        .iter()
+        .all(|c| c.map_or(true, |d| d.is_static()))
+    }
+
+    /// 逐通道收敛。
+    pub fn sanitized(self) -> Self {
+        let clean = |c: Option<ChannelDecl>| c.map(ChannelDecl::sanitized).filter(|d| !d.is_static());
+        Self {
+            emissive: clean(self.emissive),
+            metallic: clean(self.metallic),
+            roughness: clean(self.roughness),
+            alpha: clean(self.alpha),
+            rim: clean(self.rim),
+            rim_power: clean(self.rim_power),
+            dissolve: clean(self.dissolve),
+            dissolve_softness: clean(self.dissolve_softness),
+            uv_u: clean(self.uv_u),
+            uv_v: clean(self.uv_v),
+            parallax: clean(self.parallax),
+            tint_hue: clean(self.tint_hue),
+        }
+    }
+
+    /// 活跃（非静止）通道数，供 HUD 与性能诊断。
+    pub fn active_count(&self) -> usize {
+        [
+            self.emissive,
+            self.metallic,
+            self.roughness,
+            self.alpha,
+            self.rim,
+            self.rim_power,
+            self.dissolve,
+            self.dissolve_softness,
+            self.uv_u,
+            self.uv_v,
+            self.parallax,
+            self.tint_hue,
+        ]
+        .iter()
+        .filter(|c| c.map_or(false, |d| !d.is_static()))
+        .count()
+    }
+}
+
+/// 波形求值的 CPU 参考实现（与 shader 真源 `mdex_wave` 同公式）。
+///
+/// `wave` 传 [`WaveKind::as_u32`]；`x` 是已含相位的角变量。
+pub fn mdex_wave_cpu(wave: u32, x: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    let t = (x / tau).fract();
+    match wave {
+        0 => x.sin(),
+        1 => 1.0 - (t * 2.0 - 1.0).abs() * 2.0,
+        2 => t * 2.0 - 1.0,
+        3 => {
+            if t >= 0.5 {
+                1.0
+            } else {
+                -1.0
+            }
+        }
+        4 => (((t * 64.0).floor() * 12.9898).sin() * 43758.5453).fract() * 2.0 - 1.0,
+        _ => (-4.0 * t).exp() * 2.0 - 1.0,
+    }
+}
+
+/// 通道求值的 CPU 参考实现（与 shader 真源 `mdex_channel` 同公式）。
+///
+/// `ch = (base, amp, speed, phase)`；phase 整数部分 = 波形，小数部分 = 初始相位。
+pub fn mdex_channel_cpu(ch: [f32; 4], time: f32) -> f32 {
+    if ch[1] == 0.0 && ch[2] == 0.0 {
+        return ch[0];
+    }
+    let x = time * ch[2] + ch[3].fract() * std::f32::consts::TAU;
+    ch[0] + ch[1] * mdex_wave_cpu(ch[3].floor() as u32, x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wave_zero_and_period_anchors() {
+        // sine(0)=0；saw 在周期首 -1、末接近 +1；pulse 二值。
+        assert!(mdex_wave_cpu(0, 0.0).abs() < 1e-6);
+        assert!((mdex_wave_cpu(2, 0.0) + 1.0).abs() < 1e-6, "saw 周期为 -1");
+        assert!((mdex_wave_cpu(2, std::f32::consts::TAU * 0.999) - 1.0).abs() < 0.01);
+        assert_eq!(mdex_wave_cpu(3, 0.0), -1.0);
+        assert_eq!(mdex_wave_cpu(3, std::f32::consts::TAU * 0.6), 1.0);
+    }
+
+    #[test]
+    fn static_channel_returns_base_exactly() {
+        let ch = [0.42, 0.0, 0.0, 0.0];
+        for t in [0.0, 1.0, 123.456] {
+            assert_eq!(mdex_channel_cpu(ch, t), 0.42, "静止通道必须恒等于 base");
+        }
+    }
+
+    #[test]
+    fn channel_decl_sanitizes_non_finite() {
+        let bad = ChannelDecl {
+            amp: f32::NAN,
+            speed: f32::INFINITY,
+            wave: 99,
+            phase: -1.0,
+        }
+        .sanitized();
+        assert_eq!(bad.amp, 0.0);
+        assert_eq!(bad.speed, 0.0);
+        assert_eq!(bad.wave, 0);
+        assert_eq!(bad.phase, 0.0);
+    }
+
+    #[test]
+    fn animations_default_is_neutral() {
+        let a = MaterialAnimations::default();
+        assert!(a.is_neutral());
+        assert_eq!(a.active_count(), 0);
+    }
+
+    #[test]
+    fn sanitized_drops_static_channels() {
+        let a = MaterialAnimations {
+            emissive: Some(ChannelDecl {
+                amp: 0.3,
+                speed: 2.0,
+                ..Default::default()
+            }),
+            roughness: Some(ChannelDecl::default()),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(a.active_count(), 1, "静止通道应在收敛时被丢弃");
+        assert!(a.roughness.is_none());
+    }
+}

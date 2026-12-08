@@ -28,8 +28,12 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 ///     uv_scale:   vec4<f32>,   // offset 64  x/y = uv 平铺，z = AO 合并标志，w = 合并图 metallic 标志
 ///     alpha:      vec4<f32>,   // offset 80  x = alpha 裁剪阈值, y/z = RIM, w 保留
 ///     edge:       vec4<f32>,   // offset 96  x = 换边模式, y = 阈值, z = 软度, w 保留
+///     channels:   array<vec4<f32>, 12>, // offset 112  MDEX 动态通道，不进 key
 /// };
 /// ```
+///
+/// 通道表不进 `SceneMaterialKey`：动态值变化不触发 bind group 重建。
+/// D1 阶段通道恒为全零（零迁移）；D2+ 才把 `MaterialAnimations` 打包进来。
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable, PartialEq)]
 pub struct MaterialUniform {
@@ -56,6 +60,40 @@ pub struct MaterialUniform {
     /// y = 阈值，z = 软度 / 灼烧带宽 / 卡通档数，w 保留。
     /// 第七个 vec4；与第六个同口径，只增加 uniform 长度，不占 bind group 槽位。
     pub edge: [f32; 4],
+    /// MDEX 动态通道表（D1）：12 个 `(base, amp, speed, phase)`。
+    /// 槽位顺序见 `r3e_core::MaterialAnimations`。不进 `SceneMaterialKey`，
+    /// D1 阶段恒为全零（零迁移），D2+ 由 `pack_channels` 填充。
+    pub channels: [[f32; 4]; 12],
+}
+
+/// 把场景材质的动画声明打包成 12 个通道（D1；D2+ 接线时用）。
+///
+/// 通道缺省全部 `(base=0, amp=0, speed=0, phase=0)`：
+/// `amp=0 && speed=0` 时 shader 的 `mdex_channel` 直接返回 base，零迁移。
+pub fn pack_channels(animations: &r3e_core::MaterialAnimations) -> [[f32; 4]; 12] {
+    let a = animations;
+    let mut out = [[0.0_f32; 4]; 12];
+    let slots: [Option<r3e_core::ChannelDecl>; 12] = [
+        a.emissive,
+        a.metallic,
+        a.roughness,
+        a.alpha,
+        a.rim,
+        a.rim_power,
+        a.dissolve,
+        a.dissolve_softness,
+        a.uv_u,
+        a.uv_v,
+        a.parallax,
+        a.tint_hue,
+    ];
+    // D1：base 暂为 0（D2 接线时改为对应静态参数值），通道关闭时恒等于 0。
+    for (dst, decl) in out.iter_mut().zip(slots) {
+        if let Some(d) = decl {
+            *dst = d.pack(0.0);
+        }
+    }
+    out
 }
 
 /// 一张材质挂了哪些 PBR 数据贴图（扩展二十一）。
@@ -317,6 +355,8 @@ impl MaterialUniform {
                     0.0
                 },
             ],
+            // D1：通道恒为全零，零迁移。D2+ 由 pack_channels 填充。
+            channels: [[0.0; 4]; 12],
         }
     }
 }
@@ -520,7 +560,7 @@ mod tests {
     /// 平铺倍率或裁剪阈值会静默变成 0。
     #[test]
     fn uniform_layout_matches_shader() {
-        assert_eq!(std::mem::size_of::<MaterialUniform>(), 112);
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 304);
         assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
         let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false);
         let base = &uniform as *const MaterialUniform as usize;

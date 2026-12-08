@@ -24,6 +24,7 @@ pub mod host;
 pub mod input;
 pub mod light;
 pub mod material;
+pub mod material_anim;
 pub mod mesh;
 pub mod morph;
 pub mod node;
@@ -178,6 +179,9 @@ pub use volumetric_fog::{
 // Conflict 与 Invalid，不能自己去 contains 中文字面量。定义在 `scene::prefab`，
 // 那里是 `Scene` 的实例化实现，前缀由它签出（E02 判据⑪），这里只是转出来。
 pub use scene::prefab::ERR_UNKNOWN_TEMPLATE;
+pub use material_anim::{
+    mdex_channel_cpu, mdex_wave_cpu, ChannelDecl, MaterialAnimations, WaveKind,
+};
 pub use scene_material::{
     normalize_material_ref, resolve_texture_path, SceneMaterialDecl, ALPHA_CUTOFF_MAX,
     PARALLAX_STRENGTH_MAX, RIM_INTENSITY_MAX, RIM_POWER_MAX, RIM_POWER_MIN,

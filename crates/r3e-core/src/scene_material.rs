@@ -122,6 +122,10 @@ pub struct SceneMaterialDecl {
     /// 自动消融速度（P10 样例）：>0 时阈值按 scene.time × 本值自动推进，
     /// 缺省 0 = 静态阈值（旧行为）。透传到 `MaterialUniform::edge.w`。
     pub edge_speed: f32,
+    /// 动态材质通道（MDEX D1）：12 个可动参数的时间动画声明。
+    /// 缺省全 None = 完全静态，老场景逐像素一致。
+    /// 注意：通道不进 `SceneMaterialKey`，动态变化不触发 bind group 重建。
+    pub animations: crate::material_anim::MaterialAnimations,
 }
 
 impl Default for SceneMaterialDecl {
@@ -146,6 +150,7 @@ impl Default for SceneMaterialDecl {
             edge_threshold: 0.0,
             edge_softness: 0.05,
             edge_speed: 0.0,
+            animations: crate::material_anim::MaterialAnimations::default(),
         }
     }
 }
@@ -208,6 +213,7 @@ impl SceneMaterialDecl {
             } else {
                 self.edge_speed.min(10.0)
             },
+            animations: self.animations.sanitized(),
         }
     }
 

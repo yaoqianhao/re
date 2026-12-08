@@ -106,3 +106,33 @@ fn edge_inset_mask(uv: vec2<f32>) -> f32 {
     let d = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
     return clamp(d * 2.0, 0.0, 1.0);
 }
+
+// ---------------------------------------------------------------------------
+// MDEX1 · 动态材质波形（D1）：归一化到 [-1,1] 的确定性波形。
+// wave 编号：0 sine / 1 triangle / 2 saw / 3 pulse / 4 noise / 5 envelope。
+// x 为已含相位的角变量；t 是归一化周期 [0,1)。
+// ---------------------------------------------------------------------------
+fn mdex_wave(wave: f32, x: f32) -> f32 {
+    let t = fract(x / 6.2831853);
+    switch u32(wave) {
+        case 0u:  { return sin(x); }
+        case 1u:  { return 1.0 - abs(t * 2.0 - 1.0) * 2.0; }
+        case 2u:  { return t * 2.0 - 1.0; }
+        case 3u:  { return step(0.5, t) * 2.0 - 1.0; }
+        case 4u:  { return fract(sin(floor(t * 64.0) * 12.9898) * 43758.5453) * 2.0 - 1.0; }
+        default:  { return exp(-4.0 * t) * 2.0 - 1.0; }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MDEX2 · 动态材质通道求值（D1）：通道 = (base, amp, speed, phase)。
+// amp=0 且 speed=0 时直接返回 base —— 缺省零迁移的硬件保证。
+// phase 整数部分 = 波形编号，小数部分 = 初始相位 [0,1)。
+// ---------------------------------------------------------------------------
+fn mdex_channel(ch: vec4<f32>, time: f32) -> f32 {
+    if ch.y == 0.0 && ch.z == 0.0 {
+        return ch.x;
+    }
+    let x = time * ch.z + fract(ch.w) * 6.2831853;
+    return ch.x + ch.y * mdex_wave(floor(ch.w), x);
+}

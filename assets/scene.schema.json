@@ -372,6 +372,37 @@
       },
       "type": "object"
     },
+    "ChannelDecl": {
+      "description": "一个动画通道的声明（不含 base —— base 来自场景材质的静态参数）。",
+      "properties": {
+        "amp": {
+          "default": 0.0,
+          "description": "振幅。0 = 该通道关闭（缺省）。可为负（反向调制）。",
+          "format": "float",
+          "type": "number"
+        },
+        "phase": {
+          "default": 0.0,
+          "description": "初始相位 [0,1)。缺省 0。",
+          "format": "float",
+          "type": "number"
+        },
+        "speed": {
+          "default": 0.0,
+          "description": "角速度（rad/s）。0 = 静止（缺省）。",
+          "format": "float",
+          "type": "number"
+        },
+        "wave": {
+          "default": 0,
+          "description": "波形编号 0..5，对应 [`WaveKind`]。序列化为数字，与 shader 一致。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "EdgeSettings": {
       "description": "造边设置。缺省全 0 = 两效果都关，旧场景逐像素一致。",
       "properties": {
@@ -1228,6 +1259,156 @@
         }
       ]
     },
+    "MaterialAnimations": {
+      "description": "12 个可动通道的声明集合。全部 `None` = 完全静态（缺省，零迁移）。\n\n字段顺序与 shader `Material.channels[12]` 槽位一一对应，不要重排。",
+      "properties": {
+        "alpha": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 3 · alpha 裁剪阈值（set）。"
+        },
+        "dissolve": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 6 · 溶解阈值（set）。"
+        },
+        "dissolveSoftness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 7 · 溶解软度（set）。"
+        },
+        "emissive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 0 · 自发光强度（mul）。"
+        },
+        "metallic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 1 · 金属度（set）。"
+        },
+        "parallax": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 10 · 视差强度（set）。"
+        },
+        "rim": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 4 · RIM 强度（mul）。"
+        },
+        "rimPower": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 5 · RIM 幂次（set）。"
+        },
+        "roughness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 2 · 粗糙度（set）。"
+        },
+        "tintHue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 11 · 色相旋转（add）。"
+        },
+        "uvU": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 8 · uv 偏移 u（add）。"
+        },
+        "uvV": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelDecl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "槽 9 · uv 偏移 v（add）。"
+        }
+      },
+      "type": "object"
+    },
     "ObjectDesc": {
       "description": "单个物件在场景文件 / 脚本 `spawn` 中的描述。",
       "properties": {
@@ -1865,6 +2046,24 @@
           "description": "alpha 裁剪阈值（glTF `alphaMode=MASK`）：`0` = 关闭（缺省），`>0` 时\n片元 alpha 小于阈值即丢弃。alpha 取「顶点色 a × 染色 a × 底色贴图 a」，\n关闭时贴图 a 完全不参与，旧画面逐像素一致。夹到 `[0, ALPHA_CUTOFF_MAX]`。\n值本身就是开关，不额外占标志位；透传到 `MaterialUniform::alpha.x`。",
           "format": "float",
           "type": "number"
+        },
+        "animations": {
+          "$ref": "#/$defs/MaterialAnimations",
+          "default": {
+            "alpha": null,
+            "dissolve": null,
+            "dissolveSoftness": null,
+            "emissive": null,
+            "metallic": null,
+            "parallax": null,
+            "rim": null,
+            "rimPower": null,
+            "roughness": null,
+            "tintHue": null,
+            "uvU": null,
+            "uvV": null
+          },
+          "description": "动态材质通道（MDEX D1）：12 个可动参数的时间动画声明。\n缺省全 None = 完全静态，老场景逐像素一致。\n注意：通道不进 `SceneMaterialKey`，动态变化不触发 bind group 重建。"
         },
         "edgeMode": {
           "default": 0,
