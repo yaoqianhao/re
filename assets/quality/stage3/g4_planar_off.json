@@ -1,0 +1,176 @@
+{
+ "name": "g4 planar reflection",
+ "camera": {
+  "position": [
+   0.0,
+   2.5,
+   6.0
+  ],
+  "target": [
+   0.0,
+   0.8,
+   0.0
+  ],
+  "fov": 50.0
+ },
+ "light": {
+  "direction": [
+   0.4,
+   1.0,
+   0.3
+  ],
+  "color": [
+   1.0,
+   0.95,
+   0.9
+  ],
+  "intensity": 1.2,
+  "ambient": [
+   0.15,
+   0.15,
+   0.2
+  ]
+ },
+ "environment": {
+  "skyZenith": [
+   0.3,
+   0.4,
+   0.6
+  ],
+  "skyHorizon": [
+   0.5,
+   0.55,
+   0.6
+  ],
+  "ground": [
+   0.2,
+   0.18,
+   0.15
+  ],
+  "intensity": 0.8
+ },
+ "background": [
+  0.3,
+  0.4,
+  0.6,
+  1.0
+ ],
+ "materials": [
+  {
+   "name": "floor",
+   "metallic": 0.6,
+   "roughness": 0.05,
+   "emissive": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "name": "ball",
+   "metallic": 1.0,
+   "roughness": 0.05,
+   "emissive": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "name": "checker",
+   "metallic": 0.0,
+   "roughness": 0.5,
+   "emissive": [
+    0,
+    0,
+    0
+   ]
+  }
+ ],
+ "objects": [
+  {
+   "name": "floor",
+   "mesh": "plane",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    10.0,
+    1.0,
+    10.0
+   ],
+   "color": [
+    0.25,
+    0.25,
+    0.28,
+    1
+   ],
+   "materialRef": "floor"
+  },
+  {
+   "name": "ball",
+   "mesh": "sphere",
+   "position": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    0.8,
+    0.2,
+    0.15,
+    1
+   ],
+   "materialRef": "ball"
+  },
+  {
+   "name": "checkerA",
+   "mesh": "cube",
+   "position": [
+    -2.0,
+    1.5,
+    -1.5
+   ],
+   "scale": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "color": [
+    0.1,
+    0.8,
+    0.2,
+    1
+   ],
+   "materialRef": "checker"
+  },
+  {
+   "name": "checkerB",
+   "mesh": "cube",
+   "position": [
+    2.0,
+    1.5,
+    -1.5
+   ],
+   "scale": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "color": [
+    0.2,
+    0.4,
+    0.9,
+    1
+   ],
+   "materialRef": "checker"
+  }
+ ]
+}
