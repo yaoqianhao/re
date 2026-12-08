@@ -1879,6 +1879,12 @@
           "format": "float",
           "type": "number"
         },
+        "edgeSpeed": {
+          "default": 0.0,
+          "description": "自动消融速度（P10 样例）：>0 时阈值按 scene.time × 本值自动推进，\n缺省 0 = 静态阈值（旧行为）。透传到 `MaterialUniform::edge.w`。",
+          "format": "float",
+          "type": "number"
+        },
         "edgeThreshold": {
           "default": 0.0,
           "description": "换边阈值 / 溶解进度（P10）：0..1。透传到 `MaterialUniform::edge.y`。",

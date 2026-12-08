@@ -33,6 +33,8 @@ struct Camera {
     //   center.xyz+shape / extents.xyz+feather / color.rgb+density
     fog_volume_count: vec4<f32>,
     fog_volumes: array<vec4<f32>, 12>,
+    // 动态消融：x = scene.time（秒）；material.edge.w>0 时阈值按 time×speed 自动推进。
+    frame_time: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -954,6 +956,12 @@ fn edge_toon_coverage(coverage: f32, steps: f32) -> f32 {
     return floor(clamp(coverage, 0.0, 1.0) * n + 0.5) / n;
 }
 
+// E10 内嵌副本（边缘距离 mask）：uv 到最近边的归一化距离，边缘 0、中心 1。
+fn edge_inset_mask(uv: vec2<f32>) -> f32 {
+    let d = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    return clamp(d * 2.0, 0.0, 1.0);
+}
+
 // L3 场景雾因子：与 r3e_core::scene_fog_factor 逐字对应。
 // dist = 视点到片元世界距离，world_y = 片元世界高度。返回 [0,1] 混合权重。
 fn scene_fog_factor(dist: f32, world_y: f32) -> f32 {
@@ -1072,17 +1080,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 换边（P10）：消融灼烧色在出口叠加；缺省 0（零迁移）。
     var burn_glow = vec3<f32>(0.0);
     let edge_mode = u32(u_material.edge.x + 0.5);
-    if edge_mode == 1u || edge_mode == 2u {
-        // 溶解 / 消融：E4 噪声遮罩，低于阈值即 discard（复用 alphaTest 的裁剪通道）。
-        let mask = edge_noise_threshold(uv_tiled, 0.5, u_material.edge.z);
-        if mask < u_material.edge.y {
+    if edge_mode == 1u || edge_mode == 2u || edge_mode == 4u {
+        // 阈值：静态 edge.y；edge.w>0 时按 scene.time × speed 自动推进（动态消融）。
+        let progress = select(0.0, u_camera.frame_time.x * u_material.edge.w, u_material.edge.w > 0.0);
+        let threshold = u_material.edge.y + progress;
+        // mask 源：mode 4 = 边缘距离（从边缘向中心）；mode 1/2 = E4 随机噪声。
+        var mask = edge_noise_threshold(uv_tiled, 0.5, u_material.edge.z);
+        if edge_mode == 4u {
+            mask = edge_inset_mask(in.uv);
+        }
+        if mask < threshold {
             discard;
         }
-        // 消融：在 mask 刚过阈值的窄带染固定橙红灼烧色（强度走 edge.w，缺省 1）。
-        if edge_mode == 2u {
-            let band = edge_burn_band(mask, u_material.edge.y, u_material.edge.z);
-            let burn_strength = select(1.0, u_material.edge.w, u_material.edge.w > 0.0);
-            burn_glow = vec3<f32>(1.0, 0.18, 0.03) * band * burn_strength;
+        // 消融（mode 2/4）：在 mask 刚过阈值的窄带染固定橙红灼烧色。
+        if edge_mode == 2u || edge_mode == 4u {
+            let band = edge_burn_band(mask, threshold, u_material.edge.z);
+            burn_glow = vec3<f32>(1.0, 0.18, 0.03) * band;
         }
     }
     let alpha_cutoff = u_material.alpha.x;

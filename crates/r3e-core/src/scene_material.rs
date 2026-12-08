@@ -119,6 +119,9 @@ pub struct SceneMaterialDecl {
     pub edge_threshold: f32,
     /// 换边软度 / 灼烧带宽 / 卡通档数（P10）。透传到 `MaterialUniform::edge.z`。
     pub edge_softness: f32,
+    /// 自动消融速度（P10 样例）：>0 时阈值按 scene.time × 本值自动推进，
+    /// 缺省 0 = 静态阈值（旧行为）。透传到 `MaterialUniform::edge.w`。
+    pub edge_speed: f32,
 }
 
 impl Default for SceneMaterialDecl {
@@ -142,6 +145,7 @@ impl Default for SceneMaterialDecl {
             edge_mode: 0,
             edge_threshold: 0.0,
             edge_softness: 0.05,
+            edge_speed: 0.0,
         }
     }
 }
@@ -192,12 +196,17 @@ impl SceneMaterialDecl {
             alpha_cutoff: sanitize_alpha_cutoff(self.alpha_cutoff),
             rim_intensity: sanitize_rim_intensity(self.rim_intensity),
             rim_power: sanitize_rim_power(self.rim_power),
-            edge_mode: self.edge_mode.min(3),
+            edge_mode: self.edge_mode.min(4),
             edge_threshold: sanitize_rim_intensity(self.edge_threshold),
             edge_softness: if !self.edge_softness.is_finite() || self.edge_softness < 0.0 {
                 0.05
             } else {
                 self.edge_softness.min(1.0)
+            },
+            edge_speed: if !self.edge_speed.is_finite() || self.edge_speed < 0.0 {
+                0.0
+            } else {
+                self.edge_speed.min(10.0)
             },
         }
     }

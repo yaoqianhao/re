@@ -66,7 +66,7 @@ fn body(src: &str, name: &str, aliases: &[(&str, &str)]) -> String {
 }
 
 #[test]
-fn common_has_all_nine_primitives() {
+fn common_has_all_ten_primitives() {
     for name in [
         "edge_sd_rounded_box",
         "edge_coverage",
@@ -77,6 +77,7 @@ fn common_has_all_nine_primitives() {
         "edge_depth_outline",
         "edge_burn_band",
         "edge_toon_coverage",
+        "edge_inset_mask",
     ] {
         assert!(
             COMMON.contains(&format!("fn {}(", name)),
@@ -88,7 +89,7 @@ fn common_has_all_nine_primitives() {
 #[test]
 fn common_parses_with_naga() {
     match naga::front::wgsl::parse_str(COMMON) {
-        Ok(module) => assert_eq!(module.functions.len(), 9, "真源应恰好九个纯函数"),
+        Ok(module) => assert_eq!(module.functions.len(), 10, "真源应恰好十个纯函数"),
         Err(e) => panic!("edge_common.wgsl 解析失败：\n{}", e.emit_to_string(COMMON)),
     }
 }
@@ -341,17 +342,16 @@ fn main_shader_swap_edge_uses_reserved_vec4() {
         .map(|l| l.trim_end_matches('\r'))
         .filter(|l| {
             l.contains("let edge_mode = u32(u_material.edge.x + 0.5)")
-                || l.contains("let mask = edge_noise_threshold(uv_tiled")
+                || l.contains("var mask = edge_noise_threshold(uv_tiled")
                 || l.contains("let band = edge_burn_band(mask")
                 || l.contains("let stepped = edge_toon_coverage(lum")
                 || l.contains("final_rgb = final_rgb + burn_glow")
         })
         .collect();
     assert_eq!(lines.len(), 5, "shader.wgsl 换边段被改动或缺失：{lines:?}");
-    // 溶解/消融必须走 discard（复用 alphaTest 裁剪通道）。
+    // 溶解/消融必须走 discard（复用 alphaTest 裁剪通道），阈值支持时间推进。
     assert!(
-        MAIN.contains("if mask < u_material.edge.y {\n            discard;")
-            || MAIN.lines().any(|l| l.contains("if mask < u_material.edge.y")),
+        MAIN.lines().any(|l| l.contains("if mask < threshold")),
         "溶解未走 discard 通道"
     );
 }
@@ -390,6 +390,62 @@ fn swap_edge_settings_neutral_by_default() {
         ..Default::default()
     }
     .sanitized();
-    assert_eq!(bad.edge_mode, 3, "超上限模式应夹到 3");
+    assert_eq!(bad.edge_mode, 4, "超上限模式应夹到 4");
     assert_eq!(bad.edge_threshold, 0.0, "非法阈值应归零");
+}
+
+#[test]
+fn inset_mask_primitive_matches_main_shader() {
+    // E10 在 shader.wgsl 内嵌（从边缘消融），函数名与真源一致，无别名。
+    assert_eq!(
+        body(MAIN, "edge_inset_mask", &[]),
+        body(COMMON, "edge_inset_mask", &[]),
+        "shader.wgsl 的 E10 与真源不一致"
+    );
+}
+
+#[test]
+fn inset_mask_edge_zero_center_one() {
+    // E10：uv 到最近边距离，边缘 0、中心 1（CPU 参考同式）。
+    fn inset(uvx: f32, uvy: f32) -> f32 {
+        let d = uvx.min(1.0 - uvx).min(uvy.min(1.0 - uvy));
+        (d * 2.0).clamp(0.0, 1.0)
+    }
+    assert!(inset(0.0, 0.5).abs() < 1e-6, "边缘应为 0");
+    assert!(inset(1.0, 1.0).abs() < 1e-6, "角点应为 0");
+    assert!((inset(0.5, 0.5) - 1.0).abs() < 1e-6, "中心应为 1");
+    // 从左边缘到中心（uv.x: 0→0.5）单调不减；再到右边缘对称不增。
+    let mut prev = -1.0;
+    for i in 0..=50 {
+        let x = i as f32 / 100.0;
+        let v = inset(x, 0.5);
+        assert!(v >= prev - 1e-6, "左半段应单调不减：uv.x={x}");
+        prev = v;
+    }
+    let mut prev = 2.0;
+    for i in 50..=100 {
+        let x = i as f32 / 100.0;
+        let v = inset(x, 0.5);
+        assert!(v <= prev + 1e-6, "右半段应单调不增：uv.x={x}");
+        prev = v;
+    }
+}
+
+#[test]
+fn dynamic_dissolve_time_drive_and_camera_layout() {
+    // 时间驱动：edge.w=speed>0 时阈值 = edge.y + time×speed。
+    let lines: Vec<&str> = MAIN
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| {
+            l.contains("u_camera.frame_time.x * u_material.edge.w")
+                || l.contains("let threshold = u_material.edge.y + progress")
+                || l.contains("mask = edge_inset_mask(in.uv)")
+        })
+        .collect();
+    assert_eq!(lines.len(), 3, "动态消融时间驱动段被改动：{lines:?}");
+    // Camera 末尾必须有 frame_time，与 renderer/uniforms.rs 同源。
+    assert!(MAIN.contains("frame_time: vec4<f32>,"), "shader.wgsl Camera 缺 frame_time");
+    let terrain = include_str!("../src/terrain.wgsl");
+    assert!(terrain.contains("frame_time: vec4<f32>,"), "terrain.wgsl Camera 缺 frame_time");
 }

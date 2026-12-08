@@ -134,6 +134,7 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
         edge_mode: defaults.edge_mode,
         edge_threshold: defaults.edge_threshold,
         edge_softness: defaults.edge_softness,
+        edge_speed: defaults.edge_speed,
     }
     .sanitized();
     if row.name.is_empty() {

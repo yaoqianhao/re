@@ -124,6 +124,8 @@ impl Renderer {
             // B6 L3 雾体积：打包场景体积表（关闭态过滤，超过 MAX_FOG_VOLUMES 截断）。
             fog_volume_count: super::pack_fog_volumes(&scene.fog_volumes).0,
             fog_volumes: super::pack_fog_volumes(&scene.fog_volumes).1,
+            // 动态消融：x = 场景时间（秒），material.edge.w>0 时据此自动推进阈值。
+            frame_time: [scene.time.max(0.0), 0.0, 0.0, 0.0],
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));

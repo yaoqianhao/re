@@ -25,6 +25,8 @@ struct Camera {
     // x = 有效体积数（0 = 关闭）
     fog_volume_count: vec4<f32>,
     fog_volumes: array<vec4<f32>, 12>,
+    // 与 shader.wgsl::Camera 尾部同源：x = scene.time（秒），缺省 0。
+    frame_time: vec4<f32>,
 };
 
 struct Layers {

@@ -205,6 +205,7 @@ impl MaterialUniform {
             0,
             0.0,
             0.05,
+            0.0,
         )
     }
 
@@ -229,6 +230,7 @@ impl MaterialUniform {
         edge_mode: u32,
         edge_threshold: f32,
         edge_softness: f32,
+        edge_speed: f32,
     ) -> Self {
         let surface = SurfaceMaterial {
             metallic,
@@ -298,7 +300,7 @@ impl MaterialUniform {
                 0.0,
             ],
             edge: [
-                edge_mode.min(3) as f32,
+                edge_mode.min(4) as f32,
                 if edge_threshold.is_finite() {
                     edge_threshold.clamp(0.0, 1.0)
                 } else {
@@ -309,7 +311,11 @@ impl MaterialUniform {
                 } else {
                     0.05
                 },
-                0.0,
+                if edge_speed.is_finite() && edge_speed >= 0.0 {
+                    edge_speed.min(10.0)
+                } else {
+                    0.0
+                },
             ],
         }
     }
@@ -403,6 +409,7 @@ pub struct SceneMaterialKey {
     edge_mode: u32,
     edge_threshold_bits: u32,
     edge_softness_bits: u32,
+    edge_speed_bits: u32,
 }
 
 impl SceneMaterialKey {
@@ -422,6 +429,7 @@ impl SceneMaterialKey {
             edge_mode: decl.edge_mode,
             edge_threshold_bits: decl.edge_threshold.to_bits(),
             edge_softness_bits: decl.edge_softness.to_bits(),
+            edge_speed_bits: decl.edge_speed.to_bits(),
         }
     }
 
@@ -467,12 +475,13 @@ impl SceneMaterialKey {
         )
     }
 
-    /// 换边参数（P10）：(模式, 阈值, 软度)。
-    pub fn edge(self) -> (u32, f32, f32) {
+    /// 换边参数（P10）：(模式, 阈值, 软度, 速度)。
+    pub fn edge(self) -> (u32, f32, f32, f32) {
         (
             self.edge_mode,
             f32::from_bits(self.edge_threshold_bits),
             f32::from_bits(self.edge_softness_bits),
+            f32::from_bits(self.edge_speed_bits),
         )
     }
 }
@@ -584,6 +593,7 @@ mod tests {
             0,
             0.0,
             0.05,
+            0.0,
         );
         assert_eq!(uniform.uv_scale, [2.0, 3.0, 0.0, 1.0]);
 
@@ -608,6 +618,7 @@ mod tests {
             0,
             0.0,
             0.05,
+            0.0,
         );
         assert_eq!(uniform.uv_scale[3], 0.0);
     }

@@ -133,6 +133,8 @@ pub(crate) struct CameraUniform {
     pub(crate) fog_volume_count: [f32; 4],
     /// 每种体积 3 个 vec4：center.xyz+shape / extents.xyz+feather / color.rgb+density
     pub(crate) fog_volumes: [[f32; 4]; MAX_FOG_VOLUMES * 3],
+    /// 动态消融时间：x = scene.time（秒），y/z/w 保留。缺省 0 = 不推进。
+    pub(crate) frame_time: [f32; 4],
 }
 
 /// 把场景雾体积打包成 uniform。关闭态 / 超上限的体积被过滤，count 写实际数量。
@@ -212,6 +214,7 @@ impl Default for CameraUniform {
             // 缺省 = 无雾体积（旧场景逐像素一致）。
             fog_volume_count: [0.0; 4],
             fog_volumes: [[0.0; 4]; MAX_FOG_VOLUMES * 3],
+            frame_time: [0.0; 4],
         }
     }
 }
@@ -456,10 +459,13 @@ mod fog_tests {
 
     #[test]
     fn camera_uniform_fog_tail_size_and_neutral_default() {
-        // 368 + 3 vec4 场景雾(48) + 13 vec4 B6 雾体积(208) = 624；16 字节对齐。
-        assert_eq!(std::mem::size_of::<CameraUniform>(), 624);
+        // 368 + 3 vec4 场景雾(48) + 13 vec4 B6 雾体积(208) + 1 vec4 frame_time(16)
+        // = 640；16 字节对齐。
+        assert_eq!(std::mem::size_of::<CameraUniform>(), 640);
         assert_eq!(std::mem::size_of::<CameraUniform>() % 16, 0);
         let d = CameraUniform::default();
+        // 动态消融时间缺省 0：无时间驱动时旧画面逐像素一致。
+        assert_eq!(d.frame_time, [0.0; 4]);
         // mode=0 → 着色器整段跳过，旧场景零迁移。
         assert_eq!(d.fog_color[3], 0.0);
         assert_eq!(d.fog_params, [3.0, 60.0, 0.025, 2.0]);
