@@ -61,3 +61,38 @@ fn g4_p3_shader_sampling_and_blend() {
     // 距离窗：只在贴近平面的片元生效。
     assert!(SHADER.contains("abs(signed_dist) > window { continue; }"));
 }
+
+/// G4-P3 偏差修复 1：obliqueness 必须真正启用（曾因参数误传/矩阵行误设导致 RTT 全黑）。
+#[test]
+fn g4_p3_obliqueness_is_wired() {
+    // oblique_projection 的第一个参数必须是纯投影（不是 view_proj），且结果再乘 view。
+    assert!(PASS.contains("reflect_camera.projection(), reflect_camera.view(), plane"),
+        "必须传纯投影矩阵给 oblique_projection");
+    assert!(PASS.contains(") * reflect_camera.view();"),
+        "oblique 后的投影必须再乘 view 才是 shader 用的 view_proj");
+    assert!(PASS.contains(") * rc.view();"));
+    // core 侧保留 row2 的 z 系数（曾误设为 0 导致倒影主体被裁）。
+    assert!(CORE_PLANAR.contains("out[2][2] = k * p.z;"));
+    assert!(!CORE_PLANAR.contains("out[2][2] = 0.0;"));
+    // 回归测试必须存在。
+    assert!(CORE_PLANAR.contains("oblique_clipping_keeps_object_and_clips_plane_backside"));
+}
+
+/// G4-P3 偏差修复 2：材质名过滤必须端到端接线（场景配置 → uniform → shader → 材质掩码）。
+#[test]
+fn g4_p3_material_filter_wired() {
+    // 场景 materials 名 → 8 位掩码，写进反射条目的 extra.z。
+    assert!(PASS.contains("material_name_mask"));
+    assert!(PASS.contains("r.materials.iter().fold"));
+    assert!(PASS.contains("material_mask as f32"));
+    // 材质名 → 掩码经 SceneMaterialKey::name_hash 派生，写进 uv_transform.w。
+    let pbr = include_str!("../../r3e-render/src/pbr.rs");
+    assert!(pbr.contains("pub fn reflect_mask"));
+    assert!(pbr.contains("fnv1a_64(decl.name.as_bytes())"));
+    let mat = include_str!("../src/renderer/material.rs");
+    assert!(mat.contains("m.reflect_mask()"));
+    // shader 用精确相等匹配（按位与会因 hash 低位重叠误放行）。
+    assert!(SHADER.contains("if want != 0u && u32(u_material.uv_transform.w) != want { continue; }"));
+    // set_planar_views 清空缓存后必须重建全部材质，否则主 pass 回退 Default(mask=0)。
+    assert!(PASS.contains("self.prepare_materials(groups);"));
+}

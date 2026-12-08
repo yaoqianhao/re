@@ -634,6 +634,12 @@ impl SceneMaterialKey {
         self.triggers
     }
 
+    /// G4-P3：材质名派生的 8 位反射掩码（FNV-1a 低 8 位），用于平面反射过滤。
+    /// 场景材质由 name_hash 派生；非场景材质返回 0（不参与名过滤，始终显示反射）。
+    pub fn reflect_mask(self) -> u32 {
+        ((self.name_hash & 0xff) as u32).max(1)
+    }
+
     /// G2：uv 变换（offset.xy + rotation），由身份位还原。
     pub fn uv_transform(self) -> ([f32; 2], f32) {
         (

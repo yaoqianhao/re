@@ -14,6 +14,17 @@ use r3e_core::{
 };
 use glam::Vec4;
 
+/// 与 `pbr::fnv1a_64` 逐字同源的材质名 hash（8 位掩码口径）。
+/// 契约测试会锁定两处实现一致，避免材质名与反射过滤位对不上。
+fn material_name_mask(name: &str) -> u32 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in name.as_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    ((h & 0xff) as u32).max(1)
+}
+
 /// 单个平面反射的 GPU 资源（尺寸变化时重建）。
 struct PlanarSlot {
     size: u32,
@@ -99,7 +110,7 @@ impl PlanarReflectionPass {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: crate::postfx::HDR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -169,11 +180,19 @@ impl PlanarReflectionPass {
                 zfar: main_camera.zfar.min(100.0), // 收紧远平面，避免深度精度不足
                 aspect: 1.0,
             };
-            let mut view_proj = reflect_camera.view_projection();
-            // obliqueness：近裁剪面贴合反射平面，剔除平面下方几何。
-            // 注意：obliqueness 在本场景会把贴近视锥边缘的物体裁掉（NDC z<0），
-            // 因此改用主 pass 的距离窗判定防污染；数学函数保留在 core::planar 供后续。
-            let _ = Vec4Plane::from_normal_distance(r.normal, r.distance);
+            // obliqueness：近裁剪面贴合反射平面，剔除平面下方几何污染。
+            // core::planar::oblique_projection 用 DirectX [0,1] 的 Lengyel 形式，
+            // 回归测试锁定「球保留、平面下方被裁」。
+            let plane = Vec4Plane::from_normal_distance(r.normal, r.distance);
+            // 注意：oblique_projection 的第一个参数必须是**纯投影矩阵**，
+            // 不是 view_proj（projection*view）——否则 row2 被错误地当成投影行，
+            // 会让全部物体被裁、RTT 全黑。
+            // oblique 修改的是**投影矩阵**（作用于 view 空间点），必须再乘 view
+            // 才是 shader 用的 view_proj。之前直接把 oblique(P) 当 view_proj 存，
+            // 跳过了 view 变换 → RTT 全黑。
+            let view_proj = oblique_projection(
+                reflect_camera.projection(), reflect_camera.view(), plane,
+            ) * reflect_camera.view();
 
             let mut uniform = *base_uniform;
             uniform.view_proj = view_proj.to_cols_array_2d();
@@ -275,7 +294,13 @@ impl Renderer {
         uniform.planar_meta = [refs.len() as f32, 0.0, 0.0, 0.0];
         for (i, r) in refs.iter().enumerate() {
             uniform.planar_params[i] = [r.normal[0], r.normal[1], r.normal[2], r.distance];
-            uniform.planar_extra[i] = [r.intensity, r.size as f32, 0.0, 0.0];
+            // materials 为空 = 所有材质（掩码 0）；非空 = 各材质名 8 位掩码 OR。
+            let material_mask = r.materials.iter().fold(0u32, |m, name| {
+                m | material_name_mask(name)
+            });
+            uniform.planar_extra[i] = [
+                r.intensity, r.size as f32, material_mask as f32, 0.0,
+            ];
             let rmat = reflection_matrix(r.normal, r.distance);
             let mp = rmat * Vec4::new(scene.camera.position.x, scene.camera.position.y, scene.camera.position.z, 1.0);
             let mt = rmat * Vec4::new(scene.camera.target.x, scene.camera.target.y, scene.camera.target.z, 1.0);
@@ -285,7 +310,8 @@ impl Renderer {
                 fov_deg: scene.camera.fov_deg, znear: scene.camera.znear,
                 zfar: scene.camera.zfar.min(100.0), aspect: 1.0, // RTT 是正方形，必须与 encode 同口径
             };
-            let vp = rc.view_projection();
+            let plane = Vec4Plane::from_normal_distance(r.normal, r.distance);
+            let vp = oblique_projection(rc.projection(), rc.view(), plane) * rc.view();
             uniform.planar_view_proj[i] = vp.to_cols_array_2d().into_iter().flatten().collect::<Vec<_>>().try_into().unwrap();
         }
         self.queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
@@ -300,9 +326,9 @@ impl Renderer {
         // RTT 编码完成后，把反射视图交给主 pass 的材质（此时不再有 writing 冲突）。
         if let Some(pass) = self.planar_pass.as_ref() {
             self.material_cache.set_planar_views(pass.views());
-            self.material_cache.ensure(
-                &self.device, &self.queue, None, MaterialKey::Default,
-            );
+            // set_planar_views 清空了材质缓存；必须重建**所有**本帧材质，
+            // 否则主 pass 会回退到 Default（mask=0），材质名过滤把全部片元挡掉。
+            self.prepare_materials(groups);
         }
         stats
     }

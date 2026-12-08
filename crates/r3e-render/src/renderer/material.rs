@@ -471,6 +471,10 @@ impl MaterialCache {
             uv_offset,
             uv_rotation,
         );
+        // G4-P3：材质反射掩码写入 uv_transform.w 保留位（bit 模式按 f32 位携带）。
+        // 非场景材质（Default / Asset / Surface）mask=0 → 不参与名过滤。
+        let mut uniform = uniform;
+        uniform.uv_transform[3] = scene_material.map(|m| m.reflect_mask()).unwrap_or(0) as f32;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),
             size: std::mem::size_of::<MaterialUniform>() as u64,

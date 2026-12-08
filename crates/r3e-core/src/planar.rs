@@ -49,22 +49,25 @@ pub fn reflection_normal(normal: [f32; 3], distance: f32, point: Vec3) -> Vec3 {
 pub fn oblique_projection(projection: Mat4, view: Mat4, clip_plane_world: Vec4Plane) -> Mat4 {
     let plane = clip_plane_world.to_view(view);
     let p = plane.0; // (nx, ny, nz, d)，view 空间
-    if p.z.abs() < 1e-6 {
+    // 平面法线在 view 空间的 z 分量接近 0 时（平面几乎平行视线），
+    // 投影会病态；退回原投影，由 shader 的距离窗兜底防污染。
+    if p.z.abs() < 1e-5 || !p.z.is_finite() {
         return projection;
     }
-    let sign = if p.z >= 0.0 { 1.0 } else { -1.0 };
-    let q = Vec3::new(
-        (sign * p.x - projection.to_cols_array_2d()[0][2]) / p.z,
-        (sign * p.y - projection.to_cols_array_2d()[1][2]) / p.z,
-        (sign * p.w - projection.to_cols_array_2d()[3][2]) / p.z,
-    );
-    let mut out = projection.to_cols_array_2d();
-    out[0][2] = q.x;
-    out[1][2] = q.y;
-    // DirectX 风格 NDC [0,1]（wgpu 使用）：row2 固定为 0，
-    // 否则深度映射错乱、RTT 内容全错（曾导致反射只剩天空色）。
-    out[2][2] = 0.0;
-    out[3][2] = q.z;
+    let a = projection.to_cols_array_2d();
+    let p22 = a[2][2]; // DirectX 风格投影的 z 系数（约 -1）
+
+    // Lengyel obliqueness 的 DirectX [0,1] 形式：
+    // 用 k = p22 / Cz 缩放 view 空间平面 C，替换投影矩阵 row2 的四个分量，
+    // 于是平面上的点被映射到近裁剪面（NDC z = 0），平面下方几何被裁掉。
+    // 关键：必须保留 row2 的 z 系数 = k*Cz = p22（约 -1），
+    // 之前误设为 0 导致深度映射崩溃、倒影主体被裁（NDC z < 0）。
+    let k = p22 / p.z;
+    let mut out = a;
+    out[0][2] = k * p.x;
+    out[1][2] = k * p.y;
+    out[2][2] = k * p.z;
+    out[3][2] = k * p.w;
     Mat4::from_cols_array_2d(&out)
 }
 
@@ -105,6 +108,36 @@ mod tests {
         let r = reflection_matrix([0.0, 1.0, 0.0], 2.0);
         let p = r * Vec3::new(0.0, 5.0, 0.0).extend(1.0);
         assert!((p.y + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn oblique_clipping_keeps_object_and_clips_plane_backside() {
+        // 回归锁：斜裁剪必须保留平面上方的物体，裁掉平面下方的几何。
+        // 曾因把投影 row2 的 z 系数误设为 0，导致球 NDC z=-1.75 被裁、倒影全空。
+        let cam = crate::camera::Camera {
+            position: Vec3::new(0.0, 2.5, 6.0), target: Vec3::new(0.0, 0.8, 0.0),
+            up: Vec3::Y, fov_deg: 50.0, znear: 0.05, zfar: 100.0, aspect: 1.0,
+        };
+        let r = reflection_matrix([0.0, 1.0, 0.0], 0.0);
+        let mp = r * Vec3::new(0.0, 2.5, 6.0).extend(1.0);
+        let mt = r * Vec3::new(0.0, 0.8, 0.0).extend(1.0);
+        let mu = (r * Vec3::Y.extend(0.0)).truncate().normalize();
+        let rc = crate::camera::Camera {
+            position: mp.truncate(), target: mt.truncate(), up: mu,
+            fov_deg: cam.fov_deg, znear: cam.znear, zfar: cam.zfar, aspect: 1.0,
+        };
+        let view = rc.view();
+        let proj = oblique_projection(
+            rc.projection(), view, Vec4Plane::from_normal_distance([0.0, 1.0, 0.0], 0.0),
+        );
+        let ball = (proj * view * Vec3::new(0.0, 1.0, 0.0).extend(1.0)).z;
+        let w = (proj * view * Vec3::new(0.0, 1.0, 0.0).extend(1.0)).w;
+        let ball_ndc = ball / w;
+        assert!((0.0..=1.0).contains(&ball_ndc),
+            "平面上方的球必须保留在视锥内，实际 NDC z={ball_ndc}");
+        let below = proj * view * Vec3::new(0.0, -1.0, 0.0).extend(1.0);
+        assert!(below.z < 0.0,
+            "平面下方的几何必须被裁（NDC z<0），实际 {}", below.z / below.w);
     }
 
     #[test]
