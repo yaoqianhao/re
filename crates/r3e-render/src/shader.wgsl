@@ -965,6 +965,27 @@ fn edge_inset_mask(uv: vec2<f32>) -> f32 {
     return clamp(d * 2.0, 0.0, 1.0);
 }
 
+// MDEX 原语 MDEX1/MDEX2（D2）：函数体逐字来自 edge_common.wgsl 真源。
+fn mdex_wave(wave: f32, x: f32) -> f32 {
+    let t = fract(x / 6.2831853);
+    switch u32(wave) {
+        case 0u:  { return sin(x); }
+        case 1u:  { return 1.0 - abs(t * 2.0 - 1.0) * 2.0; }
+        case 2u:  { return t * 2.0 - 1.0; }
+        case 3u:  { return step(0.5, t) * 2.0 - 1.0; }
+        case 4u:  { return fract(sin(floor(t * 64.0) * 12.9898) * 43758.5453) * 2.0 - 1.0; }
+        default:  { return exp(-4.0 * t) * 2.0 - 1.0; }
+    }
+}
+
+fn mdex_channel(ch: vec4<f32>, time: f32) -> f32 {
+    if ch.y == 0.0 && ch.z == 0.0 {
+        return ch.x;
+    }
+    let x = time * ch.z + fract(ch.w) * 6.2831853;
+    return ch.x + ch.y * mdex_wave(floor(ch.w), x);
+}
+
 // L3 场景雾因子：与 r3e_core::scene_fog_factor 逐字对应。
 // dist = 视点到片元世界距离，world_y = 片元世界高度。返回 [0,1] 混合权重。
 fn scene_fog_factor(dist: f32, world_y: f32) -> f32 {
@@ -1049,7 +1070,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 扩展 S4-A：平铺 uv。倍率为 (1,1) 时 `uv_tiled == in.uv`（逐像素相同），
     // 倍率不为 1 时所有贴图采样一起平铺 —— 只平铺部分贴图会让法线与底色错位。
     // 采样器走 Repeat：平铺后 uv 会超出 0..1，ClampToEdge 会把边缘拉成条带。
-    let uv_tiled = in.uv * u_material.uv_scale.xy;
+    // MDEX（D2）：4 个通道集中求值。amp=0 && speed=0 时 mdex_channel 直接返回
+    // base，与未接通道的旧画面逐像素一致（零迁移）。
+    let mdex_time = u_camera.frame_time.x;
+    let dyn_emissive = mdex_channel(u_material.channels[0], mdex_time); // mul 语义，base=1
+    let dyn_roughness = mdex_channel(u_material.channels[2], mdex_time); // set 语义
+    let mdex_uv_u = mdex_channel(u_material.channels[8], mdex_time);     // add 语义，base=0
+    let mdex_uv_v = mdex_channel(u_material.channels[9], mdex_time);
+    let uv_tiled = in.uv * u_material.uv_scale.xy + vec2<f32>(mdex_uv_u, mdex_uv_v);
     let l = normalize(-u_camera.light_dir.xyz);
     let v = normalize(u_camera.camera_pos.xyz - in.world_position);
     // 光方向与视线正相反时 l+v 退化，直接取法线作半程向量，避免 normalize(0) 出 NaN
@@ -1132,7 +1160,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var metallic_scalar = clamp(u_material.params.x, 0.0, 1.0);
     // 粗糙度贴图（线性，取 G 通道）；glTF 的 metallicRoughness 合并图同时在 B 通道
     // 存金属度。合并图标志走 uv_scale.w，不新增 bind group 槽位。
-    var roughness_scalar = u_material.params.y;
+    var roughness_scalar = dyn_roughness;
     let has_roughness_map = u_material.params2.y > 0.5;
     let has_metallic_map = u_material.uv_scale.w > 0.5;
     // AO 合并（uv_scale.z）：AO 与粗糙度是同一张 ORM 图（R=AO、G=roughness、B=metallic），
@@ -1231,7 +1259,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let lit = (diffuse + specular) * radiance * ndl * shadow
         + local_term
         + ambient_term
-        + u_material.emissive.rgb * emissive_map_term;
+        + u_material.emissive.rgb * emissive_map_term * dyn_emissive;
 
     // L3 场景雾：主 pass fragment 末尾按视深/高度一次 mix（覆盖不透明+半透明网格）。
     // 远处偏色：把吸收色按雾因子混进散射色，再 mix(lit, fog_color, factor)。

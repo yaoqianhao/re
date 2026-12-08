@@ -310,6 +310,8 @@ impl MaterialCache {
         let (edge_mode, edge_threshold, edge_softness, edge_speed) = scene_material
             .map(|m| m.edge())
             .unwrap_or((0, 0.0, 0.05, 0.0));
+        // MDEX 通道（D2）：随 scene key 携带但不参与身份；无场景材质时全零。
+        let channels = scene_material.map(|m| m.channels()).unwrap_or([[0.0; 4]; 12]);
         let uniform = MaterialUniform::build_full(
             data.base_color,
             data.metallic,
@@ -329,6 +331,7 @@ impl MaterialCache {
             edge_threshold,
             edge_softness,
             edge_speed,
+            channels,
         );
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),

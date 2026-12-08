@@ -96,6 +96,53 @@ pub fn pack_channels(animations: &r3e_core::MaterialAnimations) -> [[f32; 4]; 12
     out
 }
 
+/// D2 接线版：把动画声明打包成 12 通道，base 取自各槽对应的静态参数值。
+///
+/// 通道关闭（amp=0 && speed=0）时 `mdex_channel` 直接返回 base —— 与未接通道
+/// 的旧画面逐像素一致，这是 D2 的零迁移保证。
+pub fn pack_channels_with_base(
+    animations: &r3e_core::MaterialAnimations,
+    decl: &r3e_core::SceneMaterialDecl,
+) -> [[f32; 4]; 12] {
+    let a = animations;
+    let bases: [f32; 12] = [
+        1.0, // 槽0 emissive 强度倍率（mul 语义，base=1 表示不放大）
+        decl.metallic,
+        decl.roughness,
+        decl.alpha_cutoff,
+        decl.rim_intensity,
+        decl.rim_power,
+        decl.edge_threshold,
+        decl.edge_softness,
+        0.0, // 槽8 uv_u（add 语义，0 = 不偏移）
+        0.0, // 槽9 uv_v
+        decl.parallax_strength,
+        0.0, // 槽11 tint_hue（add 语义，0 = 不旋转）
+    ];
+    let decls: [Option<r3e_core::ChannelDecl>; 12] = [
+        a.emissive,
+        a.metallic,
+        a.roughness,
+        a.alpha,
+        a.rim,
+        a.rim_power,
+        a.dissolve,
+        a.dissolve_softness,
+        a.uv_u,
+        a.uv_v,
+        a.parallax,
+        a.tint_hue,
+    ];
+    let mut out = [[0.0_f32; 4]; 12];
+    for (i, (dst, decl_opt)) in out.iter_mut().zip(decls).enumerate() {
+        *dst = match decl_opt {
+            Some(d) => d.pack(bases[i]),
+            None => [bases[i], 0.0, 0.0, 0.0],
+        };
+    }
+    out
+}
+
 /// 一张材质挂了哪些 PBR 数据贴图（扩展二十一）。
 ///
 /// 与 `params2` 的三个分量一一对应；渲染层用它决定要绑定哪些 GPU 纹理，
@@ -244,6 +291,7 @@ impl MaterialUniform {
             0.0,
             0.05,
             0.0,
+            [[0.0; 4]; 12],
         )
     }
 
@@ -269,6 +317,7 @@ impl MaterialUniform {
         edge_threshold: f32,
         edge_softness: f32,
         edge_speed: f32,
+        channels: [[f32; 4]; 12],
     ) -> Self {
         let surface = SurfaceMaterial {
             metallic,
@@ -355,8 +404,8 @@ impl MaterialUniform {
                     0.0
                 },
             ],
-            // D1：通道恒为全零，零迁移。D2+ 由 pack_channels 填充。
-            channels: [[0.0; 4]; 12],
+            // D2：通道由调用方提供（场景材质声明）；无场景材质时全零 = 零迁移。
+            channels,
         }
     }
 }
@@ -425,7 +474,10 @@ impl SurfaceKey {
 ///
 /// - 两份材质只要视觉等价就共用一个 bind group；
 /// - 值一旦不同就是不同键，热重载时自然重建，无需失效通知。
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+// 注意：PartialEq / Eq / Hash 手工实现，**排除 channels 字段**。
+// channels 是随 key 一起携带的动态状态（D2 静态声明 / D4 runtime 改写），
+// 不参与缓存身份——否则每帧值变都会重建 bind group。见下方 impl。
+#[derive(Clone, Copy, Debug)]
 pub struct SceneMaterialKey {
     /// 三标量（metallic / roughness / emissive），沿用物件级的按位打包。
     params: SurfaceKey,
@@ -450,6 +502,44 @@ pub struct SceneMaterialKey {
     edge_threshold_bits: u32,
     edge_softness_bits: u32,
     edge_speed_bits: u32,
+    /// 动态通道（D2）：随键携带但**不参与身份**。
+    /// 由 `SceneMaterialDecl::animations` 在 `new()` 时打包，供 ensure 写入 uniform。
+    channels: [[f32; 4]; 12],
+}
+
+impl PartialEq for SceneMaterialKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.params == other.params
+            && self.uv == other.uv
+            && self.textures == other.textures
+            && self.emissive_alpha_mask == other.emissive_alpha_mask
+            && self.parallax_bits == other.parallax_bits
+            && self.alpha_cutoff_bits == other.alpha_cutoff_bits
+            && self.rim_intensity_bits == other.rim_intensity_bits
+            && self.rim_power_bits == other.rim_power_bits
+            && self.edge_mode == other.edge_mode
+            && self.edge_threshold_bits == other.edge_threshold_bits
+            && self.edge_softness_bits == other.edge_softness_bits
+            && self.edge_speed_bits == other.edge_speed_bits
+    }
+}
+impl Eq for SceneMaterialKey {}
+impl std::hash::Hash for SceneMaterialKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.params.hash(state);
+        self.uv.hash(state);
+        self.textures.hash(state);
+        self.emissive_alpha_mask.hash(state);
+        self.parallax_bits.hash(state);
+        self.alpha_cutoff_bits.hash(state);
+        self.rim_intensity_bits.hash(state);
+        self.rim_power_bits.hash(state);
+        self.edge_mode.hash(state);
+        self.edge_threshold_bits.hash(state);
+        self.edge_softness_bits.hash(state);
+        self.edge_speed_bits.hash(state);
+        // 故意不 hash channels。
+    }
 }
 
 impl SceneMaterialKey {
@@ -470,7 +560,14 @@ impl SceneMaterialKey {
             edge_threshold_bits: decl.edge_threshold.to_bits(),
             edge_softness_bits: decl.edge_softness.to_bits(),
             edge_speed_bits: decl.edge_speed.to_bits(),
+            channels: pack_channels_with_base(&decl.animations, decl),
         }
+    }
+
+    /// 动态通道表（D2）。调用方用它填 `MaterialUniform::channels`；
+    /// 注意此字段不参与 key 的相等性与散列。
+    pub fn channels(self) -> [[f32; 4]; 12] {
+        self.channels
     }
 
     /// 还原成渲染层直吃的材质数据（贴图下标固定 0：独立图片资产里只有一条贴图记录）。
@@ -634,6 +731,7 @@ mod tests {
             0.0,
             0.05,
             0.0,
+            [[0.0; 4]; 12],
         );
         assert_eq!(uniform.uv_scale, [2.0, 3.0, 0.0, 1.0]);
 
@@ -659,6 +757,7 @@ mod tests {
             0.0,
             0.05,
             0.0,
+            [[0.0; 4]; 12],
         );
         assert_eq!(uniform.uv_scale[3], 0.0);
     }
