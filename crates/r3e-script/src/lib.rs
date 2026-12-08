@@ -2015,6 +2015,65 @@ mod scene_binding_tests {
     }
 
     #[test]
+    fn mdex_material_channel_queue_cleanly() {
+        let mut h = host();
+        // 全参数版：一次排入四维度。
+        assert!(eval_bool(
+            &mut h,
+            "set_material_channel(\"glow\", 0, 0.5, 2.0, 1, 0.25)"
+        ));
+        match h.take_scene_command() {
+            Some(SceneCommand::MaterialSetChannel {
+                material,
+                slot,
+                amp,
+                speed,
+                wave,
+                phase,
+            }) => {
+                assert_eq!(material, "glow");
+                assert_eq!(slot, 0);
+                assert!((amp.unwrap() - 0.5).abs() < 1e-6);
+                assert!((speed.unwrap() - 2.0).abs() < 1e-6);
+                assert_eq!(wave, Some(1));
+                assert!((phase.unwrap() - 0.25).abs() < 1e-6);
+            }
+            other => panic!("应排入 MaterialSetChannel，实际: {other:?}"),
+        }
+
+        // envelope 触发：波形固定 5、相位 0。
+        assert!(eval_bool(&mut h, "pulse_material(\"glow\", 0, 2.0, 4.0)"));
+        match h.take_scene_command() {
+            Some(SceneCommand::MaterialSetChannel {
+                wave, phase, amp, ..
+            }) => {
+                assert_eq!(wave, Some(5));
+                assert_eq!(phase, Some(0.0));
+                assert_eq!(amp, Some(2.0));
+            }
+            other => panic!("应排入 envelope MaterialSetChannel，实际: {other:?}"),
+        }
+
+        // 重置命令。
+        assert!(eval_bool(&mut h, "reset_material_channels(\"glow\")"));
+        assert!(matches!(
+            h.take_scene_command(),
+            Some(SceneCommand::MaterialResetChannels { .. })
+        ));
+
+        // 非法值在脚本边界拒绝、不占命令槽。
+        for expr in [
+            "set_material_channel(\"\", 0, 0.5, 2.0, 1, 0.0)",
+            "set_material_channel(\"glow\", 12, 0.5, 2.0, 1, 0.0)",
+            "set_material_channel(\"glow\", 0, 0.5, 2.0, 6, 0.0)",
+            "pulse_material(\"glow\", 0, 2.0, -1.0)",
+        ] {
+            assert!(!eval_bool(&mut h, expr), "{expr} 应失败");
+            assert!(!h.scene_command_pending());
+        }
+    }
+
+    #[test]
     fn simulation_pause_and_step_frame_queue_cleanly() {
         let mut h = host();
         // 循环播放与逐帧观察的脚本侧组合：

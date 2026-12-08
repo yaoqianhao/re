@@ -293,3 +293,55 @@ fn mdex_legacy_json_without_animations_is_neutral() {
     assert!(decl.animations.is_neutral(), "缺省 animations 必须全静态");
     assert_eq!(decl.alpha_cutoff, 0.5);
 }
+
+#[test]
+fn mdex_d4_runtime_channel_override_roundtrip() {
+    // D4：runtime 覆盖必须能按名设置 / 读取 / 清除，且不影响静态声明。
+    use r3e_core::{ChannelDecl, Scene};
+    let mut scene = Scene::new();
+    assert!(scene.upsert_scene_material(SceneMaterialDecl {
+        name: "glow".to_string(),
+        roughness: 0.5,
+        ..Default::default()
+    }));
+    assert!(scene.effective_material_animations("glow").unwrap().is_neutral());
+
+    let mut anim = scene.effective_material_animations("glow").unwrap();
+    assert!(anim.set_slot(
+        0,
+        Some(ChannelDecl {
+            amp: 0.8,
+            speed: 2.0,
+            wave: 0,
+            phase: 0.0,
+        })
+    ));
+    assert!(scene.set_material_channel_override("glow", anim));
+    let got = scene.effective_material_animations("glow").unwrap();
+    assert_eq!(got.slot(0).unwrap().amp, 0.8);
+    assert_eq!(got.active_count(), 1);
+
+    // 未知材质名不建覆盖。
+    assert!(!scene.set_material_channel_override("typo", anim));
+
+    // 清除后恢复静态（仍中性）。
+    assert!(scene.reset_material_channel_override("glow"));
+    assert!(scene.effective_material_animations("glow").unwrap().is_neutral());
+    assert!(!scene.reset_material_channel_override("glow"));
+}
+
+#[test]
+fn mdex_d4_slot_bounds_and_envelope_nonnegative() {
+    // D4：槽位越界被拒；envelope 波形恒非负（不会把 emissive 乘成负值）。
+    use r3e_core::{mdex_wave_cpu, MaterialAnimations};
+    let mut anim = MaterialAnimations::default();
+    assert!(!anim.set_slot(12, None));
+    assert!(anim.set_slot(11, None));
+    let tau = std::f32::consts::TAU;
+    for i in 0..=100 {
+        let t = i as f32 / 100.0 * tau;
+        let v = mdex_wave_cpu(5, t);
+        assert!(v >= 0.0, "envelope 不得为负：t={t}");
+        assert!(v <= 1.0 + 1e-6, "envelope 不得超 1：t={t}");
+    }
+}

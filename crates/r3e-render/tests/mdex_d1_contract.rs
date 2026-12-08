@@ -97,9 +97,10 @@ fn cpu_wave_matches_shader_formula_at_anchors() {
     assert!((mdex_wave_cpu(2, 0.0) + 1.0).abs() < 1e-6, "saw(0)=-1");
     assert_eq!(mdex_wave_cpu(3, 0.0), -1.0, "pulse 前半=-1");
     assert_eq!(mdex_wave_cpu(3, tau * 0.6), 1.0, "pulse 后半=+1");
-    // envelope：t=0 时 exp(0)*2-1=1；周期末衰减到接近 -1。
+    // envelope：t=0 时 exp(0)=1（爆发）；周期末衰减到接近 0，且恒非负。
     assert!((mdex_wave_cpu(5, 0.0) - 1.0).abs() < 1e-6);
-    assert!(mdex_wave_cpu(5, tau * 0.99) < -0.9);
+    assert!(mdex_wave_cpu(5, tau * 0.99) < 0.02);
+    assert!(mdex_wave_cpu(5, tau * 0.99) >= 0.0);
 }
 
 #[test]
