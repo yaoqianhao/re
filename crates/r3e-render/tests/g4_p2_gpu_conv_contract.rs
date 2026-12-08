@@ -1,0 +1,76 @@
+//! G4-P2 GPU compute 卷积的静态契约：锁住与 CPU `prefilter_level` 的公式同源。
+//! 不开 GPU；用 naga 校验 + 文本断言，防止单边改动让两种路径的反射不一致。
+
+const CONV: &str = include_str!("../src/probe_conv.wgsl");
+const CAPTURE: &str = include_str!("../src/renderer/probe_capture.rs");
+const CORE: &str = include_str!("../../r3e-core/src/envmap.rs");
+const SHADER: &str = include_str!("../src/shader.wgsl");
+
+#[test]
+fn g4_p2_conv_shader_validates() {
+    let module = naga::front::wgsl::parse_str(CONV)
+        .unwrap_or_else(|e| panic!("probe_conv.wgsl 解析失败: {}", e.emit_to_string(CONV)));
+    let mut v = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
+    v.validate(&module).unwrap_or_else(|e| panic!("卷积 shader 验证失败: {e:?}"));
+
+    let main = naga::front::wgsl::parse_str(SHADER)
+        .unwrap_or_else(|e| panic!("主 shader 解析失败: {}", e.emit_to_string(SHADER)));
+    v.validate(&main).unwrap_or_else(|e| panic!("主 shader 验证失败: {e:?}"));
+}
+
+#[test]
+fn g4_p2_conv_formula_matches_cpu() {
+    // 采样数、golden 增量、cosine-power 公式必须与 core 逐字同源。
+    assert!(CORE.contains("pub const PREFILTER_SAMPLES: usize = 32;"));
+    assert!(CONV.contains("const GOLDEN: f32 = 2.399963229728653;"));
+    assert!(CONV.contains("let u1 = (f32(i) + 0.5) / f32(samples);"));
+    assert!(CONV.contains("let u2 = fract(f32(i) * GOLDEN / (2.0 * PI) + 0.5 / f32(samples));"));
+    assert!(CONV.contains("let theta = acos(pow(u1, theta_power));"));
+    assert!(CONV.contains("let phi = 2.0 * PI * u2;"));
+    assert!(CORE.contains("let theta = u1.powf(theta_power).clamp(0.0, 1.0).acos();"));
+
+    // alpha = roughness²; exponent = 2/α²-2; theta_power = 1/(exponent+1)
+    // 在 Rust 侧 encode_conv 计算后通过 uniform 传给 shader，CPU/GPU 必须同式。
+    assert!(CAPTURE.contains("let alpha = (roughness * roughness).max(1e-4);"));
+    assert!(CAPTURE.contains("let exponent = (2.0 / (alpha * alpha) - 2.0).max(0.0);"));
+    assert!(CAPTURE.contains("let theta_power = 1.0 / (exponent + 1.0);"));
+}
+
+#[test]
+fn g4_p2_conv_mip0_direct_copy() {
+    // core::prefilter_specular 的 mip 0 是 base.clone()（不卷积），GPU 必须一致。
+    assert!(CORE.contains("mips.push(base.clone());"));
+    assert!(CONV.contains("if params.rough_size.x <= 0.0"));
+    assert!(CONV.contains("return;"));
+}
+
+#[test]
+fn g4_p2_conv_src_layer_wired() {
+    // 回归锁：src_layer 必须来自 face_src.y（曾漏传导致永远采样 layer 0）。
+    assert!(CONV.contains("let src_layer = u32(params.face_src.y);"));
+    assert!(CONV.contains("textureSampleLevel(t_src, s_linear, uv, src_layer, 0.0)"));
+    assert!(CAPTURE.contains("face as f32, face as f32, 0.0, 0.0,"),
+        "face 必须同时传 face_src.x 与 face_src.y");
+}
+
+#[test]
+fn g4_p2_no_cpu_readback() {
+    // GPU 路径不得再读回：poll / map_async / f16 解码都已移除。
+    assert!(!CAPTURE.contains("map_async"));
+    assert!(!CAPTURE.contains("wait_indefinitely"));
+    assert!(!CAPTURE.contains("f16_to_f32"));
+    assert!(CAPTURE.contains("texture_storage_2d<rgba16float, write>")
+        || CONV.contains("texture_storage_2d<rgba16float, write>"));
+    // 源必须是 D2Array（compute 按 face 索引采样），不是 6 张独立纹理。
+    assert!(CONV.contains("texture_2d_array<f32>"));
+    assert!(CAPTURE.contains("D2Array"));
+}
+
+#[test]
+fn g4_p2_storage_view_single_mip() {
+    // wgpu-core 要求 storage view 恰好一个 mip level。
+    assert!(CAPTURE.contains("base_mip_level: mip"));
+    assert!(CAPTURE.contains("mip_level_count: Some(1)"));
+    assert!(CAPTURE.contains("base_array_layer: target_layer * envprobe::CUBE_FACES as u32 + face as u32"));
+}

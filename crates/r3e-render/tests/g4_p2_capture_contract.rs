@@ -1,6 +1,6 @@
 //! G4-P2：运行时 cubemap 捕获的静态契约（不开 GPU）。
 //!
-//! 锁住四处易错点：readback 行对齐、六面朝向、反馈防护（捕获时关探针）、
+//! 锁住四处易错点：源布局、六面朝向、反馈防护（捕获时关探针）、
 //! 以及 ProbeSource 的 serde 零迁移。
 
 
@@ -8,14 +8,12 @@ const CAPTURE_SRC: &str = include_str!("../src/renderer/probe_capture.rs");
 const SHADER: &str = include_str!("../src/shader.wgsl");
 
 #[test]
-fn g4_p2_readback_row_alignment_rule() {
-    // wgpu 要求 copy_texture_to_buffer 的 bytes_per_row 256 对齐。
-    // 32×Rgba16F = 256（正好）；16× = 128 必须补到 256。
-    let aligned = |w: u32| (w * 8 + 255) / 256 * 256;
-    assert_eq!(aligned(32), 256);
-    assert_eq!(aligned(16), 256);
-    assert_eq!(aligned(64), 512);
-    assert!(CAPTURE_SRC.contains("(raw + 255) / 256 * 256"), "必须用 256 对齐公式");
+fn g4_p2_gpu_conv_source_layout() {
+    // GPU 卷积路径：源是单张 D2Array（6 层），不再有 readback 对齐问题。
+    assert!(!CAPTURE_SRC.contains("map_async"), "GPU 路径不得读回");
+    assert!(CAPTURE_SRC.contains("depth_or_array_layers: envprobe::CUBE_FACES as u32"),
+        "源纹理必须是 6 层 D2Array");
+    assert!(CAPTURE_SRC.contains("src_array_view"));
 }
 
 #[test]

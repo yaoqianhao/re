@@ -8,11 +8,9 @@
 //! 让所有材质在捕获 pass 里都走解析天空，**不采样正在被写入的 cube array**。
 
 use super::*;
-use crate::envprobe::EnvProbeSource;
 use crate::mesh::InstanceRaw;
-use r3e_core::Scene;
-use crate::envprobe::{self, EnvProbeFaceUpload};
-use r3e_core::{Camera, EnvironmentMapSettings, PrefilteredEnv};
+use crate::envprobe;
+use r3e_core::Camera;
 
 /// 六面捕获的朝向：+X -X +Y -Y +Z -Z，与 WebGPU cube face 顺序一致。
 const FACE_DIRS: [[f32; 3]; 6] = [
@@ -33,26 +31,24 @@ const FACE_UPS: [[f32; 3]; 6] = [
     [0.0, 1.0, 0.0],
 ];
 
-/// wgpu `copy_texture_to_buffer` 要求每行字节数 256 对齐。
-fn aligned_bytes_per_row(width: u32) -> u32 {
-    let raw = width * 8; // Rgba16Float
-    (raw + 255) / 256 * 256
-}
-
 /// 一套固定 face_size 的捕获资源。尺寸变化时整体重建。
 pub(crate) struct ProbeCapturePass {
     face_size: u32,
     pipeline: wgpu::RenderPipeline,
-    camera_layout: wgpu::BindGroupLayout,
+    _camera_layout: wgpu::BindGroupLayout,
     camera_buffers: Vec<wgpu::Buffer>,
     camera_bind_groups: Vec<wgpu::BindGroup>,
-    color_textures: Vec<wgpu::Texture>,
-    color_views: Vec<wgpu::TextureView>,
-    depth_texture: wgpu::Texture,
+    /// 六面捕获源（D2Array，6 层，每层一面）。compute 按 face 索引采样。
+    _src_texture: wgpu::Texture,
+    src_views: Vec<wgpu::TextureView>,
+    src_array_view: wgpu::TextureView,
+    _depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
-    readback: wgpu::Buffer,
-    /// 上一次 encode 后是否已提交、等待读回。
-    pending: bool,
+    /// G4-P2 GPU 卷积：compute pipeline + 参数 buffer + bind group 布局。
+    conv_pipeline: wgpu::ComputePipeline,
+    conv_layout: wgpu::BindGroupLayout,
+    conv_params: wgpu::Buffer,
+    conv_sampler: wgpu::Sampler,
 }
 
 impl ProbeCapturePass {
@@ -103,27 +99,37 @@ impl ProbeCapturePass {
             cache: None,
         });
 
-        let mut color_textures = Vec::new();
-        let mut color_views = Vec::new();
-        for face in 0..envprobe::CUBE_FACES {
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("r3e-probe-capture-color"),
-                size: wgpu::Extent3d {
-                    width: face_size,
-                    height: face_size,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: crate::postfx::HDR_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            color_views.push(tex.create_view(&wgpu::TextureViewDescriptor::default()));
-            color_textures.push(tex);
-        }
+        // G4-P2 GPU 卷积：源是单张 D2Array（6 层 = 6 面）。六面 RTT 写各层，
+        // compute 用 texture_2d_array 按 face 索引采样，避免额外 cubemap view。
+        let src_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r3e-probe-capture-src"),
+            size: wgpu::Extent3d {
+                width: face_size,
+                height: face_size,
+                depth_or_array_layers: envprobe::CUBE_FACES as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: crate::postfx::HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let src_views = (0..envprobe::CUBE_FACES)
+            .map(|face| {
+                src_texture.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: face as u32,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let src_array_view = src_texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
 
         let depth_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("r3e-probe-capture-depth"),
@@ -141,9 +147,83 @@ impl ProbeCapturePass {
         });
         let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
+        // G4-P2 GPU 卷积管线。bind group 布局固定 4 个 binding：
+        // 0=源 D2Array, 1=线性采样器, 2=目标 D2 storage, 3=ConvParams uniform。
+        let conv_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("r3e-probe-conv-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: crate::postfx::HDR_FORMAT,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let conv_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("r3e-probe-conv-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../probe_conv.wgsl").into()),
+        });
+        let conv_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("r3e-probe-conv-layout"),
+            bind_group_layouts: &[Some(&conv_layout)],
+            immediate_size: 0,
+        });
+        let conv_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("r3e-probe-conv-pipeline"),
+            layout: Some(&conv_pipeline_layout),
+            module: &conv_shader,
+            entry_point: Some("conv"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let conv_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("r3e-probe-conv-params"),
+            size: 32, // 2 × vec4<f32>
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let conv_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("r3e-probe-conv-sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
         let mut camera_buffers = Vec::new();
         let mut camera_bind_groups = Vec::new();
-        for face in 0..envprobe::CUBE_FACES {
+        for _face in 0..envprobe::CUBE_FACES {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("r3e-probe-capture-camera"),
                 size: std::mem::size_of::<CameraUniform>() as u64,
@@ -162,25 +242,22 @@ impl ProbeCapturePass {
             camera_bind_groups.push(bind_group);
         }
 
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("r3e-probe-capture-readback"),
-            size: (aligned_bytes_per_row(face_size) * face_size * envprobe::CUBE_FACES as u32) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
 
         Self {
             face_size,
             pipeline,
-            camera_layout: camera_layout.clone(),
+            _camera_layout: camera_layout.clone(),
             camera_buffers,
             camera_bind_groups,
-            color_textures,
-            color_views,
-            depth_texture,
+            _src_texture: src_texture,
+            src_views,
+            src_array_view,
+            _depth_texture: depth_texture,
             depth_view,
-            readback,
-            pending: false,
+            conv_pipeline,
+            conv_layout,
+            conv_params,
+            conv_sampler,
         }
     }
 
@@ -188,9 +265,6 @@ impl ProbeCapturePass {
         self.face_size
     }
 
-    pub(crate) fn is_pending(&self) -> bool {
-        self.pending
-    }
 
     /// 用主 uniform 副本派生六面相机 uniform：只换 view_proj / camera_pos / env_probe.x。
     fn write_face_uniforms(&self, queue: &wgpu::Queue, base: &CameraUniform, position: glam::Vec3) {
@@ -220,26 +294,22 @@ impl ProbeCapturePass {
         }
     }
 
-    /// 编码六面 pass，并把 color 纹理拷到 readback buffer。返回是否新发起了一次捕获。
+    /// 编码六面 RTT 到源 D2Array（6 层）。卷积由 `encode_conv` 在同一 encoder 内追加。
     pub(crate) fn encode(
         &mut self,
-        device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         renderer: &Renderer,
         groups: &[DrawGroup],
         base_uniform: &CameraUniform,
         position: glam::Vec3,
-    ) -> bool {
-        if self.pending {
-            return false;
-        }
+    ) {
         self.write_face_uniforms(queue, base_uniform, position);
         for face in 0..envprobe::CUBE_FACES {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("r3e-probe-capture-face"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.color_views[face],
+                    view: &self.src_views[face],
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -268,111 +338,88 @@ impl ProbeCapturePass {
             pass.set_bind_group(0, &self.camera_bind_groups[face], &[]);
             pass.set_bind_group(2, &renderer.joint_bind_group, &[]);
             pass.set_bind_group(3, &renderer.shadow_bind_group, &[]);
-            let (dc, ic) = renderer.draw_group_range(&mut pass, groups);
+            renderer.draw_group_range(&mut pass, groups);
         }
-        // 六面逐面拷进 readback buffer 的连续段。
-        let bpr = aligned_bytes_per_row(self.face_size);
-        for face in 0..envprobe::CUBE_FACES {
-            encoder.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.color_textures[face],
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &self.readback,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: (face as u64 * self.face_size as u64 * bpr as u64),
-                        bytes_per_row: Some(bpr),
-                        rows_per_image: Some(self.face_size),
-                    },
-                },
-                wgpu::Extent3d {
-                    width: self.face_size,
-                    height: self.face_size,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-        self.pending = true;
-        let _ = device; // 保留参数以对齐调用方习惯（实际 poll 在 finish 里）。
-        true
     }
 
-    /// 同步等待读回 + CPU 预滤波，产出可上传的 `PrefilteredEnv`。
-    /// 必须在 submit 之后调用；`pending` 时返回 None。
-    pub(crate) fn finish(&mut self, device: &wgpu::Device, mip_levels: u32) -> Option<PrefilteredEnv> {
-        if !self.pending {
-            return None;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
-        rx.recv().ok()?.ok()?;
-        let map = self.readback.slice(..).get_mapped_range().ok()?;
-        let bpr = aligned_bytes_per_row(self.face_size) as usize;
-        let n = self.face_size as usize;
-        let mut faces = Vec::with_capacity(envprobe::CUBE_FACES);
-        for face in 0..envprobe::CUBE_FACES {
-            let base = face * n * bpr;
-            let mut pixels = Vec::with_capacity(n * n);
-            for y in 0..n {
-                let row = &map[base + y * bpr..base + y * bpr + n * 4 * 2];
-                for x in 0..n {
-                    let o = x * 8;
-                    pixels.push([
-                        envprobe::f16_to_f32(row[o] as u16 | ((row[o + 1] as u16) << 8)),
-                        envprobe::f16_to_f32(row[o + 2] as u16 | ((row[o + 3] as u16) << 8)),
-                        envprobe::f16_to_f32(row[o + 4] as u16 | ((row[o + 5] as u16) << 8)),
-                    ]);
-                }
-            }
-            faces.push(r3e_core::HdrImage::new(n, n, pixels).unwrap());
-        }
-        drop(map);
-        self.readback.unmap();
-        self.pending = false;
+    /// G4-P2 GPU 卷积：把六面源逐 (mip, face) dispatch 到目标 cube array 的指定探针层。
+    ///
+    /// `target_layer` 是探针在 cube array 里的 cube 索引（1..N），每层占 6 个 array layer。
+    pub(crate) fn encode_conv(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        target_layer: u32,
+        mip_levels: u32,
+        samples: u32,
+    ) {
+        for mip in 0..mip_levels {
+            let size = (self.face_size >> mip).max(1);
+            let roughness = if mip_levels > 1 {
+                mip as f32 / (mip_levels - 1) as f32
+            } else {
+                0.0
+            };
+            let alpha = (roughness * roughness).max(1e-4);
+            let exponent = (2.0 / (alpha * alpha) - 2.0).max(0.0);
+            let theta_power = 1.0 / (exponent + 1.0);
 
-        let cube = r3e_core::Cubemap::new(n, faces)?;
-        Some(r3e_core::prefilter_specular(&cube, mip_levels))
+            for face in 0..envprobe::CUBE_FACES {
+                // 目标 view 锁定单层单 mip（wgpu 要求 storage view 只有 1 个 mip level）。
+                let dst_view = target.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_mip_level: mip,
+                    mip_level_count: Some(1),
+                    base_array_layer: target_layer * envprobe::CUBE_FACES as u32 + face as u32,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                });
+                // ConvParams: 2 × vec4<f32> = 32B
+                // face_src.x = 输出 face 索引；face_src.y = 源 D2Array 的 layer。
+                // 两者相同（源就是 6 面 RTT 的 6 层）——y 漏传会永远采样 layer 0。
+                let params = [
+                    roughness, theta_power, size as f32, samples as f32,
+                    face as f32, face as f32, 0.0, 0.0,
+                ];
+                queue.write_buffer(&self.conv_params, 0, bytemuck::cast_slice(&params));
+                let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("r3e-probe-conv-bg"),
+                    layout: &self.conv_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&self.src_array_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.conv_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&dst_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: self.conv_params.as_entire_binding(),
+                        },
+                    ],
+                });
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("r3e-probe-conv-pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.conv_pipeline);
+                pass.set_bind_group(0, &bind_group, &[]);
+                let groups = size.div_ceil(8);
+                pass.dispatch_workgroups(groups, groups, 1);
+            }
+        }
     }
 }
 
 impl Renderer {
-    /// 从缓存的 `probe_envs` + `probe_data` 重建整个 cube array。
-    /// 任一探针 capture 刷新后调用；代价是一次全量重传（探针数 ≤ 9，低频可接受）。
-    fn rebuild_probe_array(&mut self) {
-        if self.probe_envs.is_empty() {
-            self.clear_probe_array();
-            return;
-        }
-        let sources: Vec<EnvProbeSource> = self
-            .probe_envs
-            .iter()
-            .zip(self.probe_data.iter().chain(std::iter::once(&[0.0_f32; 8])))
-            .filter_map(|(env, data)| {
-                env.as_ref().map(|e| {
-                    EnvProbeSource::new(
-                        e.clone(),
-                        data[4],
-                        "runtime-capture",
-                    )
-                })
-            })
-            .collect();
-        if sources.len() != self.probe_envs.len() {
-            self.clear_probe_array();
-            return;
-        }
-        let mut data = Vec::with_capacity(sources.len());
-        data.push([0.0_f32; 8]); // layer 0 全局探针不参与混合
-        data.extend_from_slice(&self.probe_data);
-        self.set_probe_array(&sources, &data);
-    }
-
     /// G4-P2 第一步：把六面捕获编码进**主 encoder**（与 staging.record 同一编码器，
     /// 保证实例数据已在队列中）。返回是否有捕获被编码。
     pub(crate) fn begin_capture(
@@ -395,12 +442,12 @@ impl Renderer {
             if due { target = Some((i, d)); break; }
         }
         let Some((slot, data)) = target else { return false };
-        if self.probe_capture.as_ref().map_or(false, |p| p.is_pending()) { return false; }
         self.pending_capture_slot = Some(slot);
 
-        let face_size = self
+        let (face_size, mip_levels) = self
             .probe_envs.first().and_then(|e| e.as_ref())
-            .map(|e| e.base().face_size() as u32).unwrap_or(64);
+            .map(|e| (e.base().face_size() as u32, e.mip_levels()))
+            .unwrap_or((64, 1));
         let need_recreate = self.probe_capture.as_ref().map_or(true, |p| p.size() != face_size);
         if need_recreate {
             let Some((pipeline_layout, camera_layout, shader)) = self.probe_capture_resources.clone()
@@ -413,28 +460,30 @@ impl Renderer {
         let position = glam::Vec3::new(data[0], data[1], data[2]);
         let base_uniform = self.last_camera_uniform;
         let mut pass = self.probe_capture.take().unwrap();
-        pass.encode(&self.device, &self.queue, encoder, &*self, groups, &base_uniform, position);
+        // 六面 RTT 编码（复用本帧实例与材质）。
+        pass.encode(&self.queue, encoder, &*self, groups, &base_uniform, position);
+        // GPU 卷积写入目标 cube array 的对应探针层（同 encoder，零读回）。
+        let Some(target_texture) = self.probe_array_texture.take() else {
+            self.probe_capture = Some(pass);
+            return false;
+        };
+        let target_layer = (slot + 1) as u32;
+        pass.encode_conv(
+            &self.device, &self.queue, encoder,
+            &target_texture, target_layer, mip_levels,
+            r3e_core::PREFILTER_SAMPLES as u32,
+        );
+        self.probe_array_texture = Some(target_texture);
         self.probe_capture = Some(pass);
+        self.probe_captures += 1;
+        log::info!("G4-P2：探针 #{} GPU 卷积已编码（{}², {} mip, 第 {} 次）",
+            target_layer, face_size, mip_levels, self.probe_captures);
         true
     }
 
-    /// G4-P2 第二步：主 submit 之后读回 + CPU 卷积 + 重建 cube array。
+    /// G4-P2 第二步：GPU 卷积已随主 encoder 提交，无需读回。
     pub(crate) fn finish_capture(&mut self) {
-        let Some(slot) = self.pending_capture_slot.take() else { return };
-        let face_size = self.probe_capture.as_ref().map(|p| p.size()).unwrap_or(64);
-        let mip_levels = self
-            .probe_envs.first().and_then(|e| e.as_ref())
-            .map(|e| e.mip_levels()).unwrap_or(1);
-        let mut pass = self.probe_capture.take().unwrap();
-        let captured = pass.finish(&self.device, mip_levels);
-        self.probe_capture = Some(pass);
-        if let Some(env) = captured {
-            if let Some(s) = self.probe_envs.get_mut(slot + 1) { *s = Some(env); }
-            self.probe_captures += 1;
-            self.rebuild_probe_array();
-            log::info!("G4-P2：探针 #{} 捕获完成（{}², {} mip, 第 {} 次）",
-                slot + 1, face_size, mip_levels, self.probe_captures);
-        }
+        self.pending_capture_slot = None;
     }
 
 }
