@@ -78,6 +78,48 @@ fn default_uv_scale() -> [f32; 2] {
 ///
 /// 标量口径与 [`SurfaceMaterial`] 严格一致（同一个 `sanitized` 实现），这样「内联材质」
 /// 与「引用材质」在数值语义上不会漂移：改一个地方，两条路径同时生效。
+/// PBR 第二阶段：材质扩展参数（clearcoat / anisotropy / transmission / sheen）。
+/// 全部缺省 0 = 关闭，老场景零迁移。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PbrExtras {
+    /// 清漆层强度 0..1。0 = 关闭。
+    pub clearcoat: f32,
+    /// 清漆层粗糙度 0..1。
+    pub clearcoat_roughness: f32,
+    /// 各向异性强度 0..1（0 = 各向同性 GGX）。
+    pub anisotropy: f32,
+    /// 透射强度 0..1（0 = 不透明）。
+    pub transmission: f32,
+    /// 折射率 IOR 1..2.5（缺省 1.5）。
+    pub ior: f32,
+    /// 布料绒感强度 0..1。
+    pub sheen: f32,
+    /// 绒感粗糙度 0..1。
+    pub sheen_roughness: f32,
+    /// 绒感色调强度 0..1。
+    pub sheen_tint: f32,
+}
+impl Default for PbrExtras {
+    fn default() -> Self {
+        Self { clearcoat: 0.0, clearcoat_roughness: 0.0, anisotropy: 0.0,
+            transmission: 0.0, ior: 1.5, sheen: 0.0, sheen_roughness: 0.0, sheen_tint: 0.0 }
+    }
+}
+impl PbrExtras {
+    pub fn is_neutral(&self) -> bool {
+        self.clearcoat <= 0.0 && self.anisotropy <= 0.0
+            && self.transmission <= 0.0 && self.sheen <= 0.0
+    }
+    pub fn pack(&self) -> ([f32; 4], [f32; 4]) {
+        let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
+        ([c(self.clearcoat,0.,1.), c(self.clearcoat_roughness,0.,1.),
+          c(self.anisotropy,0.,1.), c(self.transmission,0.,1.)],
+         [c(self.ior,1.,2.5), c(self.sheen,0.,1.),
+          c(self.sheen_roughness,0.,1.), c(self.sheen_tint,0.,1.)])
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SceneMaterialDecl {
@@ -89,6 +131,9 @@ pub struct SceneMaterialDecl {
     pub roughness: f32,
     /// 自发光（线性 RGB），逐通道夹到 `0..=`[`crate::MAX_EMISSIVE`]。
     pub emissive: [f32; 3],
+    /// PBR 第二阶段：材质扩展参数（缺省全 0，零迁移）。
+    #[serde(default, skip_serializing_if = "PbrExtras::is_neutral")]
+    pub extras: PbrExtras,
     /// 反照率贴图路径（相对场景文件所在目录）。
     pub albedo: Option<String>,
     /// 法线贴图路径。
@@ -147,6 +192,7 @@ impl Default for SceneMaterialDecl {
             metallic: 0.0,
             roughness: DEFAULT_ROUGHNESS,
             emissive: [0.0, 0.0, 0.0],
+            extras: PbrExtras::default(),
             albedo: None,
             normal: None,
             metallic_roughness: None,
@@ -201,6 +247,7 @@ impl SceneMaterialDecl {
             metallic: params.metallic,
             roughness: params.roughness,
             emissive: params.emissive,
+            extras: self.extras,
             albedo: sanitize_path(self.albedo),
             normal: sanitize_path(self.normal),
             metallic_roughness: sanitize_path(self.metallic_roughness),

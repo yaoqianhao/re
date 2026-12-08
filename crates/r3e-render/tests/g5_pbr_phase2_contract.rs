@@ -1,0 +1,71 @@
+//! PBR 第二阶段（材质参数扩展）契约：数据模型 / 零迁移 / shader 四项实现 / 顺序。
+
+const SHADER: &str = include_str!("../src/shader.wgsl");
+const CORE_SM: &str = include_str!("../../r3e-core/src/scene_material.rs");
+const PBR: &str = include_str!("../src/pbr.rs");
+const MAT: &str = include_str!("../src/renderer/material.rs");
+
+#[test]
+fn g5_pbr_phase2_shader_validates() {
+    let m = naga::front::wgsl::parse_str(SHADER)
+        .unwrap_or_else(|e| panic!("shader 解析失败: {}", e.emit_to_string(SHADER)));
+    let mut v = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
+    v.validate(&m).unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
+}
+
+#[test]
+fn g5_pbr_phase2_data_model() {
+    assert!(CORE_SM.contains("pub struct PbrExtras"));
+    assert!(CORE_SM.contains("pub extras: PbrExtras"));
+    assert!(CORE_SM.contains("pub fn is_neutral"));
+    assert!(CORE_SM.contains("pub fn pack"));
+    // 场景材质键携带扩展参数（按位，进身份）。
+    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 2]"));
+    assert!(PBR.contains("self.pbr_extras_bits == other.pbr_extras_bits"));
+    assert!(PBR.contains("self.pbr_extras_bits.hash(state)"));
+    // uniform 末尾两个 vec4，总长 400。
+    assert!(SHADER.contains("pbr_extras: vec4<f32>"));
+    assert!(SHADER.contains("pbr_extras2: vec4<f32>"));
+    assert!(PBR.contains("400"));
+    assert!(MAT.contains("m.pbr_extras()"));
+}
+
+#[test]
+fn g5_pbr_phase2_zero_migration() {
+    // PbrExtras 缺省 ior=1.5，其余全 0；is_neutral 跳过序列化。
+    assert!(CORE_SM.contains("ior: 1.5"));
+    assert!(CORE_SM.contains("skip_serializing_if = \"PbrExtras::is_neutral\""));
+    // shader 每项都有 uniform 守卫。
+    for gate in ["u_material.pbr_extras.x > 0.0", "u_material.pbr_extras.z > 0.0",
+                 "u_material.pbr_extras.w > 0.0", "u_material.pbr_extras2.y > 0.0"] {
+        assert!(SHADER.contains(gate), "缺少守卫: {gate}");
+    }
+    // 非场景材质（Asset/Surface/Default）不写 extras，保持全 0。
+    assert!(MAT.contains("if let Some(m) = scene_material"));
+}
+
+#[test]
+fn g5_pbr_phase2_four_brdfs() {
+    // PBR-5 clearcoat
+    assert!(SHADER.contains("fn clearcoat_specular"));
+    assert!(SHADER.contains("vec3<f32>(cc * u_material.pbr_extras.x)"));
+    // PBR-6 anisotropy
+    assert!(SHADER.contains("fn distribution_ggx_aniso"));
+    assert!(SHADER.contains("dpdx(in.world_position)"));
+    // PBR-7 transmission
+    assert!(SHADER.contains("fn fresnel_ior"));
+    assert!(SHADER.contains("refract(-v, n, 1.0 / ior)"));
+    // PBR-8 sheen
+    assert!(SHADER.contains("fn sheen_brdf"));
+    assert!(SHADER.contains("sheen_tint_c * sh * u_material.pbr_extras2.y"));
+}
+
+#[test]
+fn g5_pbr_phase2_order() {
+    // 各向异性/sheen 在直接光段，transmission 在环境段之后。
+    let aniso = SHADER.find("PBR-6 各向异性").unwrap();
+    let trans = SHADER.find("PBR-7 transmission").unwrap();
+    let ambient = SHADER.find("ambient_term = ambient_term * ao;").unwrap();
+    assert!(aniso < trans && trans < ambient, "直接光项必须先于透射与环境合成");
+}

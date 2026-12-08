@@ -1719,6 +1719,60 @@
       },
       "type": "object"
     },
+    "PbrExtras": {
+      "description": "场景材质表的一行：名字 + 三标量 + 五张贴图路径 + uv 缩放。\n\n标量口径与 [`SurfaceMaterial`] 严格一致（同一个 `sanitized` 实现），这样「内联材质」\n与「引用材质」在数值语义上不会漂移：改一个地方，两条路径同时生效。\nPBR 第二阶段：材质扩展参数（clearcoat / anisotropy / transmission / sheen）。\n全部缺省 0 = 关闭，老场景零迁移。",
+      "properties": {
+        "anisotropy": {
+          "default": 0.0,
+          "description": "各向异性强度 0..1（0 = 各向同性 GGX）。",
+          "format": "float",
+          "type": "number"
+        },
+        "clearcoat": {
+          "default": 0.0,
+          "description": "清漆层强度 0..1。0 = 关闭。",
+          "format": "float",
+          "type": "number"
+        },
+        "clearcoatRoughness": {
+          "default": 0.0,
+          "description": "清漆层粗糙度 0..1。",
+          "format": "float",
+          "type": "number"
+        },
+        "ior": {
+          "default": 1.5,
+          "description": "折射率 IOR 1..2.5（缺省 1.5）。",
+          "format": "float",
+          "type": "number"
+        },
+        "sheen": {
+          "default": 0.0,
+          "description": "布料绒感强度 0..1。",
+          "format": "float",
+          "type": "number"
+        },
+        "sheenRoughness": {
+          "default": 0.0,
+          "description": "绒感粗糙度 0..1。",
+          "format": "float",
+          "type": "number"
+        },
+        "sheenTint": {
+          "default": 0.0,
+          "description": "绒感色调强度 0..1。",
+          "format": "float",
+          "type": "number"
+        },
+        "transmission": {
+          "default": 0.0,
+          "description": "透射强度 0..1（0 = 不透明）。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "PbrImprovements": {
       "description": "PBR 第一阶段：物理正确性补齐的统一配置（全部缺省 0 = 关闭，老场景零迁移）。\n\n四项都只作用于\"有 PBR 光照\"的片元；全部 0 时 shader 逐像素走旧路径。",
       "properties": {
@@ -2191,7 +2245,6 @@
       "type": "object"
     },
     "SceneMaterialDecl": {
-      "description": "场景材质表的一行：名字 + 三标量 + 五张贴图路径 + uv 缩放。\n\n标量口径与 [`SurfaceMaterial`] 严格一致（同一个 `sanitized` 实现），这样「内联材质」\n与「引用材质」在数值语义上不会漂移：改一个地方，两条路径同时生效。",
       "properties": {
         "albedo": {
           "default": null,
@@ -2277,6 +2330,10 @@
             "string",
             "null"
           ]
+        },
+        "extras": {
+          "$ref": "#/$defs/PbrExtras",
+          "description": "PBR 第二阶段：材质扩展参数（缺省全 0，零迁移）。"
         },
         "metallic": {
           "default": 0.0,

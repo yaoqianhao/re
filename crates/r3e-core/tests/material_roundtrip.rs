@@ -169,6 +169,7 @@ fn scene_material_table_survives_json_roundtrip() {
         metallic: 0.0,
         roughness: 0.8,
         emissive: [0.1, 0.0, 0.0],
+        extras: r3e_core::PbrExtras::default(),
         albedo: Some("tex/brick_albedo.png".to_string()),
         normal: Some("tex/brick_normal.png".to_string()),
         metallic_roughness: Some("tex/brick_mr.png".to_string()),

@@ -87,6 +87,10 @@ struct Material {
     triggers: array<vec4<f32>, 3>,
     // G2 uv 变换：xy = offset，z = rotation（弧度），w 保留。缺省 (0,0,0) 恒等。
     uv_transform: vec4<f32>,
+    // PBR-5~8：x=clearcoat, y=clearcoatRough, z=anisotropy, w=transmission。
+    pbr_extras: vec4<f32>,
+    // PBR-5~8：x=ior, y=sheen, z=sheenRough, w=sheenTint。
+    pbr_extras2: vec4<f32>,
 };
 
 @group(1) @binding(0)
@@ -930,6 +934,38 @@ fn env_brdf_precise(roughness: f32, ndv: f32) -> vec2<f32> {
     return vec2<f32>(scale, bias);
 }
 
+/// PBR-5：清漆层 GGX 镜面项（固定 F0=0.04，粗糙度独立）。
+fn clearcoat_specular(roughness: f32, ndv: f32, ndl: f32, ndh: f32, vdh: f32) -> f32 {
+    let a = max(roughness * roughness, 1e-4);
+    let a2 = a * a;
+    let d = a2 / max(PI * pow(ndh * ndh * (a2 - 1.0) + 1.0, 2.0), 1e-6);
+    let k = a * 0.5;
+    let gv = ndv / max(ndv * (1.0 - k) + k, 1e-6);
+    let gl = ndl / max(ndl * (1.0 - k) + k, 1e-6);
+    let f = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
+    return d * gv * gl * f / max(4.0 * ndv * ndl, 1e-6);
+}
+
+/// PBR-6：各向异性 GGX 分布（用切线/副切线投影拉伸半角向量）。
+fn distribution_ggx_aniso(ndh: f32, tdh: f32, bdh: f32, ax: f32, ay: f32) -> f32 {
+    let d = tdh * tdh / max(ax * ax, 1e-6) + bdh * bdh / max(ay * ay, 1e-6) + ndh * ndh;
+    return 1.0 / max(PI * ax * ay * d * d, 1e-6);
+}
+
+/// PBR-8：Charlie 布料绒感分布（掠射角柔和高光）。
+fn sheen_brdf(ndv: f32, ndl: f32, vdh: f32, roughness: f32) -> f32 {
+    let r = max(roughness, 0.07);
+    let inv = 1.0 / r;
+    let base = (2.0 + inv) * pow(1.0 - vdh, inv) / (2.0 * PI);
+    return base * smoothstep(0.0, 0.1, ndl) * smoothstep(0.0, 0.1, ndv);
+}
+
+/// PBR-7：Schlick 菲涅尔（按 IOR 计算 F0）。
+fn fresnel_ior(cos_theta: f32, ior: f32) -> f32 {
+    let f0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
+    return f0 + (1.0 - f0) * pow(1.0 - cos_theta, 5.0);
+}
+
 /// PBR-1：Kulla-Conty 多散射能量补偿的简化因子。
 /// GGX 单次散射在粗糙度升高时丢失能量；用 (1 - (1-E)^2) 形式的补偿因子
 /// 把丢失部分以漫反射色回补，保持总能量不超 1。
@@ -1430,8 +1466,36 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if ndl > 0.0 {
         specular = f * d * g / (4.0 * ndv * ndl);
     }
-    let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
-    let diffuse = kd * albedo / PI;
+    var kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
+    var diffuse = kd * albedo / PI;
+
+    // PBR-6 各向异性：用屏幕空间导数构造切线方向，拉伸 GGX 分布。
+    if u_material.pbr_extras.z > 0.0 && ndl > 0.0 {
+        let t = normalize(dpdx(in.world_position) + 1e-6);
+        let bitan = normalize(cross(n, t));
+        let aniso = clamp(u_material.pbr_extras.z, 0.0, 1.0);
+        let ax = max(roughness * roughness * (1.0 + aniso * 0.9), 1e-4);
+        let ay = max(roughness * roughness * (1.0 - aniso * 0.9), 1e-4);
+        let da = distribution_ggx_aniso(
+            ndh, dot(t, h), dot(bitan, h), ax, ay,
+        );
+        // 各向异性分布替换同向 GGX 的 D 项（能量归一由 ax·ay 保证）。
+        let aniso_weight = clamp(da / max(d, 1e-6), 0.0, 4.0);
+        specular = specular * mix(1.0, aniso_weight, u_material.pbr_extras.z);
+    }
+    // PBR-8 sheen：布料掠射角绒感，加在漫反射上。
+    if u_material.pbr_extras2.y > 0.0 {
+        let sheen_r = clamp(u_material.pbr_extras2.z, 0.0, 1.0);
+        let sh = sheen_brdf(ndv, ndl, vdh, sheen_r);
+        let sheen_tint_c = mix(vec3<f32>(1.0), albedo, u_material.pbr_extras2.w);
+        diffuse = diffuse + sheen_tint_c * sh * u_material.pbr_extras2.y;
+    }
+    // PBR-5 clearcoat：独立粗糙度的高光叶，乘菲涅尔后叠加。
+    if u_material.pbr_extras.x > 0.0 && ndl > 0.0 {
+        let cc_r = clamp(u_material.pbr_extras.y, 0.07, 1.0);
+        let cc = clearcoat_specular(cc_r, ndv, ndl, ndh, vdh);
+        specular = specular + vec3<f32>(cc * u_material.pbr_extras.x);
+    }
 
     // 阶段 D：只有直接光（漫反射 + 镜面）被遮挡，环境光不衰减，
     // 否则影子会变成纯黑块、丢掉暗部层次。
@@ -1491,6 +1555,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             specular_ibl = specular_ibl * (1.0 + u_camera.reflection_enhance.y * grazing * grazing);
         }
         ambient_term = (diffuse_ibl + specular_ibl) * u_camera.env_zenith.w;
+        // PBR-7 transmission：菲涅尔透射系数 × 环境漫反射（简化折射采样）。
+        // 完整折射需要 backface 采样/厚度，本阶段用环境项近似，零迁移。
+        if u_material.pbr_extras.w > 0.0 {
+            let ior = clamp(u_material.pbr_extras2.x, 1.0, 2.5);
+            let trans = (1.0 - fresnel_ior(ndv, ior)) * u_material.pbr_extras.w;
+            let refract_dir = refract(-v, n, 1.0 / ior);
+            let transmitted = env_radiance(refract_dir, roughness) * albedo;
+            ambient_term = ambient_term + transmitted * trans * (1.0 - metallic);
+        }
     }
     // 扩展二十一：AO 只压环境光（直接光已由阴影负责），emissive 不受影响
     ambient_term = ambient_term * ao;

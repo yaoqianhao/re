@@ -60,7 +60,7 @@ fn cutoff_written_to_alpha_x_at_offset_80() {
     assert_eq!(alpha - base, 80, "alpha 必须落在 offset 80");
     assert_eq!(uniform.alpha[0], 0.5, "阈值必须写进 alpha.x");
     assert_eq!(&uniform.alpha[1..], &[0.0, 0.0, 0.0], "y/z/w 保留位不变");
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 368);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 400);
 }
 
 /// 第二道收敛：负值 / NaN / 无穷 → 0，超 1 夹到 1。

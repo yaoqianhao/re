@@ -141,6 +141,8 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
         metallic: decl.metallic.unwrap_or(defaults.metallic),
         roughness: decl.roughness.unwrap_or(defaults.roughness),
         emissive: decl.emissive.unwrap_or(defaults.emissive),
+        // PBR-5~8：RPC upsert 暂不暴露，保留缺省（关闭）；场景 JSON 可完整配置。
+        extras: defaults.extras,
         albedo: decl.albedo,
         normal: decl.normal,
         metallic_roughness: decl.metallic_roughness,

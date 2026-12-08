@@ -70,8 +70,11 @@ pub struct MaterialUniform {
     /// D5：12 槽一次性触发时刻（3 个 vec4 对齐）。`f32::MIN` = 未触发。
     pub triggers: [[f32; 4]; 3],
     /// G2：uv 变换 vec4 —— x/y = offset，z = rotation（弧度），w 保留。
-    /// 缺省 (0,0,0) = 恒等变换，与未支持 transform 的老场景逐像素一致。
     pub uv_transform: [f32; 4],
+    /// PBR-5~8：x=clearcoat, y=clearcoatRough, z=anisotropy, w=transmission。
+    pub pbr_extras: [f32; 4],
+    /// PBR-5~8：x=ior, y=sheen, z=sheenRough, w=sheenTint。
+    pub pbr_extras2: [f32; 4],
 }
 
 /// 把场景材质的动画声明打包成 12 个通道（D1；D2+ 接线时用）。
@@ -376,6 +379,9 @@ impl MaterialUniform {
                 if uv_rotation.is_finite() { uv_rotation.clamp(-r3e_core::UV_ROTATION_MAX, r3e_core::UV_ROTATION_MAX) } else { 0.0 },
                 0.0,
             ],
+            // PBR-5~8：由调用方在 build_full 之后从 MaterialData 覆盖（此处全 0 零迁移）。
+            pbr_extras: [0.0; 4],
+            pbr_extras2: [1.5, 0.0, 0.0, 0.0], // ior=1.5 缺省
             // y = RIM 强度（0 关闭），z = RIM 幂次。第二道收敛与
             // scene_material::sanitize_rim_* 同口径，绕过文档层也不会收到 NaN。
             // RIM 关闭（强度=0）时 y/z 都写 0，保持 alpha 保留位全 0 的旧契约；
@@ -530,6 +536,8 @@ pub struct SceneMaterialKey {
     edge_threshold_bits: u32,
     edge_softness_bits: u32,
     edge_speed_bits: u32,
+    /// PBR-5~8 扩展参数（按位存，进身份：不同扩展的材质必须分 bind group）。
+    pbr_extras_bits: [[u32; 4]; 2],
     /// 材质名的 FNV-1a 哈希（D4 补齐 B）。参与身份：动态材质时代，
     /// 名字就是通道状态的身份——两份静态相同但名字不同的材质必须分到
     /// 不同 bind group，否则 runtime 覆盖会写进同一份 buffer 互相覆盖。
@@ -558,6 +566,7 @@ impl PartialEq for SceneMaterialKey {
             && self.edge_threshold_bits == other.edge_threshold_bits
             && self.edge_softness_bits == other.edge_softness_bits
             && self.edge_speed_bits == other.edge_speed_bits
+            && self.pbr_extras_bits == other.pbr_extras_bits
             && self.name_hash == other.name_hash
     }
 }
@@ -577,6 +586,7 @@ impl std::hash::Hash for SceneMaterialKey {
         self.edge_threshold_bits.hash(state);
         self.edge_softness_bits.hash(state);
         self.edge_speed_bits.hash(state);
+        self.pbr_extras_bits.hash(state);
         self.name_hash.hash(state);
         // 故意不 hash channels。
     }
@@ -617,6 +627,10 @@ impl SceneMaterialKey {
             edge_threshold_bits: decl.edge_threshold.to_bits(),
             edge_softness_bits: decl.edge_softness.to_bits(),
             edge_speed_bits: decl.edge_speed.to_bits(),
+            pbr_extras_bits: {
+                let (a, b) = decl.extras.pack();
+                [a.map(f32::to_bits), b.map(f32::to_bits)]
+            },
             name_hash: fnv1a_64(decl.name.as_bytes()),
             channels: pack_channels_with_base(&anim, decl),
             triggers: [f32::MIN; 12],
@@ -686,6 +700,12 @@ impl SceneMaterialKey {
         }
     }
 
+    /// PBR-5~8：扩展参数（从键里的按位存储还原）。
+    pub fn pbr_extras(self) -> ([f32; 4], [f32; 4]) {
+        (self.pbr_extras_bits[0].map(f32::from_bits),
+         self.pbr_extras_bits[1].map(f32::from_bits))
+    }
+
     /// 自发光强度（场景材质自带，不必再经物件级覆盖）。
     pub fn emissive(self) -> [f32; 3] {
         self.params.emissive()
@@ -744,7 +764,7 @@ mod tests {
     /// 平铺倍率或裁剪阈值会静默变成 0。
     #[test]
     fn uniform_layout_matches_shader() {
-        assert_eq!(std::mem::size_of::<MaterialUniform>(), 368);
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 400);
         assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
         let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false);
         let base = &uniform as *const MaterialUniform as usize;
