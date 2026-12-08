@@ -386,3 +386,37 @@ fn json_type(instance: &Value) -> &'static str {
         Value::Object(_) => "object",
     }
 }
+
+#[test]
+fn mdex_channel_wave_range_is_declared_in_schema() {
+    // D3：ChannelDecl.wave 必须在 schema 里声明 0..=5，
+    // 外部工具写越界值时能被 JSON Schema 校验拦住，而非静默回退。
+    let schema = scene_schema();
+    let defs = schema["$defs"].as_object().expect("$defs 应为对象");
+    let wave = defs
+        .get("ChannelDecl")
+        .expect("schema 应含 ChannelDecl")
+        .get("properties")
+        .and_then(|p| p.get("wave"))
+        .expect("ChannelDecl 应含 wave 属性");
+    assert_eq!(wave["minimum"], serde_json::json!(0));
+    assert_eq!(wave["maximum"], serde_json::json!(5), "wave 上限必须是 5");
+}
+
+#[test]
+fn mdex_demo_scenes_validate_against_schema() {
+    // D3：mdex 演示场景也必须通过 schema 校验（文件名 scene_* 已在统一遍历网内）。
+    // 这里再显式断言三份场景存在且含合法 animations，防止它们被误删后无人察觉。
+    let assets = repo_root().join("assets/quality/stage3");
+    for name in ["scene_mdex_breath.json", "scene_mdex_flow.json", "scene_mdex_roughness.json"] {
+        let path = assets.join(name);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("读不到 {}（{e}）", path.display()));
+        let scene: r3e_core::SceneFile = serde_json::from_str(&text)
+            .unwrap_or_else(|e| panic!("{} 解析失败：{e}", path.display()));
+        assert!(!scene.materials.is_empty(), "{name} 应有材质");
+        let anim = &scene.materials[0].animations;
+        assert!(!anim.is_neutral(), "{name} 应有活跃通道");
+        assert!(anim.active_count() >= 1, "{name} 至少 1 个活跃通道");
+    }
+}

@@ -72,6 +72,9 @@ pub struct ChannelDecl {
     /// 角速度（rad/s）。0 = 静止（缺省）。
     pub speed: f32,
     /// 波形编号 0..5，对应 [`WaveKind`]。序列化为数字，与 shader 一致。
+    /// schema 里显式声明 0..=5，外部工具写越界值时能被 JSON Schema 校验拦住，
+    /// 而不是静默回退到 sine（运行时 sanitize 仍保留兜底，两层防线）。
+    #[schemars(range(min = 0, max = 5))]
     pub wave: u32,
     /// 初始相位 [0,1)。缺省 0。
     pub phase: f32,

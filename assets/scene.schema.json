@@ -395,8 +395,9 @@
         },
         "wave": {
           "default": 0,
-          "description": "波形编号 0..5，对应 [`WaveKind`]。序列化为数字，与 shader 一致。",
+          "description": "波形编号 0..5，对应 [`WaveKind`]。序列化为数字，与 shader 一致。\nschema 里显式声明 0..=5，外部工具写越界值时能被 JSON Schema 校验拦住，\n而不是静默回退到 sine（运行时 sanitize 仍保留兜底，两层防线）。",
           "format": "uint32",
+          "maximum": 5,
           "minimum": 0,
           "type": "integer"
         }
