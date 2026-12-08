@@ -616,6 +616,8 @@ fn material_upsert_from(params: &Value) -> Result<MaterialUpsert, RpcFailure> {
         uv_scale: opt_f32_array::<2>(params, "uvScale")?,
         parallax_strength: opt_num(params, "parallaxStrength")?,
         alpha_cutoff: opt_num(params, "alphaCutoff")?,
+        uv_offset: opt_f32_array::<2>(params, "uvOffset")?,
+        uv_rotation: opt_num(params, "uvRotation")?,
         // D6：animations 是对象（camelCase 的 12 通道声明），原样交给宿主校验。
         animations: params.get("animations").cloned(),
     })

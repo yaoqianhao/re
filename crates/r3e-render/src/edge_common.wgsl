@@ -178,3 +178,17 @@ fn mdex_triggered_time(now: f32, trigger: f32) -> f32 {
     }
     return max(now - trigger, 0.0);
 }
+
+// ---------------------------------------------------------------------------
+// G2 · UV transform：缩放 → 绕 uv 中心旋转 → 平移。
+// transform = (offset.x, offset.y, rotation, 保留)。
+// 缺省 (0,0,0) 时恒等：返回 uv，保证未配置的老场景逐像素一致。
+// ---------------------------------------------------------------------------
+fn mdex_uv_transform(uv: vec2<f32>, scale: vec2<f32>, transform: vec4<f32>) -> vec2<f32> {
+    let centered = (uv - vec2<f32>(0.5, 0.5)) * scale;
+    let a = transform.z;
+    let c = cos(a);
+    let s = sin(a);
+    let rotated = vec2<f32>(centered.x * c - centered.y * s, centered.x * s + centered.y * c);
+    return rotated + vec2<f32>(0.5, 0.5) + transform.xy;
+}

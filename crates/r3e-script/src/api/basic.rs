@@ -266,6 +266,83 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         out
     });
 
+    // ---------------- G6：场景材质表批量 API ----------------
+    // 与 `scene.material.list/upsert` RPC 同语义：按材质名寻址、走 sanitized 收敛、
+    // 经 Document 命令层写入（可撤销、推版本），不是节点内联三标量那套。
+    let c = ctx.clone();
+    engine.register_fn(
+        "upsert_scene_material",
+        move |name: &str, metallic: f64, roughness: f64, r: f64, g: f64, b: f64| -> bool {
+            if name.trim().is_empty() {
+                return false;
+            }
+            let decl = SceneMaterialDecl {
+                name: name.trim().to_string(),
+                metallic: f32_of(metallic),
+                roughness: f32_of(roughness),
+                emissive: [f32_of(r), f32_of(g), f32_of(b)],
+                ..Default::default()
+            }
+            .sanitized();
+            c.write(|s| s.upsert_scene_material(decl))
+        },
+    );
+
+    let c = ctx.clone();
+    engine.register_fn("remove_scene_material", move |name: &str| -> bool {
+        c.write(|s| s.remove_scene_material(name))
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("material_decl", move |name: &str| -> Map {
+        let mut out = Map::new();
+        let doc = c.doc.borrow();
+        let Some(decl) = doc.scene_material(name) else {
+            out.insert("found".into(), Dynamic::from(false));
+            return out;
+        };
+        out.insert("found".into(), Dynamic::from(true));
+        out.insert("name".into(), Dynamic::from(decl.name.clone()));
+        out.insert("metallic".into(), Dynamic::from(decl.metallic as f64));
+        out.insert("roughness".into(), Dynamic::from(decl.roughness as f64));
+        out.insert(
+            "emissive".into(),
+            Dynamic::from(
+                decl.emissive
+                    .iter()
+                    .map(|v| Dynamic::from(*v as f64))
+                    .collect::<Array>(),
+            ),
+        );
+        out
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("set_material_ref", move |node: &str, material: &str| -> bool {
+        edit(&c.doc, node, |n| n.material_ref = Some(material.to_string()))
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("material_ref_of", move |node: &str| -> Map {
+        let mut out = Map::new();
+        let doc = c.doc.borrow();
+        let Some(node_ref) = doc.find(node) else {
+            out.insert("found".into(), Dynamic::from(false));
+            return out;
+        };
+        out.insert("found".into(), Dynamic::from(true));
+        out.insert(
+            "material".into(),
+            Dynamic::from(
+                node_ref
+                    .material_ref
+                    .clone()
+                    .unwrap_or_default(),
+            ),
+        );
+        out
+    });
+
     let c = ctx.clone();
     engine.register_fn("set_mesh", move |name: &str, mesh: &str| -> bool {
         match MeshRef::parse(mesh) {

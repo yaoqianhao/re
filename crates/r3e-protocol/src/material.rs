@@ -46,6 +46,10 @@ pub struct MaterialUpsert {
     pub parallax_strength: Option<f32>,
     /// alpha 裁剪阈值（glTF `alphaMode=MASK`）；`None` = 缺省 0（关闭）。
     pub alpha_cutoff: Option<f32>,
+    /// G2：uv 偏移 `[x, y]`，缺省 `[0,0]` = 不平移。
+    pub uv_offset: Option<[f32; 2]>,
+    /// G2：绕 uv 中心旋转的弧度，缺省 `0` = 不旋转。
+    pub uv_rotation: Option<f32>,
     /// MDEX D6：12 通道动态声明，原样 JSON（`MaterialAnimations` 的 camelCase 形态）。
     ///
     /// 协议层**不依赖 r3e-core**（见 crate 文档），所以这里只搬 `Value`；

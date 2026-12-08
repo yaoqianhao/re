@@ -174,6 +174,8 @@ pub(crate) fn create_black_cube_texture(
 pub(crate) enum TextureColorSpace {
     Srgb,
     Linear,
+    /// G3：切线空间法线图。格式同 Linear，但降采样要按向量平均后归一化。
+    Normal,
 }
 
 /// 把 RGBA8 像素上传成贴图。`space` 决定是否做 sRGB 自动线性化。
@@ -207,33 +209,50 @@ pub(crate) fn upload_texture(
     };
     let format = match space {
         TextureColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
-        TextureColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,
+        TextureColorSpace::Linear | TextureColorSpace::Normal => wgpu::TextureFormat::Rgba8Unorm,
     };
+    // G3：CPU 生成完整 mip 链（颜色/线性/法线三个降采样域），失败回退单 mip。
+    let space_for_mip = match space {
+        TextureColorSpace::Srgb => r3e_core::MipColorSpace::Srgb,
+        TextureColorSpace::Linear => r3e_core::MipColorSpace::Linear,
+        TextureColorSpace::Normal => r3e_core::MipColorSpace::Normal,
+    };
+    let mut levels = r3e_core::generate_mip_levels(image, space_for_mip);
+    if levels.is_empty() {
+        levels.push(image.clone());
+    }
+    let mip_count = levels.len() as u32;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("r3e-asset-texture"),
         size,
-        mip_level_count: 1,
+        mip_level_count: mip_count,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        &image.rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(image.width * 4),
-            rows_per_image: Some(image.height),
-        },
-        size,
-    );
+    for (level, src) in levels.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &src.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(src.width * 4),
+                rows_per_image: Some(src.height),
+            },
+            wgpu::Extent3d {
+                width: src.width,
+                height: src.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
     Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))
 }
 

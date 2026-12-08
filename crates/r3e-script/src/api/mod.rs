@@ -25,8 +25,8 @@ use r3e_core::ui::{
 use r3e_core::{
     pick_all_from_screen, pick_from_screen, plan_local_shadows, BoneMask, EnvironmentMapSettings,
     InputState, KeyCode, LayerMode, LayerSync, LocalLight, MeshAabbCache, MeshRef, ObjectDesc,
-    PickBounds, PickHit, Scene, SceneCommand, SceneStack, ScreenText, TextAlign,
-    NO_EXCLUSIVE_GROUP,
+    PickBounds, PickHit, Scene, SceneCommand, SceneMaterialDecl, SceneStack, ScreenText,
+    TextAlign, NO_EXCLUSIVE_GROUP,
 };
 use rhai::{Array, Dynamic, Engine, Map};
 

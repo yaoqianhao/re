@@ -41,7 +41,7 @@ struct Camera {
 var<uniform> u_camera: Camera;
 
 // P2：每材质一组 —— base color 染色 + PBR 标量 + 可选贴图 + alpha 裁剪。
-// 布局必须与 `r3e-render::pbr::MaterialUniform` 逐字段一致（96 字节）。
+// 布局必须与 `r3e-render::pbr::MaterialUniform` 逐字段一致（368 字节）。
 struct Material {
     base_color: vec4<f32>,
     // x = metallic，y = roughness，z = 是否有 base color 贴图，
@@ -68,6 +68,8 @@ struct Material {
     channels: array<vec4<f32>, 12>,
     // D5 一次性触发时刻：3 个 vec4 装 12 个 f32；-3.4e38 (f32::MIN) = 未触发。
     triggers: array<vec4<f32>, 3>,
+    // G2 uv 变换：xy = offset，z = rotation（弧度），w 保留。缺省 (0,0,0) 恒等。
+    uv_transform: vec4<f32>,
 };
 
 @group(1) @binding(0)
@@ -1006,6 +1008,16 @@ fn mdex_trigger_at(slot: u32) -> f32 {
     return select(select(v.x, v.y, c == 1u), select(v.z, v.w, c == 3u), c >= 2u);
 }
 
+// G2（真源 MDEX5）：函数体逐字来自 edge_common.wgsl 真源。
+fn mdex_uv_transform(uv: vec2<f32>, scale: vec2<f32>, transform: vec4<f32>) -> vec2<f32> {
+    let centered = (uv - vec2<f32>(0.5, 0.5)) * scale;
+    let a = transform.z;
+    let c = cos(a);
+    let s = sin(a);
+    let rotated = vec2<f32>(centered.x * c - centered.y * s, centered.x * s + centered.y * c);
+    return rotated + vec2<f32>(0.5, 0.5) + transform.xy;
+}
+
 // MDEX3（D5）：函数体逐字来自 edge_common.wgsl 真源。
 fn mdex_hue_rotate(rgb: vec3<f32>, angle: f32) -> vec3<f32> {
     if angle == 0.0 {
@@ -1143,7 +1155,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let mdex_uv_v = mdex_channel(u_material.channels[9], mdex_time_9);
     let dyn_parallax = mdex_channel(u_material.channels[10], mdex_time_10); // set
     let dyn_tint_hue = mdex_channel(u_material.channels[11], mdex_time_11); // add，色相旋转角
-    let uv_tiled = in.uv * u_material.uv_scale.xy + vec2<f32>(mdex_uv_u, mdex_uv_v);
+    // G2：先缩放/旋转/平移（全部贴图共用，法线与底色不错位），再叠加 MDEX uv 通道偏移。
+    // 缺省 transform=(0,0,0) 时 mdex_uv_transform 恒等，与旧画面逐像素一致。
+    let uv_tiled = mdex_uv_transform(in.uv, u_material.uv_scale.xy, u_material.uv_transform)
+        + vec2<f32>(mdex_uv_u, mdex_uv_v);
     let l = normalize(-u_camera.light_dir.xyz);
     let v = normalize(u_camera.camera_pos.xyz - in.world_position);
     // 光方向与视线正相反时 l+v 退化，直接取法线作半程向量，避免 normalize(0) 出 NaN

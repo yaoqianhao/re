@@ -60,6 +60,8 @@ fn material_row_value(scene: &Scene, decl: &SceneMaterialDecl) -> Value {
         "emissiveAlphaMask": decl.emissive_alpha_mask,
         "textures": Value::Object(textures),
         "uvScale": decl.uv_scale,
+        "uvOffset": decl.uv_offset,
+        "uvRotation": decl.uv_rotation,
         "parallaxStrength": decl.parallax_strength,
         "alphaCutoff": decl.alpha_cutoff,
         "animations": animations_value(&decl.animations),
@@ -121,6 +123,8 @@ pub(super) fn upsert_from_args(args: &Value) -> Result<MaterialUpsert, RpcFailur
         uv_scale: optional_array::<2>(args, "uvScale")?,
         parallax_strength: optional_f32(args, "parallaxStrength")?,
         alpha_cutoff: optional_f32(args, "alphaCutoff")?,
+        uv_offset: optional_array::<2>(args, "uvOffset")?,
+        uv_rotation: optional_f32(args, "uvRotation")?,
         animations: args.get("animations").cloned(),
     })
 }
@@ -144,6 +148,8 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
         emissive_map: decl.emissive_map,
         emissive_alpha_mask: decl.emissive_alpha_mask.unwrap_or(defaults.emissive_alpha_mask),
         uv_scale: decl.uv_scale.unwrap_or(defaults.uv_scale),
+        uv_offset: decl.uv_offset.unwrap_or(defaults.uv_offset),
+        uv_rotation: decl.uv_rotation.unwrap_or(defaults.uv_rotation),
         parallax_strength: decl.parallax_strength.unwrap_or(defaults.parallax_strength),
         alpha_cutoff: decl.alpha_cutoff.unwrap_or(defaults.alpha_cutoff),
         // 造边 RIM（P9）：RPC upsert 暂不暴露，保留缺省（关闭）。

@@ -8,6 +8,11 @@ use crate::pbr::{MaterialUniform, PbrMapFlags};
 
 use super::*;
 
+/// G3：各向异性过滤 clamp。wgpu 30 的 `wgpu_types::Features::ANISOTROPIC_FILTERING`
+/// 注释明确"all backends and all devices support"，实现允许忽略该值，
+/// 所以直接取 4（画质/成本的保守折中），无需运行时探测。
+const ANISOTROPY_CLAMP: u16 = 4;
+
 /// 一个材质在 GPU 侧的状态。
 pub(crate) struct GpuMaterial {
     pub(crate) bind_group: wgpu::BindGroup,
@@ -148,6 +153,8 @@ impl MaterialCache {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            // G3：各向异性过滤，斜视角/远景更清晰。设备不支持时保持 None。
+            anisotropy_clamp: ANISOTROPY_CLAMP,
             ..Default::default()
         });
         // 扩展 S4-A：与上面同参数，只有寻址方式换成 Repeat —— 平铺时 uv 会超出 0..1，
@@ -160,6 +167,7 @@ impl MaterialCache {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: ANISOTROPY_CLAMP,
             ..Default::default()
         });
 
@@ -295,7 +303,7 @@ impl MaterialCache {
             queue,
             data.normal_texture,
             library,
-            TextureColorSpace::Linear,
+            TextureColorSpace::Normal,
             self.flat_normal.clone(),
         );
         let (roughness_view, roughness_map) = self.resolve_pbr_map(
@@ -354,6 +362,10 @@ impl MaterialCache {
         let triggers = scene_material
             .map(|m| m.triggers())
             .unwrap_or([f32::MIN; 12]);
+        // G2：场景材质声明的 uv 变换；非场景材质走恒等（0,0,0）。
+        let (uv_offset, uv_rotation) = scene_material
+            .map(|m| m.uv_transform())
+            .unwrap_or(([0.0, 0.0], 0.0));
         let uniform = MaterialUniform::build_full(
             data.base_color,
             data.metallic,
@@ -375,6 +387,8 @@ impl MaterialCache {
             edge_speed,
             channels,
             triggers,
+            uv_offset,
+            uv_rotation,
         );
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),

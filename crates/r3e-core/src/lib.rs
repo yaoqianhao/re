@@ -115,7 +115,8 @@ pub use material::{
     DEFAULT_ROUGHNESS, DIELECTRIC_F0, MAX_EMISSIVE, MIN_ROUGHNESS,
 };
 pub use mesh::{
-    MaterialData, MeshData, MeshPartData, MeshProvider, TextureImage, Vertex, DEFAULT_TANGENT,
+    generate_mip_levels, MaterialData, MeshData, MeshPartData, MeshProvider, TextureImage, Vertex,
+    MipColorSpace, DEFAULT_TANGENT,
 };
 pub use morph::{
     shape_mask_bits, MorphInstance, MorphIssue, MorphSet, MorphTarget, ShapeSlots, ALL_SHAPE_MASK,
@@ -187,7 +188,7 @@ pub use scene_material::{
     normalize_material_ref, resolve_texture_path, SceneMaterialDecl, ALPHA_CUTOFF_MAX,
     PARALLAX_STRENGTH_MAX, RIM_INTENSITY_MAX, RIM_POWER_MAX, RIM_POWER_MIN,
     SCENE_MATERIAL_MAX, SCENE_MATERIAL_NAME_MAX_LEN, TEXTURE_PATH_MAX_LEN,
-    TEXTURE_SLOTS, UV_SCALE_MAX, UV_SCALE_MIN,
+    TEXTURE_SLOTS, UV_OFFSET_MAX, UV_ROTATION_MAX, UV_SCALE_MAX, UV_SCALE_MIN,
 };
 pub use scene_stack::{
     AnimRuntime, RuntimeSnapshot, SceneArchive, SceneCommand, SceneStack, StackEntry,

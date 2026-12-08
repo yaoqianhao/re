@@ -40,6 +40,12 @@ pub const UV_SCALE_MIN: f32 = 0.01;
 /// uv 缩放上限。再大的平铺意味着贴图已经糊成一片噪点，直接夹住。
 pub const UV_SCALE_MAX: f32 = 1024.0;
 
+/// G2：uv 偏移上限（各轴）。超出一个平铺周期就没有意义，夹住避免采样跑飞。
+pub const UV_OFFSET_MAX: f32 = 8.0;
+
+/// G2：uv 旋转上限（弧度）。±π 已覆盖全部方向，再大只是绕圈。
+pub const UV_ROTATION_MAX: f32 = std::f32::consts::PI;
+
 /// normal A 视差强度上限。视差偏移 = 高度 × 强度 × 切线空间视线的 xy/z，
 /// 超过这个上限图案会自己穿帮（采样跑出面片、边缘撕裂），直接夹住。
 /// 0 = 关闭，缺省值；典型有效区间 [0.02, 0.15]。
@@ -97,6 +103,12 @@ pub struct SceneMaterialDecl {
     pub emissive_alpha_mask: bool,
     /// uv 缩放，逐轴夹到 [`UV_SCALE_MIN`]`..=`[`UV_SCALE_MAX`]。
     pub uv_scale: [f32; 2],
+    /// G2：uv 偏移（各轴，夹到 ±[`UV_OFFSET_MAX`]）。缺省 `[0,0]` = 不平移。
+    /// 与缩放/旋转一起作用于**全部贴图**，保证法线与底色不错位。
+    pub uv_offset: [f32; 2],
+    /// G2：绕 uv 中心 (0.5,0.5) 的旋转角（弧度，夹到 ±[`UV_ROTATION_MAX`]）。
+    /// 缺省 `0` = 不旋转，老场景逐像素一致。
+    pub uv_rotation: f32,
     /// normal A 视差强度：`0` = 关闭（缺省），`>0` 时取 normal 贴图 A 通道作高度，
     /// 按切线空间视线方向偏移 uv，影响全部贴图采样。夹到 `[0, PARALLAX_STRENGTH_MAX]`。
     /// 需要挂了 normal 贴图才有意义；强度值本身就是开关，不额外占保留位。
@@ -142,6 +154,8 @@ impl Default for SceneMaterialDecl {
             emissive_map: None,
             emissive_alpha_mask: false,
             uv_scale: default_uv_scale(),
+            uv_offset: [0.0, 0.0],
+            uv_rotation: 0.0,
             parallax_strength: 0.0,
             alpha_cutoff: 0.0,
             rim_intensity: 0.0,
@@ -197,6 +211,11 @@ impl SceneMaterialDecl {
                 sanitize_uv_scale(self.uv_scale[0]),
                 sanitize_uv_scale(self.uv_scale[1]),
             ],
+            uv_offset: [
+                sanitize_uv_offset(self.uv_offset[0]),
+                sanitize_uv_offset(self.uv_offset[1]),
+            ],
+            uv_rotation: sanitize_uv_rotation(self.uv_rotation),
             parallax_strength: sanitize_parallax_strength(self.parallax_strength),
             alpha_cutoff: sanitize_alpha_cutoff(self.alpha_cutoff),
             rim_intensity: sanitize_rim_intensity(self.rim_intensity),
@@ -356,6 +375,22 @@ fn sanitize_uv_scale(v: f32) -> f32 {
         return 1.0;
     }
     v.min(UV_SCALE_MAX)
+}
+
+/// G2 uv 偏移收敛：非有限回 0，夹到 ±[`UV_OFFSET_MAX`]。
+fn sanitize_uv_offset(v: f32) -> f32 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    v.clamp(-UV_OFFSET_MAX, UV_OFFSET_MAX)
+}
+
+/// G2 uv 旋转收敛：非有限回 0，夹到 ±[`UV_ROTATION_MAX`]。
+fn sanitize_uv_rotation(v: f32) -> f32 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    v.clamp(-UV_ROTATION_MAX, UV_ROTATION_MAX)
 }
 
 /// 视差强度收敛：非有限值 / 负值回到 `0.0`（关闭视差），超上限夹到 [`PARALLAX_STRENGTH_MAX`]。

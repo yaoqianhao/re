@@ -15,7 +15,8 @@ use bytemuck::{Pod, Zeroable};
 use r3e_core::mesh::MaterialData;
 use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 
-/// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关 + uv 缩放 + alpha 裁剪。96 字节，16 字节对齐。
+/// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关 + uv 缩放 + alpha 裁剪
+/// + 换边 + 12 通道动态表 + 12 槽触发时刻。368 字节，16 字节对齐。
 ///
 /// 布局必须与 `shader.wgsl` 的 `Material` 结构逐字段一致：
 ///
@@ -30,6 +31,7 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 ///     edge:       vec4<f32>,   // offset 96  x = 换边模式, y = 阈值, z = 软度, w 保留
 ///     channels:   array<vec4<f32>, 12>, // offset 112  MDEX 动态通道，不进 key
 ///     triggers:   array<vec4<f32>, 3>,  // offset 304  D5 一次性触发时刻（12 f32）
+///     uv_transform: vec4<f32>,         // offset 352  G2 uv 变换（offset.xy + rotation）
 /// };
 /// ```
 ///
@@ -52,7 +54,7 @@ pub struct MaterialUniform {
     ///
     /// 为什么单开一个 vec4 而不是塞进 `params.w`：uv 缩放是两个分量，
     /// 拆进现有的保留位会让「哪一位是什么」变得难读，也让 `params2.w` 被占用
-    /// （那位留给自发光贴图开关）。96 字节仍是 16 字节对齐，没有额外成本。
+    /// （那位留给自发光贴图开关）。加上后续 vec4 仍是 16 字节对齐，没有额外成本。
     pub uv_scale: [f32; 4],
     /// alpha 裁剪：x = 阈值（0 = 关闭，旧行为），y/z = RIM 强度/幂次（P9），w 保留。
     /// 第六个 vec4 由 alphaTest 启用；增加的是 uniform 长度，不占 bind group 槽位。
@@ -67,6 +69,9 @@ pub struct MaterialUniform {
     pub channels: [[f32; 4]; 12],
     /// D5：12 槽一次性触发时刻（3 个 vec4 对齐）。`f32::MIN` = 未触发。
     pub triggers: [[f32; 4]; 3],
+    /// G2：uv 变换 vec4 —— x/y = offset，z = rotation（弧度），w 保留。
+    /// 缺省 (0,0,0) = 恒等变换，与未支持 transform 的老场景逐像素一致。
+    pub uv_transform: [f32; 4],
 }
 
 /// 把场景材质的动画声明打包成 12 个通道（D1；D2+ 接线时用）。
@@ -284,6 +289,7 @@ impl MaterialUniform {
             0.0,
             [[0.0; 4]; 12],
             [f32::MIN; 12],
+            [0.0, 0.0], 0.0,
         )
     }
 
@@ -311,6 +317,8 @@ impl MaterialUniform {
         edge_speed: f32,
         channels: [[f32; 4]; 12],
         triggers: [f32; 12],
+        uv_offset: [f32; 2],
+        uv_rotation: f32,
     ) -> Self {
         let surface = SurfaceMaterial {
             metallic,
@@ -360,6 +368,13 @@ impl MaterialUniform {
                 // 原保留位：AO 合并开关（0 = 独立 AO 图，旧行为）。
                 maps.ao_flag(),
                 maps.metallic_flag(),
+            ],
+            // G2：uv 变换。第二道收敛与 scene_material 同口径（非有限归零）。
+            uv_transform: [
+                if uv_offset[0].is_finite() { uv_offset[0].clamp(-r3e_core::UV_OFFSET_MAX, r3e_core::UV_OFFSET_MAX) } else { 0.0 },
+                if uv_offset[1].is_finite() { uv_offset[1].clamp(-r3e_core::UV_OFFSET_MAX, r3e_core::UV_OFFSET_MAX) } else { 0.0 },
+                if uv_rotation.is_finite() { uv_rotation.clamp(-r3e_core::UV_ROTATION_MAX, r3e_core::UV_ROTATION_MAX) } else { 0.0 },
+                0.0,
             ],
             // y = RIM 强度（0 关闭），z = RIM 幂次。第二道收敛与
             // scene_material::sanitize_rim_* 同口径，绕过文档层也不会收到 NaN。
@@ -493,6 +508,9 @@ pub struct SceneMaterialKey {
     params: SurfaceKey,
     /// uv 缩放（按位存，保持 `Eq + Hash`）。
     uv: [u32; 2],
+    /// G2：uv 变换 offset.xy + rotation（按位存）。进键：
+    /// 变换不同的两份材质必须分到两个 bind group，否则后画的覆盖前面。
+    uv_transform_bits: [u32; 3],
     /// 五张贴图的资产 id，顺序同 [`r3e_core::TEXTURE_SLOTS`]。
     textures: [Option<AssetId>; 5],
     /// 自发光 A 遮罩开关。进键：同一份材质遮罩开/关必须分到两个 bind group。
@@ -529,6 +547,7 @@ impl PartialEq for SceneMaterialKey {
     fn eq(&self, other: &Self) -> bool {
         self.params == other.params
             && self.uv == other.uv
+            && self.uv_transform_bits == other.uv_transform_bits
             && self.textures == other.textures
             && self.emissive_alpha_mask == other.emissive_alpha_mask
             && self.parallax_bits == other.parallax_bits
@@ -547,6 +566,7 @@ impl std::hash::Hash for SceneMaterialKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.params.hash(state);
         self.uv.hash(state);
+        self.uv_transform_bits.hash(state);
         self.textures.hash(state);
         self.emissive_alpha_mask.hash(state);
         self.parallax_bits.hash(state);
@@ -582,6 +602,11 @@ impl SceneMaterialKey {
         Self {
             params: SurfaceKey::new(decl.params()),
             uv: [decl.uv_scale[0].to_bits(), decl.uv_scale[1].to_bits()],
+            uv_transform_bits: [
+                decl.uv_offset[0].to_bits(),
+                decl.uv_offset[1].to_bits(),
+                decl.uv_rotation.to_bits(),
+            ],
             textures: ids,
             emissive_alpha_mask: decl.emissive_alpha_mask,
             parallax_bits: decl.parallax_strength.to_bits(),
@@ -607,6 +632,17 @@ impl SceneMaterialKey {
     /// D5：一次性触发时刻表（不进身份）。
     pub fn triggers(self) -> [f32; 12] {
         self.triggers
+    }
+
+    /// G2：uv 变换（offset.xy + rotation），由身份位还原。
+    pub fn uv_transform(self) -> ([f32; 2], f32) {
+        (
+            [
+                f32::from_bits(self.uv_transform_bits[0]),
+                f32::from_bits(self.uv_transform_bits[1]),
+            ],
+            f32::from_bits(self.uv_transform_bits[2]),
+        )
     }
 
     /// D5：携带触发时刻的构造。静态身份字段仍取自 `decl`。
@@ -695,14 +731,14 @@ mod tests {
         }
     }
 
-    /// uniform 布局：六个 vec4 紧邻，96 字节，无隐藏填充。
+    /// uniform 布局：7 个标量 vec4 + 12 通道 vec4 + 3 触发时刻 vec4，共 368 字节，无隐藏填充。
     ///
     /// S4-A 追加第五个 vec4（`uv_scale`），alphaTest 追加第六个（`alpha`）。
     /// WGSL 侧的 `struct Material` 必须同步，否则末位字段会被读到错误的偏移，
     /// 平铺倍率或裁剪阈值会静默变成 0。
     #[test]
     fn uniform_layout_matches_shader() {
-        assert_eq!(std::mem::size_of::<MaterialUniform>(), 352);
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 368);
         assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
         let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false);
         let base = &uniform as *const MaterialUniform as usize;
@@ -778,6 +814,7 @@ mod tests {
             0.0,
             [[0.0; 4]; 12],
             [f32::MIN; 12],
+            [0.0, 0.0], 0.0,
         );
         assert_eq!(uniform.uv_scale, [2.0, 3.0, 0.0, 1.0]);
 
@@ -805,6 +842,7 @@ mod tests {
             0.0,
             [[0.0; 4]; 12],
             [f32::MIN; 12],
+            [0.0, 0.0], 0.0,
         );
         assert_eq!(uniform.uv_scale[3], 0.0);
     }

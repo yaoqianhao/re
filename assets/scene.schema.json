@@ -2178,6 +2178,26 @@
           "format": "float",
           "type": "number"
         },
+        "uvOffset": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "description": "G2：uv 偏移（各轴，夹到 ±[`UV_OFFSET_MAX`]）。缺省 `[0,0]` = 不平移。\n与缩放/旋转一起作用于**全部贴图**，保证法线与底色不错位。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "uvRotation": {
+          "default": 0.0,
+          "description": "G2：绕 uv 中心 (0.5,0.5) 的旋转角（弧度，夹到 ±[`UV_ROTATION_MAX`]）。\n缺省 `0` = 不旋转，老场景逐像素一致。",
+          "format": "float",
+          "type": "number"
+        },
         "uvScale": {
           "default": [
             1.0,
