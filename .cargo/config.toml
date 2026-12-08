@@ -10,12 +10,9 @@ registry = "sparse+https://index.crates.io/"
 # 仓库级工程门禁，用法：cargo xtask verify / lint-size / check-tests / dep-check
 xtask = "run --package xtask --"
 
-[build]
-target = "x86_64-pc-windows-gnu"
-
-[target.x86_64-pc-windows-gnu]
-linker = "x86_64-w64-mingw32-gcc"
-ar = "ar"
+# 编译口径（2026-12-08 起）：改用 MSVC，不再使用 GNU target / mingw linker。
+# 之前这里强制 `target = "x86_64-pc-windows-gnu"` 与 mingw linker，是历史遗留。
+# MSVC 链接器随 Visual Studio 2022 提供，rustup 已装 stable-x86_64-pc-windows-msvc。
 
 [net]
 git-fetch-with-cli = true

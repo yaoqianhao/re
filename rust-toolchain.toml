@@ -1,10 +1,10 @@
-# 固定工具链：本仓库的 fmt / clippy / test 结果都以这个工具链为准。
-# 为什么写全 host triple：本工程是 Windows + MinGW（见 .cargo/config.toml 的 build.target 与 linker），
-# rustup 的默认 host 若是 msvc，单写 "stable" 会切到 stable-x86_64-pc-windows-msvc，
-# 导致 build script / proc-macro 这些 host 产物去找 link.exe 而失败。写全 triple 才不会漂。
-# 实测版本：rustc 1.99.1 / rustfmt 1.10.0。
-# 升级步骤：rustup update stable-x86_64-pc-windows-gnu -> cargo fmt --all -> 跑质量门（docs/ARCHITECTURE.md §3.3）-> 提交。
+# 固定工具链（2026-12-08 起）：本仓库的 fmt / clippy / test 结果都以 MSVC 工具链为准。
+# 用户明确要求不再使用 GNU 编译；.cargo/config.toml 也移除了 gnu target / mingw linker 强制。
+# 写全 host triple：避免 rustup 默认 host 漂移导致 build script / proc-macro 的 host 产物
+# 与目标工具链不一致。MSVC 链接器随 Visual Studio 2022 提供。
+# 当前版本：rustc 1.100.1（stable-x86_64-pc-windows-msvc）。
+# 升级步骤：rustup update stable-x86_64-pc-windows-msvc -> cargo fmt --all -> 跑质量门（docs/ARCHITECTURE.md §3.3）-> 提交。
 [toolchain]
-channel = "stable-x86_64-pc-windows-gnu"
+channel = "stable-x86_64-pc-windows-msvc"
 components = ["rustfmt", "clippy"]
 profile = "minimal"
