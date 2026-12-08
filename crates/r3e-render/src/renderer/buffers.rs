@@ -43,6 +43,9 @@ impl Renderer {
             self.postfx.hdr_view(),
             &self.depth_view,
         );
+        // P9 造边的深度绑定组握着旧视图，必须一起重建。
+        self.edge_pass
+            .resize(&self.device, (width, height), &self.depth_view);
         log::debug!("窗口尺寸变化: {width}x{height}");
     }
 }

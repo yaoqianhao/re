@@ -152,6 +152,8 @@ pub struct RenderStats {
     pub volumetric_fog: VolFogStats,
     /// 本帧 B8 屏幕空间 God Rays 统计。`passes = 0` 表示整段跳过。
     pub god_rays: GodRaysStats,
+    /// 本帧 P9 造边统计。`passes = 0` 表示整段跳过。
+    pub edge: crate::edge_pass::EdgeStats,
     /// 本帧 B7f froxel 注入统计。`enabled = false` 表示没有粒子源或整段关闭。
     pub froxel: FroxelStats,
     /// 本帧 B13 NS 流体烟雾统计。`enabled = false` 表示 `volumetric_fog.fluid` 关闭。

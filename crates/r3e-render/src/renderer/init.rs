@@ -584,6 +584,9 @@ impl Renderer {
             postfx.hdr_view(),
             &depth_view,
         );
+        // P9 造边：吃单采样深度，加法混回 HDR；缺省零命令。
+        let mut edge_pass = crate::edge_pass::EdgePass::new(&device, (width, height));
+        edge_pass.resize(&device, (width, height), &depth_view);
         // B7f：froxel 格 buffer 常驻，只有场景开了 froxel 才提交 compute。
         let froxel = crate::froxel::FroxelPass::new(&device);
         // B13：NS 流体场常驻，只有场景开了 volumetric_fog.fluid 才提交 compute。
@@ -671,6 +674,7 @@ impl Renderer {
             ssao,
             volfog,
             god_rays,
+            edge_pass,
             froxel,
             fluid_smoke,
             env_cache: None,

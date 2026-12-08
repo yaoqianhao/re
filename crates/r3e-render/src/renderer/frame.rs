@@ -403,6 +403,7 @@ impl Renderer {
                 ssao: SsaoStats::default(),
                 volumetric_fog: crate::volfog::VolFogStats::default(),
                 god_rays: crate::god_rays::GodRaysStats::default(),
+                edge: crate::edge_pass::EdgeStats::default(),
                 froxel: crate::froxel::FroxelStats::default(),
                 fluid_smoke: crate::fluid_smoke::FluidSmokeStats::default(),
                 local_lights,
@@ -494,6 +495,16 @@ impl Renderer {
         } else {
             (0, None)
         };
+        // P9 造边：描边 / 遮挡高亮以加法写回 HDR（composite 之前），
+        // 只在场景开了 postfx.edge 时提交；关闭态零命令。
+        self.edge_pass.render(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            self.postfx.hdr_view(),
+            &postfx_settings.edge,
+        );
+        self.stats.edge = self.edge_pass.stats();
         self.postfx.bind_ao(&self.device, ao_key, ao_view);
         self.postfx.render(
             &self.device,

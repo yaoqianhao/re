@@ -152,6 +152,8 @@ pub struct Renderer {
     /// B8 屏幕空间 God Rays：半分辨率遮挡图 → 径向累积 → HDR 加法混合。
     /// 常驻但只在场景开了 `god_rays` 时提交命令。
     pub(crate) god_rays: crate::god_rays::GodRaysPass,
+    /// 造边后处理（P9）：描边 + 遮挡高亮，缺省关闭时零命令。
+    pub(crate) edge_pass: crate::edge_pass::EdgePass,
     /// B7f froxel 注入：GPU 粒子 → 线性化 3D 密度格。常驻，关闭时零命令。
     pub(crate) froxel: crate::froxel::FroxelPass,
     /// B13 NS 流体烟雾求解：常驻，场景 `volumetric_fog.fluid` 关闭时零命令。
@@ -291,6 +293,10 @@ impl Renderer {
     /// B8 屏幕空间 God Rays：半分辨率遮挡图尺寸、本帧统计、生效设置。
     pub fn god_rays(&self) -> &crate::god_rays::GodRaysPass {
         &self.god_rays
+    }
+
+    pub fn edge_pass(&self) -> &crate::edge_pass::EdgePass {
+        &self.edge_pass
     }
 
     /// B7f froxel 注入：每轴格数、本帧扫描的粒子槽位数。
