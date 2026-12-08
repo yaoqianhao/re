@@ -372,6 +372,13 @@
       },
       "type": "object"
     },
+    "CaptureKind": {
+      "description": "G4-P2：`ProbeSource::Capture.kind` 的取值。只有 `\"capture\"` 合法。",
+      "enum": [
+        "capture"
+      ],
+      "type": "string"
+    },
     "ChannelDecl": {
       "description": "一个动画通道的声明（不含 base —— base 来自场景材质的静态参数）。",
       "properties": {
@@ -1909,6 +1916,49 @@
       ],
       "type": "object"
     },
+    "ProbeSource": {
+      "anyOf": [
+        {
+          "description": "运行时六面场景捕获（每 `refresh_every` 帧刷新一次；0 = 仅首帧）。",
+          "properties": {
+            "face_size": {
+              "description": "捕获面边长（2 的幂，收敛到 `[4, MAX_CUBE_FACE_SIZE]`）。",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/CaptureKind",
+              "description": "固定为 `\"capture\"`（untagged 判别用）。"
+            },
+            "mip_levels": {
+              "description": "预滤波 mip 层数。",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "refresh_every": {
+              "description": "刷新间隔帧数；0 = 只捕获一次。",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "face_size",
+            "refresh_every",
+            "mip_levels"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/EnvironmentMapSettings",
+          "description": "离线 HDR 文件（equirect 或六面）。"
+        }
+      ],
+      "description": "G4-P2：局部探针的 HDR 源。\n\n`#[serde(untagged)]` + Capture 变体带独有必填字段 `kind`：老场景 JSON 没有\n`kind`，自动落到 `File(EnvironmentMapSettings)`（零迁移）；新场景写\n`\"kind\": \"capture\"` 走运行时捕获。"
+    },
     "RootMotionDecl": {
       "description": "场景侧声明的根运动（`assets[].anim.root_motion`）—— **仅数据形状，运行期不解析**。\n\n字段顺序即落盘顺序：`path` 必填，`scale` / `yaw_only` 取缺省时不输出，\n因此既有场景重存后逐字节不变（M2 之前定下的落盘契约照旧成立）。",
       "properties": {
@@ -2257,14 +2307,14 @@
           "type": "number"
         },
         "source": {
-          "$ref": "#/$defs/EnvironmentMapSettings",
+          "$ref": "#/$defs/ProbeSource",
           "default": {
             "enabled": true,
             "face_size": 128,
             "intensity": 1.0,
             "mip_levels": 6
           },
-          "description": "HDR 源文件（equirect 或六面）。复用 EnvironmentMapSettings，\n只取 equirect/faces/face_size/mip_levels/intensity，忽略 enabled。"
+          "description": "HDR 源：离线文件（file）或运行时捕获（capture）。\n老场景 JSON 直接写 equirect/faces 等字段，由 `untagged` 自动落到 File 变体（零迁移）。"
         }
       },
       "type": "object"

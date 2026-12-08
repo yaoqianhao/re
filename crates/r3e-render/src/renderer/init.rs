@@ -683,6 +683,17 @@ impl Renderer {
             env_probe: None,
             probe_array_texture: None,
             probe_data: Vec::new(),
+            last_camera_uniform: CameraUniform::default(),
+            probe_capture: None,
+            probe_envs: Vec::new(),
+            probe_captures: 0,
+            probe_frame_counter: 0,
+            pending_capture_slot: None,
+            probe_capture_resources: Some((
+                pipeline_layout.clone(),
+                camera_layout.clone(),
+                std::sync::Arc::new(shader.clone()),
+            )),
             caster_tree: None,
             caster_slots: HashMap::new(),
             caster_layout: 0,
@@ -860,6 +871,12 @@ impl Renderer {
         });
         self.material_cache.set_env_cube_array(view);
         self.probe_array_texture = Some(texture);
+        // 缓存各探针的预滤波数据：capture 刷新后只替换对应项即可整组重建。
+        self.probe_envs = prefiltered
+            .iter()
+            .take(layers as usize)
+            .map(|p| Some((*p).clone()))
+            .collect();
         // data[0] 是全局探针，不参与混合；局部从 data[1] 开始。
         self.probe_data = data[1..layers as usize].to_vec();
     }
@@ -868,6 +885,8 @@ impl Renderer {
     pub fn clear_probe_array(&mut self) {
         self.probe_array_texture = None;
         self.probe_data.clear();
+        self.probe_envs.clear();
+        self.probe_capture = None;
         self.material_cache.reset_env_cube_array();
     }
 

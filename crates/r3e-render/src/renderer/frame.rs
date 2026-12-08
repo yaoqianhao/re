@@ -236,6 +236,10 @@ impl Renderer {
         self.staging
             .record(&mut encoder, &self.instance_buffer, &self.joint_buffer);
 
+        // G4-P2：六面捕获编码进主 encoder（与 staging.record 同编码器），
+        // 这样 instance buffer 的拷贝与捕获绘制按队列顺序执行。
+        self.begin_capture(&groups, scene.frame, &mut encoder);
+
         let stride = std::mem::size_of::<InstanceRaw>() as u64;
         let mut shadow_draws = 0u32;
 
@@ -577,10 +581,13 @@ impl Renderer {
         self.stats.ui_draws = ui_stats.draw_calls;
 
         self.queue.submit(Some(encoder.finish()));
+        // G4-P2：主 submit 完成后才读回捕获像素并重建 cube array。
+        self.finish_capture();
         // 扩展三十五：槽 → 实例/关节的块拷贝已随本帧提交，此刻才允许把影子
         // 对齐到本帧内容；提交前更新会让「没提交的帧」永久漏传（扩展三十一不变量）。
         self.staging
             .commit_shadows(&mut self.instance_shadow, &mut self.joint_shadow);
+
         // 扩展二十二：命令提交后才挂 map_async —— 此时 copy 已入队，
         // 回调在下一次 `poll` 里被触发，本帧绝不等待 GPU。
         if depth_readback {

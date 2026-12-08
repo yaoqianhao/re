@@ -175,6 +175,26 @@ pub struct Renderer {
     /// G4-P1：当前生效的局部探针参数（position.xyz+radius / intensity+lodBias），
     /// 每帧填进 CameraUniform，索引与 array layer 1..N 对应。
     pub(crate) probe_data: Vec<[f32; 8]>,
+    /// G4-P2：本帧主 camera uniform 的副本，供 cubemap 捕获复用光照/雾/环境设置
+    /// （只替换 view_proj / camera_pos / env_probe.x）。
+    pub(crate) last_camera_uniform: CameraUniform,
+    /// G4-P2：六面捕获资源（face_size 变化时重建）。
+    pub(crate) probe_capture: Option<super::probe_capture::ProbeCapturePass>,
+    /// G4-P2：各探针当前生效的预滤波数据（index 0 = 全局，1..N = 局部）。
+    /// capture 刷新后替换对应项并重建 cube array。
+    pub(crate) probe_envs: Vec<Option<r3e_core::PrefilteredEnv>>,
+    /// G4-P2：本帧是否刚完成一次捕获（供统计/测试）。
+    pub(crate) probe_captures: u64,
+    /// G4-P2：独立的捕获帧计数（每帧 +1），避免依赖 scene.frame 的 headless 异常。
+    pub(crate) probe_frame_counter: u64,
+    /// G4-P2：本帧已编码的捕获目标槽位（主 submit 后 finish）。
+    pub(crate) pending_capture_slot: Option<usize>,
+    /// G4-P2：建 capture pipeline 所需的布局/着色器引用（与主 pipeline 同源）。
+    pub(crate) probe_capture_resources: Option<(
+        wgpu::PipelineLayout,
+        wgpu::BindGroupLayout,
+        std::sync::Arc<wgpu::ShaderModule>,
+    )>,
     /// 扩展二十五：遮挡体的层级树缓存。
     ///
     /// 拓扑（父子关系）随场景结构走，只在 `Scene::layout_version` 前进时重建；

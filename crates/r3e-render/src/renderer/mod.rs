@@ -11,6 +11,7 @@ mod instancing;
 mod material;
 mod mesh_cache;
 mod pass;
+mod probe_capture;
 mod shadow;
 mod staging;
 mod state;

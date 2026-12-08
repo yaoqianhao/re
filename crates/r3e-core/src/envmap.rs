@@ -528,6 +528,20 @@ pub struct PrefilteredEnv {
 }
 
 impl PrefilteredEnv {
+    /// G4-P2：全黑占位探针（capture 源尚未捕获时的占位）。
+    /// 各 mip 层按 face_size 逐级减半，尺寸规则与 `prefilter_specular` 一致。
+    pub fn black(face_size: usize, mip_levels: u32) -> Self {
+        let size = face_size.clamp(4, MAX_CUBE_FACE_SIZE).next_power_of_two().max(4);
+        let levels = mip_levels.clamp(1, MAX_SPECULAR_MIPS).min(size.trailing_zeros() + 1);
+        let mut mips = Vec::with_capacity(levels as usize);
+        for level in 0..levels {
+            let face = (size >> level).max(1);
+            let black = HdrImage::new(face, face, vec![[0.0_f32; 3]; face * face]).unwrap();
+            mips.push(Cubemap::new(face, vec![black; CUBE_FACES]).unwrap());
+        }
+        Self { mips }
+    }
+
     /// mip 层数。
     pub fn mip_levels(&self) -> u32 {
         self.mips.len() as u32
@@ -1294,6 +1308,70 @@ mod tests {
 /// 局部探针数量上限。与 shader 的 `probes: array<vec4<f32>, 2*8>` 对应。
 pub const MAX_SCENE_PROBES: usize = 8;
 
+/// G4-P2：局部探针的 HDR 源。
+///
+/// `#[serde(untagged)]` + Capture 变体带独有必填字段 `kind`：老场景 JSON 没有
+/// `kind`，自动落到 `File(EnvironmentMapSettings)`（零迁移）；新场景写
+/// `"kind": "capture"` 走运行时捕获。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum ProbeSource {
+    /// 运行时六面场景捕获（每 `refresh_every` 帧刷新一次；0 = 仅首帧）。
+    Capture {
+        /// 固定为 `"capture"`（untagged 判别用）。
+        kind: CaptureKind,
+        /// 捕获面边长（2 的幂，收敛到 `[4, MAX_CUBE_FACE_SIZE]`）。
+        face_size: u32,
+        /// 刷新间隔帧数；0 = 只捕获一次。
+        refresh_every: u32,
+        /// 预滤波 mip 层数。
+        mip_levels: u32,
+    },
+    /// 离线 HDR 文件（equirect 或六面）。
+    File(EnvironmentMapSettings),
+}
+
+/// G4-P2：`ProbeSource::Capture.kind` 的取值。只有 `"capture"` 合法。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub enum CaptureKind {
+    #[serde(rename = "capture")]
+    Capture,
+}
+
+impl Default for ProbeSource {
+    fn default() -> Self {
+        Self::File(EnvironmentMapSettings::default())
+    }
+}
+
+impl ProbeSource {
+    /// 该源对应的 face_size / mip_levels（供 cube array 对齐检查）。
+    pub fn dimensions(&self) -> (usize, u32) {
+        match self {
+            Self::File(s) => (s.face_size, s.mip_levels),
+            Self::Capture { face_size, mip_levels, .. } => (*face_size as usize, *mip_levels),
+        }
+    }
+
+    /// 是否为运行时捕获源。
+    pub fn is_capture(&self) -> bool {
+        matches!(self, Self::Capture { .. })
+    }
+
+    /// 与 SceneProbe::sanitized 同一口径的收敛（供 runtime 直接调用）。
+    pub fn sanitized(self) -> Self {
+        match self {
+            Self::Capture { kind, face_size, refresh_every, mip_levels } => Self::Capture {
+                kind,
+                face_size: sanitize_face_size(face_size as usize) as u32,
+                refresh_every: refresh_every.min(3600),
+                mip_levels: mip_levels.clamp(1, MAX_SPECULAR_MIPS),
+            },
+            Self::File(f) => Self::File(f.sanitized()),
+        }
+    }
+}
+
 /// G4-P1：场景级局部反射探针。
 ///
 /// `environment_map` 仍是索引 0 的**全局兜底探针**；这里是叠加的局部探针，
@@ -1307,9 +1385,9 @@ pub struct SceneProbe {
     pub position: [f32; 3],
     /// 影响半径；混合权重按 `distance/radius` 衰减。`>0`，否则视为无效。
     pub radius: f32,
-    /// HDR 源文件（equirect 或六面）。复用 EnvironmentMapSettings，
-    /// 只取 equirect/faces/face_size/mip_levels/intensity，忽略 enabled。
-    pub source: EnvironmentMapSettings,
+    /// HDR 源：离线文件（file）或运行时捕获（capture）。
+    /// 老场景 JSON 直接写 equirect/faces 等字段，由 `untagged` 自动落到 File 变体（零迁移）。
+    pub source: ProbeSource,
     /// 相对全局探针强度的倍率，缺省 1。
     pub intensity: f32,
     /// 该探针的镜面 LOD 偏移（正=更糊，负=更清晰），夹到 [-4, 4]。
@@ -1322,7 +1400,7 @@ impl Default for SceneProbe {
             name: String::new(),
             position: [0.0; 3],
             radius: 1.0,
-            source: EnvironmentMapSettings::default(),
+            source: ProbeSource::File(EnvironmentMapSettings::default()),
             intensity: 1.0,
             lod_bias: 0.0,
         }
@@ -1347,7 +1425,17 @@ impl SceneProbe {
             } else {
                 1.0
             },
-            source: self.source,
+            source: match self.source {
+                ProbeSource::Capture { kind, face_size, refresh_every, mip_levels } => {
+                    ProbeSource::Capture {
+                        kind,
+                        face_size: sanitize_face_size(face_size as usize) as u32,
+                        refresh_every: refresh_every.min(3600),
+                        mip_levels: mip_levels.clamp(1, MAX_SPECULAR_MIPS),
+                    }
+                }
+                ProbeSource::File(f) => ProbeSource::File(f.sanitized()),
+            },
             intensity: if self.intensity.is_finite() {
                 self.intensity.max(0.0).min(1e4)
             } else {
@@ -1452,5 +1540,45 @@ mod g4_p1_probe_tests {
         let json = serde_json::to_string(&p).unwrap();
         let back: SceneProbe = serde_json::from_str(&json).unwrap();
         assert_eq!(back, p);
+    }
+}
+
+#[cfg(test)]
+mod g4_p2_source_tests {
+    use super::*;
+
+    #[test]
+    fn g4_p2_capture_source_serde_and_dimensions() {
+        // 老格式（无 kind）必须落到 File 变体。
+        let legacy = r#"{"source":{"equirect":"sky.hdr","face_size":64,"mip_levels":4}}"#;
+        let p: SceneProbe = serde_json::from_str(legacy).unwrap();
+        assert!(!p.source.is_capture(), "老格式应解析为 File");
+        assert_eq!(p.source.dimensions(), (64, 4));
+
+        // 新格式（kind=capture）落到 Capture 变体。
+        let capture = r#"{"source":{"kind":"capture","face_size":32,"refresh_every":10,"mip_levels":3}}"#;
+        let p: SceneProbe = serde_json::from_str(capture).unwrap();
+        assert!(p.source.is_capture(), "capture 格式应解析为 Capture");
+        assert_eq!(p.source.dimensions(), (32, 3));
+
+        // 回合往返。
+        let json = serde_json::to_string(&p).unwrap();
+        let back: SceneProbe = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.source, p.source);
+    }
+
+    #[test]
+    fn g4_p2_black_probe_has_valid_mip_chain() {
+        let black = PrefilteredEnv::black(32, 4);
+        assert_eq!(black.mip_levels(), 4);
+        assert_eq!(black.base().face_size(), 32);
+        assert_eq!(black.mip(3).face_size(), 4);
+        for level in 0..4 {
+            let face = black.mip(level).face(0);
+            assert_eq!(face.pixels(), &vec![[0.0; 3]; face.width() * face.height()]);
+        }
+        // 收敛：非法尺寸/层数不 panic。
+        let degenerate = PrefilteredEnv::black(0, 0);
+        assert!(degenerate.mip_levels() >= 1);
     }
 }

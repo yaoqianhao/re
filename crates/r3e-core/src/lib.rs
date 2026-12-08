@@ -86,7 +86,7 @@ pub use env::{
 pub use envmap::{
     build_probe, cube_dir_face, cube_face_dir, decode_radiance, equirect_to_cubemap, equirect_uv,
     linear_to_rgbe, prefilter_specular, probe_blend_weights, probe_weight,
-    roughness_probe_factor, Cubemap, EnvironmentMapSettings, HdrImage, PrefilteredEnv, SceneProbe,
+    roughness_probe_factor, Cubemap, EnvironmentMapSettings, HdrImage, PrefilteredEnv, ProbeSource, SceneProbe,
     CUBE_FACES, CUBE_FACE_NAMES, DEFAULT_CUBE_FACE_SIZE, DEFAULT_SPECULAR_MIPS, MAX_CUBE_FACE_SIZE,
     MAX_EQUIRECT_PIXELS, MAX_SCENE_PROBES, MAX_SPECULAR_MIPS, PREFILTER_SAMPLES,
 };

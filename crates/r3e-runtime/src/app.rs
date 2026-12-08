@@ -1253,20 +1253,42 @@ impl EngineApp {
 
         let mut ok = true;
         for probe in &locals {
-            let mut settings = probe.source.clone().sanitized();
-            // cube array 每层同尺寸：强制对齐全局探针的 face_size / mip_levels。
-            settings.face_size = global.face_size;
-            settings.mip_levels = global.mip_levels;
-            match load_env_probe(&settings, &base_dir) {
+            let source = probe.source.clone().sanitized();
+            let is_capture = source.is_capture();
+            let dims = source.dimensions();
+            let refresh = match &source {
+                r3e_core::envmap::ProbeSource::Capture { refresh_every, .. } => *refresh_every as f32,
+                _ => 0.0,
+            };
+            // cube array 每层同尺寸：capture 源的尺寸在捕获时按全局对齐，
+            // file 源则强制用全局的 face_size / mip_levels（与 P1 同口径）。
+            let pf = if source.is_capture() {
+                Ok(envmap::PrefilteredEnv::black(dims.0, dims.1))
+            } else {
+                let mut settings = match source {
+                    r3e_core::envmap::ProbeSource::File(f) => f,
+                    _ => unreachable!(),
+                };
+                settings.face_size = global.face_size;
+                settings.mip_levels = global.mip_levels;
+                load_env_probe(&settings, &base_dir)
+            };
+            match pf {
                 Ok(pf) => {
-                    sources.push(r3e_render::EnvProbeSource::from_settings(pf, &settings));
+                    // 占位强度取探针自身 intensity；捕获刷新时走专用路径。
+                    let placeholder_settings = r3e_core::EnvironmentMapSettings {
+                        intensity: probe.intensity,
+                        ..Default::default()
+                    };
+                    sources.push(r3e_render::EnvProbeSource::from_settings(pf, &placeholder_settings));
                     data.push([
                         probe.position[0], probe.position[1], probe.position[2], probe.radius,
-                        probe.intensity, probe.lod_bias, 0.0, 0.0,
+                        probe.intensity, probe.lod_bias,
+                        if is_capture { 1.0 } else { 0.0 }, refresh,
                     ]);
                 }
                 Err(e) => {
-                    log::warn!("G4-P1：局部探针 `{}` 加载失败（{e}）：整组跳过", probe.name);
+                    log::warn!("G4：局部探针 `{}` 加载失败（{e}）：整组跳过", probe.name);
                     ok = false;
                     break;
                 }

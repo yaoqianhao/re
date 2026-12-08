@@ -138,6 +138,7 @@ impl Renderer {
                 packed
             },
         };
+        self.last_camera_uniform = uniform;
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
 
