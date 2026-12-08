@@ -691,6 +691,8 @@ impl Renderer {
             probe_capture_ticks: Vec::new(),
             probe_capture_cursor: 0,
             pending_capture_slot: None,
+            planar_pass: None,
+            planar_sizes: Vec::new(),
             probe_capture_resources: Some((
                 pipeline_layout.clone(),
                 camera_layout.clone(),

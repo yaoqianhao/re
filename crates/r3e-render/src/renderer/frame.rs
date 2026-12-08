@@ -77,6 +77,9 @@ impl Renderer {
         self.occlusion.begin_frame(&self.device, occlusion_settings);
         // 扩展三十五：本帧暂存写入计数归零（`prepare_instances` 里攒包、`flush` 落槽）
         self.staging.begin_frame();
+        // G4-P3：先把材质反射视图重置为白图，prepare_instances 创建的 bind group
+        // 才不会在 RTT pass 里绑定正在写入的纹理（wgpu usage 冲突）。
+        self.prepare_planar_reflections(scene);
         // 扩展三十六：形变表有变动（新网格带形状 / 换资产库）就整表重写一次
         self.upload_morph_table();
         let plan = self.prepare_instances(scene);
@@ -236,6 +239,10 @@ impl Renderer {
         self.staging
             .record(&mut encoder, &self.instance_buffer, &self.joint_buffer);
 
+        // G4-P3：平面反射 RTT 编码进主 encoder（主 pass 之前）。
+        // 用镜像相机渲染场景到独立纹理，主 pass 再按屏幕坐标采样。
+        let (planar_draws, planar_instances) =
+            self.encode_planar_reflections(scene, &groups, &mut encoder);
         // G4-P2：六面捕获编码进主 encoder（与 staging.record 同编码器），
         // 这样 instance buffer 的拷贝与捕获绘制按队列顺序执行。
         self.begin_capture(&groups, scene.frame, &mut encoder);
@@ -380,6 +387,8 @@ impl Renderer {
             self.stats = RenderStats {
                 draw_calls,
                 instances,
+                planar_draws,
+                planar_instances,
                 culled,
                 cull_unknown,
                 shadow_draws,

@@ -1308,6 +1308,68 @@ mod tests {
 /// 局部探针数量上限。与 shader 的 `probes: array<vec4<f32>, 2*8>` 对应。
 pub const MAX_SCENE_PROBES: usize = 8;
 
+/// G4-P3：单场景最多 4 个平面反射（对应 shader 的 4 张 RTT 纹理绑定）。
+pub const MAX_PLANAR_REFLECTIONS: usize = 4;
+
+/// G4-P3：平面反射（镜像相机 + RTT）。
+///
+/// 平面方程 `n·p = distance`（世界坐标），`normal` 会被 sanitized 为归一化向量。
+/// `materials` 为空表示所有材质；`intensity` 与 IBL 镜面按此倍率混合。
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct PlanarReflection {
+    pub name: String,
+    /// 平面法线（世界坐标，sanitized 后归一化）。
+    #[serde(default = "default_planar_normal")]
+    pub normal: [f32; 3],
+    /// 平面到原点的有符号距离：n·p = distance。
+    #[serde(default)]
+    pub distance: f32,
+    /// 反射纹理边长（2 的幂，收敛到 [16, 1024]）。
+    #[serde(default = "default_planar_size")]
+    pub size: u32,
+    /// 应用该反射的材质名列表（空 = 所有材质）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<String>,
+    /// 反射强度倍率（收敛到 [0, 4]）。
+    #[serde(default = "default_planar_intensity")]
+    pub intensity: f32,
+}
+
+fn default_planar_normal() -> [f32; 3] { [0.0, 1.0, 0.0] }
+fn default_planar_size() -> u32 { 512 }
+fn default_planar_intensity() -> f32 { 1.0 }
+
+impl PlanarReflection {
+    /// 收敛到合法范围；法线零向量退回 +Y。
+    pub fn sanitized(&self) -> Self {
+        let n = self.normal;
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let normal = if len > 1e-6 && len.is_finite() {
+            [n[0] / len, n[1] / len, n[2] / len]
+        } else {
+            default_planar_normal()
+        };
+        let size = self.size.clamp(16, 1024).next_power_of_two();
+        Self {
+            name: self.name.clone(),
+            normal,
+            distance: if self.distance.is_finite() { self.distance } else { 0.0 },
+            size,
+            materials: self.materials.clone(),
+            intensity: if self.intensity.is_finite() {
+                self.intensity.clamp(0.0, 4.0)
+            } else {
+                0.0
+            },
+        }
+    }
+
+    /// 点 p 到平面的有符号距离（正 = 法线侧）。
+    pub fn signed_distance(&self, p: [f32; 3]) -> f32 {
+        self.normal[0] * p[0] + self.normal[1] * p[1] + self.normal[2] * p[2] - self.distance
+    }
+}
+
 /// G4-P2：局部探针的 HDR 源。
 ///
 /// `#[serde(untagged)]` + Capture 变体带独有必填字段 `kind`：老场景 JSON 没有

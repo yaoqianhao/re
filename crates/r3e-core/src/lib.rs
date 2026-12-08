@@ -30,6 +30,9 @@ pub mod morph;
 pub mod node;
 pub mod occlusion;
 pub mod pick;
+pub mod planar;
+
+pub use planar::{oblique_projection, reflection_matrix, reflection_normal, Vec4Plane};
 pub mod postfx;
 pub mod prefab;
 pub mod prefab_schema;
@@ -86,9 +89,9 @@ pub use env::{
 pub use envmap::{
     build_probe, cube_dir_face, cube_face_dir, decode_radiance, equirect_to_cubemap, equirect_uv,
     linear_to_rgbe, prefilter_specular, probe_blend_weights, probe_weight,
-    roughness_probe_factor, Cubemap, EnvironmentMapSettings, HdrImage, PrefilteredEnv, ProbeSource, SceneProbe,
+    roughness_probe_factor, Cubemap, EnvironmentMapSettings, HdrImage, PlanarReflection, PrefilteredEnv, ProbeSource, SceneProbe,
     CUBE_FACES, CUBE_FACE_NAMES, DEFAULT_CUBE_FACE_SIZE, DEFAULT_SPECULAR_MIPS, MAX_CUBE_FACE_SIZE,
-    MAX_EQUIRECT_PIXELS, MAX_SCENE_PROBES, MAX_SPECULAR_MIPS, PREFILTER_SAMPLES,
+    MAX_EQUIRECT_PIXELS, MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES, MAX_SPECULAR_MIPS, PREFILTER_SAMPLES,
 };
 pub use fog_volume::{fog_volume_factor, FogVolume, FogVolumeShape, MAX_FOG_VOLUMES};
 pub use frustum::Frustum;

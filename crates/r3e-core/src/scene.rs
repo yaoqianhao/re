@@ -13,7 +13,7 @@ use crate::anim_blend::{
 };
 use crate::blend_space::BlendSpace;
 use crate::light::{self, LocalLight};
-use crate::envmap::{SceneProbe, MAX_SCENE_PROBES};
+use crate::envmap::{PlanarReflection, SceneProbe, MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES};
 use crate::morph::{MorphInstance, NO_EXCLUSIVE_GROUP};
 use crate::prefab::{PrefabInstance, PrefabTable, PrefabTemplate};
 use crate::text::ScreenText;
@@ -234,6 +234,9 @@ pub struct SceneFile {
     /// G4-P1：局部反射探针表。空表示只有上面的全局探针，画面与旧场景逐像素一致。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub probes: Vec<SceneProbe>,
+    /// G4-P3：平面反射表。空表示没有平面反射，画面与旧场景逐像素一致。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub planar_reflections: Vec<PlanarReflection>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<ObjectDesc>,
     /// Prefab 实例表（M2-E02）。每项 = 实例名 + 模板 ID + 父名 + **相对模板的差异**；
@@ -399,6 +402,8 @@ pub struct Scene {
     pub environment_map: Option<EnvironmentMapSettings>,
     /// G4-P1：局部反射探针表（运行时副本，来自 SceneFile.probes，已 sanitized）。
     pub probes: Vec<SceneProbe>,
+    /// G4-P3：平面反射表（运行时副本，来自 SceneFile.planar_reflections，已 sanitized）。
+    pub planar_reflections: Vec<PlanarReflection>,
     /// 场景**结构**的版本号（扩展二十五）：增删节点时自增，变换 / 可见性变化不碰它。
     ///
     /// 渲染层据此缓存遮挡体的层级树——拓扑不变时树可以跨帧复用，只需刷新节点盒。
@@ -458,6 +463,7 @@ impl Scene {
             occlusion: OcclusionSettings::default(),
             environment_map: None,
             probes: Vec::new(),
+            planar_reflections: Vec::new(),
         }
     }
 

@@ -40,6 +40,14 @@ struct Camera {
     probe_meta: vec4<f32>,
     // 每个局部探针 2 个 vec4：position.xyz + radius / intensity + lodBias + 保留 + 保留。
     probes: array<vec4<f32>, 16>,
+    // G4-P3：平面反射。x = 有效反射数（0 = 旧路径），其余保留。
+    planar_meta: vec4<f32>,
+    // 每个反射：normal.xyz + distance（世界空间 n·p = distance）。
+    planar_params: array<vec4<f32>, 4>,
+    // 每个反射：intensity + size + 材质掩码 + 保留。
+    planar_extra: array<vec4<f32>, 4>,
+    // 每个反射相机的 view_proj（把 world_pos 投到 RTT 屏幕 uv）。
+    planar_view_proj: array<mat4x4<f32>, 4>,
 };
 
 @group(0) @binding(0)
@@ -119,6 +127,17 @@ var s_uv: sampler;
 // layer 1..N 对应 u_camera.probes[0..N]；只有 probe_meta.x > 0 时采样。
 @group(1) @binding(9)
 var t_env_cube_array: texture_cube_array<f32>;
+
+// G4-P3：平面反射 RTT（最多 4 张）。未启用时绑 1×1 兜底图，
+// planar_meta.x = 0 保证一次都不采样。
+@group(1) @binding(10)
+var t_planar_0: texture_2d<f32>;
+@group(1) @binding(11)
+var t_planar_1: texture_2d<f32>;
+@group(1) @binding(12)
+var t_planar_2: texture_2d<f32>;
+@group(1) @binding(13)
+var t_planar_3: texture_2d<f32>;
 
 // P4：关节矩阵表。所有蒙皮实例共用一块 storage buffer，实例用 `joint_base`
 // 指出自己那段起点；非蒙皮实例权重全 0，不会读到这些槽位。
@@ -933,6 +952,45 @@ fn probe_specular(dir: vec3<f32>, roughness: f32, world_pos: vec3<f32>) -> vec3<
     return sum / max(weight_sum, 1e-4);
 }
 
+/// G4-P3：平面反射镜面项。
+/// 用 world_pos 与平面的有符号距离判定"片元在平面上"，再用反射相机的
+/// view_proj 把 world_pos 投到 RTT 屏幕 uv 采样。与 IBL 镜面按 intensity 混合，
+/// 避免双重反射：反射 pass 自身把 planar_meta.x 置 0，因此 RTT 里没有二次反射。
+fn planar_specular(world_pos: vec3<f32>, roughness: f32, n: vec3<f32>) -> vec3<f32> {
+    let count = min(u32(u_camera.planar_meta.x), 4u);
+    if count == 0u { return vec3<f32>(0.0); }
+    var sum = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let plane = u_camera.planar_params[i];
+        let signed_dist = dot(plane.xyz, world_pos) - plane.w;
+        // 只在贴近平面的片元上生效；粗糙表面放宽窗口避免锯齿边界。
+        let window = 0.02 + 0.08 * roughness;
+        if abs(signed_dist) > window { continue; }
+        let extra = u_camera.planar_extra[i];
+        if extra.x <= 0.0 { continue; }
+        // 材质掩码（bitmask，1<<材质序号）；0 表示所有材质。
+        if extra.z > 0.5 { continue; }
+
+        let clip = u_camera.planar_view_proj[i] * vec4<f32>(world_pos, 1.0);
+        if clip.w <= 1e-5 { continue; }
+        let ndc = clip.xyz / clip.w;
+        let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 1.0 - (ndc.y * 0.5 + 0.5));
+        if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 { continue; }
+
+        // WGSL 不允许动态索引 texture 变量，按槽位 switch。
+        var sampled = vec3<f32>(0.0);
+        switch i {
+            case 0u: { sampled = textureSampleLevel(t_planar_0, s_base_color, uv, 0.0).rgb; }
+            case 1u: { sampled = textureSampleLevel(t_planar_1, s_base_color, uv, 0.0).rgb; }
+            case 2u: { sampled = textureSampleLevel(t_planar_2, s_base_color, uv, 0.0).rgb; }
+            default: { sampled = textureSampleLevel(t_planar_3, s_base_color, uv, 0.0).rgb; }
+        }
+        let fade = 1.0 - smoothstep(0.0, window, abs(signed_dist));
+        sum = sum + max(sampled, vec3<f32>(0.0)) * extra.x * fade;
+    }
+    return sum;
+}
+
 // ---------------- Cook-Torrance 直接光照 ----------------
 // 与 `r3e-core::material` 的 CPU 参考实现逐项对应（那边有单测兜底）：
 //   * D：GGX / Trowbridge-Reitz 法线分布
@@ -1349,6 +1407,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         var env_specular = env_radiance(dominant, roughness);
         if u_camera.env_probe.x > 0.5 {
             env_specular = probe_specular(reflect_dir, roughness, in.world_position);
+        }
+        // G4-P3：平面反射按 intensity 混合到镜面 IBL 上（反射 pass 自身关掉此项防递归）。
+        if u_camera.planar_meta.x > 0.5 {
+            env_specular = mix(env_specular,
+                planar_specular(in.world_position, roughness, n), 0.5);
         }
         let specular_ibl = env_specular * (f0 * ab.x + ab.y);
         ambient_term = (diffuse_ibl + specular_ibl) * u_camera.env_zenith.w;

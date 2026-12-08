@@ -125,6 +125,13 @@ impl Scene {
             .take(MAX_SCENE_PROBES)
             .map(|p| p.sanitized())
             .collect();
+        // G4-P3：平面反射逐个收敛，超上限截断（与 shader 的 4 槽容量对齐）。
+        scene.planar_reflections = file
+            .planar_reflections
+            .into_iter()
+            .take(MAX_PLANAR_REFLECTIONS)
+            .map(|p| p.sanitized())
+            .collect();
         // 局部光源：逐盏收敛 + 按 key 去重（后者覆盖前者），超上限的截断。
         // 空 key 是无效光源（脚本 / RPC 拿不到它），直接跳过而不是静默塞个默认名。
         for light in file.lights {
@@ -233,6 +240,7 @@ impl Scene {
                 Some(self.physics.clone())
             },
             probes: self.probes.clone(),
+            planar_reflections: self.planar_reflections.clone(),
             assets: self.assets.clone(),
             texts: self.texts.clone(),
             ui: self.ui.clone(),

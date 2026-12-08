@@ -47,6 +47,9 @@ pub(crate) struct MaterialCache {
     pub(crate) env_cube_array: wgpu::TextureView,
     /// G4-P1：兜底 cube array（没有局部探针时填 binding 9）。
     pub(crate) fallback_env_cube_array: wgpu::TextureView,
+    /// G4-P3：平面反射 RTT 视图（最多 4 张）。未启用时全指向 `white`，
+    /// shader 里 planar_meta.x=0 保证不采样。
+    pub(crate) planar_views: Vec<wgpu::TextureView>,
     pub(crate) materials: HashMap<MaterialKey, GpuMaterial>,
     pub(crate) textures: HashMap<(AssetId, u32, TextureColorSpace), wgpu::TextureView>,
     pub(crate) max_texture_dim: u32,
@@ -157,6 +160,35 @@ impl MaterialCache {
                     },
                     count: None,
                 },
+                // G4-P3：4 张平面反射 RTT（D2, Rgba16Float 线性过滤）。
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 11, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 12, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 13, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
             ],
         });
 
@@ -192,6 +224,7 @@ impl MaterialCache {
         let fallback_env_cube = env_cube.clone();
         let env_cube_array = create_black_cube_array_texture(device, queue);
         let fallback_env_cube_array = env_cube_array.clone();
+        let planar_views = vec![white.clone(); r3e_core::MAX_PLANAR_REFLECTIONS];
 
         let mut cache = Self {
             layout,
@@ -203,6 +236,7 @@ impl MaterialCache {
             fallback_env_cube,
             env_cube_array,
             fallback_env_cube_array,
+            planar_views,
             materials: HashMap::new(),
             textures: HashMap::new(),
             max_texture_dim: 8192,
@@ -238,6 +272,21 @@ impl MaterialCache {
     /// G4-P1：卸局部探针，回到兜底数组。
     pub(crate) fn reset_env_cube_array(&mut self) {
         self.env_cube_array = self.fallback_env_cube_array.clone();
+        self.materials.clear();
+    }
+
+    /// G4-P3：设置平面反射 RTT 视图（不足 4 张用白图补齐）。
+    /// 换图要清空材质缓存重建 bind group。
+    pub(crate) fn set_planar_views(&mut self, views: Vec<wgpu::TextureView>) {
+        let mut v = views;
+        v.resize(r3e_core::MAX_PLANAR_REFLECTIONS, self.white.clone());
+        self.planar_views = v;
+        self.materials.clear();
+    }
+
+    /// G4-P3：卸平面反射，回到白图兜底。
+    pub(crate) fn reset_planar_views(&mut self) {
+        self.planar_views = vec![self.white.clone(); r3e_core::MAX_PLANAR_REFLECTIONS];
         self.materials.clear();
     }
 
@@ -476,6 +525,19 @@ impl MaterialCache {
                 wgpu::BindGroupEntry {
                     binding: 9,
                     resource: wgpu::BindingResource::TextureView(&self.env_cube_array),
+                },
+                // G4-P3：4 张平面反射 RTT。
+                wgpu::BindGroupEntry {
+                    binding: 10, resource: wgpu::BindingResource::TextureView(&self.planar_views[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11, resource: wgpu::BindingResource::TextureView(&self.planar_views[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12, resource: wgpu::BindingResource::TextureView(&self.planar_views[2]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13, resource: wgpu::BindingResource::TextureView(&self.planar_views[3]),
                 },
             ],
         });

@@ -137,6 +137,12 @@ impl Renderer {
                 }
                 packed
             },
+            // G4-P3：平面反射由 render pass 在写 uniform 前填充（此处先零值，
+            // 保证老场景走旧路径逐像素一致）。
+            planar_meta: [0.0; 4],
+            planar_params: [[0.0; 4]; 4],
+            planar_extra: [[0.0; 4]; 4],
+            planar_view_proj: [[0.0; 16]; 4],
         };
         self.last_camera_uniform = uniform;
         self.queue

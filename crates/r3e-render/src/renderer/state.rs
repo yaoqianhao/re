@@ -194,6 +194,10 @@ pub struct Renderer {
     pub(crate) probe_capture_cursor: usize,
     /// G4-P2：本帧已编码的捕获目标槽位（主 submit 后 finish）。
     pub(crate) pending_capture_slot: Option<usize>,
+    /// G4-P3：平面反射 RTT 通道（scene.planar_reflections 变化时重建）。
+    pub(crate) planar_pass: Option<super::planar_reflection::PlanarReflectionPass>,
+    /// G4-P3：已装载的反射尺寸（与 scene.planar_reflections 对齐，用于检测变化）。
+    pub(crate) planar_sizes: Vec<u32>,
     /// G4-P2：建 capture pipeline 所需的布局/着色器引用（与主 pipeline 同源）。
     pub(crate) probe_capture_resources: Option<(
         wgpu::PipelineLayout,

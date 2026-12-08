@@ -104,6 +104,9 @@ pub struct StagingStats {
 pub struct RenderStats {
     pub draw_calls: u32,
     pub instances: u32,
+    /// G4-P3：本帧平面反射 RTT 通道的 draw call / 实例数（性能验收用）。
+    pub planar_draws: u32,
+    pub planar_instances: u32,
     /// 本帧被视锥剔除的实例数（阶段三 A）。
     pub culled: u32,
     /// 想剔除但拿不到包围盒、只能照画的实例数。持续非零说明资产层没喂 AABB。

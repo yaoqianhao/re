@@ -1822,6 +1822,59 @@
       },
       "type": "object"
     },
+    "PlanarReflection": {
+      "description": "G4-P3：平面反射（镜像相机 + RTT）。\n\n平面方程 `n·p = distance`（世界坐标），`normal` 会被 sanitized 为归一化向量。\n`materials` 为空表示所有材质；`intensity` 与 IBL 镜面按此倍率混合。",
+      "properties": {
+        "distance": {
+          "default": 0.0,
+          "description": "平面到原点的有符号距离：n·p = distance。",
+          "format": "float",
+          "type": "number"
+        },
+        "intensity": {
+          "default": 1.0,
+          "description": "反射强度倍率（收敛到 [0, 4]）。",
+          "format": "float",
+          "type": "number"
+        },
+        "materials": {
+          "description": "应用该反射的材质名列表（空 = 所有材质）。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "normal": {
+          "default": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "description": "平面法线（世界坐标，sanitized 后归一化）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "size": {
+          "default": 512,
+          "description": "反射纹理边长（2 的幂，收敛到 [16, 1024]）。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "PostFxSettings": {
       "description": "HDR 后处理链参数（场景 JSON 的 `postfx` 段）。\n\n场景里缺这个段（`Scene::postfx == None`）等价于 [`PostFxSettings::default`]：\n曝光 0、不调色、不开泛光、不开 FXAA —— 即「只有离屏 HDR 目标 + composite 直通」，\n画面与扩展十二一致。这样老场景一行不改也能继续跑。",
       "properties": {
@@ -3173,6 +3226,13 @@
           "type": "null"
         }
       ]
+    },
+    "planar_reflections": {
+      "description": "G4-P3：平面反射表。空表示没有平面反射，画面与旧场景逐像素一致。",
+      "items": {
+        "$ref": "#/$defs/PlanarReflection"
+      },
+      "type": "array"
     },
     "postfx": {
       "anyOf": [
