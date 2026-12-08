@@ -1,0 +1,124 @@
+{
+ "name": "pbr phase1 validation",
+ "camera": {
+  "position": [
+   0.0,
+   2.2,
+   6.0
+  ],
+  "target": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "fov": 50.0
+ },
+ "light": {
+  "direction": [
+   0.4,
+   1.0,
+   0.3
+  ],
+  "color": [
+   1.0,
+   0.95,
+   0.9
+  ],
+  "intensity": 1.2,
+  "ambient": [
+   0.1,
+   0.1,
+   0.12
+  ]
+ },
+ "environment": {
+  "skyZenith": [
+   0.35,
+   0.45,
+   0.65
+  ],
+  "skyHorizon": [
+   0.6,
+   0.62,
+   0.68
+  ],
+  "ground": [
+   0.18,
+   0.16,
+   0.14
+  ],
+  "intensity": 1.0
+ },
+ "background": [
+  0.25,
+  0.3,
+  0.4,
+  1.0
+ ],
+ "materials": [
+  {
+   "name": "roughmetal",
+   "metallic": 1.0,
+   "roughness": 0.7,
+   "emissive": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "name": "roughdielectric",
+   "metallic": 0.0,
+   "roughness": 0.8,
+   "emissive": [
+    0,
+    0,
+    0
+   ]
+  }
+ ],
+ "objects": [
+  {
+   "name": "metal_sphere",
+   "mesh": "sphere",
+   "position": [
+    -1.3,
+    1.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    0.8,
+    0.8,
+    0.85,
+    1
+   ],
+   "materialRef": "roughmetal"
+  },
+  {
+   "name": "dielectric_sphere",
+   "mesh": "sphere",
+   "position": [
+    1.3,
+    1.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    0.8,
+    0.2,
+    0.15,
+    1
+   ],
+   "materialRef": "roughdielectric"
+  }
+ ]
+}
