@@ -63,6 +63,20 @@ GPU 路径反射强度弱于 CPU 路径（93 vs 370），原因是 f16 源纹理
 
 CPU 路径每次捕获都会 `device.poll(wait_indefinitely())` 阻塞主线程等待 readback（实测该操作导致捕获帧明显卡顿），GPU 路径把卷积编码进主 encoder 后零等待。帧耗时从捕获帧的卡顿恢复到正常 dt≈17ms。
 
-## 6. 结论
+## 6. 后续补强：多探针轮转
 
-P2 已完全符合方案原文：六面 RTT + GPU compute 卷积 + cube array 回写，零迁移保持，无主线程阻塞。CPU readback 代码全部移除。
+初版 `begin_capture` 找到第一个 due 探针就 `break`，两个 capture 探针时第二个永不刷新。已修复：
+
+- 新增 `probe_capture_ticks: Vec<u64>`：每个局部探针独立计帧，`refresh=0` 的语义改为"该探针自己的 tick==1 时捕获一次"（原用全局 `probe_captures == 0`，导致第二个永不捕获）；
+- 新增 `probe_capture_cursor: usize`：每帧从游标之后扫描一圈，选中后推进游标，每帧最多捕获一个探针，避免多探针同帧开销叠加与饥饿；
+- 探针集合变化时（set_probe_array / clear_probe_array）重置 ticks 与游标。
+
+实测（30 帧）：两个 `refresh=3` 探针严格交替（#1/#2/#1/#2…）各捕获 5 次；`refresh=2` 与 `refresh=5` 混合时分别捕获 12 / 6 次，各自独立生效。契约测试 `g4_p2_multi_probe_rotation` 锁住轮转不变量。
+
+## 7. 结论
+
+P2 已完全符合方案原文：六面 RTT + GPU compute 卷积 + cube array 回写，零迁移保持，无主线程阻塞，多 capture 探针按各自 refresh 独立轮转。CPU readback 代码全部移除。
+
+### 关于"其他功能是否该接入 GPU 卷积"
+
+排查结论：**没有需要接入的**。`load_env_probe`（app.rs:3043）里的 `prefilter_specular` 处理的是离线 HDR 文件（CPU 解码的 f32 像素），是一次性加载成本、无性能痛点；GPU 卷积管线的源是 RTT 写出的 D2Array，与离线 HDR 数据形态不同，接口天然不通用。**不该**为了"统一"而把离线加载改成 GPU 卷积。
