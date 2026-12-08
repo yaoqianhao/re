@@ -1,0 +1,107 @@
+{
+ "name": "mdex-d5-melt",
+ "background": [
+  0.05,
+  0.06,
+  0.09,
+  1.0
+ ],
+ "camera": {
+  "position": [
+   0.0,
+   0.3,
+   4.2
+  ],
+  "target": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "fov": 45.0
+ },
+ "light": {
+  "direction": [
+   -0.3,
+   -0.5,
+   -0.6
+  ],
+  "color": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "intensity": 2.5,
+  "ambient": [
+   0.12,
+   0.12,
+   0.15
+  ]
+ },
+ "postfx": {
+  "exposure": 1.0,
+  "tonemap": "none",
+  "bloom": {
+   "enabled": false
+  },
+  "fxaa": true,
+  "edge": {
+   "outlineIntensity": 0.0,
+   "occludeIntensity": 0.0
+  }
+ },
+ "materials": [
+  {
+   "name": "melt",
+   "metallic": 0.3,
+   "roughness": 0.8,
+   "emissive": [
+    0.8,
+    0.2,
+    0.02
+   ],
+   "animations": {
+    "roughness": {
+     "amp": -0.7,
+     "speed": 1.2,
+     "wave": 2,
+     "phase": 0.0
+    },
+    "uvV": {
+     "amp": -1.5,
+     "speed": 2.0,
+     "wave": 2,
+     "phase": 0.0
+    },
+    "emissive": {
+     "amp": 0.8,
+     "speed": 1.2,
+     "wave": 2,
+     "phase": 0.0
+    }
+   }
+  }
+ ],
+ "objects": [
+  {
+   "name": "sphere",
+   "mesh": "sphere",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.4,
+    1.4,
+    1.4
+   ],
+   "color": [
+    0.7,
+    0.35,
+    0.2,
+    1.0
+   ],
+   "materialRef": "melt"
+  }
+ ]
+}
