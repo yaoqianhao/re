@@ -564,9 +564,11 @@ pub enum SceneCommand {
         wave: Option<u32>,
         phase: Option<f32>,
         /// D5：true 表示"从命令执行的这一刻重新触发"。
-        /// 宿主用当前 scene.time 把 phase 换算成时间偏移，
-        /// 使 envelope 从调用时刻爆发而不是从场景 0 开始衰减。
-        /// 仅对 wave=5 生效，其他波形忽略。
+        /// 宿主把当前 scene.time 记入 Scene 的触发时刻表（按材质名 + 槽位），
+        /// shader 用 `now - trigger` 作为包络时间，使 envelope 从调用时刻
+        /// 爆发而不是从场景 0 开始衰减。仅对 wave=5 生效，其他波形忽略。
+        /// 注：不复用 phase —— phase 整数部分编码波形、小数部分被 clamp
+        /// 在 [0,1)，无法表达任意绝对触发时刻。
         trigger_now: bool,
     },
     /// MDEX D4：清除材质的 runtime 通道覆盖，恢复场景 JSON 的静态声明。
