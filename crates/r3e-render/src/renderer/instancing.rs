@@ -257,7 +257,14 @@ impl Renderer {
             // 物件级覆盖，所以此时把 surface 抹掉 —— 留着只会让同一份材质按
             // 「永远被忽略的 metallic/roughness」拆成多个批次，画面完全一样。
             let scene_material = scene.node_scene_material(node.id).map(|decl| {
-                crate::pbr::SceneMaterialKey::new(decl, scene.texture_base_dir.as_deref())
+                // D4：runtime 覆盖的通道随 key 携带（但 channels 不参与身份），
+                // 于 ensure() 命中时原地写 buffer，不重建 bind group。
+                let anim = scene.effective_material_animations(&decl.name);
+                crate::pbr::SceneMaterialKey::new_with_override(
+                    decl,
+                    scene.texture_base_dir.as_deref(),
+                    anim,
+                )
             });
             let surface = node.material.map(SurfaceKey::new);
             let surface = if scene_material.is_some() {

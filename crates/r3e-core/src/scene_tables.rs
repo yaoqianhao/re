@@ -89,4 +89,40 @@ impl Scene {
     pub fn scene_material(&self, name: &str) -> Option<&SceneMaterialDecl> {
         scene_material::find_material(&self.materials, name)
     }
+
+    /// MDEX D4：设置一份材质的 runtime 通道覆盖。
+    ///
+    /// 覆盖是**整份替换**而非逐通道合并：脚本要改一个槽，需先取出当前值再改，
+    /// 避免"改 A 槽却悄悄抹掉 B 槽"的意外。返回是否命中已知材质名——
+    /// 不存在的材质名不建覆盖项，防止拼写错误制造幽灵状态。
+    pub fn set_material_channel_override(
+        &mut self,
+        name: &str,
+        animations: crate::MaterialAnimations,
+    ) -> bool {
+        if self.scene_material(name).is_none() {
+            return false;
+        }
+        self.material_channel_overrides
+            .insert(name.to_string(), animations.sanitized());
+        true
+    }
+
+    /// MDEX D4：取材质的 runtime 覆盖（含静态声明的合并结果）。
+    ///
+    /// 合并口径：有覆盖时整份用覆盖（脚本已拿到基线）；无覆盖时用静态声明。
+    pub fn effective_material_animations(&self, name: &str) -> Option<crate::MaterialAnimations> {
+        let decl = self.scene_material(name)?;
+        Some(
+            self.material_channel_overrides
+                .get(name)
+                .copied()
+                .unwrap_or(decl.animations),
+        )
+    }
+
+    /// MDEX D4：清除一份材质的 runtime 覆盖，恢复静态声明。
+    pub fn reset_material_channel_override(&mut self, name: &str) -> bool {
+        self.material_channel_overrides.remove(name).is_some()
+    }
 }

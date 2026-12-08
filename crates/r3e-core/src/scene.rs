@@ -362,6 +362,13 @@ pub struct Scene {
     /// 名字是唯一主键（同名覆盖、顺序不变），上限 [`SCENE_MATERIAL_MAX`]。
     /// 节点通过 [`crate::Node::material_ref`] 按名字引用，一份材质可被多个节点复用。
     pub materials: Vec<SceneMaterialDecl>,
+    /// MDEX D4：脚本 runtime 改写的材质通道表（材质名 → 整份动画声明）。
+    ///
+    /// 不进序列化：它是**会话状态**，与 `time` / `frame` 同性质；落盘会把
+    /// 「这一帧脚本改过什么」写进文档，回放与读档都会漂。
+    /// 渲染层在 `SceneMaterialKey::new_with_override` 里把它叠加到静态声明上，
+    /// 而不改 key 身份（channels 已被 Eq/Hash 排除），因此不会重建 bind group。
+    pub material_channel_overrides: std::collections::HashMap<String, crate::MaterialAnimations>,
     /// 场景材质贴图相对路径的基准目录（M1-S4-A）。
     ///
     /// 为什么放在场景上而不是只放在 `Document` 上：渲染层要拿它把 `materials[]` 里的
@@ -428,6 +435,7 @@ impl Scene {
             terrain: Vec::new(),
             spawns: Vec::new(),
             materials: Vec::new(),
+            material_channel_overrides: std::collections::HashMap::new(),
             texture_base_dir: None,
             occlusion: OcclusionSettings::default(),
             environment_map: None,

@@ -12,6 +12,9 @@ use super::*;
 pub(crate) struct GpuMaterial {
     pub(crate) bind_group: wgpu::BindGroup,
     pub(crate) _uniform: wgpu::Buffer,
+    /// D4：当前已写入 GPU 的通道表（offset 112 起的 192B）。
+    /// ensure 命中时比对，变化则只写通道区，不重建 bind group。
+    pub(crate) channels: [[f32; 4]; 12],
 }
 
 /// 材质缓存：材质键 → bind group；贴图按 `(资产, 贴图下标)` 单独缓存，避免重复上传。
@@ -204,7 +207,27 @@ impl MaterialCache {
         library: Option<&Arc<dyn MeshProvider>>,
         key: MaterialKey,
     ) {
-        if self.materials.contains_key(&key) {
+        // D4：key 命中时仍需检查 runtime 通道是否变化。channels 不参与 key 身份，
+        // 所以覆盖变化会命中同一个缓存项——此时只写 offset 112 起的 192B 通道区，
+        // 不重建 buffer / bind group。
+        let new_channels = match key {
+            MaterialKey::Scene(scene_key) => Some(scene_key.channels()),
+            _ => None,
+        };
+        if let Some(existing) = self.materials.get_mut(&key) {
+            if let Some(channels) = new_channels {
+                if existing.channels != channels {
+                    let mut bytes = Vec::with_capacity(192);
+                    for c in channels {
+                        bytes.extend_from_slice(&c[0].to_ne_bytes());
+                        bytes.extend_from_slice(&c[1].to_ne_bytes());
+                        bytes.extend_from_slice(&c[2].to_ne_bytes());
+                        bytes.extend_from_slice(&c[3].to_ne_bytes());
+                    }
+                    queue.write_buffer(&existing._uniform, 112, &bytes);
+                    existing.channels = channels;
+                }
+            }
             return;
         }
 
@@ -391,6 +414,7 @@ impl MaterialCache {
             GpuMaterial {
                 bind_group,
                 _uniform: buffer,
+                channels: new_channels.unwrap_or([[0.0; 4]; 12]),
             },
         );
     }

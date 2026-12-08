@@ -546,7 +546,19 @@ impl SceneMaterialKey {
     /// 由文档层声明构造键。`base_dir` 用于把相对贴图路径解析成参与散列的绝对路径，
     /// 必须与运行期导入贴图时用的是同一个目录，否则 id 对不上、贴图会静默缺失。
     pub fn new(decl: &SceneMaterialDecl, base_dir: Option<&Path>) -> Self {
+        Self::new_with_override(decl, base_dir, None)
+    }
+
+    /// D4：带 runtime 通道覆盖的构造。静态身份字段仍取自 `decl`，
+    /// 只有 channels 用覆盖值 —— 而 channels 已被 Eq/Hash 排除，
+    /// 所以覆盖变化不会改变 key 身份、不会重建 bind group。
+    pub fn new_with_override(
+        decl: &SceneMaterialDecl,
+        base_dir: Option<&Path>,
+        override_anim: Option<r3e_core::MaterialAnimations>,
+    ) -> Self {
         let ids = decl.texture_asset_ids(base_dir);
+        let anim = override_anim.unwrap_or(decl.animations);
         Self {
             params: SurfaceKey::new(decl.params()),
             uv: [decl.uv_scale[0].to_bits(), decl.uv_scale[1].to_bits()],
@@ -560,7 +572,7 @@ impl SceneMaterialKey {
             edge_threshold_bits: decl.edge_threshold.to_bits(),
             edge_softness_bits: decl.edge_softness.to_bits(),
             edge_speed_bits: decl.edge_speed.to_bits(),
-            channels: pack_channels_with_base(&decl.animations, decl),
+            channels: pack_channels_with_base(&anim, decl),
         }
     }
 

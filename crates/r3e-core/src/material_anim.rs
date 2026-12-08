@@ -129,7 +129,7 @@ impl ChannelDecl {
 /// 12 个可动通道的声明集合。全部 `None` = 完全静态（缺省，零迁移）。
 ///
 /// 字段顺序与 shader `Material.channels[12]` 槽位一一对应，不要重排。
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MaterialAnimations {
     /// 槽 0 · 自发光强度（mul）。
@@ -198,6 +198,46 @@ impl MaterialAnimations {
         }
     }
 
+    /// D4：按槽取通道声明（只读）。
+    pub fn slot(&self, index: u32) -> Option<ChannelDecl> {
+        match index {
+            0 => self.emissive,
+            1 => self.metallic,
+            2 => self.roughness,
+            3 => self.alpha,
+            4 => self.rim,
+            5 => self.rim_power,
+            6 => self.dissolve,
+            7 => self.dissolve_softness,
+            8 => self.uv_u,
+            9 => self.uv_v,
+            10 => self.parallax,
+            11 => self.tint_hue,
+            _ => None,
+        }
+    }
+
+    /// D4：按槽写通道声明。越界返回 false。
+    pub fn set_slot(&mut self, index: u32, decl: Option<ChannelDecl>) -> bool {
+        let target = match index {
+            0 => &mut self.emissive,
+            1 => &mut self.metallic,
+            2 => &mut self.roughness,
+            3 => &mut self.alpha,
+            4 => &mut self.rim,
+            5 => &mut self.rim_power,
+            6 => &mut self.dissolve,
+            7 => &mut self.dissolve_softness,
+            8 => &mut self.uv_u,
+            9 => &mut self.uv_v,
+            10 => &mut self.parallax,
+            11 => &mut self.tint_hue,
+            _ => return false,
+        };
+        *target = decl;
+        true
+    }
+
     /// 活跃（非静止）通道数，供 HUD 与性能诊断。
     pub fn active_count(&self) -> usize {
         [
@@ -238,7 +278,7 @@ pub fn mdex_wave_cpu(wave: u32, x: f32) -> f32 {
             }
         }
         4 => (((t * 64.0).floor() * 12.9898).sin() * 43758.5453).fract() * 2.0 - 1.0,
-        _ => (-4.0 * t).exp() * 2.0 - 1.0,
+        _ => (-4.0 * t).exp(),
     }
 }
 

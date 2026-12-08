@@ -553,6 +553,19 @@ pub enum SceneCommand {
         amount: f32,
         edge: Option<f32>,
     },
+    /// MDEX D4：实时改写指定场景材质的一个动画通道。
+    /// `slot` 0..11 对应 `MaterialAnimations` 的槽位顺序。
+    /// `None` 字段保留当前值，便于脚本只改一个维度。
+    MaterialSetChannel {
+        material: String,
+        slot: u32,
+        amp: Option<f32>,
+        speed: Option<f32>,
+        wave: Option<u32>,
+        phase: Option<f32>,
+    },
+    /// MDEX D4：清除材质的 runtime 通道覆盖，恢复场景 JSON 的静态声明。
+    MaterialResetChannels { material: String },
     /// 单实例暂停/恢复（模拟冻结，渲染照常）。
     ParticleSetPaused { index: u32, paused: bool },
     /// 全局仿真暂停/恢复（脚本侧的逐帧观察入口；手柄 START 键同效）。
@@ -610,6 +623,31 @@ impl SceneCommand {
         }
     }
 
+    /// MDEX D4 通道改写命令的构造助手。调用方需保证各 Option 已 sanitize。
+    pub fn material_set_channel(
+        material: impl Into<String>,
+        slot: u32,
+        amp: Option<f32>,
+        speed: Option<f32>,
+        wave: Option<u32>,
+        phase: Option<f32>,
+    ) -> Self {
+        Self::MaterialSetChannel {
+            material: material.into(),
+            slot,
+            amp,
+            speed,
+            wave,
+            phase,
+        }
+    }
+
+    pub fn material_reset_channels(material: impl Into<String>) -> Self {
+        Self::MaterialResetChannels {
+            material: material.into(),
+        }
+    }
+
     pub fn particle_set_paused(index: u32, paused: bool) -> Self {
         Self::ParticleSetPaused { index, paused }
     }
@@ -631,6 +669,8 @@ impl SceneCommand {
             Self::ParticleSetIntensity { .. } => "particle.set_intensity",
             Self::ParticleSetDissolve { .. } => "particle.set_dissolve",
             Self::ParticleSetPaused { .. } => "particle.set_paused",
+            Self::MaterialSetChannel { .. } => "material.set_channel",
+            Self::MaterialResetChannels { .. } => "material.reset_channels",
             Self::SimulationSetPaused { .. } => "simulation.set_paused",
             Self::StepFrame => "step_frame",
         }

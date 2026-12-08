@@ -2134,6 +2134,69 @@ impl EngineApp {
             | SceneCommand::ParticleSetIntensity { .. }
             | SceneCommand::ParticleSetDissolve { .. }
             | SceneCommand::ParticleSetPaused { .. } => self.apply_particle_command(cmd),
+            // MDEX D4：材质通道 runtime 改写。只改 CPU 侧覆盖表，GPU 通道区由
+            // 下一帧 prepare_instances → ensure() 命中时原地 write_buffer。
+            SceneCommand::MaterialSetChannel {
+                material,
+                slot,
+                amp,
+                speed,
+                wave,
+                phase,
+            } => {
+                // 先只读取出基线，再一次性写回，避免在 Document 的只读 guard 上取可变引用。
+                let base = self.scene.borrow().effective_material_animations(material);
+                let mut anim = base.unwrap_or_default();
+                let mut decl = anim.slot(*slot).unwrap_or_default();
+                if let Some(v) = amp {
+                    if !v.is_finite() {
+                        return Err(format!("amp 必须是有限数，收到 {v}"));
+                    }
+                    decl.amp = *v;
+                }
+                if let Some(v) = speed {
+                    if !v.is_finite() {
+                        return Err(format!("speed 必须是有限数，收到 {v}"));
+                    }
+                    decl.speed = *v;
+                }
+                if let Some(v) = wave {
+                    if *v > 5 {
+                        return Err(format!("wave 必须在 0..=5，收到 {v}"));
+                    }
+                    decl.wave = *v;
+                }
+                if let Some(v) = phase {
+                    if !v.is_finite() {
+                        return Err(format!("phase 必须是有限数，收到 {v}"));
+                    }
+                    decl.phase = *v;
+                }
+                if !anim.set_slot(*slot, Some(decl.sanitized())) {
+                    return Err(format!("通道槽 {slot} 越界（应为 0..=11）"));
+                }
+                let note = format!(
+                    "材质 `{material}` 槽 {slot}: amp={} speed={} wave={} phase={}",
+                    decl.amp, decl.speed, decl.wave, decl.phase
+                );
+                let applied = self.scene.borrow_mut().write(|scene| {
+                    scene.set_material_channel_override(material, anim)
+                });
+                if !applied {
+                    return Err(format!("材质 `{material}` 不存在"));
+                }
+                Ok(note)
+            }
+            SceneCommand::MaterialResetChannels { material } => {
+                let removed = self
+                    .scene
+                    .borrow_mut()
+                    .write(|scene| scene.reset_material_channel_override(material));
+                if !removed {
+                    return Ok(format!("材质 `{material}` 没有 runtime 覆盖（无需重置）"));
+                }
+                Ok(format!("材质 `{material}` 已恢复静态声明"))
+            }
             SceneCommand::SimulationSetPaused { paused } => {
                 self.paused = *paused;
                 Ok(format!(

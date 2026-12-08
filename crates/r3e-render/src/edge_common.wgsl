@@ -120,7 +120,7 @@ fn mdex_wave(wave: f32, x: f32) -> f32 {
         case 2u:  { return t * 2.0 - 1.0; }
         case 3u:  { return step(0.5, t) * 2.0 - 1.0; }
         case 4u:  { return fract(sin(floor(t * 64.0) * 12.9898) * 43758.5453) * 2.0 - 1.0; }
-        default:  { return exp(-4.0 * t) * 2.0 - 1.0; }
+        default:  { return exp(-4.0 * t); }
     }
 }
 

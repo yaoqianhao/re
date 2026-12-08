@@ -300,6 +300,7 @@ mod character;
 mod env;
 mod input;
 mod light;
+mod material;
 mod particle;
 mod physics;
 mod pick;
@@ -338,6 +339,7 @@ pub fn bind_all(engine: &mut Engine, ctx: &ScriptContext) {
     audio::register(engine, ctx);
     scene_flow::register(engine, ctx);
     particle::register(engine, ctx);
+    material::register(engine, ctx);
 }
 
 /// 解析带单位的 UI 数值："24px" / "50%" / "12"（默认像素）。
