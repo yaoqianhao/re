@@ -23,15 +23,20 @@ if u_material.pbr_extras.w > 0.0 {
 
 ### 2.1 WebGPU bind group 已耗尽
 
-| Group | 用途 | 状态 |
-|---|---|---|
-| 0 | CameraUniform | 满（1 binding） |
-| 1 | Material（uniform + 5 贴图 + 9 数据槽） | **满（binding 0–13）** |
-| 2 | Joint skinning | 满 |
-| 3 | Shadow + LocalLights + LocalShadow + **depth_view（未用）** | **binding 0–7 已用** |
+| Group | 用途 | 已用 | 空闲 |
+|---|---|---|---|
+| 0 | CameraUniform | 0 | 1–15（15 个） |
+| 1 | Material（uniform + 5 贴图 + 探针 + 4 平面 RTT） | 0–13（14 个） | 14–15（2 个） |
+| 2 | Joint skinning + morph（**VERTEX-only**） | 0–3（4 个） | 4–15（12 个，片元不可见） |
+| 3 | Shadow + LocalLights + LocalShadow | 0,1,2,4,5,6,7（7 个） | **3 + 8–15（9 个）** |
 
-WebGPU core `max_bind_groups = 4`（shader.wgsl:554 注释明确），**不能新增 group 4**。
-→ 折射采样纹理必须塞进现有 group 的空闲 binding：group 3 有 binding 8+ 可用（当前 0–7），或 group 1 从 14 起。
+WebGPU core `max_bind_groups = 4`（shader.wgsl 注释明确），**不能新增 group 4**。
+实际瓶颈不是 binding 数（每 group 默认上限 1000），而是**组数量上限 4**。
+group 2 虽空 12 个槽但 visibility=VERTEX，片元着色器访问不到，不能用于折射采样。
+
+**更正（2026-12-09 复核）**：shader 里 `@group(3) @binding(3) u_shadow_pass` 属于**独立的 shadow-pass pipeline layout**（`r3e-shadow-pass-bgl`，只有一个 binding），
+主 pipeline 的 `shadow_layout` 实际占用 0,1,2,4,5,6,7，**binding 3 在主 pipeline 空闲**。
+但为语义清晰、避免跨 pipeline 复用同一 group 号不同 binding 布局的混淆，**折射采样纹理仍用 binding 8/9/10**，不用 3。
 
 ### 2.2 深度纹理可用
 
@@ -72,7 +77,7 @@ init.rs 有 `cull_mode: None`（transparent pipeline）与 `Back`（opaque pipel
 
 | 项 | 内容 |
 |---|---|
-| P0-1 | group 3 加 binding 8 = `t_scene_color: texture_2d<f32>`（已 resolve 的 HDR），binding 9 = `t_scene_depth: texture_depth_2d`，binding 10 = `s_transmission: sampler` |
+| P0-1 | group 3 加 binding 8 = `t_scene_color: texture_2d<f32>`（scene_snapshot），binding 9 = `t_scene_depth: texture_depth_2d`，binding 10 = `s_transmission: sampler`（不用 binding 3，见 §2.1 更正） |
 | P0-2 | shadow bind group 构造处补这三个条目（placeholder 白图 + 零 depth + sampler） |
 | P0-3 | 契约测试：group 3 binding 数量、shader 声明一致性 |
 | P0-4 | 验证 max_bind_groups=4 下 group 3 加 3 个 binding 仍合法（wgpu 创建校验） |
