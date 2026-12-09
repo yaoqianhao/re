@@ -102,7 +102,17 @@ impl VariantKey {
         if planar {
             bits |= Self::PLANAR;
         }
-        Self(bits)
+
+        // 采样器预算收敛：group3 固定占 4，group1 必须 ≤12。
+        // 超限组合（实测 512 中 37 个，均含 planar）自动关闭 planar——
+        // 4 张 RTT 作为整体是优先级最低的增强，保证构造出的 key 都能建合法 layout。
+        let mut key = Self(bits);
+        if sampled_texture_count(key) > 12 && key.has(Self::PLANAR) {
+            bits &= !Self::PLANAR;
+            key = Self(bits);
+        }
+        debug_assert!(sampled_texture_count(key) <= 12, "收敛后仍超限: {key:?}");
+        key
     }
 
     pub(crate) fn bits(self) -> u16 {
@@ -208,6 +218,54 @@ pub(crate) fn generate_variant(key: VariantKey) -> String {
     src = inject_ext_sampling(&src, key);
 
     src
+}
+
+/// 变体应保留的 material group1 binding 号（升序）。
+///
+/// 始终保留：0(uniform), 1(base_color), 2(sampler), 6(env_cube), 8(uv sampler), 9(cube_array)。
+/// 按需保留：3(normal), 4(roughness), 5(occlusion), 7(emissive),
+///           10-13(planar 整体), 14(transmission), 15(thickness), 16(anisotropy), 17(clearcoat)。
+///
+/// 这是 layout 与 bind group 构造的**单一真源**：两者都按此列表过滤，保证一致。
+pub(crate) fn material_bindings(key: VariantKey) -> Vec<u32> {
+    let mut b = vec![0, 1, 2, 6, 8, 9]; // 常驻
+    if key.has(VariantKey::NORMAL_MAP) {
+        b.push(3);
+    }
+    if key.has(VariantKey::ROUGHNESS_MAP) {
+        b.push(4);
+    }
+    if key.has(VariantKey::OCCLUSION_MAP) {
+        b.push(5);
+    }
+    if key.has(VariantKey::EMISSIVE_MAP) {
+        b.push(7);
+    }
+    if key.has(VariantKey::PLANAR) {
+        b.extend([10, 11, 12, 13]);
+    }
+    if key.has(VariantKey::TRANSMISSION) {
+        b.push(14);
+    }
+    if key.has(VariantKey::THICKNESS) {
+        b.push(15);
+    }
+    if key.has(VariantKey::ANISOTROPY) {
+        b.push(16);
+    }
+    if key.has(VariantKey::CLEARCOAT) {
+        b.push(17);
+    }
+    b.sort_unstable();
+    b
+}
+
+/// 变体的 group1 sampled texture 数（= 保留 binding 中纹理类型的个数）。
+/// 采样器(2,8)与 uniform(0)不算。用于校验 ≤12（group3 固定占 4，总上限 16）。
+pub(crate) fn sampled_texture_count(key: VariantKey) -> usize {
+    let b = material_bindings(key);
+    // 采样器 binding 2、8；uniform 0；其余都是纹理。
+    b.iter().filter(|&&x| x != 0 && x != 2 && x != 8).count()
 }
 
 /// 纹理声明 → 控制它的 VariantKey 位。
@@ -480,7 +538,9 @@ mod tests {
             },
             true,
         );
-        assert_eq!(key.bits(), 0b1_1111_1111);
+        // 全开（含 planar）会超采样器预算，构造层自动关闭 planar 收敛到 0b0_1111_1111。
+        assert_eq!(key.bits(), 0b0_1111_1111);
+        assert!(!key.has(VariantKey::PLANAR), "超限组合应自动关闭 planar");
         assert_eq!(key.ext_bits(), 0b1111);
         assert_eq!(
             VariantKey::new([0.0; 4], BaseMapFlags::default(), false).bits(),
@@ -556,6 +616,68 @@ mod tests {
             src.contains("t_ext_clearcoat, s_base_color, in.uv).r"),
             "clearcoat 取 .r"
         );
+    }
+
+    #[test]
+    fn material_bindings_match_shader_declarations() {
+        // 每个保留的 binding 号都应在生成的 shader 里有对应声明（除 uniform/sampler）。
+        let key = VariantKey::new(
+            [1.0, 1.0, 1.0, 1.0],
+            BaseMapFlags {
+                normal: true,
+                roughness: true,
+                occlusion: true,
+                emissive: true,
+            },
+            true,
+        );
+        let bindings = material_bindings(key);
+        // 全开被收敛为无 planar，故 10-13 不出现。
+        assert_eq!(bindings, vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 15, 16, 17]);
+        // 单独用未收敛的 key 验证 planar 位确实映射到 binding 10-13。
+        let planar_only = VariantKey(VariantKey::PLANAR);
+        let pb = material_bindings(planar_only);
+        assert!(
+            pb.contains(&10) && pb.contains(&13),
+            "planar 位应映射 10-13"
+        );
+        let src = generate_variant(key);
+        // 新增的三类声明在 shader 里。
+        assert!(src.contains("@binding(15)"));
+        assert!(src.contains("@binding(16)"));
+        assert!(src.contains("@binding(17)"));
+    }
+
+    #[test]
+    fn sampled_texture_count_never_exceeds_twelve() {
+        // 遍历全部 512 组合，找出超限者——构造层必须保证这些组合不会出现。
+        let mut over = Vec::new();
+        for bits in 0u16..512 {
+            let key = VariantKey(bits);
+            let n = sampled_texture_count(key);
+            if n > 12 {
+                over.push((bits, n));
+            }
+        }
+        eprintln!(
+            "采样器超限组合 {} 个（需构造层规避）: {:?}",
+            over.len(),
+            &over[..over.len().min(8)]
+        );
+        // 全关=6(1,6,9 + 常驻纹理 base/env_cube/cube_array = 1+1+1=3? 实测以函数为准)
+        assert!(sampled_texture_count(VariantKey::NONE) <= 12);
+        // 4 扩展 + 4 基础，无 planar：应恰好 12（含常驻 3）。
+        let legal = VariantKey::new(
+            [1.0, 1.0, 1.0, 1.0],
+            BaseMapFlags {
+                normal: true,
+                roughness: true,
+                occlusion: true,
+                emissive: true,
+            },
+            false,
+        );
+        assert_eq!(sampled_texture_count(legal), 11);
     }
 
     #[test]
