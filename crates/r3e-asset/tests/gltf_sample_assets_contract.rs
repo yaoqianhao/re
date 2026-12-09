@@ -1,7 +1,7 @@
 //! glTF-Sample-Assets 对接契约：真实 Khronos 样例的扩展解析。
 //! 样例库位于本地 `glTF-Sample-Assets/`（不入版本库），存在时才跑。
 
-use r3e_asset::import_glb;
+use r3e_asset::{import_glb, import_gltf};
 use std::path::Path;
 
 fn sample(name: &str) -> Option<PathBuf> {
@@ -67,5 +67,27 @@ fn gltf_samples_neutral_default() {
             assert_eq!(x.sheen, 0.0);
             assert_eq!(x.ior, 1.5);
         }
+    }
+}
+
+/// 文本 .gltf（非 glb）也必须能导入：未知扩展回退 + 外部贴图按 gltf 所在目录解析。
+#[test]
+fn gltf_samples_text_format_import() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../glTF-Sample-Assets/Models");
+    for (name, check) in [
+        ("ClearCoatCarPaint", "clearcoat"),
+        ("SheenChair", "sheen"),
+    ] {
+        let p = root.join(name).join("glTF").join(format!("{name}.gltf"));
+        if !p.exists() { continue; }
+        let e = import_gltf(&p).unwrap_or_else(|e| panic!("{name} 文本 gltf 导入失败: {e:?}"));
+        assert!(!e.textures.is_empty(), "{name} 文本 gltf 外部贴图未读到");
+        let has = e.materials.iter().any(|m| match check {
+            "clearcoat" => m.pbr_extras.clearcoat > 0.9,
+            "sheen" => m.pbr_extras.sheen > 0.9,
+            _ => false,
+        });
+        assert!(has, "{name} 文本 gltf 未解析出 {check}");
     }
 }

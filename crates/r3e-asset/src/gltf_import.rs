@@ -200,14 +200,14 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let gltf = match gltf::Gltf::open(path) {
         Ok(g) => g,
         Err(strict_err) => {
-            let is_glb = path.extension().and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("glb"));
-            let unsupported = strict_err.to_string().contains("Unsupported extension");
-            if !is_glb || !unsupported {
+            // 未知扩展（clearcoat/sheen/anisotropy 等 gltf 1.4 不认识）时回退到
+            // 无校验解析。对 .glb 与文本 .gltf 都适用：外部 .bin / .png 由本模块
+            // 通过 base_dir.join(uri) 自行加载，不依赖 gltf crate 的 blob。
+            if !strict_err.to_string().contains("Unsupported extension") {
                 return Err(load_error(path, format!("glTF 解析失败: {strict_err}")));
             }
             let bytes = std::fs::read(path)
-                .map_err(|e| load_error(path, format!("读取 glb 失败: {e}")))?;
+                .map_err(|e| load_error(path, format!("读取 glTF 文件失败: {e}")))?;
             log::warn!("glTF: 未知扩展，跳过严格校验并手动解析: {strict_err}");
             gltf::Gltf::from_slice_without_validation(&bytes)
                 .map_err(|e| load_error(path, format!("glTF 解析失败（无校验回退）: {e}")))?
@@ -259,7 +259,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     }
 
     // ---- 材质与贴图 ----
-    let (materials, textures) = import_materials(&document, &buffers);
+    let (materials, textures) = import_materials(&document, &buffers, base_dir);
 
     // ---- 骨骼表 ----
     let skins = import_skins(&document, &worlds, &path_of);
@@ -419,6 +419,7 @@ fn build_nodes(document: &gltf::Document, parents: &[Option<usize>]) -> Vec<Node
 fn import_materials(
     document: &gltf::Document,
     buffers: &[Vec<u8>],
+    base_dir: &Path,
 ) -> (Vec<MaterialInfo>, Vec<TextureInfo>) {
     let mut textures: Vec<TextureInfo> = Vec::new();
     let mut decoded: HashMap<usize, u32> = HashMap::new();
@@ -457,6 +458,7 @@ fn import_materials(
                     &mut decoded,
                     pbr.base_color_texture().map(|info| info.texture()),
                     buffers,
+                    base_dir,
                 ),
             ),
             (
@@ -466,6 +468,7 @@ fn import_materials(
                     &mut decoded,
                     material.normal_texture().map(|info| info.texture()),
                     buffers,
+                    base_dir,
                 ),
             ),
             (
@@ -475,6 +478,7 @@ fn import_materials(
                     &mut decoded,
                     pbr.metallic_roughness_texture().map(|info| info.texture()),
                     buffers,
+                    base_dir,
                 ),
             ),
             (
@@ -484,6 +488,7 @@ fn import_materials(
                     &mut decoded,
                     material.occlusion_texture().map(|info| info.texture()),
                     buffers,
+                    base_dir,
                 ),
             ),
         ];
@@ -525,13 +530,14 @@ fn register_texture(
     decoded: &mut HashMap<usize, u32>,
     texture: Option<gltf::texture::Texture<'_>>,
     buffers: &[Vec<u8>],
+    base_dir: &Path,
 ) -> Option<u32> {
     let texture = texture?;
     let image_index = texture.source().index();
     if let Some(index) = decoded.get(&image_index) {
         return Some(*index);
     }
-    let image = decode_image(&texture.source(), buffers)?;
+    let image = decode_image(&texture.source(), buffers, base_dir)?;
     let index = textures.len() as u32;
     let source_name = match texture.source().source() {
         gltf::image::Source::Uri { uri, .. } => uri.to_string(),
@@ -563,7 +569,7 @@ fn slot_name_of(source: &gltf::image::Source<'_>) -> String {
 }
 
 /// 解码一张 glTF 贴图（bufferView 内嵌或外部文件）。
-fn decode_image(image_source: &gltf::Image<'_>, buffers: &[Vec<u8>]) -> Option<Arc<TextureImage>> {
+fn decode_image(image_source: &gltf::Image<'_>, buffers: &[Vec<u8>], base_dir: &Path) -> Option<Arc<TextureImage>> {
     let bytes: Vec<u8> = match image_source.source() {
         gltf::image::Source::View { view, mime_type } => {
             let buffer = buffers.get(view.buffer().index())?;
@@ -584,10 +590,11 @@ fn decode_image(image_source: &gltf::Image<'_>, buffers: &[Vec<u8>]) -> Option<A
                 log::warn!("glTF: base64 data URI 贴图不支持，已跳过");
                 return None;
             }
-            match std::fs::read(uri) {
+            let file = base_dir.join(uri);
+            match std::fs::read(&file) {
                 Ok(bytes) => bytes,
                 Err(e) => {
-                    log::warn!("glTF: 读不到外部贴图 `{uri}`: {e}");
+                    log::warn!("glTF: 读不到外部贴图 `{}`: {e}", file.display());
                     return None;
                 }
             }
