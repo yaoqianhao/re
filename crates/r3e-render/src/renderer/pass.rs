@@ -27,10 +27,20 @@ impl Renderer {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         groups: &[DrawGroup],
+        transparent: bool,
+        use_variants: bool,
     ) -> (u32, u32) {
+        use crate::shader_variants::VariantKey;
         let stride = std::mem::size_of::<InstanceRaw>() as u64;
         let mut draw_calls = 0u32;
         let mut instances = 0u32;
+        // 当前已绑定的 pipeline 是否为变体（None=主 pipeline）；避免重复 set。
+        let mut current_variant: Option<VariantKey> = None;
+        let main_pipeline = if transparent {
+            &self.transparent_pipeline
+        } else {
+            &self.pipeline
+        };
         for (key, range, surface, scene_material) in groups {
             let Some(gpu) = self.mesh_cache.get(*key) else {
                 continue;
@@ -60,6 +70,32 @@ impl Renderer {
                 else {
                     continue;
                 };
+                // 扩展贴图变体：按材质的 variant_key 切 pipeline。
+                // NONE → 主 pipeline（零迁移路径）；非 NONE → 预热好的变体 pipeline。
+                // group0/2/3 的 layout 与变体一致，无需重绑；只有 group1 换 bind group。
+                let want = if use_variants && material.variant_key.needs_variant() {
+                    Some(material.variant_key)
+                } else {
+                    None
+                };
+                if want != current_variant {
+                    let pipe = match want {
+                        None => main_pipeline,
+                        Some(vk) => {
+                            let variant = if transparent {
+                                self.variant_pipelines.get_transparent_pipeline(vk)
+                            } else {
+                                self.variant_pipelines.get_pipeline(vk)
+                            };
+                            match variant {
+                                Some(p) => p,
+                                None => main_pipeline, // 未预热到则安全回退主 pipeline
+                            }
+                        }
+                    };
+                    pass.set_pipeline(pipe);
+                    current_variant = want;
+                }
                 pass.set_bind_group(1, &material.bind_group, &[]);
                 // 实例区间必须与 `set_vertex_buffer(1, ..range..)` 的区间一致：
                 // 写成 `0..1` 会把"一个批次多个实例"退化成一个实例 —— 统计上的
@@ -99,6 +135,25 @@ impl Renderer {
         for key in keys {
             self.material_cache
                 .ensure(&self.device, &self.queue, Some(&library), key);
+        }
+
+        // 扩展贴图变体预热：draw 阶段是 &self，不能现场懒建 pipeline。
+        // 这里（&mut self）先把本帧所有变体 pipeline 建好，draw 时只读命中。
+        let variants: Vec<(crate::shader_variants::VariantKey, wgpu::BindGroupLayout)> = self
+            .material_cache
+            .active_variants()
+            .into_iter()
+            .filter_map(|vk| {
+                self.material_cache
+                    .variant_layout(vk)
+                    .map(|layout| (vk, layout.clone()))
+            })
+            .collect();
+        for (vk, layout) in variants {
+            let _ = self.variant_pipelines.pipeline(&self.device, vk, &layout);
+            let _ = self
+                .variant_pipelines
+                .transparent_pipeline(&self.device, vk, &layout);
         }
     }
 }

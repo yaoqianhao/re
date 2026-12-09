@@ -13,21 +13,16 @@
 //! 注：`#![allow(dead_code)]` 是分步实施中间态——结构已接入 Renderer 字段，
 //! 但要等 MaterialCache mask + draw 切换完成后才有生产调用点，届时移除。
 
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 
 use crate::mesh::{vertex_layout, InstanceRaw};
 use crate::postfx::HDR_FORMAT;
-use crate::shader_variants::{generate_variant, material_bindings, VariantKey};
+use crate::shader_variants::{generate_variant, VariantKey};
 
-use super::material::material_layout_entries;
 use super::*;
 
 /// 一个变体的 GPU 资源集合。
 struct VariantEntry {
-    /// 变体的 material group1 layout，供 bind group 构造复用。
-    material_layout: wgpu::BindGroupLayout,
     /// 主通道 pipeline。
     pipeline: wgpu::RenderPipeline,
     /// 半透明通道 pipeline（depth_write_enabled=false）。
@@ -59,13 +54,17 @@ impl VariantPipelines {
         }
     }
 
-    /// 取变体的 material layout（不存在则创建整套变体资源）。
-    pub(crate) fn material_layout(
-        &mut self,
-        device: &wgpu::Device,
+    /// 只读查已预热的变体 pipeline（draw 阶段用，签名 &self）。
+    pub(crate) fn get_pipeline(&self, key: VariantKey) -> Option<&wgpu::RenderPipeline> {
+        self.entries.get(&key).map(|e| &e.pipeline)
+    }
+
+    /// 只读查已预热的半透明变体 pipeline。
+    pub(crate) fn get_transparent_pipeline(
+        &self,
         key: VariantKey,
-    ) -> &wgpu::BindGroupLayout {
-        &self.get_or_create(device, key).material_layout
+    ) -> Option<&wgpu::RenderPipeline> {
+        self.entries.get(&key).map(|e| &e.transparent_pipeline)
     }
 
     /// 取变体 pipeline（主通道）。
@@ -73,8 +72,9 @@ impl VariantPipelines {
         &mut self,
         device: &wgpu::Device,
         key: VariantKey,
+        material_layout: &wgpu::BindGroupLayout,
     ) -> &wgpu::RenderPipeline {
-        &self.get_or_create(device, key).pipeline
+        &self.get_or_create(device, key, material_layout).pipeline
     }
 
     /// 取变体半透明 pipeline。
@@ -82,19 +82,32 @@ impl VariantPipelines {
         &mut self,
         device: &wgpu::Device,
         key: VariantKey,
+        material_layout: &wgpu::BindGroupLayout,
     ) -> &wgpu::RenderPipeline {
-        &self.get_or_create(device, key).transparent_pipeline
+        &self
+            .get_or_create(device, key, material_layout)
+            .transparent_pipeline
     }
 
-    fn get_or_create(&mut self, device: &wgpu::Device, key: VariantKey) -> &VariantEntry {
+    fn get_or_create(
+        &mut self,
+        device: &wgpu::Device,
+        key: VariantKey,
+        material_layout: &wgpu::BindGroupLayout,
+    ) -> &VariantEntry {
         if !self.entries.contains_key(&key) {
-            let entry = self.create(device, key);
+            let entry = self.create(device, key, material_layout);
             self.entries.insert(key, entry);
         }
         self.entries.get(&key).unwrap()
     }
 
-    fn create(&self, device: &wgpu::Device, key: VariantKey) -> VariantEntry {
+    fn create(
+        &self,
+        device: &wgpu::Device,
+        key: VariantKey,
+        material_layout: &wgpu::BindGroupLayout,
+    ) -> VariantEntry {
         // 1. 变体源码 + shader module
         let source = generate_variant(key);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -102,20 +115,13 @@ impl VariantPipelines {
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
 
-        // 2. 变体 material layout：按 key 的 binding 列表过滤主 entry 表
-        let bindings = material_bindings(key);
-        let entries = material_layout_entries(&bindings);
-        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some(&format!("r3e-variant-material-bgl-{:09b}", key.bits())),
-            entries: &entries,
-        });
-
+        // 2. material layout 由 MaterialCache 持有并传入，共享同一实例。
         // 3. pipeline layout：group1 换成变体 layout
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(&format!("r3e-variant-pipeline-layout-{:09b}", key.bits())),
             bind_group_layouts: &[
                 Some(&self.camera_layout),
-                Some(&material_layout),
+                Some(material_layout),
                 Some(&self.joint_layout),
                 Some(&self.shadow_layout),
             ],
@@ -127,7 +133,6 @@ impl VariantPipelines {
         let transparent_pipeline = self.make_pipeline(device, &module, &pipeline_layout, true);
 
         VariantEntry {
-            material_layout,
             pipeline,
             transparent_pipeline,
         }

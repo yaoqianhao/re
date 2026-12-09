@@ -49,7 +49,7 @@ impl Renderer {
             pass.set_bind_group(1, &default.bind_group, &[]);
         }
 
-        self.draw_group_range(&mut pass, groups).0
+        self.draw_group_range(&mut pass, groups, false, false).0
     }
 
     // 参数虽多，但每个都来自调用方现成的字段；包进结构体只会让调用点更绕。

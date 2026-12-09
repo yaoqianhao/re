@@ -16,6 +16,8 @@ const ANISOTROPY_CLAMP: u16 = 4;
 /// 一个材质在 GPU 侧的状态。
 pub(crate) struct GpuMaterial {
     pub(crate) bind_group: wgpu::BindGroup,
+    /// 该材质使用的变体 key；NONE 表示走主 layout/pipeline（零迁移路径）。
+    pub(crate) variant_key: crate::shader_variants::VariantKey,
     pub(crate) _uniform: wgpu::Buffer,
     /// D4：当前已写入 GPU 的通道表（offset 112 起的 192B）。
     /// ensure 命中时比对，变化则只写通道区，不重建 bind group。
@@ -51,6 +53,8 @@ pub(crate) struct MaterialCache {
     /// shader 里 planar_meta.x=0 保证不采样。
     pub(crate) planar_views: Vec<wgpu::TextureView>,
     pub(crate) materials: HashMap<MaterialKey, GpuMaterial>,
+    /// 变体 material layout 缓存（只含该变体用到的 binding）。
+    variant_layouts: HashMap<crate::shader_variants::VariantKey, wgpu::BindGroupLayout>,
     pub(crate) textures: HashMap<(AssetId, u32, TextureColorSpace), wgpu::TextureView>,
     pub(crate) max_texture_dim: u32,
 }
@@ -272,6 +276,7 @@ impl MaterialCache {
             fallback_env_cube_array,
             planar_views,
             materials: HashMap::new(),
+            variant_layouts: HashMap::new(),
             textures: HashMap::new(),
             max_texture_dim: 8192,
         };
@@ -281,6 +286,25 @@ impl MaterialCache {
 
     pub(crate) fn get(&self, key: MaterialKey) -> Option<&GpuMaterial> {
         self.materials.get(&key)
+    }
+
+    /// 取变体 key 对应的 material layout（与建 bind group 时用的是同一个实例）。
+    pub(crate) fn variant_layout(
+        &self,
+        key: crate::shader_variants::VariantKey,
+    ) -> Option<&wgpu::BindGroupLayout> {
+        self.variant_layouts.get(&key)
+    }
+
+    /// 当前缓存中所有非零变体 key（供 draw 前预热 pipeline）。
+    pub(crate) fn active_variants(&self) -> Vec<crate::shader_variants::VariantKey> {
+        let mut set = std::collections::HashSet::new();
+        for g in self.materials.values() {
+            if g.variant_key.needs_variant() {
+                set.insert(g.variant_key);
+            }
+        }
+        set.into_iter().collect()
     }
 
     /// 扩展二十三：换探针立方体。bind group 里的视图是写死的，所以换图必须
@@ -455,7 +479,48 @@ impl MaterialCache {
             TextureColorSpace::Linear,
             self.white.clone(),
         );
-        let ext_map_flags = [if ext_trans_flag { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0];
+        let (ext_thick_view, ext_thick_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_thickness_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
+        let (ext_aniso_view, ext_aniso_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_anisotropy_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
+        let (ext_clear_view, ext_clear_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_clearcoat_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
+        let ext_map_flags = [
+            if ext_trans_flag { 1.0 } else { 0.0 },
+            if ext_thick_flag { 1.0 } else { 0.0 },
+            if ext_aniso_flag { 1.0 } else { 0.0 },
+            if ext_clear_flag { 1.0 } else { 0.0 },
+        ];
+        // 变体 key：只有扩展贴图真的挂上才建变体；无扩展走主 layout（零迁移）。
+        let variant_key = crate::shader_variants::VariantKey::new(
+            ext_map_flags,
+            crate::shader_variants::BaseMapFlags {
+                normal: normal_map,
+                roughness: roughness_map,
+                occlusion: occlusion_map,
+                emissive: emissive_map,
+            },
+            false, // planar 由场景级 RTT 决定，扩展贴图材质暂不与 planar 同时变体化
+        );
+        let is_variant = variant_key.needs_variant();
         let maps = PbrMapFlags {
             normal: normal_map,
             roughness: roughness_map,
@@ -547,81 +612,122 @@ impl MaterialCache {
         });
         queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
 
+        // 有扩展贴图时用变体 layout（只含该变体 binding），否则用主 layout。
+        let (active_layout, active_bindings): (&wgpu::BindGroupLayout, Vec<u32>) = if is_variant {
+            let layout = self.variant_layouts.entry(variant_key).or_insert_with(|| {
+                let entries = material_layout_entries(&crate::shader_variants::material_bindings(
+                    variant_key,
+                ));
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some(&format!(
+                        "r3e-variant-material-bgl-{:09b}",
+                        variant_key.bits()
+                    )),
+                    entries: &entries,
+                })
+            });
+            (
+                layout,
+                crate::shader_variants::material_bindings(variant_key),
+            )
+        } else {
+            (&self.layout, (0..=14).collect())
+        };
+        let all_entries = [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(&self.sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&normal_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&roughness_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(&occlusion_view),
+            },
+            // 扩展二十三：探针立方体。没有探针时是兜底黑图，不影响画面。
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(&self.env_cube),
+            },
+            // 扩展 S4-A：自发光贴图 + 平铺采样器
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(&emissive_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: wgpu::BindingResource::Sampler(&self.repeat_sampler),
+            },
+            // G4-P1：局部探针 cube array。
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: wgpu::BindingResource::TextureView(&self.env_cube_array),
+            },
+            // G4-P3：4 张平面反射 RTT。
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::TextureView(&self.planar_views[0]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 11,
+                resource: wgpu::BindingResource::TextureView(&self.planar_views[1]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 12,
+                resource: wgpu::BindingResource::TextureView(&self.planar_views[2]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 13,
+                resource: wgpu::BindingResource::TextureView(&self.planar_views[3]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 14,
+                resource: wgpu::BindingResource::TextureView(&ext_trans_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 15,
+                resource: wgpu::BindingResource::TextureView(&ext_thick_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 16,
+                resource: wgpu::BindingResource::TextureView(&ext_aniso_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 17,
+                resource: wgpu::BindingResource::TextureView(&ext_clear_view),
+            },
+        ];
+        // 只保留该变体 layout 声明的 binding（无扩展时 active_bindings=0..=14，
+        // 15/16/17 被过滤掉，行为与改造前完全一致）。
+        let entries: Vec<wgpu::BindGroupEntry> = all_entries
+            .into_iter()
+            .filter(|e| active_bindings.contains(&e.binding))
+            .collect();
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("r3e-material-bg"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&normal_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&roughness_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&occlusion_view),
-                },
-                // 扩展二十三：探针立方体。没有探针时是兜底黑图，不影响画面。
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: wgpu::BindingResource::TextureView(&self.env_cube),
-                },
-                // 扩展 S4-A：自发光贴图 + 平铺采样器
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: wgpu::BindingResource::TextureView(&emissive_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 8,
-                    resource: wgpu::BindingResource::Sampler(&self.repeat_sampler),
-                },
-                // G4-P1：局部探针 cube array。
-                wgpu::BindGroupEntry {
-                    binding: 9,
-                    resource: wgpu::BindingResource::TextureView(&self.env_cube_array),
-                },
-                // G4-P3：4 张平面反射 RTT。
-                wgpu::BindGroupEntry {
-                    binding: 10,
-                    resource: wgpu::BindingResource::TextureView(&self.planar_views[0]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 11,
-                    resource: wgpu::BindingResource::TextureView(&self.planar_views[1]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 12,
-                    resource: wgpu::BindingResource::TextureView(&self.planar_views[2]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 13,
-                    resource: wgpu::BindingResource::TextureView(&self.planar_views[3]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 14,
-                    resource: wgpu::BindingResource::TextureView(&ext_trans_view),
-                },
-            ],
+            layout: active_layout,
+            entries: &entries,
         });
 
         self.materials.insert(
             key,
             GpuMaterial {
                 bind_group,
+                variant_key,
                 _uniform: buffer,
                 channels: new_channels.unwrap_or([[0.0; 4]; 12]),
                 triggers: new_triggers.unwrap_or([f32::MIN; 12]),
