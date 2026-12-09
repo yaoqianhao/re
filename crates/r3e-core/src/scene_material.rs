@@ -77,6 +77,9 @@ fn default_uv_scale() -> [f32; 2] {
 /// 场景材质表的一行：名字 + 三标量 + 五张贴图路径 + uv 缩放。
 ///
 /// 标量口径与 [`SurfaceMaterial`] 严格一致（同一个 `sanitized` 实现），这样「内联材质」
+/// PBR 扩展 uniform 的 6 个 vec4 打包结果。
+pub type PbrExtrasPacked = ([f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4]);
+
 /// 与「引用材质」在数值语义上不会漂移：改一个地方，两条路径同时生效。
 /// PBR 第二阶段：材质扩展参数（clearcoat / anisotropy / transmission / sheen）。
 /// 全部缺省 0 = 关闭，老场景零迁移。
@@ -159,7 +162,7 @@ impl PbrExtras {
             && self.specular_factor <= 1.0
             && self.iridescence <= 0.0
     }
-    pub fn pack(&self) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+    pub fn pack(&self) -> PbrExtrasPacked {
         let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
         (
             [
@@ -184,7 +187,11 @@ impl PbrExtras {
                 c(self.attenuation_distance, 0., 1e4),
                 c(self.dispersion, 0., 1.),
                 c(self.emissive_strength, 0., 100.),
-                c(self.anisotropy_rotation, -6.2832, 6.2832),
+                c(
+                    self.anisotropy_rotation,
+                    -std::f32::consts::TAU,
+                    std::f32::consts::TAU,
+                ),
             ],
             [
                 c(self.specular_factor, 0., 1.),

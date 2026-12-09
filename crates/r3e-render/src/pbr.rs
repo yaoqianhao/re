@@ -750,7 +750,7 @@ impl SceneMaterialKey {
     }
 
     /// PBR-5~8：扩展参数（从键里的按位存储还原）。
-    pub fn pbr_extras(self) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+    pub fn pbr_extras(self) -> r3e_core::scene_material::PbrExtrasPacked {
         (
             self.pbr_extras_bits[0].map(f32::from_bits),
             self.pbr_extras_bits[1].map(f32::from_bits),
