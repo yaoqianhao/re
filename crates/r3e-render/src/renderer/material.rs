@@ -435,16 +435,25 @@ impl MaterialCache {
         // 否则回退到资产导入得到的 MaterialData.pbr_extras（glTF KHR_materials_*）。
         // 两条路径都缺省中性，旧资产逐字节一致。
         let extras = if let Some(m) = scene_material {
-            let (a, b, c, d) = m.pbr_extras();
-            (a, b, c, d)
+            let (a, b, c, d, e, f) = m.pbr_extras();
+            (a, b, c, d, e, f)
         } else {
             let e = &data.pbr_extras;
-            (e.pack().0, e.pack().1, e.pack().2, e.pack().3)
+            (
+                e.pack().0,
+                e.pack().1,
+                e.pack().2,
+                e.pack().3,
+                e.pack().4,
+                e.pack().5,
+            )
         };
         uniform.pbr_extras = extras.0;
         uniform.pbr_extras2 = extras.1;
         uniform.pbr_extras3 = extras.2;
         uniform.pbr_extras4 = extras.3;
+        uniform.pbr_extras5 = extras.4;
+        uniform.pbr_extras6 = extras.5;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),
             size: std::mem::size_of::<MaterialUniform>() as u64,

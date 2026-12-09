@@ -111,6 +111,16 @@ pub struct PbrExtras {
     pub emissive_strength: f32,
     /// 各向异性方向角（弧度，KHR_materials_anisotropy.anisotropyRotation）。0 = 原方向。
     pub anisotropy_rotation: f32,
+    /// KHR_materials_specular：specularFactor（线性，缺省 1）。
+    pub specular_factor: f32,
+    /// KHR_materials_specular：specularColorFactor（线性 RGB，缺省白）。
+    pub specular_color: [f32; 3],
+    /// KHR_materials_iridescence：iridescenceFactor（0..1，缺省 0）。
+    pub iridescence: f32,
+    /// KHR_materials_iridescence：iridescenceIOR（1..2.5，缺省 1.3）。
+    pub iridescence_ior: f32,
+    /// KHR_materials_iridescence：薄膜厚度（nm，缺省 400）。
+    pub iridescence_thickness: f32,
 }
 impl Default for PbrExtras {
     fn default() -> Self {
@@ -129,6 +139,11 @@ impl Default for PbrExtras {
             dispersion: 0.0,
             emissive_strength: 1.0,
             anisotropy_rotation: 0.0,
+            specular_factor: 1.0,
+            specular_color: [1.0, 1.0, 1.0],
+            iridescence: 0.0,
+            iridescence_ior: 1.3,
+            iridescence_thickness: 400.0,
         }
     }
 }
@@ -141,8 +156,10 @@ impl PbrExtras {
             && self.dispersion <= 0.0
             && self.emissive_strength <= 1.0
             && self.anisotropy_rotation.abs() <= 1e-6
+            && self.specular_factor <= 1.0
+            && self.iridescence <= 0.0
     }
-    pub fn pack(&self) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+    pub fn pack(&self) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
         let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
         (
             [
@@ -168,6 +185,18 @@ impl PbrExtras {
                 c(self.dispersion, 0., 1.),
                 c(self.emissive_strength, 0., 100.),
                 c(self.anisotropy_rotation, -6.2832, 6.2832),
+            ],
+            [
+                c(self.specular_factor, 0., 1.),
+                c(self.specular_color[0], 0., 1.),
+                c(self.specular_color[1], 0., 1.),
+                c(self.specular_color[2], 0., 1.),
+            ],
+            [
+                c(self.iridescence, 0., 1.),
+                c(self.iridescence_ior, 1., 2.5),
+                c(self.iridescence_thickness, 0., 1e4),
+                0.0,
             ],
         )
     }

@@ -96,6 +96,10 @@ struct Material {
     // B 级：x=thickness, y/z/w=attenuationColor；下一 vec4 x=attenuationDistance, y=dispersion, z=emissiveStrength, w=anisoRotation。
     pbr_extras3: vec4<f32>,
     pbr_extras4: vec4<f32>,
+    // KHR_materials_specular：x=factor, y/z/w=colorFactor。
+    pbr_extras5: vec4<f32>,
+    // KHR_materials_iridescence：x=factor, y=ior, z=thickness(nm)。
+    pbr_extras6: vec4<f32>,
     // 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat（0/1）。
     ext_map_flags: vec4<f32>,
 };
@@ -995,6 +999,14 @@ fn fresnel_ior(cos_theta: f32, ior: f32) -> f32 {
     return f0 + (1.0 - f0) * pow(1.0 - cos_theta, 5.0);
 }
 
+/// KHR_materials_iridescence：薄膜干涉近似。
+/// 用 cos(theta) 与厚度/ior 构造相位，输出 RGB 彩虹偏移（0..1）。
+fn iridescence_tint(cos_theta: f32, ior: f32, thickness_nm: f32) -> vec3<f32> {
+    let phase = thickness_nm * ior * cos(cos_theta * 1.5707963) * 0.0174533;
+    let rgb = vec3<f32>(0.0, 2.0943951, 4.1887902) + phase;
+    return 0.5 + 0.5 * cos(rgb);
+}
+
 /// 透射优化：屏幕 uv + NDC 深度 → 世界位置（复刻 volfog.wgsl::world_at）。
 fn world_at(uv: vec2<f32>, depth: f32) -> vec3<f32> {
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
@@ -1496,8 +1508,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ndh = clamp(dot(n, h), 0.0, 1.0);
     let vdh = clamp(dot(v, h), 0.0, 1.0);
 
-    // 绝缘体 F0 = 0.04，金属用 base color 染色
-    let f0 = mix(vec3<f32>(DIELECTRIC_F0), albedo, metallic);
+    // 绝缘体 F0 = 0.04，金属用 base color 染色；
+    // KHR_materials_specular 调整绝缘体 F0（缺省 factor=1,color=白 → 零迁移）。
+    let spec_factor = u_material.pbr_extras5.x;
+    let spec_color = clamp(u_material.pbr_extras5.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
+    let dielectric_f0 = vec3<f32>(DIELECTRIC_F0) * spec_factor * spec_color;
+    let f0 = mix(dielectric_f0, albedo, metallic);
     let f = fresnel_schlick(vdh, f0);
     let d = distribution_ggx(ndh, roughness);
     let g = geometry_smith(ndv, ndl, roughness);
@@ -1528,6 +1544,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // 各向异性分布替换同向 GGX 的 D 项（能量归一由 ax·ay 保证）。
         let aniso_weight = clamp(da / max(d, 1e-6), 0.0, 4.0);
         specular = specular * mix(1.0, aniso_weight, u_material.pbr_extras.z);
+    }
+    // KHR_materials_iridescence：薄膜干涉彩色高光，按 factor 混合进 specular。
+    if u_material.pbr_extras6.x > 0.0 && ndl > 0.0 {
+        let irid = clamp(u_material.pbr_extras6.x, 0.0, 1.0);
+        let ior = clamp(u_material.pbr_extras6.y, 1.0, 2.5);
+        let thick = clamp(u_material.pbr_extras6.z, 0.0, 1e4);
+        let tint = iridescence_tint(ndv, ior, thick);
+        specular = specular + f * d * g / (4.0 * ndv * ndl) * tint * irid;
     }
     // PBR-8 sheen：布料掠射角绒感，加在漫反射上。
     if u_material.pbr_extras2.y > 0.0 {
