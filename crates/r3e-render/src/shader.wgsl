@@ -91,6 +91,9 @@ struct Material {
     pbr_extras: vec4<f32>,
     // PBR-5~8：x=ior, y=sheen, z=sheenRough, w=sheenTint。
     pbr_extras2: vec4<f32>,
+    // B 级：x=thickness, y/z/w=attenuationColor；下一 vec4 x=attenuationDistance, y=dispersion。
+    pbr_extras3: vec4<f32>,
+    pbr_extras4: vec4<f32>,
 };
 
 @group(1) @binding(0)

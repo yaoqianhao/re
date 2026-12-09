@@ -99,24 +99,39 @@ pub struct PbrExtras {
     pub sheen_roughness: f32,
     /// 绒感色调强度 0..1。
     pub sheen_tint: f32,
+    /// B 级：厚度（世界单位），用于双界面折射与 Beer-Lambert 吸收。0 = 自动（退化为 1）。
+    pub thickness: f32,
+    /// B 级：衰减颜色（线性 RGB），光在介质中每单位厚度的透射色。缺省白 = 不吸收。
+    pub attenuation_color: [f32; 3],
+    /// B 级：衰减距离（世界单位），0 = 无限（无吸收）。
+    pub attenuation_distance: f32,
+    /// B 级：色散强度 0..1，RGB 三通道 IOR 偏移量。
+    pub dispersion: f32,
 }
 impl Default for PbrExtras {
     fn default() -> Self {
         Self { clearcoat: 0.0, clearcoat_roughness: 0.0, anisotropy: 0.0,
-            transmission: 0.0, ior: 1.5, sheen: 0.0, sheen_roughness: 0.0, sheen_tint: 0.0 }
+            transmission: 0.0, ior: 1.5, sheen: 0.0, sheen_roughness: 0.0, sheen_tint: 0.0,
+            thickness: 0.0, attenuation_color: [1.0, 1.0, 1.0],
+            attenuation_distance: 0.0, dispersion: 0.0,
+        }
     }
 }
 impl PbrExtras {
     pub fn is_neutral(&self) -> bool {
         self.clearcoat <= 0.0 && self.anisotropy <= 0.0
-            && self.transmission <= 0.0 && self.sheen <= 0.0
+            && self.transmission <= 0.0 && self.sheen <= 0.0 && self.dispersion <= 0.0
     }
-    pub fn pack(&self) -> ([f32; 4], [f32; 4]) {
+    pub fn pack(&self) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
         let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
         ([c(self.clearcoat,0.,1.), c(self.clearcoat_roughness,0.,1.),
           c(self.anisotropy,0.,1.), c(self.transmission,0.,1.)],
          [c(self.ior,1.,2.5), c(self.sheen,0.,1.),
-          c(self.sheen_roughness,0.,1.), c(self.sheen_tint,0.,1.)])
+          c(self.sheen_roughness,0.,1.), c(self.sheen_tint,0.,1.)],
+         [c(self.thickness,0.,1e4),
+          c(self.attenuation_color[0],0.,1.), c(self.attenuation_color[1],0.,1.),
+          c(self.attenuation_color[2],0.,1.)],
+         [c(self.attenuation_distance,0.,1e4), c(self.dispersion,0.,1.), 0.0, 0.0])
     }
 }
 

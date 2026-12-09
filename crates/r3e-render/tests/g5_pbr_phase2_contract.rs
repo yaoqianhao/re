@@ -21,13 +21,13 @@ fn g5_pbr_phase2_data_model() {
     assert!(CORE_SM.contains("pub fn is_neutral"));
     assert!(CORE_SM.contains("pub fn pack"));
     // 场景材质键携带扩展参数（按位，进身份）。
-    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 2]"));
+    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 4]"));
     assert!(PBR.contains("self.pbr_extras_bits == other.pbr_extras_bits"));
     assert!(PBR.contains("self.pbr_extras_bits.hash(state)"));
     // uniform 末尾两个 vec4，总长 400。
     assert!(SHADER.contains("pbr_extras: vec4<f32>"));
     assert!(SHADER.contains("pbr_extras2: vec4<f32>"));
-    assert!(PBR.contains("400"));
+    assert!(PBR.contains("432"));
     assert!(MAT.contains("m.pbr_extras()"));
 }
 

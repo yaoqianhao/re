@@ -477,9 +477,11 @@ impl MaterialCache {
         uniform.uv_transform[3] = scene_material.map(|m| m.reflect_mask()).unwrap_or(0) as f32;
         // PBR-5~8：从材质数据覆盖扩展参数（非场景材质保持全 0）。
         if let Some(m) = scene_material {
-            let (a, b) = m.pbr_extras();
+            let (a, b, c, d) = m.pbr_extras();
             uniform.pbr_extras = a;
             uniform.pbr_extras2 = b;
+            uniform.pbr_extras3 = c;
+            uniform.pbr_extras4 = d;
         }
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),

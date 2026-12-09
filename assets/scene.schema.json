@@ -1728,6 +1728,27 @@
           "format": "float",
           "type": "number"
         },
+        "attenuationColor": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "B 级：衰减颜色（线性 RGB），光在介质中每单位厚度的透射色。缺省白 = 不吸收。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "attenuationDistance": {
+          "default": 0.0,
+          "description": "B 级：衰减距离（世界单位），0 = 无限（无吸收）。",
+          "format": "float",
+          "type": "number"
+        },
         "clearcoat": {
           "default": 0.0,
           "description": "清漆层强度 0..1。0 = 关闭。",
@@ -1737,6 +1758,12 @@
         "clearcoatRoughness": {
           "default": 0.0,
           "description": "清漆层粗糙度 0..1。",
+          "format": "float",
+          "type": "number"
+        },
+        "dispersion": {
+          "default": 0.0,
+          "description": "B 级：色散强度 0..1，RGB 三通道 IOR 偏移量。",
           "format": "float",
           "type": "number"
         },
@@ -1761,6 +1788,12 @@
         "sheenTint": {
           "default": 0.0,
           "description": "绒感色调强度 0..1。",
+          "format": "float",
+          "type": "number"
+        },
+        "thickness": {
+          "default": 0.0,
+          "description": "B 级：厚度（世界单位），用于双界面折射与 Beer-Lambert 吸收。0 = 自动（退化为 1）。",
           "format": "float",
           "type": "number"
         },
