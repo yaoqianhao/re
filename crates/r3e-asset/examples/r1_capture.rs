@@ -142,21 +142,27 @@ fn has_animations(asset: &Path) -> bool {
     text.contains("\"animations\"")
 }
 
-fn camera_for(aabb: [f32; 6]) -> [f32; 7] {
+fn camera_for(_aabb: [f32; 6]) -> [f32; 7] {
+    // 统一缩放到最大边=1 的标准尺度，相机固定 —— 避免极小/极大模型
+    // 分别撞到 near/far 裁剪面（BoomBox 边长 0.02 / Fox 跨度 150 都实测空白）。
+    let half_fov = (FOV_DEG * std::f32::consts::PI / 180.0) / 2.0;
+    let d = (0.5 / half_fov.tan() * MARGIN).max(2.0);
+    [d * 0.6, d * 0.35, d, 0.0, 0.0, 0.0, FOV_DEG]
+}
+
+/// 把 AABB 中心归零、最大边归一到 1 所需的 scale 与平移。
+fn normalize_transform(aabb: [f32; 6]) -> ([f32; 3], f32) {
     let cx = (aabb[0] + aabb[3]) / 2.0;
     let cy = (aabb[1] + aabb[4]) / 2.0;
     let cz = (aabb[2] + aabb[5]) / 2.0;
-    let sx = aabb[3] - aabb[0];
-    let sy = aabb[4] - aabb[1];
-    let sz = aabb[5] - aabb[2];
-    let r = sx.max(sy).max(sz).max(1e-4) / 2.0;
-    let half_fov = (FOV_DEG * std::f32::consts::PI / 180.0) / 2.0;
-    let d = (r / half_fov.tan() * MARGIN).max(r * 2.0);
-    // [px,py,pz, tx,ty,tz, fov]
-    [cx + d * 0.6, cy + d * 0.35, cz + d, cx, cy, cz, FOV_DEG]
+    let max_edge = (aabb[3] - aabb[0])
+        .max(aabb[4] - aabb[1])
+        .max(aabb[5] - aabb[2])
+        .max(1e-6);
+    ([cx, cy, cz], 1.0 / max_edge)
 }
 
-fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7]) -> String {
+fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7], center: [f32; 3], scale: f32) -> String {
     let f = |v: f32| format!("{v:.6}");
     format!(
         r#"{{
@@ -165,7 +171,7 @@ fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7]) -> String {
  "light": {{ "direction": [0.3, 1.0, 0.4], "color": [1.0, 0.97, 0.94], "intensity": 1.5, "ambient": [0.3, 0.3, 0.34] }},
  "environment": {{ "skyZenith": [0.35,0.45,0.65], "skyHorizon": [0.6,0.62,0.68], "ground": [0.2,0.18,0.16], "intensity": 1.0 }},
  "background": [0.08, 0.1, 0.15, 1.0],
- "objects": [{{ "name": "{model}", "mesh": "asset:{asset_rel}#0", "position": [0,0,0], "scale": [1,1,1] }}]
+ "objects": [{{ "name": "{model}", "mesh": "asset:{asset_rel}#0", "position": [{}, {}, {}], "scale": [{}, {}, {}] }}]
 }}"#,
         f(cam[0]),
         f(cam[1]),
@@ -174,6 +180,12 @@ fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7]) -> String {
         f(cam[4]),
         f(cam[5]),
         f(cam[6]),
+        f(-center[0] * scale),
+        f(-center[1] * scale),
+        f(-center[2] * scale),
+        f(scale),
+        f(scale),
+        f(scale),
     )
 }
 
@@ -293,8 +305,14 @@ fn main() {
         };
 
         // 3. 生成场景
+        let (center, scale) = normalize_transform(aabb);
         let scene_path = frames_dir.join(format!("_scene_{model}.json"));
-        if fs::write(&scene_path, scene_json(model, asset_arg, cam)).is_err() {
+        if fs::write(
+            &scene_path,
+            scene_json(model, asset_arg, cam, center, scale),
+        )
+        .is_err()
+        {
             records.insert(
                 model.clone(),
                 ModelRecord {
@@ -389,6 +407,10 @@ fn main() {
             }
         }
         let _ = fs::remove_file(&scene_path);
+        if !png_ok {
+            // 失败项不留空白 PNG，避免与成功产物混淆。
+            let _ = fs::remove_file(&png);
+        }
 
         records.insert(
             model.clone(),
