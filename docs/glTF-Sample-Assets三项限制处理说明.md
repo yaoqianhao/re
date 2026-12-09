@@ -64,7 +64,7 @@ r3e.exe scene.r3e.json script.rhai --asset glTF-Sample-Assets/Models/ClearCoatCa
 3. 截图应能看到球体与车漆高光；
 4. 用 clearcoat 开/关两版截图对比（`extras.clearcoat = 0/1`），高光叶应有差异。
 
-## 限制 2：无校验回退只针对 .glb
+## 限制 2：无校验回退只针对 .glb — ✅ 已实施
 
 ### 根因
 
@@ -85,7 +85,12 @@ gltf::buffer::Source::Uri(uri) => {
 ```
 图片同理（`gltf::image::Source::Uri` 自己读文件）。所以文本 gltf 回退到无校验解析完全可行。
 
-### 处理方式（小改动）
+### 处理方式（小改动，已实施）
+
+实测中发现并修复了一个既有 bug：`decode_image` 的 URI 分支用 `std::fs::read(uri)`
+（相对 cwd），文本 gltf 的外部贴图在 gltf 所在子目录 → 读不到。已改为
+`base_dir.join(uri)`，并给 `import_materials` / `register_texture` / `decode_image`
+贯穿 `base_dir` 参数。
 
 1. 放宽回退条件：删掉 `!is_glb ||` 判断，只要 `unsupported` 就回退；
 2. 回退分支统一用 `std::fs::read(path)` + `from_slice_without_validation(&bytes)`（对 glb 和 gltf 都适用）；
@@ -93,7 +98,8 @@ gltf::buffer::Source::Uri(uri) => {
 4. 加契约：取 `ClearCoatCarPaint/glTF/ClearCoatCarPaint.gltf` 导入，断言成功且 clearcoat=1（该模型 gltf 版同样带 `KHR_materials_clearcoat`）；
 5. 全量测试 + 旧资产零迁移。
 
-**规模**：小（约 5 行代码 + 1 条契约）。
+**规模**：小（约 10 行代码 + 1 条契约）。**验收**：ClearCoatCarPaint / SheenChair 文本 gltf 均导入成功，
+贴图分别 1 / 7 张，clearcoat=1 / sheen=1；契约 4 条、双仓全量 re 2964 / Particle 301 全绿。
 
 ## 限制 3：贴图形式的扩展参数未读取
 
