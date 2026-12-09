@@ -80,10 +80,14 @@ pub fn features(frame: &RgbaFrame) -> VisualFeatures {
                 }
             }
             let i = ((dy * DW + dx) * 3) as usize;
-            if n > 0 {
-                downsampled[i] = (sum[0] / n) as u8;
-                downsampled[i + 1] = (sum[1] / n) as u8;
-                downsampled[i + 2] = (sum[2] / n) as u8;
+            if let (Some(r), Some(g), Some(b)) = (
+                sum[0].checked_div(n),
+                sum[1].checked_div(n),
+                sum[2].checked_div(n),
+            ) {
+                downsampled[i] = r as u8;
+                downsampled[i + 1] = g as u8;
+                downsampled[i + 2] = b as u8;
             }
         }
     }
@@ -191,7 +195,7 @@ mod tests {
     fn edge_density_detects_structure() {
         // 左半黑右半白：应有边缘；纯灰：无边缘。
         let mut pixels = Vec::new();
-        for y in 0..36u32 {
+        for _y in 0..36u32 {
             for x in 0..64u32 {
                 let c = if x < 32 { 0u8 } else { 255u8 };
                 pixels.extend_from_slice(&[c, c, c, 255]);
