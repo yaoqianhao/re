@@ -22,9 +22,9 @@ fn g6_opt_shaders_validate() {
 
 #[test]
 fn g6_opt_gaussian_mip() {
-    assert!(MIP_WGSL.contains("sigma: vec4<f32>"));
-    assert!(MIP_WGSL.contains("rgb * 0.4"));
-    assert!(MIP_WGSL.contains("0.15"), "5-tap 高斯四邻权重");
+    assert!(MIP_WGSL.contains("sigma_dir: vec4<f32>"));
+    assert!(MIP_WGSL.contains("rgb * 0.375"));
+    assert!(MIP_WGSL.contains("0.0625"), "5-tap 高斯权重");
     assert!(PASS.contains("size: 32"), "params buffer 扩到 32B");
     assert!(PASS.contains("0.5 + i as f32 * 0.5"), "sigma 随层增长");
 }
@@ -57,7 +57,7 @@ fn g6_opt_backface_depth_test() {
 #[test]
 fn g6_opt_zero_migration() {
     // 精确厚度仍受 transmission>0 与 material_thickness<=0 双守卫。
-    assert!(SHADER.contains("back_ndc < 0.999 && material_thickness <= 0.0"));
+    assert!(SHADER.contains("back_ndc < 0.999 && id_match && material_thickness <= 0.0"));
     // 三项都只在 has_transmission 场景执行。
     assert!(FRAME.contains("if has_transmission"));
     assert!(FRAME.contains("snapshot_mip_pass.encode"));

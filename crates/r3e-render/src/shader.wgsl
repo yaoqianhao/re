@@ -339,6 +339,7 @@ var<uniform> u_shadow: Shadow;
 struct VsIn {
     // 扩展三十六：morph 增量表按顶点下标取，所以顶点着色器需要它
     @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     // M1 起顶点带 UV（uv 原点左上，v 已由资产层做 v' = 1 - v 翻转），
@@ -376,6 +377,8 @@ struct VsOut {
     // 世界空间切线（已去掉法线分量）+ 手性，供片元着色器构造 TBN
     @location(4) world_tangent: vec3<f32>,
     @location(5) tangent_handedness: f32,
+    // object-id：全局实例序号，backface pass 用它匹配正反面。
+    @location(6) @interpolate(flat) instance_id: u32,
 };
 
 // 线性混合蒙皮：顶点先在「关节空间」里被矩阵累加，再走实例矩阵。
@@ -474,6 +477,7 @@ fn vs_main(in: VsIn) -> VsOut {
     );
 
     var out: VsOut;
+    out.instance_id = in.instance_index;
     out.clip_position = u_camera.view_proj * world;
     out.world_position = world.xyz;
     // 退化缩放（某轴 scale = 0 或 NaN）会让伴随矩阵整块归零，normalize(0) 直接产 NaN，
@@ -587,7 +591,7 @@ var scene_depth_tex: texture_depth_2d;
 @group(3) @binding(10)
 var s_transmission: sampler;
 
-// B 级升级：backface 厚度纹理（R16Float，背面 NDC 深度）。
+// B 级升级：backface 厚度纹理（RG16Float，r=背面 NDC 深度，g=object-id）。
 @group(3) @binding(11)
 var backface_depth_tex: texture_2d<f32>;
 
@@ -1599,13 +1603,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let screen_uv = in.clip_position.xy / viewport;
             // B-2 真实厚度：背面 NDC 深度 - 正面 NDC 深度，映射到世界近似厚度。
             // backface pass 只画背面；未覆盖处为 1.0（远平面），此时退回材质参数。
-            let back_ndc = textureLoad(backface_depth_tex,
-                vec2<i32>(in.clip_position.xy), 0).r;
+            let back_sample = textureLoad(backface_depth_tex,
+                vec2<i32>(in.clip_position.xy), 0).rg;
+            let back_ndc = back_sample.r;
+            // object-id 匹配：只认属于同一实例的背面；不匹配退回材质厚度。
+            let id_match = abs(back_sample.g - f32(in.instance_id)) < 0.5;
             let front_ndc = in.clip_position.z / max(in.clip_position.w, 1e-5);
             let back_world = world_at(screen_uv, back_ndc);
             let real_thickness = select(material_thickness,
                 length(back_world - in.world_position),
-                back_ndc < 0.999 && material_thickness <= 0.0);
+                back_ndc < 0.999 && id_match && material_thickness <= 0.0);
             let thickness = real_thickness;
             // 入射折射方向（世界空间），投影到屏幕做偏移。
             let refract_dir = refract(-v, n, 1.0 / ior);
@@ -1719,5 +1726,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_backface_depth(in: VsOut) -> @location(0) vec4<f32> {
     let d = in.clip_position.z / max(in.clip_position.w, 1e-5);
-    return vec4<f32>(d, 0.0, 0.0, 1.0);
+    // r = 背面深度, g = object-id（f32 精确整数到 2^24）。
+    return vec4<f32>(d, f32(in.instance_id), 0.0, 1.0);
 }

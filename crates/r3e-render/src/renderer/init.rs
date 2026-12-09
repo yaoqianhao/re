@@ -429,7 +429,7 @@ impl Renderer {
             label: Some("r3e-backface-depth"),
             size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R16Float,
+            format: wgpu::TextureFormat::Rg16Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -449,7 +449,7 @@ impl Renderer {
             label: Some("r3e-backface-placeholder"),
             size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R16Float,
+            format: wgpu::TextureFormat::Rg16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -486,7 +486,7 @@ impl Renderer {
             fragment: Some(wgpu::FragmentState {
                 module: &shader, entry_point: Some("fs_backface_depth"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::R16Float,
+                    format: wgpu::TextureFormat::Rg16Float,
                     blend: None, write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),

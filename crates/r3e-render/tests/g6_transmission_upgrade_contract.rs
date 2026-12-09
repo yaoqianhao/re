@@ -38,7 +38,7 @@ fn g6_upgrade_backface_pass() {
     assert!(SHADER.contains("fn fs_backface_depth"));
     assert!(INIT.contains("cull_mode: Some(wgpu::Face::Front)"));
     assert!(INIT.contains("r3e-backface-depth-pipeline"));
-    assert!(INIT.contains("TextureFormat::R16Float"));
+    assert!(INIT.contains("TextureFormat::Rg16Float"));
     assert!(STATE.contains("backface_depth_texture"));
     assert!(STATE.contains("backface_shadow_bind_group"));
     assert!(FRAME.contains("r3e-backface-depth-pass"));
