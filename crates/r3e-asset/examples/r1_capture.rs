@@ -137,34 +137,58 @@ fn parse_aabb(log: &str) -> Option<[f32; 6]> {
     }
 }
 
-/// dump-asset 输出含 "骨骼表:" 即为蒙皮模型。
-fn has_skin(log: &str) -> bool {
-    log.contains("骨骼表:")
-}
-
-/// 蒙皮模型：相机对准原始 AABB 中心，距离按原始包围球算（不归一化，
-/// 因为 --asset 自动 spawn 的模型在原坐标系）。
-fn camera_for_skinned(aabb: [f32; 6], back: bool) -> [f32; 7] {
+/// 相机：资产已被场景 assets 段归一化（中心归零、最大边=1），
+/// 视线沿最短轴（投影面积最大），轻微斜角避免单面剔除。
+fn camera_for_model(aabb: [f32; 6], back: bool) -> [f32; 7] {
     let cx = (aabb[0] + aabb[3]) / 2.0;
     let cy = (aabb[1] + aabb[4]) / 2.0;
     let cz = (aabb[2] + aabb[5]) / 2.0;
-    let sx = aabb[3] - aabb[0];
-    let sy = aabb[4] - aabb[1];
-    let sz = aabb[5] - aabb[2];
-    let max_edge = sx.max(sy).max(sz).max(1e-4);
-    // 对角线包围球对细长模型过远（RiggedSimple z=9.15 算出 d=15.9 导致
-    // 模型缩成一点）。改用 max_edge * 系数，从斜角看细长模型反而更清楚。
-    let d = (max_edge * 0.55).max(1.0);
+    let size = [aabb[3] - aabb[0], aabb[4] - aabb[1], aabb[5] - aabb[2]];
+    let min_edge = size.iter().cloned().fold(f32::INFINITY, f32::min);
+    let max_edge = size.iter().cloned().fold(0.0_f32, f32::max);
+    let near_cubic = max_edge / min_edge.max(1e-4) < 1.35;
+    let mut axis = 0;
+    for (i, v) in size.iter().enumerate().skip(1) {
+        if *v < size[axis] {
+            axis = i;
+        }
+    }
+    let mut proj = 0.0_f32;
+    for (i, v) in size.iter().enumerate() {
+        if i != axis {
+            proj = proj.max(*v);
+        }
+    }
+    proj = proj.max(1e-4);
+    let half_fov = (FOV_DEG * std::f32::consts::PI / 180.0) / 2.0;
+    let d = (proj / (2.0 * half_fov.tan()) * MARGIN).max(1.2);
     let sign = if back { -1.0 } else { 1.0 };
-    [
-        cx + d * 0.55,
-        cy + d * 0.3,
-        cz + d * sign,
-        cx,
-        cy,
-        cz,
-        FOV_DEG,
-    ]
+    let mut pos = [cx, cy, cz];
+    if near_cubic {
+        // 接近立方体：经典 3/4 视角（与官方 snapshot 一致）；
+        // 三轴相近时"最短轴"方向任意，俯视会丢失轮廓。
+        pos[0] += d * 0.55 * sign;
+        pos[1] += d * 0.35;
+        pos[2] += d * 0.85 * sign;
+    } else {
+        // 扁平/细长模型：沿最短轴看，投影面积最大。
+        pos[axis] += d * sign;
+        pos[(axis + 1) % 3] += d * 0.12;
+        pos[(axis + 2) % 3] += d * 0.08;
+    }
+    [pos[0], pos[1], pos[2], cx, cy, cz, FOV_DEG]
+}
+
+/// 把 AABB 中心归零、最大边归一到 1 所需的 scale 与平移。
+fn normalize_transform(aabb: [f32; 6]) -> ([f32; 3], f32) {
+    let cx = (aabb[0] + aabb[3]) / 2.0;
+    let cy = (aabb[1] + aabb[4]) / 2.0;
+    let cz = (aabb[2] + aabb[5]) / 2.0;
+    let max_edge = (aabb[3] - aabb[0])
+        .max(aabb[4] - aabb[1])
+        .max(aabb[5] - aabb[2])
+        .max(1e-4);
+    ([cx, cy, cz], 1.0 / max_edge)
 }
 
 fn has_animations(asset: &Path) -> bool {
@@ -181,48 +205,6 @@ fn has_animations(asset: &Path) -> bool {
     text.contains("\"animations\"")
 }
 
-fn camera_for(aabb: [f32; 6], back: bool) -> [f32; 7] {
-    // 模型已归一化到最大边=1。相机距离按包围球半径算；
-    // 视线方向选在**最短轴**上，避免细长模型沿视线投影成 tiny 端面
-    // （RiggedSimple z 跨 9.15，从 z 看只有一个小截面）。
-    let sx = aabb[3] - aabb[0];
-    let sy = aabb[4] - aabb[1];
-    let sz = aabb[5] - aabb[2];
-    let max_edge = sx.max(sy).max(sz).max(1e-6);
-    let n = [sx / max_edge, sy / max_edge, sz / max_edge];
-    let r = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt() / 2.0;
-    let half_fov = (FOV_DEG * std::f32::consts::PI / 180.0) / 2.0;
-    let d = (r / half_fov.tan() * MARGIN).max(2.0);
-    // 找最短轴作为视线方向（该轴投影面积最大）
-    let mut min_i = 0;
-    for i in 1..3 {
-        if n[i] < n[min_i] {
-            min_i = i;
-        }
-    }
-    let sign = if back { -1.0 } else { 1.0 };
-    let mut pos = [0.0, 0.0, 0.0];
-    pos[min_i] = d * sign;
-    // 给一点斜角，避免完全正对导致某些单面片被剔除
-    pos[(min_i + 1) % 3] += d * 0.25;
-    pos[(min_i + 2) % 3] += d * 0.15;
-    [pos[0], pos[1], pos[2], 0.0, 0.0, 0.0, FOV_DEG]
-}
-
-/// 把 AABB 中心归零、最大边归一到 1 所需的 scale 与平移。
-fn normalize_transform(aabb: [f32; 6]) -> ([f32; 3], f32) {
-    let cx = (aabb[0] + aabb[3]) / 2.0;
-    let cy = (aabb[1] + aabb[4]) / 2.0;
-    let cz = (aabb[2] + aabb[5]) / 2.0;
-    let max_edge = (aabb[3] - aabb[0])
-        .max(aabb[4] - aabb[1])
-        .max(aabb[5] - aabb[2])
-        .max(1e-6);
-    ([cx, cy, cz], 1.0 / max_edge)
-}
-
-/// 官方截图是 gif 才生成动画 GIF（如 RecursiveSkeletons 官方是 jpg，
-/// 虽然资产带动画但展示为静态图——避免无谓的 12 帧渲染）。
 fn official_is_gif(model_dir: &Path) -> bool {
     let path = model_dir.join("metadata.json");
     let Ok(bytes) = fs::read(path) else {
@@ -237,30 +219,22 @@ fn official_is_gif(model_dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn scene_json(
-    model: &str,
-    asset_rel: &str,
-    cam: [f32; 7],
-    center: [f32; 3],
-    scale: f32,
-    skinned: bool,
-) -> String {
+fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7], center: [f32; 3], scale: f32) -> String {
     let f = |v: f32| format!("{v:.6}");
-    // 蒙皮模型不能用 #0 单网格 + 手动变换（会破坏骨架绑定），
-    // 必须让 --asset 自动 spawn 整个资产。
-    let objects = if skinned {
-        String::new()
-    } else {
-        format!(
-            r#"{{ "name": "{model}", "mesh": "asset:{asset_rel}#0", "position": [{}, {}, {}], "scale": [{}, {}, {}] }}"#,
-            f(-center[0] * scale),
-            f(-center[1] * scale),
-            f(-center[2] * scale),
-            f(scale),
-            f(scale),
-            f(scale),
-        )
-    };
+    // 阶段 A4：用场景 assets 段整体归一化 + spawn 全部网格。
+    // 相机基于归一化后的 AABB（最大边=1），避免极小/极大尺度模型被裁剪。
+    let asset_abs = std::fs::canonicalize(asset_rel)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| asset_rel.to_string());
+    let assets = format!(
+        r#"{{ "path": "{asset_abs}", "scale": [{}, {}, {}], "position": [{}, {}, {}], "spawn": true }}"#,
+        f(scale),
+        f(scale),
+        f(scale),
+        f(-center[0] * scale),
+        f(-center[1] * scale),
+        f(-center[2] * scale),
+    );
     format!(
         r#"{{
  "name": "R1 {model}",
@@ -268,7 +242,8 @@ fn scene_json(
  "light": {{ "direction": [0.3, 1.0, 0.4], "color": [1.0, 0.97, 0.94], "intensity": 1.5, "ambient": [0.3, 0.3, 0.34] }},
  "environment": {{ "skyZenith": [0.35,0.45,0.65], "skyHorizon": [0.6,0.62,0.68], "ground": [0.2,0.18,0.16], "intensity": 1.0 }},
  "background": [0.08, 0.1, 0.15, 1.0],
- "objects": [{objects}]
+ "assets": [{assets}],
+ "objects": []
 }}"#,
         f(cam[0]),
         f(cam[1]),
@@ -376,15 +351,18 @@ fn main() {
 
         // 2. dump-asset 读 AABB
         let dump = run_r3e(&root, &["--dump-asset", asset_arg], 60);
-        let skinned = dump.as_ref().map(|l| has_skin(l)).unwrap_or(false);
         let (aabb, cam) = match dump.as_ref().ok().and_then(|l| parse_aabb(l)) {
             Some(a) => {
-                let c = if skinned {
-                    camera_for_skinned(a, false)
-                } else {
-                    camera_for(a, false)
-                };
-                (a, c)
+                let (c, sc) = normalize_transform(a);
+                let norm = [
+                    (a[0] - c[0]) * sc,
+                    (a[1] - c[1]) * sc,
+                    (a[2] - c[2]) * sc,
+                    (a[3] - c[0]) * sc,
+                    (a[4] - c[1]) * sc,
+                    (a[5] - c[2]) * sc,
+                ];
+                (a, camera_for_model(norm, false))
             }
             None => {
                 records.insert(
@@ -408,7 +386,7 @@ fn main() {
         let scene_path = frames_dir.join(format!("_scene_{model}.json"));
         if fs::write(
             &scene_path,
-            scene_json(model, asset_arg, cam, center, scale, skinned),
+            scene_json(model, asset_arg, cam, center, scale),
         )
         .is_err()
         {
@@ -441,8 +419,6 @@ fn main() {
             &[
                 &scene_rel,
                 "assets/quality/stage3/pbr_noop.rhai",
-                "--asset",
-                asset_arg,
                 "--window-size",
                 &size,
                 "--capture-frame",
@@ -459,8 +435,7 @@ fn main() {
             None
         } else {
             eprintln!(
-                "  静态图失败: skinned={} cam={:?} cap_err={:?} size={:?}",
-                skinned,
+                "  静态图失败: cam={:?} cap_err={:?} size={:?}",
                 cam,
                 cap.as_ref().err(),
                 fs::metadata(&png).ok().map(|m| m.len())
@@ -471,15 +446,20 @@ fn main() {
 
         // Fallback：正面空白时（平面模型背面剔除），翻到 -z 侧重试一次。
         if !png_ok_flag {
-            let back_cam = if skinned {
-                camera_for_skinned(aabb, true)
-            } else {
-                camera_for(aabb, true)
-            };
+            let (c, sc) = normalize_transform(aabb);
+            let norm = [
+                (aabb[0] - c[0]) * sc,
+                (aabb[1] - c[1]) * sc,
+                (aabb[2] - c[2]) * sc,
+                (aabb[3] - c[0]) * sc,
+                (aabb[4] - c[1]) * sc,
+                (aabb[5] - c[2]) * sc,
+            ];
+            let back_cam = camera_for_model(norm, true);
             let back_scene = frames_dir.join(format!("_scene_back_{model}.json"));
             if fs::write(
                 &back_scene,
-                scene_json(model, asset_arg, back_cam, center, scale, skinned),
+                scene_json(model, asset_arg, back_cam, center, scale),
             )
             .is_ok()
             {
@@ -493,8 +473,6 @@ fn main() {
                     &[
                         &back_rel,
                         "assets/quality/stage3/pbr_noop.rhai",
-                        "--asset",
-                        asset_arg,
                         "--window-size",
                         &size,
                         "--capture-frame",
@@ -525,8 +503,6 @@ fn main() {
                     &[
                         &scene_rel,
                         "assets/quality/stage3/pbr_noop.rhai",
-                        "--asset",
-                        asset_arg,
                         "--window-size",
                         "640x360",
                         "--capture-frame",
@@ -536,9 +512,11 @@ fn main() {
                     ],
                     120,
                 );
+                // GIF 帧是 640x360（静态图 1280x720），体积约为 1/4；
+                // 阈值按该分辨率下调，避免把有效动画帧误判为空白。
                 let frame_ok = frame.is_file()
                     && fs::metadata(&frame)
-                        .map(|m| m.len() > 15000)
+                        .map(|m| m.len() > 5000)
                         .unwrap_or(false);
                 if r.is_err() || !frame_ok {
                     eprintln!(
