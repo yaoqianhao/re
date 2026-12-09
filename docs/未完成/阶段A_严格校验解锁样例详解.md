@@ -175,3 +175,40 @@ pub struct Target {
 - BoxAnimated / MetalRoughSpheresNoTextures / NodePerformanceTest → A4 工具侧截图问题
 
 `verify` 十门全绿。
+
+
+---
+
+## 5. 阶段 A4：相机取景贴合官方 snapshot（提交 9c5c4e6）
+
+### 5.1 根因
+
+R1 抓取工具的  只画 （第一个网格），但相机按**全部网格 AABB 并集**算。
+多网格资产因此画面残缺；极小尺度模型（BoomBox 0.02、MetalRoughSpheres 0.0007）
+因未归一化，相机距离小于 znear=0.05 被近平面裁剪，画面空白。
+
+### 5.2 修复
+
+1. **场景 assets 段整体归一化 + 全网格 spawn**： 把资产归一到
+   中心原点、最大边=1；不再只画 ，保留全部网格与原始相对布局
+2. **相机按归一化 AABB 选视线轴**：近立方体（max/min<1.35）用经典 3/4 视角；
+   扁平/细长（如圆环、球体阵列）沿最短轴俯视/侧视
+3. **GIF 帧阈值按 640x360 下调** 15000→5000（静态图 1280x720 保持 25000）
+
+### 5.3 效果
+
+| 指标 | A4 前 | A4 后 |
+|---|---|---|
+| R1 成功 | 148 | **151** |
+| GIF | 8 | **13** |
+| 失败 | 5 | **2**（仅阶段 D 两项） |
+
+关键样例取景：
+- NodePerformanceTest：完整圆环居中俯视，与官方一致
+- MetalRoughSpheresNoTextures：7×6 球阵完整居中
+- AnimatedColorsCube：4 个立方体全可见
+- BoomBox：标准 3/4 视角，提手/天线/网罩可辨
+- CubeVisibility：红/绿/蓝三立方体清晰
+
+与官方的剩余差异：MetalRoughSpheres 官方为正视平视，本工具为斜俯视（球阵无重叠 issue，
+但角度不同）；背景色为工具统一深蓝灰，非逐模型匹配。不影响画面完整可辨的目标。
