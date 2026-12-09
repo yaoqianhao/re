@@ -27,7 +27,7 @@ fn g5_pbr_phase2_data_model() {
     // uniform 末尾两个 vec4，总长 400。
     assert!(SHADER.contains("pbr_extras: vec4<f32>"));
     assert!(SHADER.contains("pbr_extras2: vec4<f32>"));
-    assert!(PBR.contains("432"));
+    assert!(PBR.contains("448"));
     assert!(MAT.contains("m.pbr_extras()"));
 }
 

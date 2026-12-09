@@ -422,7 +422,6 @@ impl Renderer {
                         uniform: &self.shadow_uniform, lights: &self.lights_buffer,
                         local_view: &self.local_shadow_view, local_uniform: &self.local_shadow_uniform,
                         scene_color: &self.scene_snapshot_view,
-                        scene_depth: &self.trans_depth_placeholder,
                         trans_sampler: &self.trans_sampler,
                         backface_depth: &self.backface_depth_view,
                     },

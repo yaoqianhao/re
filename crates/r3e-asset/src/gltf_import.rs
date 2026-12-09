@@ -415,6 +415,24 @@ fn build_nodes(document: &gltf::Document, parents: &[Option<usize>]) -> Vec<Node
     nodes
 }
 
+/// 从 KHR 扩展 JSON 里取某个贴图槽的 texture index 并登记。
+fn ext_texture_by_json(
+    document: &gltf::Document,
+    value: Option<&serde_json::Value>,
+    key: &str,
+    textures: &mut Vec<TextureInfo>,
+    decoded: &mut HashMap<usize, u32>,
+    buffers: &[Vec<u8>],
+    base_dir: &Path,
+) -> Option<u32> {
+    let idx = value?
+        .get(key)?
+        .get("index")?
+        .as_u64()? as usize;
+    let texture = document.textures().nth(idx)?;
+    register_texture(textures, decoded, Some(texture), buffers, base_dir)
+}
+
 /// 材质 + 贴图。贴图下标以 `AssetEntry::textures` 为准，同一 image 只解码一次。
 fn import_materials(
     document: &gltf::Document,
@@ -445,6 +463,10 @@ fn import_materials(
             ao_is_packed: false,
             alpha_cutoff: 0.0,
             pbr_extras: parse_pbr_extras(&material),
+            ext_transmission_texture: None,
+            ext_thickness_texture: None,
+            ext_anisotropy_texture: None,
+            ext_clearcoat_texture: None,
         };
 
         // glTF 的贴图槽位是显式字段（不像 FBX 靠槽名猜），逐个登记即可。
@@ -508,6 +530,25 @@ fn import_materials(
                 info.textures.push(tex.clone());
             }
         }
+        // 扩展贴图：优先用 gltf typed API（transmission/volume），
+        // 其余走 extension_value 手动取 texture index。
+        info.ext_transmission_texture = material.transmission()
+            .and_then(|t| t.transmission_texture())
+            .and_then(|ti| register_texture(&mut textures, &mut decoded, Some(ti.texture()), buffers, base_dir))
+            .or_else(|| ext_texture_by_json(document, material.extension_value("KHR_materials_transmission"),
+                "transmissionTexture", &mut textures, &mut decoded, buffers, base_dir));
+        info.ext_thickness_texture = material.volume()
+            .and_then(|v| v.thickness_texture())
+            .and_then(|ti| register_texture(&mut textures, &mut decoded, Some(ti.texture()), buffers, base_dir))
+            .or_else(|| ext_texture_by_json(document, material.extension_value("KHR_materials_volume"),
+                "thicknessTexture", &mut textures, &mut decoded, buffers, base_dir));
+        info.ext_anisotropy_texture = ext_texture_by_json(document,
+            material.extension_value("KHR_materials_anisotropy"), "anisotropyTexture",
+            &mut textures, &mut decoded, buffers, base_dir);
+        info.ext_clearcoat_texture = ext_texture_by_json(document,
+            material.extension_value("KHR_materials_clearcoat"), "clearcoatTexture",
+            &mut textures, &mut decoded, buffers, base_dir);
+
         // AO 合并：register_texture 按 image_index 去重，ORM 合并图被两个槽位引用时
         // roughness 与 occlusion 会得到相同下标 → shader 可复用那次采样读 R 通道。
         info.ao_is_packed = match (info.roughness_texture, info.occlusion_texture) {

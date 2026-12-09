@@ -167,6 +167,12 @@ pub struct MaterialInfo {
     pub alpha_cutoff: f32,
     /// glTF `KHR_materials_*` 扩展解析出的 PBR 参数（缺省中性，旧资产零迁移）。
     pub pbr_extras: r3e_core::scene_material::PbrExtras,
+    /// 扩展贴图槽：transmission / thickness / anisotropy / clearcoat（各一个）。
+    /// 值是 `AssetEntry::textures` 下标；缺省 None 保持旧资产逐像素一致。
+    pub ext_transmission_texture: Option<u32>,
+    pub ext_thickness_texture: Option<u32>,
+    pub ext_anisotropy_texture: Option<u32>,
+    pub ext_clearcoat_texture: Option<u32>,
 }
 
 /// 网格内的一个材质分区（连续三角形段）。
@@ -1086,6 +1092,10 @@ fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path) -> Materi
         ao_is_packed: false,
         alpha_cutoff: 0.0,
         pbr_extras: r3e_core::scene_material::PbrExtras::default(),
+        ext_transmission_texture: None,
+        ext_thickness_texture: None,
+        ext_anisotropy_texture: None,
+        ext_clearcoat_texture: None,
     }
 }
 

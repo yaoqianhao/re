@@ -352,6 +352,10 @@ impl SceneMaterialDecl {
         crate::mesh::MaterialData {
             name: self.name.clone(),
             pbr_extras: self.extras,
+            ext_transmission_texture: None,
+            ext_thickness_texture: None,
+            ext_anisotropy_texture: None,
+            ext_clearcoat_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             metallic: self.metallic,
             roughness: self.roughness,

@@ -189,6 +189,10 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
     MaterialData {
         name: info.name.clone(),
         pbr_extras: info.pbr_extras.clone(),
+        ext_transmission_texture: info.ext_transmission_texture.map(|i| (asset, i)),
+        ext_thickness_texture: info.ext_thickness_texture.map(|i| (asset, i)),
+        ext_anisotropy_texture: info.ext_anisotropy_texture.map(|i| (asset, i)),
+        ext_clearcoat_texture: info.ext_clearcoat_texture.map(|i| (asset, i)),
         base_color: info.base_color,
         metallic: info.metallic,
         roughness: info.roughness,

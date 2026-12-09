@@ -326,7 +326,6 @@ impl Renderer {
                 local_view: &self.local_shadow_view,
                 local_uniform: &self.local_shadow_uniform,
                 scene_color: &self.trans_white_view,
-                scene_depth: &self.trans_depth_placeholder,
                 trans_sampler: &self.trans_sampler,
                 backface_depth: &self.backface_depth_view,
             },

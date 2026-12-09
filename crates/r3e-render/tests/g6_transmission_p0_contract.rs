@@ -18,8 +18,8 @@ fn g6_p0_bindings_declared() {
     // shader 侧：group 3 的 8/9/10 三个新绑定。
     assert!(SHADER.contains("@group(3) @binding(8)"));
     assert!(SHADER.contains("var scene_color_tex: texture_2d<f32>;"));
-    assert!(SHADER.contains("@group(3) @binding(9)"));
-    assert!(SHADER.contains("var scene_depth_tex: texture_depth_2d;"));
+    // binding 9 (scene_depth_tex) 从未采样，限制3实施时删除以腾出 sampled texture 槽位。
+    assert!(!SHADER.contains("var scene_depth_tex: texture_depth_2d;"));
     assert!(SHADER.contains("@group(3) @binding(10)"));
     assert!(SHADER.contains("var s_transmission: sampler;"));
     // P0 阶段只声明不使用 → 零迁移。
@@ -31,20 +31,21 @@ fn g6_p0_layout_and_resources() {
     // CPU layout 三条目。
     let layout = &INIT[INIT.find("let shadow_layout").unwrap()
         ..INIT.find("let lights_buffer").unwrap()];
-    for b in ["binding: 8", "binding: 9", "binding: 10"] {
+    for b in ["binding: 8", "binding: 10"] {
         assert!(layout.contains(b), "layout 缺少 {b}");
     }
+    assert!(!layout.contains("binding: 9"), "scene_depth 死绑定已移除");
     assert!(layout.contains("TextureSampleType::Float { filterable: true }"));
-    assert!(layout.contains("TextureSampleType::Depth"));
     assert!(layout.contains("SamplerBindingType::Filtering"));
     // placeholder 资源与 bind group 条目。
     assert!(INIT.contains("create_depth_placeholder"));
     assert!(INIT.contains("create_white_texture(&device)"));
     let bg = &BUFFERS[BUFFERS.find("fn create_shadow_bind_group").unwrap()
         ..BUFFERS.find("pub(crate) fn create_depth_placeholder").unwrap()];
-    for b in ["binding: 8", "binding: 9", "binding: 10"] {
+    for b in ["binding: 8", "binding: 10"] {
         assert!(bg.contains(b), "bind group 缺少 {b}");
     }
+    assert!(!bg.contains("binding: 9"), "scene_depth 死绑定已移除");
     assert!(BUFFERS.contains("pub(crate) fn create_depth_placeholder"));
     assert!(BUFFERS.contains("Depth32Float"));
 }

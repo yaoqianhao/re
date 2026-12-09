@@ -351,7 +351,6 @@ pub(crate) struct ShadowBindInputs<'a> {
     /// P0 透射采样资源：场景颜色快照 / 场景深度 / 采样器。
     /// 缺省传 placeholder（白图 + 零深度 + linear），零迁移。
     pub(crate) scene_color: &'a wgpu::TextureView,
-    pub(crate) scene_depth: &'a wgpu::TextureView,
     pub(crate) trans_sampler: &'a wgpu::Sampler,
     /// B 级升级：backface 厚度纹理。
     pub(crate) backface_depth: &'a wgpu::TextureView,
@@ -398,10 +397,6 @@ pub(crate) fn create_shadow_bind_group(
             wgpu::BindGroupEntry {
                 binding: 8,
                 resource: wgpu::BindingResource::TextureView(inputs.scene_color),
-            },
-            wgpu::BindGroupEntry {
-                binding: 9,
-                resource: wgpu::BindingResource::TextureView(inputs.scene_depth),
             },
             wgpu::BindGroupEntry {
                 binding: 10,

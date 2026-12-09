@@ -258,16 +258,6 @@ impl Renderer {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
-                    binding: 9,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
                     binding: 10,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
@@ -460,7 +450,7 @@ impl Renderer {
                 view: &shadow_view, sampler: &shadow_sampler,
                 uniform: &shadow_uniform_buffer, lights: &lights_buffer,
                 local_view: &local_shadow_view, local_uniform: &local_shadow_uniform,
-                scene_color: &trans_white_view, scene_depth: &trans_depth_placeholder,
+                scene_color: &trans_white_view,
                 trans_sampler: &trans_sampler, backface_depth: &backface_placeholder_view,
             },
         );
@@ -518,7 +508,6 @@ impl Renderer {
                 local_view: &local_shadow_view,
                 local_uniform: &local_shadow_uniform,
                 scene_color: &trans_white_view,
-                scene_depth: &trans_depth_placeholder,
                 trans_sampler: &trans_sampler,
                 backface_depth: &backface_depth_view,
             },

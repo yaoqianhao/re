@@ -79,6 +79,8 @@ pub struct MaterialUniform {
     pub pbr_extras3: [f32; 4],
     /// B 级：x=attenuationDistance, y=dispersion, zw 保留。
     pub pbr_extras4: [f32; 4],
+    /// 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat。
+    pub ext_map_flags: [f32; 4],
 }
 
 /// 把场景材质的动画声明打包成 12 个通道（D1；D2+ 接线时用）。
@@ -388,6 +390,7 @@ impl MaterialUniform {
             pbr_extras2: [1.5, 0.0, 0.0, 0.0], // ior=1.5 缺省
             pbr_extras3: [0.0, 1.0, 1.0, 1.0], // attenuationColor=white 缺省
             pbr_extras4: [0.0; 4],
+            ext_map_flags: [0.0; 4],
             // y = RIM 强度（0 关闭），z = RIM 幂次。第二道收敛与
             // scene_material::sanitize_rim_* 同口径，绕过文档层也不会收到 NaN。
             // RIM 关闭（强度=0）时 y/z 都写 0，保持 alpha 保留位全 0 的旧契约；
@@ -685,6 +688,10 @@ impl SceneMaterialKey {
         MaterialData {
             name: String::new(),
             pbr_extras: Default::default(),
+            ext_transmission_texture: None,
+            ext_thickness_texture: None,
+            ext_anisotropy_texture: None,
+            ext_clearcoat_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             metallic: params.metallic,
             roughness: params.roughness,
@@ -779,7 +786,7 @@ mod tests {
     /// 平铺倍率或裁剪阈值会静默变成 0。
     #[test]
     fn uniform_layout_matches_shader() {
-        assert_eq!(std::mem::size_of::<MaterialUniform>(), 432);
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 448);
         assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
         let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false);
         let base = &uniform as *const MaterialUniform as usize;

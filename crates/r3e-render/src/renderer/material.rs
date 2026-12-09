@@ -189,6 +189,14 @@ impl MaterialCache {
                         view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
+                // 扩展贴图（KHR_materials_*）：transmission / thickness / anisotropy / clearcoat。
+                wgpu::BindGroupLayoutEntry {
+                    binding: 14, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
             ],
         });
 
@@ -412,6 +420,11 @@ impl MaterialCache {
             TextureColorSpace::Srgb,
             self.white.clone(),
         );
+        // KHR transmissionTexture：灰度数据图，未挂时绑白图、flag=0 不采样。
+        let (ext_trans_view, ext_trans_flag) = self.resolve_pbr_map(
+            device, queue, data.ext_transmission_texture, library,
+            TextureColorSpace::Linear, self.white.clone());
+        let ext_map_flags = [if ext_trans_flag { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0];
         let maps = PbrMapFlags {
             normal: normal_map,
             roughness: roughness_map,
@@ -475,6 +488,8 @@ impl MaterialCache {
         // 非场景材质（Default / Asset / Surface）mask=0 → 不参与名过滤。
         let mut uniform = uniform;
         uniform.uv_transform[3] = scene_material.map(|m| m.reflect_mask()).unwrap_or(0) as f32;
+        // 扩展贴图挂载标志：资产材质从 MaterialData 解析，场景材质暂无扩展贴图 → 全 0。
+        uniform.ext_map_flags = ext_map_flags;
         // PBR-5~8：扩展参数优先取场景材质 key（场景 JSON 的 materials[].extras），
         // 否则回退到资产导入得到的 MaterialData.pbr_extras（glTF KHR_materials_*）。
         // 两条路径都缺省中性，旧资产逐字节一致。
@@ -556,6 +571,9 @@ impl MaterialCache {
                 },
                 wgpu::BindGroupEntry {
                     binding: 13, resource: wgpu::BindingResource::TextureView(&self.planar_views[3]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14, resource: wgpu::BindingResource::TextureView(&ext_trans_view),
                 },
             ],
         });

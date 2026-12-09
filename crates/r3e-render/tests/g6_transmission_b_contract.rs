@@ -24,7 +24,7 @@ fn g6_b_data_model() {
     assert!(CORE.contains("-> ([f32; 4], [f32; 4], [f32; 4], [f32; 4])"));
     assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 4]"));
     assert!(PBR.contains("pub fn has_transmission"));
-    assert!(PBR.contains("432")); // MaterialUniform 400→432B
+    assert!(PBR.contains("448")); // MaterialUniform 400→432→448B
 }
 
 #[test]

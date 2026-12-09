@@ -306,6 +306,12 @@ pub struct MaterialData {
     pub name: String,
     /// glTF `KHR_materials_*` 扩展参数（缺省中性，旧资产零迁移）。
     pub pbr_extras: crate::scene_material::PbrExtras,
+    /// 扩展贴图槽（transmission / thickness / anisotropy / clearcoat）。
+    /// `(AssetId, textureIndex)`，缺省 None 保持旧资产逐像素一致。
+    pub ext_transmission_texture: Option<(AssetId, u32)>,
+    pub ext_thickness_texture: Option<(AssetId, u32)>,
+    pub ext_anisotropy_texture: Option<(AssetId, u32)>,
+    pub ext_clearcoat_texture: Option<(AssetId, u32)>,
     /// 线性 base color（与贴图相乘的染色因子）。
     pub base_color: [f32; 4],
     pub metallic: f32,
@@ -360,6 +366,10 @@ impl Default for MaterialData {
         Self {
             name: String::new(),
             pbr_extras: crate::scene_material::PbrExtras::default(),
+            ext_transmission_texture: None,
+            ext_thickness_texture: None,
+            ext_anisotropy_texture: None,
+            ext_clearcoat_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             metallic: 0.0,
             roughness: 0.6,

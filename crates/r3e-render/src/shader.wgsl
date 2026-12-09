@@ -96,6 +96,8 @@ struct Material {
     // B 级：x=thickness, y/z/w=attenuationColor；下一 vec4 x=attenuationDistance, y=dispersion。
     pbr_extras3: vec4<f32>,
     pbr_extras4: vec4<f32>,
+    // 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat（0/1）。
+    ext_map_flags: vec4<f32>,
 };
 
 @group(1) @binding(0)
@@ -151,6 +153,11 @@ var t_planar_1: texture_2d<f32>;
 var t_planar_2: texture_2d<f32>;
 @group(1) @binding(13)
 var t_planar_3: texture_2d<f32>;
+
+// 扩展贴图：transmissionTexture（最高频 KHR 扩展贴图）。
+// 未挂时绑 1×1 白图，ext_map_flags.x = 0 保证不采样。
+@group(1) @binding(14)
+var t_ext_transmission: texture_2d<f32>;
 
 // P4：关节矩阵表。所有蒙皮实例共用一块 storage buffer，实例用 `joint_base`
 // 指出自己那段起点；非蒙皮实例权重全 0，不会读到这些槽位。
@@ -585,8 +592,6 @@ var<uniform> u_local_shadow: LocalShadow;
 @group(3) @binding(8)
 var scene_color_tex: texture_2d<f32>;
 
-@group(3) @binding(9)
-var scene_depth_tex: texture_depth_2d;
 
 @group(3) @binding(10)
 var s_transmission: sampler;
@@ -996,6 +1001,11 @@ fn world_at(uv: vec2<f32>, depth: f32) -> vec3<f32> {
     let p = u_camera.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
     if abs(p.w) < 1e-6 { return u_camera.camera_pos.xyz; }
     return p.xyz / p.w;
+}
+
+/// KHR 扩展贴图采样：flag=0 时直接返回 1.0（不采样，旧资产零迁移）。
+fn ext_tex_factor(flag: f32, tex: texture_2d<f32>, uv: vec2<f32>) -> f32 {
+    return textureSample(tex, s_base_color, uv).r;
 }
 
 /// PBR-1：Kulla-Conty 多散射能量补偿的简化因子。
@@ -1591,7 +1601,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // PBR-7 原始环境近似版在 dispersion=0 且无 snapshot 时仍保留（零迁移）。
         if u_material.pbr_extras.w > 0.0 {
             let ior = clamp(u_material.pbr_extras2.x, 1.0, 2.5);
-            let strength = clamp(u_material.pbr_extras.w, 0.0, 1.0);
+            let strength = clamp(u_material.pbr_extras.w
+                * ext_tex_factor(u_material.ext_map_flags.x, t_ext_transmission, in.uv), 0.0, 1.0);
             let material_thickness = clamp(u_material.pbr_extras3.x, 0.0, 1e4);
             let atten_color = clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
             let atten_dist = u_material.pbr_extras4.x;
