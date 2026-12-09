@@ -32,6 +32,7 @@ pub mod gltf_import;
 pub(crate) mod gltf_instancing;
 pub(crate) mod gltf_material_extras;
 pub(crate) mod gltf_primitive;
+pub(crate) mod gltf_strict_repair;
 pub mod importer;
 pub mod texture_import;
 pub mod visual_metrics;

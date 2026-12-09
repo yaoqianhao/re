@@ -218,15 +218,8 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let gltf = match gltf::Gltf::open(path) {
         Ok(g) => g,
         Err(strict_err) => {
-            // 未知扩展（clearcoat/sheen/anisotropy 等 gltf 1.4 不认识）时回退到
-            if !strict_err.to_string().contains("Unsupported extension") {
-                return Err(load_error(path, format!("glTF 解析失败: {strict_err}")));
-            }
-            let bytes = std::fs::read(path)
-                .map_err(|e| load_error(path, format!("读取 glTF 文件失败: {e}")))?;
-            log::warn!("glTF: 未知扩展，跳过严格校验并手动解析: {strict_err}");
-            gltf::Gltf::from_slice_without_validation(&bytes)
-                .map_err(|e| load_error(path, format!("glTF 解析失败（无校验回退）: {e}")))?
+            crate::gltf_strict_repair::load_after_strict_failure(path, &strict_err.to_string())
+                .map_err(|e| load_error(path, e))?
         }
     };
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
