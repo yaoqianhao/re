@@ -1,0 +1,74 @@
+{
+ "name": "L1 TransmissionTest",
+ "camera": {
+  "position": [
+   0.0,
+   1.5,
+   6.0
+  ],
+  "target": [
+   0.0,
+   1.2,
+   0.0
+  ],
+  "fov": 50.0
+ },
+ "light": {
+  "direction": [
+   0.3,
+   1.0,
+   0.4
+  ],
+  "color": [
+   1.0,
+   0.97,
+   0.94
+  ],
+  "intensity": 1.5,
+  "ambient": [
+   0.25,
+   0.25,
+   0.28
+  ]
+ },
+ "environment": {
+  "skyZenith": [
+   0.35,
+   0.45,
+   0.65
+  ],
+  "skyHorizon": [
+   0.6,
+   0.62,
+   0.68
+  ],
+  "ground": [
+   0.2,
+   0.18,
+   0.16
+  ],
+  "intensity": 1.0
+ },
+ "background": [
+  0.08,
+  0.1,
+  0.15,
+  1.0
+ ],
+ "objects": [
+  {
+   "name": "TransmissionTest",
+   "mesh": "asset:glTF-Sample-Assets/Models/TransmissionTest/glTF-Binary/TransmissionTest.glb#0",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.5,
+    1.5,
+    1.5
+   ]
+  }
+ ]
+}

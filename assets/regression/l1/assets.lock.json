@@ -1,0 +1,13 @@
+{
+  "sampleAssets": {
+    "repository": "KhronosGroup/glTF-Sample-Assets",
+    "commit": "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
+    "variant": "glTF-Binary"
+  },
+  "models": [
+    "ClearCoatCarPaint",
+    "TransmissionTest",
+    "Avocado"
+  ],
+  "note": "本地素材源不入版本库；更新 commit 后需重新生成全部 baseline。"
+}
