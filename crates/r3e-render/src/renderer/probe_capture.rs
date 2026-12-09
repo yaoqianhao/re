@@ -336,7 +336,7 @@ impl ProbeCapturePass {
             pass.set_bind_group(0, &self.camera_bind_groups[face], &[]);
             pass.set_bind_group(2, &renderer.joint_bind_group, &[]);
             pass.set_bind_group(3, &renderer.shadow_bind_group, &[]);
-            renderer.draw_group_range(&mut pass, groups, false, false);
+            renderer.draw_group_range(&mut pass, groups, false, false, false);
         }
     }
 

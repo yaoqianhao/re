@@ -328,7 +328,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             pass.set_bind_group(2, &self.joint_bind_group, &[]);
             pass.set_bind_group(3, &self.backface_shadow_bind_group, &[]);
-            self.draw_group_range(&mut pass, &groups[transparent_start..], false, false);
+            self.draw_group_range(&mut pass, &groups[transparent_start..], false, false, false);
         }
 
         let (transparent_draws, transparent_instances);
@@ -372,7 +372,7 @@ impl Renderer {
             pass.set_bind_group(3, &self.shadow_bind_group, &[]);
             // 不透明段：写深度、顺序无关，分组顺序即首次出现顺序
             let (opaque_draws, opaque_instances) =
-                self.draw_group_range(&mut pass, &groups[..transparent_start], false, true);
+                self.draw_group_range(&mut pass, &groups[..transparent_start], false, true, false);
 
             // M2-C03b：地形是不透明几何，插在不透明段之后、半透明段之前。
             let terrain_draws = self.draw_terrain(&mut pass);
@@ -455,7 +455,7 @@ impl Renderer {
             // 「由远及近」，这里换成不写深度的管线按同一顺序提交，混合才正确。
             pass.set_pipeline(&self.transparent_pipeline);
             let transparent =
-                self.draw_group_range(&mut pass, &groups[transparent_start..], true, true);
+                self.draw_group_range(&mut pass, &groups[transparent_start..], true, true, false);
             transparent_draws = transparent.0;
             transparent_instances = transparent.1;
             if let Some(particles) = &self.particle_pass {

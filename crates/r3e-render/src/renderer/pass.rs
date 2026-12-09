@@ -29,6 +29,7 @@ impl Renderer {
         groups: &[DrawGroup],
         transparent: bool,
         use_variants: bool,
+        keep_default_material: bool,
     ) -> (u32, u32) {
         use crate::shader_variants::VariantKey;
         let stride = std::mem::size_of::<InstanceRaw>() as u64;
@@ -63,11 +64,17 @@ impl Renderer {
                     Some(material) => MaterialKey::Scene(*material),
                     None => part.material.with_surface(*surface),
                 };
-                let Some(material) = self
-                    .material_cache
-                    .get(material_key)
-                    .or_else(|| self.material_cache.get(MaterialKey::Default))
-                else {
+                // depth-prepass 通道只用默认材质：它的 pipeline layout 是主 layout，
+                // 与变体 bind group 不兼容；原实现也是在 draw 前绑 Default 后由这里覆盖，
+                // 这里显式保持 Default 避免变体 bind group 污染。
+                let material = if keep_default_material {
+                    self.material_cache.get(MaterialKey::Default)
+                } else {
+                    self.material_cache
+                        .get(material_key)
+                        .or_else(|| self.material_cache.get(MaterialKey::Default))
+                };
+                let Some(material) = material else {
                     continue;
                 };
                 // 扩展贴图变体：按材质的 variant_key 切 pipeline。
