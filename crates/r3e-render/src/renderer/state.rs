@@ -130,6 +130,9 @@ pub struct Renderer {
     /// B 级升级：backface 厚度纹理（R16Float）与视图。
     pub(crate) backface_depth_texture: wgpu::Texture,
     pub(crate) backface_depth_view: wgpu::TextureView,
+    /// 优化2：backface pass 的深度附件（Greater 测试保留最近背面）。
+    pub(crate) backface_test_texture: wgpu::Texture,
+    pub(crate) backface_test_view: wgpu::TextureView,
     pub(crate) backface_pipeline: wgpu::RenderPipeline,
     /// backface pass 专用的 shadow bind group（binding 11 指向 placeholder，避免写读冲突）。
     pub(crate) backface_shadow_bind_group: wgpu::BindGroup,

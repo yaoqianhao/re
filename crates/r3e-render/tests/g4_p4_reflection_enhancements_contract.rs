@@ -28,7 +28,7 @@ fn g4_p4_data_model_and_zero_migration() {
     assert!(IO.contains(".reflection_enhancements"));
     // uniform 追加末尾：更新后的总长。
     assert!(UNIFORMS.contains("pub(crate) reflection_enhance: [f32; 4]"));
-    assert!(UNIFORMS.contains("1344"));
+    assert!(UNIFORMS.contains("1408"));
     assert!(INSTANCING.contains("scene.reflection_enhancements.leak_clamp"));
     assert!(INSTANCING.contains("scene.reflection_enhancements.grazing_boost"));
     assert!(INSTANCING.contains("scene.reflection_enhancements.temporal_alpha"));

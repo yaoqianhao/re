@@ -52,6 +52,8 @@ struct Camera {
     reflection_enhance: vec4<f32>,
     // PBR-1：x = 多散射, y = Burley 漫反射, z = BRDF LUT, w = 漫反射钳制。
     pbr_improve: vec4<f32>,
+    // 透射优化：view_proj 的逆矩阵（屏幕深度 → 世界坐标）。
+    inv_view_proj: mat4x4<f32>,
 };
 
 @group(0) @binding(0)
@@ -984,6 +986,14 @@ fn fresnel_ior(cos_theta: f32, ior: f32) -> f32 {
     return f0 + (1.0 - f0) * pow(1.0 - cos_theta, 5.0);
 }
 
+/// 透射优化：屏幕 uv + NDC 深度 → 世界位置（复刻 volfog.wgsl::world_at）。
+fn world_at(uv: vec2<f32>, depth: f32) -> vec3<f32> {
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let p = u_camera.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
+    if abs(p.w) < 1e-6 { return u_camera.camera_pos.xyz; }
+    return p.xyz / p.w;
+}
+
 /// PBR-1：Kulla-Conty 多散射能量补偿的简化因子。
 /// GGX 单次散射在粗糙度升高时丢失能量；用 (1 - (1-E)^2) 形式的补偿因子
 /// 把丢失部分以漫反射色回补，保持总能量不超 1。
@@ -1592,8 +1602,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let back_ndc = textureLoad(backface_depth_tex,
                 vec2<i32>(in.clip_position.xy), 0).r;
             let front_ndc = in.clip_position.z / max(in.clip_position.w, 1e-5);
-            let ndc_delta = clamp(back_ndc - front_ndc, 0.0, 1.0);
-            let real_thickness = select(material_thickness, ndc_delta * 10.0,
+            let back_world = world_at(screen_uv, back_ndc);
+            let real_thickness = select(material_thickness,
+                length(back_world - in.world_position),
                 back_ndc < 0.999 && material_thickness <= 0.0);
             let thickness = real_thickness;
             // 入射折射方向（世界空间），投影到屏幕做偏移。

@@ -23,7 +23,7 @@ fn g5_pbr_phase1_data_model_and_zero_migration() {
     assert!(CORE.contains("pub fn is_neutral"));
     assert!(IO.contains("pbr_improvements"));
     assert!(UNIFORMS.contains("pub(crate) pbr_improve: [f32; 4]"));
-    assert!(UNIFORMS.contains("1344"));
+    assert!(UNIFORMS.contains("1408"));
     // 每项都有 uniform 守卫，缺省 0 时逐像素旧路径。
     for gate in ["pbr_improve.x > 0.0", "pbr_improve.y > 0.0",
                  "pbr_improve.z > 0.0", "pbr_improve.w > 0.0"] {

@@ -91,7 +91,7 @@ impl SnapshotMipPass {
         });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-snapshot-mip-params"),
-            size: 16,
+            size: 32,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -118,7 +118,10 @@ impl SnapshotMipPass {
             let sh = (self.size.1 >> i).max(1);
             let dw = (sw >> 1).max(1);
             let dh = (sh >> 1).max(1);
-            let bits = [sw as f32, sh as f32, dw as f32, dh as f32];
+            // sigma 随 mip 层增长：0.5 + level × 0.5。
+            let sigma = 0.5 + i as f32 * 0.5;
+            let bits = [sw as f32, sh as f32, dw as f32, dh as f32,
+                        sigma, 0.0, 0.0, 0.0];
             queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&bits));
 
             let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {

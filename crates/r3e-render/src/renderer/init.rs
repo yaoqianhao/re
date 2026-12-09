@@ -434,6 +434,16 @@ impl Renderer {
             view_formats: &[],
         });
         let backface_depth_view = backface_depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // 优化2：backface 深度测试附件（Greater 保留最近背面）。
+        let backface_test_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r3e-backface-test-depth"),
+            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let backface_test_view = backface_test_texture.create_view(&wgpu::TextureViewDescriptor::default());
         // backface pass 专用：binding 11 指向 1×1 placeholder，避免写同张纹理又采样。
         let backface_placeholder = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("r3e-backface-placeholder"),
@@ -486,7 +496,13 @@ impl Renderer {
                 cull_mode: Some(wgpu::Face::Front), // 只画背面
                 ..Default::default()
             },
-            depth_stencil: None, // 不需要深度测试，只要背面深度值
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less), // WebGPU NDC z: 近=0 远=1，Less 保留最近背面
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState { count: 1, mask: !0, alpha_to_coverage_enabled: false },
             cache: None,
             multiview_mask: None,
@@ -793,6 +809,8 @@ impl Renderer {
             snapshot_mip_pass,
             backface_depth_texture,
             backface_depth_view,
+            backface_test_texture,
+            backface_test_view,
             backface_pipeline,
             backface_shadow_bind_group,
             lights_buffer,

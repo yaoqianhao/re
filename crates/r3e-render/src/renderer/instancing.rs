@@ -75,6 +75,7 @@ impl Renderer {
         ];
         let uniform = CameraUniform {
             view_proj: camera.view_projection().to_cols_array_2d(),
+            inv_view_proj: camera.view_projection().inverse().to_cols_array_2d(),
             camera_pos: [camera.position.x, camera.position.y, camera.position.z, 1.0],
             light_dir: [light.direction.x, light.direction.y, light.direction.z, 0.0],
             light_color: [light.color.x, light.color.y, light.color.z, light.intensity],
