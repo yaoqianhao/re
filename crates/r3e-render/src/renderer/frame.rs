@@ -71,33 +71,6 @@ impl Renderer {
     /// 这是**唯一**的绘制实现：窗口渲染与截图都走这里，所以截图内容与用户看到的
     /// 画面逐像素同源（阴影 / 遮蔽 / 后处理 / 文本 / UI 全部包含）。
     pub(crate) fn render_to_view(&mut self, scene: &Scene, view: &wgpu::TextureView) {
-        // P1：把上一帧已 resolve 的 HDR 颜色拷进 scene_snapshot，作为透射折射采样源。
-        // 放在帧首（此时 hdr_view 不在任何 pass 中被写），copy 合法且不影响本帧画面。
-        // 只在场景存在透射材质时执行：无透射场景零 GPU 命令、逐像素零迁移。
-        let has_transmission = scene.materials.iter().any(|m| m.extras.transmission > 0.0);
-        if has_transmission {
-            let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("r3e-scene-snapshot-copy"),
-            });
-            enc.copy_texture_to_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: self.postfx.hdr_texture(),
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.scene_snapshot,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                wgpu::Extent3d {
-                    width: self.size.0.max(1), height: self.size.1.max(1), depth_or_array_layers: 1,
-                },
-            );
-            self.queue.submit(std::iter::once(enc.finish()));
-        }
         // 扩展二十二：先把上一轮读回的深度取回来（非阻塞），再看本帧有没有金字塔可用。
         // 关闭时这里只做一次 `enabled` 判断，不 poll、不动 buffer。
         let occlusion_settings = scene.occlusion.sanitized();
@@ -363,7 +336,7 @@ impl Renderer {
                     view: &self.msaa_depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
+                        store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
                 }),
@@ -392,6 +365,53 @@ impl Renderer {
                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
             }
 
+            // B 级：不透明段画完，MSAA resolve 已完成。此时把纯背景 HDR 拷进 snapshot，
+            // 供透射折射采样（不能采到自己）。随后另开 pass 画透明/透射段。
+            let has_transmission = scene.materials.iter().any(|m| m.extras.transmission > 0.0);
+            drop(pass);
+            if has_transmission {
+                // 必须在同一个 encoder 里 copy：单独 submit 会先于主 pass 执行，
+                // 采到上一帧被后处理改写过的 HDR。
+                encoder.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: self.postfx.hdr_texture(), mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.scene_snapshot, mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d { width: self.size.0.max(1), height: self.size.1.max(1), depth_or_array_layers: 1 },
+                );
+                self.shadow_bind_group = create_shadow_bind_group(
+                    &self.device, &self.shadow_layout,
+                    ShadowBindInputs {
+                        view: &self.shadow_view, sampler: &self.shadow_sampler,
+                        uniform: &self.shadow_uniform, lights: &self.lights_buffer,
+                        local_view: &self.local_shadow_view, local_uniform: &self.local_shadow_uniform,
+                        scene_color: &self.scene_snapshot_view,
+                        scene_depth: &self.trans_depth_placeholder,
+                        trans_sampler: &self.trans_sampler,
+                    },
+                );
+            }
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("r3e-transparent-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.msaa_color_view, depth_slice: None,
+                    resolve_target: Some(self.postfx.hdr_view()),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.msaa_depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_bind_group(2, &self.joint_bind_group, &[]);
+            pass.set_bind_group(3, &self.shadow_bind_group, &[]);
             // 扩展十九：半透明段。绘制顺序已在 `prepare_instances` 里排成
             // 「由远及近」，这里换成不写深度的管线按同一顺序提交，混合才正确。
             pass.set_pipeline(&self.transparent_pipeline);

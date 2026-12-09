@@ -1,0 +1,74 @@
+//! 完全版 transmission B 级：物理折射四项 + 双 pass + 零迁移契约。
+
+const SHADER: &str = include_str!("../src/shader.wgsl");
+const FRAME: &str = include_str!("../src/renderer/frame.rs");
+const CORE: &str = include_str!("../../r3e-core/src/scene_material.rs");
+const PBR: &str = include_str!("../src/pbr.rs");
+const INST: &str = include_str!("../src/renderer/instancing.rs");
+
+#[test]
+fn g6_b_shader_validates() {
+    let m = naga::front::wgsl::parse_str(SHADER)
+        .unwrap_or_else(|e| panic!("shader 解析失败: {}", e.emit_to_string(SHADER)));
+    let mut v = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
+    v.validate(&m).unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
+}
+
+#[test]
+fn g6_b_data_model() {
+    for field in ["pub thickness: f32", "pub attenuation_color: [f32; 3]",
+                  "pub attenuation_distance: f32", "pub dispersion: f32"] {
+        assert!(CORE.contains(field), "缺少 B 级字段 {field}");
+    }
+    assert!(CORE.contains("-> ([f32; 4], [f32; 4], [f32; 4], [f32; 4])"));
+    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 4]"));
+    assert!(PBR.contains("pub fn has_transmission"));
+    assert!(PBR.contains("432")); // MaterialUniform 400→432B
+}
+
+#[test]
+fn g6_b_four_physics_features() {
+    // B-1 屏幕空间折射：用 framebuffer 坐标 / viewport 求 uv。
+    assert!(SHADER.contains("in.clip_position.xy / viewport"));
+    assert!(SHADER.contains("textureSampleLevel(scene_color_tex, s_transmission"));
+    // B-2 双界面（进/出菲涅尔）。
+    assert!(SHADER.contains("let f_in = fresnel_ior(ndv, ior)"));
+    assert!(SHADER.contains("let f_out = fresnel_ior"));
+    // B-3 Beer-Lambert 吸收。
+    assert!(SHADER.contains("var absorb = vec3<f32>(1.0)"));
+    assert!(SHADER.contains("exp(-vec3<f32>(1.0) - atten_color"));
+    // B-4 色散（RGB 三 IOR 分别采样）。
+    assert!(SHADER.contains("let spread = dispersion * 0.02"));
+    assert!(SHADER.contains("r_uv"), "色散必须分通道采样");
+    // B-5 粗糙透射 mip。
+    assert!(SHADER.contains("let trans_lod = clamp(roughness, 0.0, 1.0) * 4.0"));
+}
+
+#[test]
+fn g6_b_two_pass_and_transparent_routing() {
+    // 双 pass：opaque 结束 → copy snapshot → transparent pass。
+    assert!(FRAME.contains("drop(pass)"));
+    assert!(FRAME.contains("r3e-transparent-pass"));
+    assert!(FRAME.contains("copy_texture_to_texture"));
+    // copy 用同一 encoder（保证 resolve 后顺序）。
+    assert!(FRAME.contains("encoder.copy_texture_to_texture"));
+    assert!(!FRAME.contains("let mut enc = self.device.create_command_encoder"));
+    // 透射材质强制归入 transparent 段，避免自己写入 snapshot。
+    assert!(INST.contains("material_transmission"));
+    assert!(INST.contains("m.has_transmission()"));
+    assert!(INST.contains("|| material_transmission"));
+    // viewport 尺寸走 frame_time.yz 保留位。
+    assert!(INST.contains("self.size.0 as f32, self.size.1 as f32"));
+    assert!(SHADER.contains("u_camera.frame_time.y"));
+}
+
+#[test]
+fn g6_b_zero_migration() {
+    // 所有 B 级效果受 transmission > 0 守卫。
+    assert!(SHADER.contains("if u_material.pbr_extras.w > 0.0"));
+    // 无透射场景不 copy、不重建 bind group。
+    assert!(FRAME.contains("if has_transmission"));
+    // 深度 store 改 Store 让 transparent pass 能 load。
+    assert!(FRAME.contains("store: wgpu::StoreOp::Store,"));
+}

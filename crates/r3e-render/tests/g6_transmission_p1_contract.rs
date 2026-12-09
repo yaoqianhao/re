@@ -19,14 +19,14 @@ fn g6_p1_snapshot_resources() {
 }
 
 #[test]
-fn g6_p1_copy_at_frame_start() {
+fn g6_p1_copy_after_opaque_pass() {
     let render = &FRAME[FRAME.find("pub(crate) fn render_to_view").unwrap()..];
-    let copy = render.find("copy_texture_to_texture").expect("帧首必须有 snapshot copy");
-    let prepare = render.find("prepare_instances").expect("prepare_instances 位置");
-    assert!(copy < prepare, "copy 必须在 prepare_instances 之前（帧首）");
-    // wgpu 30 API 名。
+    let copy = render.find("copy_texture_to_texture").expect("必须有 snapshot copy");
+    let opaque_done = render.find("drop(pass)").expect("opaque pass 结束点");
+    let transparent = render.find("r3e-transparent-pass").expect("透明 pass 起点");
+    assert!(opaque_done < copy && copy < transparent,
+        "copy 必须在 opaque pass 结束之后、transparent pass 之前（B 级架构）");
     assert!(render.contains("TexelCopyTextureInfo"));
-    // 只在有透射材质时 copy：无透射场景零 GPU 命令。
     assert!(render.contains("has_transmission"));
     assert!(render.contains("m.extras.transmission > 0.0"));
 }

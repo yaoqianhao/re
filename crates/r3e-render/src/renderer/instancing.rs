@@ -125,7 +125,7 @@ impl Renderer {
             fog_volume_count: super::pack_fog_volumes(&scene.fog_volumes).0,
             fog_volumes: super::pack_fog_volumes(&scene.fog_volumes).1,
             // 动态消融：x = 场景时间（秒），material.edge.w>0 时据此自动推进阈值。
-            frame_time: [scene.time.max(0.0), 0.0, 0.0, 0.0],
+            frame_time: [scene.time.max(0.0), self.size.0 as f32, self.size.1 as f32, 0.0],
             // G4-P1：局部探针数组。data[i] = [px,py,pz,radius, intensity,lodBias,_,_]
             // → shader 的 2 个 vec4。probe_data 为空时 probe_meta.x=0 → 走旧单探针路径。
             probe_meta: [self.probe_data.len() as f32, 0.0, 0.0, 0.0],
@@ -483,7 +483,15 @@ impl Renderer {
             let mesh_alpha = *mesh_alphas
                 .entry(key.0)
                 .or_insert_with(|| self.mesh_material_alpha(key.0));
-            let transparent = transparency::is_transparent(item.color.w * mesh_alpha);
+            // B 级：有 transmission 的材质强制归入透明段——保证它不写进 scene_snapshot，
+            // 折射采样才能看到背后的真实几何而不是自己的白球。
+            let material_transmission = item
+                .key
+                .2
+                .map(|m| m.has_transmission())
+                .unwrap_or(false);
+            let transparent = transparency::is_transparent(item.color.w * mesh_alpha)
+                || material_transmission;
             // 键顺序与旧实现同构：不透明键一段、半透明键一段，各段内按首次出现
             let bucket_keys = if transparent {
                 &mut transparent_keys

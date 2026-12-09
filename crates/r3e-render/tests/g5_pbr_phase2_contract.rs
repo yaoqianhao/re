@@ -65,7 +65,7 @@ fn g5_pbr_phase2_four_brdfs() {
 fn g5_pbr_phase2_order() {
     // 各向异性/sheen 在直接光段，transmission 在环境段之后。
     let aniso = SHADER.find("PBR-6 各向异性").unwrap();
-    let trans = SHADER.find("PBR-7 transmission").unwrap();
+    let trans = SHADER.find("B 级完全版 transmission").unwrap();
     let ambient = SHADER.find("ambient_term = ambient_term * ao;").unwrap();
     assert!(aniso < trans && trans < ambient, "直接光项必须先于透射与环境合成");
 }

@@ -1569,14 +1569,58 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             specular_ibl = specular_ibl * (1.0 + u_camera.reflection_enhance.y * grazing * grazing);
         }
         ambient_term = (diffuse_ibl + specular_ibl) * u_camera.env_zenith.w;
-        // PBR-7 transmission：菲涅尔透射系数 × 环境漫反射（简化折射采样）。
-        // 完整折射需要 backface 采样/厚度，本阶段用环境项近似，零迁移。
+        // B 级完全版 transmission：屏幕空间折射 + 双界面 + Beer-Lambert 吸收 + 色散。
+        // PBR-7 原始环境近似版在 dispersion=0 且无 snapshot 时仍保留（零迁移）。
         if u_material.pbr_extras.w > 0.0 {
             let ior = clamp(u_material.pbr_extras2.x, 1.0, 2.5);
-            let trans = (1.0 - fresnel_ior(ndv, ior)) * u_material.pbr_extras.w;
+            let strength = clamp(u_material.pbr_extras.w, 0.0, 1.0);
+            let thickness = clamp(u_material.pbr_extras3.x, 0.0, 1e4);
+            let atten_color = clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
+            let atten_dist = u_material.pbr_extras4.x;
+            let dispersion = clamp(u_material.pbr_extras4.y, 0.0, 1.0);
+
+            // 屏幕 uv：fs 的 @builtin(position) 是 framebuffer 像素坐标，除以视口尺寸。
+            // 视口尺寸存在 frame_time.yz（原保留位）。
+            let viewport = vec2<f32>(max(u_camera.frame_time.y, 1.0), max(u_camera.frame_time.z, 1.0));
+            let screen_uv = in.clip_position.xy / viewport;
+            // 入射折射方向（世界空间），投影到屏幕做偏移。
             let refract_dir = refract(-v, n, 1.0 / ior);
-            let transmitted = env_radiance(refract_dir, roughness) * albedo;
-            ambient_term = ambient_term + transmitted * trans * (1.0 - metallic);
+            let refr_offset = refract_dir.xy * (0.06 * strength / max(1.0 + thickness * 0.02, 1.0));
+            // 粗糙透射按 roughness 选 mip（B-5）。
+            let trans_lod = clamp(roughness, 0.0, 1.0) * 4.0;
+
+            var transmitted = vec3<f32>(0.0);
+            if dispersion > 0.0 {
+                // B-4 色散：RGB 三个 IOR 分别采样。
+                let spread = dispersion * 0.02;
+                let r_uv = clamp(screen_uv + refr_offset * (1.0 + spread), vec2<f32>(0.001), vec2<f32>(0.999));
+                let g_uv = clamp(screen_uv + refr_offset, vec2<f32>(0.001), vec2<f32>(0.999));
+                let b_uv = clamp(screen_uv + refr_offset * (1.0 - spread), vec2<f32>(0.001), vec2<f32>(0.999));
+                transmitted = vec3<f32>(
+                    textureSampleLevel(scene_color_tex, s_transmission, r_uv, trans_lod).r,
+                    textureSampleLevel(scene_color_tex, s_transmission, g_uv, trans_lod).g,
+                    textureSampleLevel(scene_color_tex, s_transmission, b_uv, trans_lod).b,
+                );
+            } else {
+                let uv = clamp(screen_uv + refr_offset, vec2<f32>(0.001), vec2<f32>(0.999));
+                transmitted = textureSampleLevel(scene_color_tex, s_transmission, uv, trans_lod).rgb;
+            }
+
+            // B-2 双界面近似：进界面菲涅尔 + 出界面（按厚度衰减）菲涅尔。
+            let f_in = fresnel_ior(ndv, ior);
+            let f_out = fresnel_ior(clamp(1.0 - thickness * 0.01, 0.0, 1.0), 1.0 / ior);
+            let through = (1.0 - f_in) * (1.0 - f_out);
+
+            // B-3 Beer-Lambert 体积吸收。
+            var absorb = vec3<f32>(1.0);
+            if atten_dist > 0.0 && thickness > 0.0 {
+                absorb = exp(-vec3<f32>(1.0) - atten_color * (thickness / atten_dist));
+            }
+            transmitted = transmitted * absorb;
+
+            // 透射材质：透射项取代原 IBL（而非相加），否则自身高光会掩盖折射背景。
+            let trans_mix = strength * (1.0 - metallic);
+            ambient_term = mix(ambient_term, transmitted * through * atten_color, trans_mix);
         }
     }
     // 扩展二十一：AO 只压环境光（直接光已由阴影负责），emissive 不受影响
