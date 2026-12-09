@@ -31,6 +31,7 @@ pub mod air_import;
 pub mod gltf_import;
 pub mod importer;
 pub mod texture_import;
+pub mod visual_metrics;
 pub mod visual_regression;
 
 pub use air_import::{
@@ -42,6 +43,9 @@ pub use air_import::{
 pub use gltf_import::{import_glb, import_gltf, GltfImporter};
 pub use importer::{audit_entry, audit_issues, AssetImporter, FbxImporter, ImporterRegistry};
 pub use texture_import::{import_texture, ImportedTexture};
+pub use visual_metrics::{
+    compare as compare_loose, features as visual_features, load_any, LooseMetrics, VisualFeatures,
+};
 pub use visual_regression::{
     assert_png_matches, compare, compare_png, DiffReport, PixelBox, PixelDiff, RgbaFrame,
     Tolerance, VisualDiffError, DEFAULT_BAD_PIXEL_RATIO, DEFAULT_CHANNEL_DELTA, WORST_LIMIT,
