@@ -53,7 +53,7 @@ fn g6_p0_layout_and_resources() {
 fn g6_p0_no_group4() {
     // 硬约束：仍然只能 4 个 group，新绑定塞在 group 3。
     let layout = &INIT[INIT.find("let pipeline_layout").unwrap()
-        ..INIT.find("let shadow_pipeline_layout").unwrap()];
+        ..INIT.find("immediate_size: 0,").unwrap()];
     assert_eq!(layout.matches("Some(&").count(), 4, "pipeline 必须仍是 4 个 group");
     assert!(!SHADER.contains("@group(4)"));
 }

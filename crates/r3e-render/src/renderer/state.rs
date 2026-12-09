@@ -125,6 +125,14 @@ pub struct Renderer {
     /// P1：已 resolve 的 HDR 场景颜色快照（透射折射采样源）。
     pub(crate) scene_snapshot: wgpu::Texture,
     pub(crate) scene_snapshot_view: wgpu::TextureView,
+    /// snapshot mip 链生成 pass。
+    pub(crate) snapshot_mip_pass: crate::renderer::transmission_pass::SnapshotMipPass,
+    /// B 级升级：backface 厚度纹理（R16Float）与视图。
+    pub(crate) backface_depth_texture: wgpu::Texture,
+    pub(crate) backface_depth_view: wgpu::TextureView,
+    pub(crate) backface_pipeline: wgpu::RenderPipeline,
+    /// backface pass 专用的 shadow bind group（binding 11 指向 placeholder，避免写读冲突）。
+    pub(crate) backface_shadow_bind_group: wgpu::BindGroup,
     /// 扩展十五：局部光源表 uniform（1 个计数 + 16 盏灯）——随 `shadow_bind_group`
     /// 一起以 group(3) binding(4) 绑定，不单开绑定组。
     pub(crate) lights_buffer: wgpu::Buffer,

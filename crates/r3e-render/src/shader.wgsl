@@ -585,6 +585,10 @@ var scene_depth_tex: texture_depth_2d;
 @group(3) @binding(10)
 var s_transmission: sampler;
 
+// B 级升级：backface 厚度纹理（R16Float，背面 NDC 深度）。
+@group(3) @binding(11)
+var backface_depth_tex: texture_2d<f32>;
+
 // 层数上界（与 CPU 侧 MAX_LOCAL_SHADOW_LAYERS 一致，作为下标夹取的上限）
 const MAX_LOCAL_SHADOW_LAYERS: i32 = 24;
 
@@ -1574,7 +1578,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if u_material.pbr_extras.w > 0.0 {
             let ior = clamp(u_material.pbr_extras2.x, 1.0, 2.5);
             let strength = clamp(u_material.pbr_extras.w, 0.0, 1.0);
-            let thickness = clamp(u_material.pbr_extras3.x, 0.0, 1e4);
+            let material_thickness = clamp(u_material.pbr_extras3.x, 0.0, 1e4);
             let atten_color = clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
             let atten_dist = u_material.pbr_extras4.x;
             let dispersion = clamp(u_material.pbr_extras4.y, 0.0, 1.0);
@@ -1583,11 +1587,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             // 视口尺寸存在 frame_time.yz（原保留位）。
             let viewport = vec2<f32>(max(u_camera.frame_time.y, 1.0), max(u_camera.frame_time.z, 1.0));
             let screen_uv = in.clip_position.xy / viewport;
+            // B-2 真实厚度：背面 NDC 深度 - 正面 NDC 深度，映射到世界近似厚度。
+            // backface pass 只画背面；未覆盖处为 1.0（远平面），此时退回材质参数。
+            let back_ndc = textureLoad(backface_depth_tex,
+                vec2<i32>(in.clip_position.xy), 0).r;
+            let front_ndc = in.clip_position.z / max(in.clip_position.w, 1e-5);
+            let ndc_delta = clamp(back_ndc - front_ndc, 0.0, 1.0);
+            let real_thickness = select(material_thickness, ndc_delta * 10.0,
+                back_ndc < 0.999 && material_thickness <= 0.0);
+            let thickness = real_thickness;
             // 入射折射方向（世界空间），投影到屏幕做偏移。
             let refract_dir = refract(-v, n, 1.0 / ior);
             let refr_offset = refract_dir.xy * (0.06 * strength / max(1.0 + thickness * 0.02, 1.0));
             // 粗糙透射按 roughness 选 mip（B-5）。
-            let trans_lod = clamp(roughness, 0.0, 1.0) * 4.0;
+            let trans_lod = clamp(roughness, 0.0, 1.0) * 3.0; // mip 0..3
 
             var transmitted = vec3<f32>(0.0);
             if dispersion > 0.0 {
@@ -1688,4 +1701,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     return vec4<f32>(final_rgb, surface_alpha);
+}
+
+// B 级 backface 厚度 pass：只渲染透射物体背面，把 NDC 深度写进 R16Float。
+// 正面 pass 采样同一屏幕位置的背面深度，与自身正面深度相减得到真实厚度。
+@fragment
+fn fs_backface_depth(in: VsOut) -> @location(0) vec4<f32> {
+    let d = in.clip_position.z / max(in.clip_position.w, 1e-5);
+    return vec4<f32>(d, 0.0, 0.0, 1.0);
 }

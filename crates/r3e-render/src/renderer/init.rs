@@ -273,6 +273,17 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // B 级升级：backface 厚度纹理（R16Float，NDC 深度）。
+                wgpu::BindGroupLayoutEntry {
+                    binding: 11,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -401,14 +412,85 @@ impl Renderer {
         let scene_snapshot = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("r3e-scene-snapshot"),
             size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
-            mip_level_count: 1,
+            mip_level_count: crate::renderer::transmission_pass::SNAPSHOT_MIP_LEVELS,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: crate::postfx::HDR_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::STORAGE_BINDING,
             view_formats: &[],
         });
         let scene_snapshot_view = scene_snapshot.create_view(&wgpu::TextureViewDescriptor::default());
+        let snapshot_mip_pass = crate::renderer::transmission_pass::SnapshotMipPass::new(
+            &device, &scene_snapshot, (width, height),
+        );
+        // B 级升级：backface 厚度纹理（只渲染透射物体背面）。
+        let backface_depth_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r3e-backface-depth"),
+            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R16Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let backface_depth_view = backface_depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // backface pass 专用：binding 11 指向 1×1 placeholder，避免写同张纹理又采样。
+        let backface_placeholder = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r3e-backface-placeholder"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let backface_placeholder_view = backface_placeholder.create_view(&wgpu::TextureViewDescriptor::default());
+        let backface_shadow_bind_group = create_shadow_bind_group(
+            &device, &shadow_layout,
+            ShadowBindInputs {
+                view: &shadow_view, sampler: &shadow_sampler,
+                uniform: &shadow_uniform_buffer, lights: &lights_buffer,
+                local_view: &local_shadow_view, local_uniform: &local_shadow_uniform,
+                scene_color: &trans_white_view, scene_depth: &trans_depth_placeholder,
+                trans_sampler: &trans_sampler, backface_depth: &backface_placeholder_view,
+            },
+        );
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("r3e-pipeline-layout"),
+            bind_group_layouts: &[
+                Some(&camera_layout),
+                Some(&material_cache.layout),
+                Some(&joint_layout),
+                Some(&shadow_layout),
+            ],
+            immediate_size: 0,
+        });
+
+        let backface_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("r3e-backface-depth-pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader, entry_point: Some("vs_main"),
+                buffers: &[Some(vertex_layout()), Some(InstanceRaw::layout())],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader, entry_point: Some("fs_backface_depth"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::R16Float,
+                    blend: None, write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: Some(wgpu::Face::Front), // 只画背面
+                ..Default::default()
+            },
+            depth_stencil: None, // 不需要深度测试，只要背面深度值
+            multisample: wgpu::MultisampleState { count: 1, mask: !0, alpha_to_coverage_enabled: false },
+            cache: None,
+            multiview_mask: None,
+        });
         let shadow_bind_group = create_shadow_bind_group(
             &device,
             &shadow_layout,
@@ -422,19 +504,10 @@ impl Renderer {
                 scene_color: &trans_white_view,
                 scene_depth: &trans_depth_placeholder,
                 trans_sampler: &trans_sampler,
+                backface_depth: &backface_depth_view,
             },
         );
 
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("r3e-pipeline-layout"),
-            bind_group_layouts: &[
-                Some(&camera_layout),
-                Some(&material_cache.layout),
-                Some(&joint_layout),
-                Some(&shadow_layout),
-            ],
-            immediate_size: 0,
-        });
 
         // 阴影通道专用布局：group(3) 换成 `shadow_pass_layout`（只有矩阵 uniform），
         // 不含「阴影贴图 + 比较采样器」——深度 pass 不能一边写一边采样同一张图。
@@ -717,6 +790,11 @@ impl Renderer {
             trans_sampler,
             scene_snapshot,
             scene_snapshot_view,
+            snapshot_mip_pass,
+            backface_depth_texture,
+            backface_depth_view,
+            backface_pipeline,
+            backface_shadow_bind_group,
             lights_buffer,
             shadow_pass_bind_groups,
             shadow_pass_uniforms,

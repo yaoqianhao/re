@@ -308,6 +308,30 @@ impl Renderer {
                 scene.frame,
             );
 
+        // B 级升级：backface 厚度 pass —— 用 Front cull 只画透射物体背面，
+        // 把背面 NDC 深度写进 R16Float，供正面 pass 算真实厚度。
+        let has_transmission = scene.materials.iter().any(|m| m.extras.transmission > 0.0);
+        if has_transmission && transparent_start < groups.len() {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("r3e-backface-depth-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.backface_depth_view, depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+            });
+            pass.set_pipeline(&self.backface_pipeline);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_bind_group(2, &self.joint_bind_group, &[]);
+            pass.set_bind_group(3, &self.backface_shadow_bind_group, &[]);
+            self.draw_group_range(&mut pass, &groups[transparent_start..]);
+        }
+
         let (transparent_draws, transparent_instances);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -367,7 +391,6 @@ impl Renderer {
 
             // B 级：不透明段画完，MSAA resolve 已完成。此时把纯背景 HDR 拷进 snapshot，
             // 供透射折射采样（不能采到自己）。随后另开 pass 画透明/透射段。
-            let has_transmission = scene.materials.iter().any(|m| m.extras.transmission > 0.0);
             drop(pass);
             if has_transmission {
                 // 必须在同一个 encoder 里 copy：单独 submit 会先于主 pass 执行，
@@ -383,6 +406,8 @@ impl Renderer {
                     },
                     wgpu::Extent3d { width: self.size.0.max(1), height: self.size.1.max(1), depth_or_array_layers: 1 },
                 );
+                // 生成 snapshot mip 链（粗糙透射按 roughness 采样不同 mip）。
+                self.snapshot_mip_pass.encode(&self.device, &self.queue, &mut encoder);
                 self.shadow_bind_group = create_shadow_bind_group(
                     &self.device, &self.shadow_layout,
                     ShadowBindInputs {
@@ -392,6 +417,7 @@ impl Renderer {
                         scene_color: &self.scene_snapshot_view,
                         scene_depth: &self.trans_depth_placeholder,
                         trans_sampler: &self.trans_sampler,
+                        backface_depth: &self.backface_depth_view,
                     },
                 );
             }

@@ -14,6 +14,7 @@ mod pass;
 mod planar_reflection;
 mod probe_capture;
 mod shadow;
+mod transmission_pass;
 mod staging;
 mod state;
 mod stats;

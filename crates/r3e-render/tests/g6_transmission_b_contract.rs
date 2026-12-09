@@ -42,7 +42,7 @@ fn g6_b_four_physics_features() {
     assert!(SHADER.contains("let spread = dispersion * 0.02"));
     assert!(SHADER.contains("r_uv"), "色散必须分通道采样");
     // B-5 粗糙透射 mip。
-    assert!(SHADER.contains("let trans_lod = clamp(roughness, 0.0, 1.0) * 4.0"));
+    assert!(SHADER.contains("let trans_lod = clamp(roughness, 0.0, 1.0) * 3.0"));
 }
 
 #[test]
