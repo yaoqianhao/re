@@ -707,6 +707,11 @@ impl SceneMaterialKey {
         }
     }
 
+    /// B 级：该材质是否启用透射（用于把透射物体归入透明段）。
+    pub fn has_transmission(self) -> bool {
+        f32::from_bits(self.pbr_extras_bits[0][3]) > 0.0
+    }
+
     /// PBR-5~8：扩展参数（从键里的按位存储还原）。
     pub fn pbr_extras(self) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
         (self.pbr_extras_bits[0].map(f32::from_bits),
