@@ -71,6 +71,33 @@ impl Renderer {
     /// 这是**唯一**的绘制实现：窗口渲染与截图都走这里，所以截图内容与用户看到的
     /// 画面逐像素同源（阴影 / 遮蔽 / 后处理 / 文本 / UI 全部包含）。
     pub(crate) fn render_to_view(&mut self, scene: &Scene, view: &wgpu::TextureView) {
+        // P1：把上一帧已 resolve 的 HDR 颜色拷进 scene_snapshot，作为透射折射采样源。
+        // 放在帧首（此时 hdr_view 不在任何 pass 中被写），copy 合法且不影响本帧画面。
+        // 只在场景存在透射材质时执行：无透射场景零 GPU 命令、逐像素零迁移。
+        let has_transmission = scene.materials.iter().any(|m| m.extras.transmission > 0.0);
+        if has_transmission {
+            let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("r3e-scene-snapshot-copy"),
+            });
+            enc.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: self.postfx.hdr_texture(),
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.scene_snapshot,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d {
+                    width: self.size.0.max(1), height: self.size.1.max(1), depth_or_array_layers: 1,
+                },
+            );
+            self.queue.submit(std::iter::once(enc.finish()));
+        }
         // 扩展二十二：先把上一轮读回的深度取回来（非阻塞），再看本帧有没有金字塔可用。
         // 关闭时这里只做一次 `enabled` 判断，不 poll、不动 buffer。
         let occlusion_settings = scene.occlusion.sanitized();

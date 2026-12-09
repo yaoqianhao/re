@@ -347,6 +347,11 @@ impl PostFxPass {
         &self.hdr_view
     }
 
+    /// P1：HDR 纹理本体（透射折射采样要做 texture-to-texture copy）。
+    pub fn hdr_texture(&self) -> &wgpu::Texture {
+        &self.hdr_texture
+    }
+
     pub fn stats(&self) -> PostFxStats {
         self.stats
     }
@@ -670,7 +675,8 @@ fn create_hdr_target(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: HDR_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

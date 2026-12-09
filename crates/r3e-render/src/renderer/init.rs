@@ -397,6 +397,18 @@ impl Renderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        // P1：HDR 场景颜色快照（主 pass resolve 后 copy，供透射折射采样）。
+        let scene_snapshot = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r3e-scene-snapshot"),
+            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: crate::postfx::HDR_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let scene_snapshot_view = scene_snapshot.create_view(&wgpu::TextureViewDescriptor::default());
         let shadow_bind_group = create_shadow_bind_group(
             &device,
             &shadow_layout,
@@ -703,6 +715,8 @@ impl Renderer {
             trans_white_view,
             trans_depth_placeholder,
             trans_sampler,
+            scene_snapshot,
+            scene_snapshot_view,
             lights_buffer,
             shadow_pass_bind_groups,
             shadow_pass_uniforms,
