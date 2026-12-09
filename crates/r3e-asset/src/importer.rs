@@ -257,6 +257,7 @@ mod tests {
             uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
             indices,
             primitive_mode: 4,
+            instance_trs: Vec::new(),
             material_parts: vec![crate::MaterialPart {
                 material_index: None,
                 material_name: String::new(),

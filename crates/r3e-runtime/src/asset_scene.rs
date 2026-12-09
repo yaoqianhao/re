@@ -142,37 +142,52 @@ pub(crate) fn spawn_asset_nodes(
                 mesh.node_path.clone()
             };
 
-            let mut name = base.clone();
-            let mut suffix = 0u32;
-            while scene.find_id(&name).is_some() {
-                suffix += 1;
-                name = format!("{base}#{suffix}");
-            }
-
-            // P2 起颜色由材质 bind group 负责（贴图 + 材质因子），节点色保持白色，
-            // 否则会和材质 base_color 相乘造成二次压暗。
+            // P2 起颜色由材质 bind group 负责（贴图 + 材质因子），节点色保持白色。
             let color = [1.0, 1.0, 1.0, 1.0];
 
-            let desc = ObjectDesc {
-                name: name.clone(),
-                mesh: Some(format!("asset:{}#{}", path_str, index)),
-                position: spec.position,
-                rotation: spec.rotation,
-                scale: spec.scale,
-                color: Some(color),
-                parent: None,
-                visible: Some(true),
-                physics: None,
-                material: None,
-                ..ObjectDesc::default()
+            // 阶段 C3：EXT_mesh_gpu_instancing —— 每个实例 TRS 生成一个节点；
+            // 空 Vec 走原有单实例路径（spec 的 position/rotation/scale）。
+            let instances: Vec<([f32; 3], [f32; 4], [f32; 3])> = if mesh.instance_trs.is_empty() {
+                let e = spec.rotation.unwrap_or([0.0; 3]);
+                let q = glam::Quat::from_euler(glam::EulerRot::XYZ, e[0], e[1], e[2]);
+                vec![(
+                    spec.position.unwrap_or([0.0; 3]),
+                    q.to_array(),
+                    spec.scale.unwrap_or([1.0; 3]),
+                )]
+            } else {
+                mesh.instance_trs.clone()
             };
-            match scene.spawn(desc) {
-                Ok(node_id) => {
-                    out.push(node_id);
-                    mesh_nodes.push(node_id);
-                    spawned += 1;
+            for (t, r, sc) in instances {
+                // 实例旋转是 glTF 四元数；ObjectDesc.rotation 是 XYZ 欧拉角。
+                let euler = glam::Quat::from_array(r).to_euler(glam::EulerRot::XYZ);
+                let mut name = base.clone();
+                let mut suffix = 0u32;
+                while scene.find_id(&name).is_some() {
+                    suffix += 1;
+                    name = format!("{base}#{suffix}");
                 }
-                Err(e) => log::warn!("资产节点 `{name}` spawn 失败: {e}"),
+                let desc = ObjectDesc {
+                    name: name.clone(),
+                    mesh: Some(format!("asset:{}#{}", path_str, index)),
+                    position: Some(t),
+                    rotation: Some([euler.0, euler.1, euler.2]),
+                    scale: Some(sc),
+                    color: Some(color),
+                    parent: None,
+                    visible: Some(true),
+                    physics: None,
+                    material: None,
+                    ..ObjectDesc::default()
+                };
+                match scene.spawn(desc) {
+                    Ok(node_id) => {
+                        out.push(node_id);
+                        mesh_nodes.push(node_id);
+                        spawned += 1;
+                    }
+                    Err(e) => log::warn!("资产节点 `{name}` spawn 失败: {e}"),
+                }
             }
         }
 

@@ -288,7 +288,8 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
             continue;
         };
         let world = worlds[node.index()];
-        let asset = import_mesh(
+        let instance_trs = crate::gltf_instancing::read_instances(&node, &document, &buffers);
+        let mut asset = import_mesh(
             path,
             &display,
             &mesh,
@@ -298,6 +299,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
             &path_of,
             &buffers,
         )?;
+        asset.instance_trs = instance_trs;
         node_mesh.insert(node.index() as u32, meshes.len() as u32);
         meshes.push(asset);
     }
@@ -771,6 +773,7 @@ fn import_mesh<'a>(
         uvs: uv_out,
         indices: data.indices.clone(),
         primitive_mode: data.primitive_mode,
+        instance_trs: Vec::new(),
         material_parts: parts,
         aabb_min: min,
         aabb_max: max,

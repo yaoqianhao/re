@@ -836,6 +836,7 @@ fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
             uvs: mesh.uvs.clone(),
             indices: mesh.indices.clone(),
             primitive_mode: 4,
+            instance_trs: Vec::new(),
             material_parts: mesh
                 .material_parts
                 .iter()

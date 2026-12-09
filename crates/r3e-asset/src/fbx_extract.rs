@@ -532,6 +532,7 @@ pub(super) fn extract_mesh(
             uvs,
             indices,
             primitive_mode: 4,
+            instance_trs: Vec::new(),
             material_parts,
             aabb_min: [aabb_min.x, aabb_min.y, aabb_min.z],
             aabb_max: [aabb_max.x, aabb_max.y, aabb_max.z],

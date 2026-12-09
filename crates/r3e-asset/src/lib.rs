@@ -29,6 +29,7 @@ use thiserror::Error;
 
 pub mod air_import;
 pub mod gltf_import;
+pub(crate) mod gltf_instancing;
 pub(crate) mod gltf_material_extras;
 pub(crate) mod gltf_primitive;
 pub mod importer;

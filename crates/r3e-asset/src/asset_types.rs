@@ -91,6 +91,9 @@ pub struct MeshAsset {
     pub indices: Vec<u32>,
     /// glTF primitive mode（见 MeshData::primitive_mode）；非 glTF 来源恒为 4。
     pub primitive_mode: u8,
+    /// EXT_mesh_gpu_instancing 的实例 TRS（位置 / 旋转四元数 / 缩放）。
+    /// 空 = 单实例（原有行为）；非空 = 每个元素生成一个物件。
+    pub instance_trs: Vec<([f32; 3], [f32; 4], [f32; 3])>,
     pub material_parts: Vec<MaterialPart>,
     pub aabb_min: [f32; 3],
     pub aabb_max: [f32; 3],
