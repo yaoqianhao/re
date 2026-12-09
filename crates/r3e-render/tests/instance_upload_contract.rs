@@ -13,7 +13,7 @@ use std::mem::size_of;
 
 use r3e_render::instance_upload::{plan_upload, UploadPlan, MAX_RANGES, MERGE_GAP};
 use r3e_render::renderer::{InstanceUploadStats, RenderStats};
-use r3e_render::{InstanceRaw, MORPH_WEIGHT_GROUPS};
+use r3e_render::InstanceRaw;
 
 fn renderer_src() -> &'static str {
     static SRC: std::sync::OnceLock<String> = std::sync::OnceLock::new();

@@ -1,6 +1,6 @@
 //! M2-E03 判据（doc 侧 2 条）：`DefinePrefab` 与 `SetNodePrefabOverride` 的 undo 前像。
 //!
-//! 对应 `docs/m2/M2_E_PLAN.md` §6.2 的判据⑧（模板撤销：`old = None` 删条目、
+//! 对应 `docs/已完成/M2_E_PLAN.md` §6.2 的判据⑧（模板撤销：`old = None` 删条目、
 //! `old = Some` 写回旧模板）与判据⑫（覆盖撤销：前像写回后场景状态与执行前一致）。
 //! 其余 10 条（①②③④⑤⑥⑦⑨⑩⑪）在 `crates/r3e-core/tests/prefab_diff.rs`。
 //!

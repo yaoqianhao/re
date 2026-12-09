@@ -100,11 +100,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
             }
             queue_scene_cmd(
                 &c,
-                SceneCommand::particle_set_dissolve(
-                    index as u32,
-                    amount as f32,
-                    Some(edge as f32),
-                ),
+                SceneCommand::particle_set_dissolve(index as u32, amount as f32, Some(edge as f32)),
             )
         },
     );

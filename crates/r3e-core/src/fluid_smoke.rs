@@ -22,19 +22,16 @@ pub const DEFAULT_FLUID_RESOLUTION: u32 = 24;
 pub const MAX_FLUID_PRESSURE_ITERATIONS: u32 = 24;
 
 /// 烟雾密度从哪注入。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum FluidSourceMode {
     /// 程序化热源：compute 内在发射器圆盘注入密度 + 向上速度。
+    #[default]
     Programmatic,
     /// 复用 GPU 粒子：以 froxel 3D 计数格作为初始密度，交给 NS 对流。
     Particles,
-}
-
-impl Default for FluidSourceMode {
-    fn default() -> Self {
-        Self::Programmatic
-    }
 }
 
 /// B13 3D 流体烟雾配置。缺省 `enabled=false`，旧场景零迁移。
@@ -153,7 +150,11 @@ impl FluidSmokeSettings {
             ]
         };
         let unit = |v: f32, d: f32, lo: f32, hi: f32| -> f32 {
-            if v.is_finite() { v.clamp(lo, hi) } else { d }
+            if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                d
+            }
         };
         let lo = finite3(self.bounds_min, default_fluid_min());
         let hi = finite3(self.bounds_max, default_fluid_max());
@@ -169,12 +170,7 @@ impl FluidSmokeSettings {
             dt: unit(self.dt, default_fluid_dt(), 0.001, 0.066),
             buoyancy: unit(self.buoyancy, default_fluid_buoyancy(), 0.0, 20.0),
             vorticity: unit(self.vorticity, default_fluid_vorticity(), 0.0, 10.0),
-            dissipation: unit(
-                self.dissipation,
-                default_fluid_dissipation(),
-                0.8,
-                1.0,
-            ),
+            dissipation: unit(self.dissipation, default_fluid_dissipation(), 0.8, 1.0),
             pressure_iterations: if self.pressure_iterations >= 1 {
                 self.pressure_iterations.min(MAX_FLUID_PRESSURE_ITERATIONS)
             } else {
@@ -193,12 +189,7 @@ impl FluidSmokeSettings {
                 0.0,
                 32.0,
             ),
-            density_scale: unit(
-                self.density_scale,
-                default_fluid_density_scale(),
-                0.0,
-                16.0,
-            ),
+            density_scale: unit(self.density_scale, default_fluid_density_scale(), 0.0, 16.0),
         }
     }
 
@@ -236,7 +227,11 @@ pub fn fluid_grid_coord(s: &FluidSmokeSettings, wp: [f32; 3]) -> Option<[f32; 3]
 /// 盒外返回 0。与 WGSL `sample_scalar` 逐字对应。
 pub fn fluid_sample_scalar(grid: &[f32], dim: u32, coord: [f32; 3]) -> f32 {
     let d = dim as i32;
-    let base = [coord[0].floor() as i32, coord[1].floor() as i32, coord[2].floor() as i32];
+    let base = [
+        coord[0].floor() as i32,
+        coord[1].floor() as i32,
+        coord[2].floor() as i32,
+    ];
     let frac = [
         coord[0] - base[0] as f32,
         coord[1] - base[1] as f32,
@@ -262,10 +257,8 @@ pub fn fluid_sample_scalar(grid: &[f32], dim: u32, coord: [f32; 3]) -> f32 {
                     if dz == 1 { frac[2] } else { 1.0 - frac[2] },
                 ];
                 let weight = w[0] * w[1] * w[2];
-                let idx = fluid_cell_index(
-                    [cell[0] as u32, cell[1] as u32, cell[2] as u32],
-                    dim,
-                ) as usize;
+                let idx = fluid_cell_index([cell[0] as u32, cell[1] as u32, cell[2] as u32], dim)
+                    as usize;
                 sum += grid[idx] * weight;
             }
         }
@@ -276,12 +269,7 @@ pub fn fluid_sample_scalar(grid: &[f32], dim: u32, coord: [f32; 3]) -> f32 {
 /// 半拉格朗日回溯：从格 `cell` 按速度场回溯一步，返回源连续格坐标。
 /// `vel` 以 `[f32;3]` 存每格速度（世界单位/秒），`dt_cells` =
 /// `dt · dim / extent`（各轴 extent 不同则逐轴给出）。与 WGSL `backtrace` 同源。
-pub fn fluid_backtrace(
-    vel: &[[f32; 3]],
-    dim: u32,
-    cell: [u32; 3],
-    dt_cells: [f32; 3],
-) -> [f32; 3] {
+pub fn fluid_backtrace(vel: &[[f32; 3]], dim: u32, cell: [u32; 3], dt_cells: [f32; 3]) -> [f32; 3] {
     let idx = fluid_cell_index(cell, dim) as usize;
     let v = vel[idx];
     [
@@ -331,12 +319,7 @@ pub fn fluid_pressure_jacobi(p: &[f32], div: &[f32], dim: u32, cell: [u32; 3]) -
 }
 
 /// 梯度回减：`u -= ∇p`。与 WGSL `subtract_gradient` 同源。
-pub fn fluid_subtract_gradient(
-    vel: &[[f32; 3]],
-    p: &[f32],
-    dim: u32,
-    cell: [u32; 3],
-) -> [f32; 3] {
+pub fn fluid_subtract_gradient(vel: &[[f32; 3]], p: &[f32], dim: u32, cell: [u32; 3]) -> [f32; 3] {
     let d = dim as i32;
     let at = |c: [i32; 3]| -> f32 {
         let cc = [
@@ -383,12 +366,7 @@ pub fn fluid_curl(vel: &[[f32; 3]], dim: u32, cell: [u32; 3]) -> [f32; 3] {
 }
 
 /// 涡旋约束力度：`ε · (N × ω)`，`N = ∇|ω| / |∇|ω||`。与 WGSL `vorticity_force` 同源。
-pub fn fluid_vorticity_force(
-    curl: &[[f32; 3]],
-    dim: u32,
-    cell: [u32; 3],
-    eps: f32,
-) -> [f32; 3] {
+pub fn fluid_vorticity_force(curl: &[[f32; 3]], dim: u32, cell: [u32; 3], eps: f32) -> [f32; 3] {
     let d = dim as i32;
     let mag = |c: [i32; 3]| -> f32 {
         let cc = [
@@ -435,16 +413,18 @@ mod tests {
 
     #[test]
     fn b13_sanitize_clamps_bad_values_and_bounds() {
-        let mut s = FluidSmokeSettings::default();
-        s.enabled = true;
-        s.resolution = 999;
-        s.dt = f32::NAN;
-        s.buoyancy = -3.0;
-        s.vorticity = 50.0;
-        s.dissipation = 2.0;
-        s.pressure_iterations = 0;
-        s.bounds_min = [f32::NAN, 0.0, 0.0];
-        s.bounds_max = [0.0, 0.0, 0.0]; // 非正体积 → 整盒回落
+        let s = FluidSmokeSettings {
+            enabled: true,
+            resolution: 999,
+            dt: f32::NAN,
+            buoyancy: -3.0,
+            vorticity: 50.0,
+            dissipation: 2.0,
+            pressure_iterations: 0,
+            bounds_min: [f32::NAN, 0.0, 0.0],
+            bounds_max: [0.0, 0.0, 0.0], // 非正体积 → 整盒回落
+            ..Default::default()
+        };
         let g = s.sanitized();
         assert_eq!(g.resolution, MAX_FLUID_RESOLUTION);
         assert_eq!(g.dt, default_fluid_dt());
@@ -485,6 +465,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant)] // 见函数内 2π 字面量说明：保留既有测试场数值
     fn b13_jacobi_projection_reduces_divergence() {
         let dim = 8u32;
         let cells = (dim * dim * dim) as usize;
@@ -495,6 +476,8 @@ mod tests {
             for y in 0..dim {
                 for x in 0..dim {
                     let i = fluid_cell_index([x, y, z], dim) as usize;
+                    // 6.2831853 是构造散度≈0 测试场的既有值；换 std::f32::consts::TAU 会有
+                    // 末位差异并扰动散度断言的浮点容差，故在此函数上 allow approx_constant。
                     vel[i] = [(x as f32 / dim as f32 * 6.2831853).sin() * 0.5, 0.0, 0.0];
                 }
             }
@@ -576,7 +559,10 @@ mod tests {
                 }
             }
         }
-        assert!(curl.iter().any(|w| w[1].abs() > 0.1), "旋转场应产生 y 向旋度");
+        assert!(
+            curl.iter().any(|w| w[1].abs() > 0.1),
+            "旋转场应产生 y 向旋度"
+        );
         let f = fluid_vorticity_force(&curl, dim, [2, 2, 2], 2.0);
         assert!(f.iter().all(|v| v.is_finite()));
     }

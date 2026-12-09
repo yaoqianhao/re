@@ -11,20 +11,31 @@ fn g6_b_shader_validates() {
     let m = naga::front::wgsl::parse_str(SHADER)
         .unwrap_or_else(|e| panic!("shader 解析失败: {}", e.emit_to_string(SHADER)));
     let mut v = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-    v.validate(&m).unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    );
+    v.validate(&m)
+        .unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
 }
 
 #[test]
 fn g6_b_data_model() {
-    for field in ["pub thickness: f32", "pub attenuation_color: [f32; 3]",
-                  "pub attenuation_distance: f32", "pub dispersion: f32"] {
+    for field in [
+        "pub thickness: f32",
+        "pub attenuation_color: [f32; 3]",
+        "pub attenuation_distance: f32",
+        "pub dispersion: f32",
+    ] {
         assert!(CORE.contains(field), "缺少 B 级字段 {field}");
     }
     assert!(CORE.contains("-> ([f32; 4], [f32; 4], [f32; 4], [f32; 4])"));
     assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 4]"));
     assert!(PBR.contains("pub fn has_transmission"));
-    assert!(PBR.contains("448")); // MaterialUniform 400→432→448B
+    const PBR_TESTS: &str = include_str!("../src/pbr_tests.rs");
+    assert!(
+        PBR_TESTS.contains("size_of::<MaterialUniform>()"),
+        "MaterialUniform 大小断言已外移（400→432→448B）"
+    );
 }
 
 #[test]
@@ -59,7 +70,8 @@ fn g6_b_two_pass_and_transparent_routing() {
     assert!(INST.contains("m.has_transmission()"));
     assert!(INST.contains("|| material_transmission"));
     // viewport 尺寸走 frame_time.yz 保留位。
-    assert!(INST.contains("self.size.0 as f32, self.size.1 as f32"));
+    let inst_compact: String = INST.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(inst_compact.contains("self.size.0asf32,self.size.1asf32"));
     assert!(SHADER.contains("u_camera.frame_time.y"));
 }
 

@@ -204,8 +204,14 @@ fn scene_material_table_survives_json_roundtrip() {
     assert_eq!(decl.occlusion.as_deref(), Some("tex/brick_ao.png"));
     assert_eq!(decl.emissive_map.as_deref(), Some("tex/brick_emissive.png"));
     assert_eq!(decl.uv_scale, [2.0, 3.0]);
-    assert!((decl.parallax_strength - 0.08).abs() < 1e-6, "视差强度随场景往返");
-    assert!((decl.alpha_cutoff - 0.5).abs() < 1e-6, "alpha 裁剪阈值随场景往返");
+    assert!(
+        (decl.parallax_strength - 0.08).abs() < 1e-6,
+        "视差强度随场景往返"
+    );
+    assert!(
+        (decl.alpha_cutoff - 0.5).abs() < 1e-6,
+        "alpha 裁剪阈值随场景往返"
+    );
 
     // 节点引用也要原样回来，否则渲染侧取不到材质（画面退化成纯标量）
     assert_eq!(reloaded.material_ref_of("wall"), Some("brick"));
@@ -307,7 +313,10 @@ fn mdex_d4_runtime_channel_override_roundtrip() {
         roughness: 0.5,
         ..Default::default()
     }));
-    assert!(scene.effective_material_animations("glow").unwrap().is_neutral());
+    assert!(scene
+        .effective_material_animations("glow")
+        .unwrap()
+        .is_neutral());
 
     let mut anim = scene.effective_material_animations("glow").unwrap();
     assert!(anim.set_slot(
@@ -329,7 +338,10 @@ fn mdex_d4_runtime_channel_override_roundtrip() {
 
     // 清除后恢复静态（仍中性）。
     assert!(scene.reset_material_channel_override("glow"));
-    assert!(scene.effective_material_animations("glow").unwrap().is_neutral());
+    assert!(scene
+        .effective_material_animations("glow")
+        .unwrap()
+        .is_neutral());
     assert!(!scene.reset_material_channel_override("glow"));
 }
 

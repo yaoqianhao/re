@@ -17,7 +17,6 @@ mod morph_table_tests {
         out
     }
 
-
     /// 造一个 `vertices` 个顶点的网格数据，挂 `targets` 个形状（形状增量全为 +1）。
     pub(crate) fn mesh_with(vertices: usize, targets: usize) -> MeshData {
         let verts = vec![r3e_core::Vertex::default(); vertices];
@@ -253,7 +252,20 @@ mod morph_table_tests {
         // NaN 权重 / NaN 缩放按 0 处理，绝不让 NaN 泄进包围盒
         assert_eq!(
             morph.cull_inflate_weights(
-                &w32([f32::NAN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+                &w32([
+                    f32::NAN,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]),
                 1.0
             ),
             0.0
@@ -268,7 +280,20 @@ mod morph_table_tests {
         // 溢出时 fail-open 到无穷：宁可多画，不能把本该可见的实例剔除掉
         assert_eq!(
             morph.cull_inflate_weights(
-                &w32([f32::MAX, f32::MAX, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+                &w32([
+                    f32::MAX,
+                    f32::MAX,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]),
                 f32::MAX
             ),
             f32::MAX
@@ -349,11 +374,7 @@ mod morph_upload_tests {
         assert_eq!(upload.count, 2, "网格 4 个形状、实例只用 2 个 → 槽数 2");
         assert_eq!(&upload.weights[..2], &[0.5, 0.25], "槽 0/1 配形状 1/3");
         assert_eq!(upload.slots[0], 1 | (3 << 8), "序号按字节小端打包");
-        assert_eq!(
-            &upload.slots[1..],
-            &[0, 0, 0, 0, 0, 0, 0],
-            "未用槽必须留 0"
-        );
+        assert_eq!(&upload.slots[1..], &[0, 0, 0, 0, 0, 0, 0], "未用槽必须留 0");
         assert_eq!(upload.weights[2], 0.0, "未用槽的权重不得残留");
     }
 

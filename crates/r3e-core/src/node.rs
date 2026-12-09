@@ -224,7 +224,7 @@ pub struct Node {
     ///
     /// 只放**静态**配置（半径 / 身高 / 坡度 / 台阶 / 吸附），每帧的位置与速度等
     /// 运行态**不在这里**——运行态归 `r3e-character` 的控制器，不进场景真值，
-    /// 否则回放金标会随物理步进漂移（见 `docs/m2/M2_B_PLAN.md` §3.3）。
+    /// 否则回放金标会随物理步进漂移（见 `docs/已完成/M2_B_PLAN.md` §3.3）。
     ///
     /// 写入前必须经过 [`crate::CharacterSpec::validate`]；改它走 `r3e-doc` 的
     /// `SetCharacter` 命令（可撤销、进 `StateHash`）。

@@ -29,10 +29,7 @@ fn missing_fog_keeps_none() {
         })
         .expect("spawn");
     assert!(scene.fog.is_none());
-    assert!(
-        scene.to_scene_file().fog.is_none(),
-        "不该凭空写出 fog 段"
-    );
+    assert!(scene.to_scene_file().fog.is_none(), "不该凭空写出 fog 段");
 }
 
 /// mode=none 归一回 None：与不写段等价，不写回 JSON。

@@ -36,8 +36,11 @@ jobs:
         with:
           toolchain: stable-x86_64-pc-windows-gnu
           components: rustfmt
+      # 2026-12-09：去掉 --all，只校验本仓 workspace 成员的格式。
+      # --all 会连带扫 path 依赖（../Particle），但 CI 并不 checkout 那个仓，
+      # 口径与本地不一致；Particle 的格式由它自己的 CI 负责。
       - name: cargo fmt --check
-        run: cargo fmt --all --check
+        run: cargo fmt --check
 
   gate:
     name: 工程门禁（lint-size / check-tests / dep-check）

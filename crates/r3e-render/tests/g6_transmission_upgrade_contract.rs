@@ -2,7 +2,11 @@
 
 const SHADER: &str = include_str!("../src/shader.wgsl");
 const FRAME: &str = include_str!("../src/renderer/frame.rs");
-const INIT: &str = include_str!("../src/renderer/init.rs");
+// Renderer::new 已拆到 init_new.rs；INIT 覆盖两处，保持原契约断言不变。
+const INIT: &str = concat!(
+    include_str!("../src/renderer/init.rs"),
+    include_str!("../src/renderer/init_new.rs")
+);
 const STATE: &str = include_str!("../src/renderer/state.rs");
 const PASS: &str = include_str!("../src/renderer/transmission_pass.rs");
 const BUFFERS: &str = include_str!("../src/renderer/buffers.rs");
@@ -13,8 +17,11 @@ fn g6_upgrade_shader_validates() {
     let m = naga::front::wgsl::parse_str(SHADER)
         .unwrap_or_else(|e| panic!("shader 解析失败: {}", e.emit_to_string(SHADER)));
     let mut v = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-    v.validate(&m).unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    );
+    v.validate(&m)
+        .unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
 }
 
 #[test]
@@ -28,7 +35,8 @@ fn g6_upgrade_snapshot_mip_chain() {
     assert!(INIT.contains("SNAPSHOT_MIP_LEVELS"));
     assert!(INIT.contains("STORAGE_BINDING"));
     assert!(STATE.contains("snapshot_mip_pass"));
-    assert!(FRAME.contains("snapshot_mip_pass.encode"));
+    let frame_compact: String = FRAME.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(frame_compact.contains("snapshot_mip_pass.encode"));
     // shader 按 mip 0..3 采样。
     assert!(SHADER.contains("clamp(roughness, 0.0, 1.0) * 3.0"));
 }

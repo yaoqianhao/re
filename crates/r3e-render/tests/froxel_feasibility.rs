@@ -371,13 +371,7 @@ fn froxel_pass_splats_only_alive_particles() {
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    encoder.copy_buffer_to_buffer(
-        pass.density_buffer(),
-        0,
-        &readback,
-        0,
-        readback.size(),
-    );
+    encoder.copy_buffer_to_buffer(pass.density_buffer(), 0, &readback, 0, readback.size());
     queue.submit(Some(encoder.finish()));
 
     let slice = readback.slice(..);
@@ -391,12 +385,21 @@ fn froxel_pass_splats_only_alive_particles() {
     let max_cell = *cells.iter().max().unwrap();
 
     assert_eq!(total, 2, "只有 2 个 alive 粒子应被注入，死亡粒子不得计入");
-    assert!(max_cell >= 2, "同格的两个 alive 粒子应原子累加，实际最大 {max_cell}");
+    assert!(
+        max_cell >= 2,
+        "同格的两个 alive 粒子应原子累加，实际最大 {max_cell}"
+    );
     assert_eq!(pass.stats().dim, 8);
     assert_eq!(pass.stats().scanned, 3);
 
     // 关闭态不应提交任何命令，统计归零。
     let mut encoder = device.create_command_encoder(&Default::default());
-    pass.encode(&device, &queue, &mut encoder, &[], &FroxelSettings::default());
-    assert_eq!(pass.stats().enabled, false);
+    pass.encode(
+        &device,
+        &queue,
+        &mut encoder,
+        &[],
+        &FroxelSettings::default(),
+    );
+    assert!(!pass.stats().enabled);
 }

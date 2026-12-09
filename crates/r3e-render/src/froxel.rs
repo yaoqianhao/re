@@ -225,12 +225,13 @@ impl FroxelPass {
         queue.write_buffer(&self.clear_params, 0, bytemuck::bytes_of(&clear_params));
 
         while self.inject_params.len() < sources.len() {
-            self.inject_params.push(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("r3e-froxel-inject-params"),
-                size: std::mem::size_of::<FroxelParams>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
+            self.inject_params
+                .push(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("r3e-froxel-inject-params"),
+                    size: std::mem::size_of::<FroxelParams>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
         }
 
         let mut bind_groups = Vec::with_capacity(sources.len());
@@ -301,13 +302,7 @@ impl FroxelPass {
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(
-            &self.grid_buffer,
-            0,
-            &readback,
-            0,
-            readback.size(),
-        );
+        encoder.copy_buffer_to_buffer(&self.grid_buffer, 0, &readback, 0, readback.size());
         queue.submit(Some(encoder.finish()));
         let slice = readback.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();

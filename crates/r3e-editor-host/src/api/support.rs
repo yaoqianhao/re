@@ -216,7 +216,9 @@ pub(super) fn optional_bool(args: &Value, key: &str) -> Result<Option<bool>, Rpc
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(RpcFailure::invalid_params(format!("参数 `{key}` 需要布尔值"))),
+        Some(_) => Err(RpcFailure::invalid_params(format!(
+            "参数 `{key}` 需要布尔值"
+        ))),
     }
 }
 

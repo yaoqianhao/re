@@ -21,7 +21,6 @@ fn w32(vals: [f32; 12]) -> [f32; r3e_core::MAX_MORPH_TARGETS] {
     out
 }
 
-
 use std::path::{Path, PathBuf};
 
 use r3e_asset::import_glb;

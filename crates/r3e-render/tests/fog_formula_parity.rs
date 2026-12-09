@@ -4,6 +4,7 @@
 //!   - shader.wgsl      主 PBR 管线（u_camera）
 //!   - terrain.wgsl     地形独立管线（camera）
 //!   - gpu_particle.wgsl 粒子雾片（fog_volume_uniform）
+//!
 //! WGSL 没有 include 机制，历史上靠「逐字对应」的人工约定同步；
 //! 改一处忘两处就会造成地形/粒子与主场景的雾观感不一致，
 //! 且这类偏差在静态检查里完全看不出来。
@@ -72,8 +73,14 @@ fn fog_volume_one_formula_is_shared_across_all_three_shaders() {
         &[("terrain_fog_volume_one", "fog_volume_one")],
     );
     let particle = canon(PARTICLE, "fog_volume_one", &[]);
-    assert_eq!(main, terrain, "terrain.wgsl 的雾体积单体公式与主 shader 偏离");
-    assert_eq!(main, particle, "gpu_particle.wgsl 的雾体积单体公式与主 shader 偏离");
+    assert_eq!(
+        main, terrain,
+        "terrain.wgsl 的雾体积单体公式与主 shader 偏离"
+    );
+    assert_eq!(
+        main, particle,
+        "gpu_particle.wgsl 的雾体积单体公式与主 shader 偏离"
+    );
 }
 
 #[test]
@@ -111,5 +118,8 @@ fn fog_volume_at_aggregation_is_shared_across_all_three_shaders() {
         ],
     );
     assert_eq!(main, terrain, "terrain.wgsl 的雾体积聚合与主 shader 偏离");
-    assert_eq!(main, particle, "gpu_particle.wgsl 的雾体积聚合与主 shader 偏离");
+    assert_eq!(
+        main, particle,
+        "gpu_particle.wgsl 的雾体积聚合与主 shader 偏离"
+    );
 }

@@ -13,7 +13,7 @@
 //! 2. **意图 → 命令**：在影子场景上「看着当前状态」补前像，构造 [`CommandKind`]。
 //!    只有这一步需要 `&Scene`，因此它被放进 `tx_apply` 的闭包里。
 //!
-//! 白名单（M1-S1 首版，见 `docs/m1/M1_PLAN.md` §5 写点台账）：
+//! 白名单（M1-S1 首版，见 `docs/已完成/M1_PLAN.md` §5 写点台账）：
 //!
 //! | `op` | 命令 |
 //! | --- | --- |
@@ -84,6 +84,9 @@ pub(super) fn map_doc(err: DocError) -> RpcFailure {
 /// 一条已解析、尚未落到场景上的写入意图。
 ///
 /// 与 RPC 参数一一对应，但**不含前像**——前像要等进到影子场景里才知道。
+// 意图枚举按 RPC 参数一一对应，Box 部分大变体已缩小差异；余下差异是可接受的，
+// 继续 Box 会让构造点全部改写法，牵动 M1-S1 事务协议面。
+#[allow(clippy::large_enum_variant)]
 enum Intent {
     Spawn(Box<ObjectDesc>),
     Transform {
@@ -410,6 +413,9 @@ impl MaterialTouch {
 ///
 /// 与 [`Intent`]（一条 `op` = 一条命令）的区别只在「展开粒度」：这里的每个变体
 /// 展开成 **N 条** `CommandKind`，N 由参数决定。
+// 意图计划按「一格撤销 = 一条意图」的语义分组，变体大小差异来自批量参数；
+// Box 化会改变内部匹配写法，不值得为 lint 改语义。
+#[allow(clippy::large_enum_variant)]
 enum IntentPlan {
     /// 一次性实例化一组节点：一组组件 = 一条意图 = 一格撤销。
     SpawnPrefab(Vec<ObjectDesc>),

@@ -486,7 +486,8 @@ pub fn generate_mip_levels(image: &TextureImage, space: MipColorSpace) -> Vec<Te
                         MipColorSpace::Normal if c < 3 => avg,
                         _ => avg,
                     };
-                    out[(y * w + x) as usize * 4 + c] = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    out[(y * w + x) as usize * 4 + c] =
+                        (value.clamp(0.0, 1.0) * 255.0).round() as u8;
                 }
                 // 法线图：归一化 RGB 向量，保持单位长度。
                 if space == MipColorSpace::Normal {
@@ -497,7 +498,8 @@ pub fn generate_mip_levels(image: &TextureImage, space: MipColorSpace) -> Vec<Te
                     let len = (nx * nx + ny * ny + nz * nz).sqrt();
                     if len > 1e-6 {
                         for (c, n) in [nx, ny, nz].iter().enumerate() {
-                            out[i + c] = (((*n / len) * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+                            out[i + c] =
+                                (((*n / len) * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
                         }
                     }
                 }
@@ -525,7 +527,9 @@ mod mip_tests {
         assert!(levels.iter().all(|l| l.is_valid()));
 
         // 非法图回空链，让调用方回退单 mip。
-        assert!(generate_mip_levels(&TextureImage::new(0, 0, vec![]), MipColorSpace::Linear).is_empty());
+        assert!(
+            generate_mip_levels(&TextureImage::new(0, 0, vec![]), MipColorSpace::Linear).is_empty()
+        );
     }
 
     #[test]

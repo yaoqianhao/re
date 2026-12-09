@@ -65,7 +65,7 @@ pub fn sample(
     let mut best: Option<(&TerrainPatch, f32)> = None;
     for patch in patches {
         if let Some(h) = patch.sample_height(x, z) {
-            if best.map_or(true, |(_, cur)| h > cur) {
+            if best.is_none_or(|(_, cur)| h > cur) {
                 best = Some((patch, h));
             }
         }

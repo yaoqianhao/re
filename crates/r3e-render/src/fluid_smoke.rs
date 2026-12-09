@@ -195,7 +195,12 @@ impl FluidSmokePass {
             divergence: make_pipeline(device, &pipeline_layout, &module, "divergence"),
             clear_pressure: make_pipeline(device, &pipeline_layout, &module, "clear_pressure"),
             pressure_jacobi: make_pipeline(device, &pipeline_layout, &module, "pressure_jacobi"),
-            subtract_gradient: make_pipeline(device, &pipeline_layout, &module, "subtract_gradient"),
+            subtract_gradient: make_pipeline(
+                device,
+                &pipeline_layout,
+                &module,
+                "subtract_gradient",
+            ),
             curl: make_pipeline(device, &pipeline_layout, &module, "curl"),
             vorticity: make_pipeline(device, &pipeline_layout, &module, "vorticity"),
             advect_density: make_pipeline(device, &pipeline_layout, &module, "advect_density"),
@@ -308,31 +313,36 @@ impl FluidSmokePass {
         let mut den_cur = self.den_bank;
         let mut slot = 0usize;
 
-        let write = |queue: &wgpu::Queue,
-                         slot: usize,
-                         vc: u32,
-                         dc: u32,
-                         pre_src: u32,
-                         pre_dst: u32| {
-            let p = FluidParams {
-                bounds_min_dim: [s.bounds_min[0], s.bounds_min[1], s.bounds_min[2], d],
-                bounds_max_dt: [s.bounds_max[0], s.bounds_max[1], s.bounds_max[2], s.dt],
-                forces: [s.buoyancy, s.vorticity, s.dissipation, d],
-                emitter: [s.emitter_center[0], s.emitter_center[1], s.emitter_center[2], s.emitter_radius],
-                source: [
-                    s.emitter_strength,
-                    source_mode,
-                    froxel_dim as f32,
-                    layout.cells as f32,
-                ],
-                off_ab: [layout.vel_a, layout.vel_b, layout.den_a, layout.den_b],
-                off_cd: [layout.pre_a, layout.pre_b, layout.div, layout.curl],
-                ping: [vc, 1 - vc, dc, 1 - dc],
-                solve: [dt_cells[0], dt_cells[1], dt_cells[2], pre_src as f32],
-                solve2: [pre_dst as f32, 0.0, 0.0, 0.0],
+        let write =
+            |queue: &wgpu::Queue, slot: usize, vc: u32, dc: u32, pre_src: u32, pre_dst: u32| {
+                let p = FluidParams {
+                    bounds_min_dim: [s.bounds_min[0], s.bounds_min[1], s.bounds_min[2], d],
+                    bounds_max_dt: [s.bounds_max[0], s.bounds_max[1], s.bounds_max[2], s.dt],
+                    forces: [s.buoyancy, s.vorticity, s.dissipation, d],
+                    emitter: [
+                        s.emitter_center[0],
+                        s.emitter_center[1],
+                        s.emitter_center[2],
+                        s.emitter_radius,
+                    ],
+                    source: [
+                        s.emitter_strength,
+                        source_mode,
+                        froxel_dim as f32,
+                        layout.cells as f32,
+                    ],
+                    off_ab: [layout.vel_a, layout.vel_b, layout.den_a, layout.den_b],
+                    off_cd: [layout.pre_a, layout.pre_b, layout.div, layout.curl],
+                    ping: [vc, 1 - vc, dc, 1 - dc],
+                    solve: [dt_cells[0], dt_cells[1], dt_cells[2], pre_src as f32],
+                    solve2: [pre_dst as f32, 0.0, 0.0, 0.0],
+                };
+                queue.write_buffer(
+                    &self.params,
+                    (slot as u64) * PARAM_STRIDE,
+                    bytemuck::bytes_of(&p),
+                );
             };
-            queue.write_buffer(&self.params, (slot as u64) * PARAM_STRIDE, bytemuck::bytes_of(&p));
-        };
 
         // 粒子源的 froxel dim 需要与 fluid dim 一致才按格索引读；把实际 froxel dim
         // 写进 source.z 需要外部传入，这里约定两者同分辨率（样例保证）。
@@ -346,7 +356,9 @@ impl FluidSmokePass {
                 timestamp_writes: None,
             });
             let offset = |slot: usize| [(slot as u32) * PARAM_STRIDE as u32];
-            let dispatch = |pass: &mut wgpu::ComputePass<'_>, pipeline: &wgpu::ComputePipeline, slot: usize| {
+            let dispatch = |pass: &mut wgpu::ComputePass<'_>,
+                            pipeline: &wgpu::ComputePipeline,
+                            slot: usize| {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.bind_group, &offset(slot));
                 pass.dispatch_workgroups(groups, 1, 1);

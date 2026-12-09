@@ -318,9 +318,14 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     });
 
     let c = ctx.clone();
-    engine.register_fn("set_material_ref", move |node: &str, material: &str| -> bool {
-        edit(&c.doc, node, |n| n.material_ref = Some(material.to_string()))
-    });
+    engine.register_fn(
+        "set_material_ref",
+        move |node: &str, material: &str| -> bool {
+            edit(&c.doc, node, |n| {
+                n.material_ref = Some(material.to_string())
+            })
+        },
+    );
 
     let c = ctx.clone();
     engine.register_fn("material_ref_of", move |node: &str| -> Map {
@@ -333,12 +338,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         out.insert("found".into(), Dynamic::from(true));
         out.insert(
             "material".into(),
-            Dynamic::from(
-                node_ref
-                    .material_ref
-                    .clone()
-                    .unwrap_or_default(),
-            ),
+            Dynamic::from(node_ref.material_ref.clone().unwrap_or_default()),
         );
         out
     });

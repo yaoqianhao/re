@@ -123,7 +123,14 @@ fn lights_binding_is_group3_binding4() {
     let idx = renderer_src()
         .find("r3e-shadow-bgl")
         .expect("renderer 缺少 r3e-shadow-bgl");
-    let tail = &renderer_src()[idx..idx + 4000];
+    // 拼接多文件后 idx 可能落在中文字符中间，用 char_indices 找下一个安全边界。
+    let src = renderer_src();
+    let end = src[idx..]
+        .char_indices()
+        .nth(4000)
+        .map(|(off, _)| idx + off)
+        .unwrap_or(src.len());
+    let tail = &src[idx..end];
     assert!(
         tail.contains("binding: 4"),
         "shadow_layout 必须声明 binding 4（局部光源表）"

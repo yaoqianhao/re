@@ -4,6 +4,7 @@ const SHADER: &str = include_str!("../src/shader.wgsl");
 const MIP_WGSL: &str = include_str!("../src/snapshot_mip.wgsl");
 const PASS: &str = include_str!("../src/renderer/transmission_pass.rs");
 const INIT: &str = include_str!("../src/renderer/init.rs");
+const INIT_NEW: &str = include_str!("../src/renderer/init_new.rs");
 
 #[test]
 fn g6_boundaries_shaders_validate() {
@@ -11,8 +12,11 @@ fn g6_boundaries_shaders_validate() {
         let m = naga::front::wgsl::parse_str(src)
             .unwrap_or_else(|e| panic!("shader 解析失败: {}", e.emit_to_string(src)));
         let mut v = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-        v.validate(&m).unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        v.validate(&m)
+            .unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
     }
 }
 
@@ -46,7 +50,9 @@ fn g6_boundaries_object_id() {
     assert!(SHADER.contains("back_sample.g - f32(in.instance_id)"));
     assert!(SHADER.contains("id_match && material_thickness <= 0.0"));
     // 纹理格式 RG16Float（深度 + id）。
-    assert!(INIT.contains("TextureFormat::Rg16Float"));
+    assert!(
+        INIT.contains("TextureFormat::Rg16Float") || INIT_NEW.contains("TextureFormat::Rg16Float")
+    );
 }
 
 #[test]

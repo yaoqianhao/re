@@ -1,0 +1,317 @@
+//! 资产数据结构定义（从 lib.rs 拆出，pub use 保持路径）。
+
+use super::*;
+
+#[derive(Debug, Clone, Default)]
+pub struct TextureInfo {
+    /// 在 `AssetEntry::textures` 扁平表中的下标（材质引用贴图时用它）。
+    pub index: u32,
+    /// 源文件贴图元素 id（FBX 来自 ufbx，glTF 走 URI/内嵌块），用于跨材质去重。
+    pub element_id: u32,
+    /// FBX 材质槽名，例如 `DiffuseColor` / `BaseColor` / `NormalMap`。
+    pub slot: String,
+    /// 材质内声明的原始文件名。
+    pub filename: String,
+    /// 相对 FBX 的路径（ufbx 解析结果）。
+    pub relative_filename: String,
+    /// 解析后的绝对路径。
+    pub absolute_filename: String,
+    /// 是否内嵌在 FBX 二进制里。
+    pub embedded: bool,
+    /// 内嵌数据字节数（外部文件为 0）。
+    pub content_bytes: usize,
+    /// ufbx 是否认为该贴图有可用文件。
+    pub has_file: bool,
+    /// 该贴图使用的 UV 集名称。
+    pub uv_set: String,
+    /// 解码后的 RGBA8 像素；解码失败或文件缺失时为 `None`（渲染层回退到纯色）。
+    pub image: Option<Arc<TextureImage>>,
+}
+
+/// 材质元数据。
+#[derive(Debug, Clone, Default)]
+pub struct MaterialInfo {
+    /// 资产内材质序号（= ufbx 场景材质表下标）。
+    pub index: u32,
+    pub name: String,
+    /// 线性 base color。
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub textures: Vec<TextureInfo>,
+    /// 当作 base color 使用的贴图在 `AssetEntry::textures` 中的下标。
+    pub base_color_texture: Option<u32>,
+    /// 切线空间法线贴图下标（扩展二十一；线性数据，渲染层按非 sRGB 上传）。
+    pub normal_texture: Option<u32>,
+    /// 粗糙度贴图下标（扩展二十一）：独立粗糙度图取 G 通道；
+    /// glTF 的 `metallicRoughness` 合并图也落到这里（粗糙度在 G、金属度在 B）。
+    pub roughness_texture: Option<u32>,
+    /// `roughness_texture` 是否为 glTF 合并图（G=roughness、B=metallic）。
+    pub roughness_is_packed: bool,
+    /// 环境光遮蔽贴图下标（扩展二十一；线性数据，取 R 通道）。
+    pub occlusion_texture: Option<u32>,
+    /// AO 是否与 `roughness_texture` 共用同一张 ORM 图（两者下标相等时置位）。
+    pub ao_is_packed: bool,
+    /// glTF `alphaMode=MASK` 的裁剪阈值；`0` = 关闭（缺省）。
+    /// FBX / AIR 无此语义，恒 `0` 保证旧资产逐像素一致。
+    pub alpha_cutoff: f32,
+    /// glTF `KHR_materials_*` 扩展解析出的 PBR 参数（缺省中性，旧资产零迁移）。
+    pub pbr_extras: r3e_core::scene_material::PbrExtras,
+    /// 扩展贴图槽：transmission / thickness / anisotropy / clearcoat（各一个）。
+    /// 值是 `AssetEntry::textures` 下标；缺省 None 保持旧资产逐像素一致。
+    pub ext_transmission_texture: Option<u32>,
+    pub ext_thickness_texture: Option<u32>,
+    pub ext_anisotropy_texture: Option<u32>,
+    pub ext_clearcoat_texture: Option<u32>,
+}
+
+/// 网格内的一个材质分区（连续三角形段）。
+#[derive(Debug, Clone, Default)]
+pub struct MaterialPart {
+    /// 指向 `AssetEntry::materials` 的下标；`None` 表示 ufbx 未给出材质。
+    pub material_index: Option<u32>,
+    pub material_name: String,
+    /// 该分区首个三角形在 `MeshAsset::indices` 中的序号（三角形为单位）。
+    pub triangle_offset: u32,
+    pub triangle_count: u32,
+}
+
+/// 资产内的单个网格（世界空间）。
+#[derive(Debug, Clone)]
+pub struct MeshAsset {
+    /// 网格名（FBX 取 ufbx 元素名，glTF 取 `mesh.name`）。
+    pub name: String,
+    /// 网格所属节点在资产内的路径，例如 `RootNode/Arm/Hand`。
+    pub node_path: String,
+    /// 顶点位置，**已应用 `geometry_to_world`**。
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    /// UV，已做 `v' = 1 - v` 翻转（引擎 UV 原点在左上）。
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
+    pub material_parts: Vec<MaterialPart>,
+    pub aabb_min: [f32; 3],
+    pub aabb_max: [f32; 3],
+    /// `node.geometry_to_world` 的 4x4 列主序拷贝（元数据）。
+    pub node_local_matrix: [[f32; 4]; 4],
+    pub source_path: String,
+    /// 每顶点关节槽位（P4）：与 `positions` 等长；全 0 表示该网格不参与蒙皮。
+    pub joints: Vec<[u16; 4]>,
+    /// 每顶点关节权重（P4）：与 `positions` 等长，已归一化。
+    pub weights: Vec<[f32; 4]>,
+    /// 该网格所用骨骼表在 `AssetEntry::skins` 中的下标（P4）；`None` 为静态网格。
+    pub skin: Option<u32>,
+    /// 形变目标（扩展三十六）：glTF `mesh.primitives[].targets` 导入的形状增量。
+    ///
+    /// 增量的**基**就是本网格的 `positions` / `normals`（已换轴、已切线重算），
+    /// 所以这里存的是「相对已变换基」的差值，消费方不需要再做换轴。
+    /// FBX 与 AIR 两条路径暂不产出（`MorphSet::is_empty()`），补齐后此处无需改签名。
+    pub morph: MorphSet,
+    /// 源文件侧的原始统计，便于和导入后的 AIR 交叉验证（与格式无关）。
+    pub source_vertex_count: usize,
+    pub source_face_count: usize,
+    pub source_triangle_count: usize,
+}
+
+impl MeshAsset {
+    pub fn vertex_count(&self) -> usize {
+        self.positions.len()
+    }
+
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    /// UV 是否有效（至少一个非零 UV）。
+    pub fn uv_valid(&self) -> bool {
+        self.uvs
+            .iter()
+            .any(|uv| uv[0].abs() > 1e-6 || uv[1].abs() > 1e-6)
+    }
+
+    /// UV 取值范围，便于确认是否真的按 `v' = 1 - v` 翻转过。
+    pub fn uv_bounds(&self) -> ([f32; 2], [f32; 2]) {
+        let mut min = [f32::INFINITY, f32::INFINITY];
+        let mut max = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+        for uv in &self.uvs {
+            min[0] = min[0].min(uv[0]);
+            min[1] = min[1].min(uv[1]);
+            max[0] = max[0].max(uv[0]);
+            max[1] = max[1].max(uv[1]);
+        }
+        if !min[0].is_finite() {
+            return ([0.0, 0.0], [0.0, 0.0]);
+        }
+        (min, max)
+    }
+
+    pub fn size(&self) -> [f32; 3] {
+        [
+            self.aabb_max[0] - self.aabb_min[0],
+            self.aabb_max[1] - self.aabb_min[1],
+            self.aabb_max[2] - self.aabb_min[2],
+        ]
+    }
+
+    /// 转成渲染层可直接上传的 CPU 网格（蒙皮网格会自动带上 joint/weight）。
+    ///
+    /// 切线在这里统一补算（扩展二十一）：FBX 没有切线通道、glTF 的 `TANGENT`
+    /// 是可选属性，法线贴图必须有 TBN 才能把切线空间法线映射回世界空间，
+    /// 所以不管源文件来自哪个格式，出口都保证切线已按 UV 算好。
+    pub fn to_mesh_data(&self) -> MeshData {
+        let mut mesh = if self.joints.len() == self.positions.len() && !self.joints.is_empty() {
+            MeshData::from_arrays_skinned(
+                &self.positions,
+                &self.normals,
+                Some(&self.uvs),
+                Some(&self.joints),
+                Some(&self.weights),
+                self.indices.clone(),
+            )
+        } else {
+            MeshData::from_arrays(
+                &self.positions,
+                &self.normals,
+                Some(&self.uvs),
+                self.indices.clone(),
+            )
+        };
+        mesh.recompute_tangents();
+        // 形变目标（扩展三十六）：增量本就基于已换轴的基，直接整体搬运。
+        // 空集时不写，保持 `MeshData::morph` 的默认值不变（旧路径逐字节一致）。
+        if !self.morph.is_empty() {
+            mesh.morph = self.morph.clone();
+        }
+        mesh
+    }
+
+    /// 是否为蒙皮网格。
+    pub fn is_skinned(&self) -> bool {
+        self.skin.is_some() && self.joints.len() == self.positions.len()
+    }
+}
+
+/// 资产内的一个节点（P3 起）。
+///
+/// 与 FBX 节点树一一对应，`index` 就是动画轨道里的 `node_index`。`path` 是
+/// `Root/Arm/Hand` 形式的层级路径，用于日志与脚本按名字定位。
+#[derive(Debug, Clone, Default)]
+pub struct NodeAsset {
+    pub index: u32,
+    pub name: String,
+    pub path: String,
+    pub parent: Option<u32>,
+    /// 绑定姿态的局部变换（节点未被动画驱动时的值）。
+    pub position: [f32; 3],
+    pub rotation: [f32; 4],
+    pub scale: [f32; 3],
+    /// 该节点自身挂的网格在 `AssetEntry::meshes` 里的下标。
+    pub mesh: Option<u32>,
+}
+
+/// AIR v2：发束 / 裙摆 / 衣摆软链。
+#[derive(Debug, Clone, Default)]
+pub struct SoftChain {
+    pub wearable: String,
+    pub group: u32,
+    pub segments: u32,
+    pub bones: Vec<u32>,
+    pub stiffness: f32,
+    pub damping: f32,
+    pub gravity: f32,
+    pub collider_groups: Vec<u32>,
+}
+
+/// AIR v2：物理碰撞胶囊 / 球。
+#[derive(Debug, Clone, Default)]
+pub struct PhysicsCollider {
+    pub bone: u32,
+    pub shape: String,
+    pub radius: f32,
+    pub tail: [f32; 3],
+    pub group: String,
+}
+
+/// AIR v2：换装分组（材质名前缀的结构化投影）。
+#[derive(Debug, Clone, Default)]
+pub struct GarmentGroup {
+    pub name: String,
+    pub materials: Vec<u32>,
+    pub default_worn: bool,
+    pub category: String,
+}
+
+/// AIR v2：生成器 / 口径 / 溯源。
+#[derive(Debug, Clone, Default)]
+pub struct AssetMeta {
+    pub generator: String,
+    pub source_hash: Option<String>,
+    pub morph_calibration: Option<String>,
+    pub notes: Vec<String>,
+}
+
+/// 一个资产文件（FBX）的导入结果。
+#[derive(Debug, Clone)]
+pub struct AssetEntry {
+    pub id: AssetId,
+    pub source_path: String,
+    pub meshes: Vec<MeshAsset>,
+    pub materials: Vec<MaterialInfo>,
+    /// 去重后的贴图表：同一 ufbx 贴图元素只出现一次，`MaterialInfo::textures[].index` 指到这里。
+    pub textures: Vec<TextureInfo>,
+    /// 节点树（P3 起）：层级、绑定姿态与网格挂载点。
+    pub nodes: Vec<NodeAsset>,
+    /// 烘焙后的动画片段（P3 起）；为空表示该资产没有可播放的节点动画。
+    pub animations: Vec<AnimClip>,
+    /// AIR v2：morph 权重动画（与节点 TRS 分开）。
+    pub morph_animations: Vec<r3e_core::MorphClip>,
+    /// AIR v2：软链（发束 / 裙摆 / 衣摆）。
+    pub soft_chains: Vec<SoftChain>,
+    /// AIR v2：物理碰撞体。
+    pub colliders: Vec<PhysicsCollider>,
+    /// AIR v2：换装分组。
+    pub garment_groups: Vec<GarmentGroup>,
+    /// AIR v2：生成器 / 口径 / 溯源。
+    pub meta: Option<AssetMeta>,
+    /// 骨骼表（P4 起）：`MeshAsset::skin` 指向这里，关节记录 FBX 节点下标与逆绑定矩阵。
+    pub skins: Vec<SkinData>,
+}
+
+impl AssetEntry {
+    pub fn mesh(&self, index: u32) -> Option<&MeshAsset> {
+        self.meshes.get(index as usize)
+    }
+
+    /// 按名字找动画片段（大小写不敏感）。
+    pub fn animation(&self, name: &str) -> Option<&AnimClip> {
+        self.animations
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case(name))
+    }
+
+    /// 默认片段：第一个非空动画。
+    pub fn default_animation(&self) -> Option<&AnimClip> {
+        self.animations.first()
+    }
+
+    pub fn triangle_total(&self) -> usize {
+        self.meshes.iter().map(|m| m.triangle_count()).sum()
+    }
+
+    pub fn vertex_total(&self) -> usize {
+        self.meshes.iter().map(|m| m.vertex_count()).sum()
+    }
+
+    /// 按骨骼表下标取蒙皮描述（P4）。
+    pub fn skin(&self, index: u32) -> Option<&SkinData> {
+        self.skins.get(index as usize)
+    }
+
+    /// 蒙皮统计：`(蒙皮网格数, 关节总数)`。
+    pub fn skin_stats(&self) -> (usize, usize) {
+        (
+            self.meshes.iter().filter(|m| m.is_skinned()).count(),
+            self.skins.iter().map(|s| s.joint_count()).sum(),
+        )
+    }
+}

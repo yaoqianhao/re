@@ -1,7 +1,11 @@
 //! 完全版透射 P1：scene_snapshot 资源与帧首 copy 契约。
 
 const FRAME: &str = include_str!("../src/renderer/frame.rs");
-const INIT: &str = include_str!("../src/renderer/init.rs");
+// Renderer::new 已拆到 init_new.rs；INIT 覆盖两处，保持原契约断言不变。
+const INIT: &str = concat!(
+    include_str!("../src/renderer/init.rs"),
+    include_str!("../src/renderer/init_new.rs")
+);
 const STATE: &str = include_str!("../src/renderer/state.rs");
 const POSTFX: &str = include_str!("../src/postfx.rs");
 
@@ -21,11 +25,15 @@ fn g6_p1_snapshot_resources() {
 #[test]
 fn g6_p1_copy_after_opaque_pass() {
     let render = &FRAME[FRAME.find("pub(crate) fn render_to_view").unwrap()..];
-    let copy = render.find("copy_texture_to_texture").expect("必须有 snapshot copy");
+    let copy = render
+        .find("copy_texture_to_texture")
+        .expect("必须有 snapshot copy");
     let opaque_done = render.find("drop(pass)").expect("opaque pass 结束点");
     let transparent = render.find("r3e-transparent-pass").expect("透明 pass 起点");
-    assert!(opaque_done < copy && copy < transparent,
-        "copy 必须在 opaque pass 结束之后、transparent pass 之前（B 级架构）");
+    assert!(
+        opaque_done < copy && copy < transparent,
+        "copy 必须在 opaque pass 结束之后、transparent pass 之前（B 级架构）"
+    );
     assert!(render.contains("TexelCopyTextureInfo"));
     assert!(render.contains("has_transmission"));
     assert!(render.contains("m.extras.transmission > 0.0"));
@@ -35,7 +43,10 @@ fn g6_p1_copy_after_opaque_pass() {
 fn g6_p1_zero_migration() {
     // P1 阶段 shader 不采样 snapshot（B-1 才用）。
     let shader = include_str!("../src/shader.wgsl");
-    assert!(!shader.contains("scene_color_tex("), "P1 不得使用 snapshot 采样");
+    assert!(
+        !shader.contains("scene_color_tex("),
+        "P1 不得使用 snapshot 采样"
+    );
     // snapshot copy 受 has_transmission 守卫。
     assert!(FRAME.contains("if has_transmission"));
 }

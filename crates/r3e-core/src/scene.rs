@@ -12,8 +12,11 @@ use crate::anim_blend::{
     sync_probe_with, AnimLayer, BoneMask, LayerMode, LayerSync, MAX_ANIM_LAYERS,
 };
 use crate::blend_space::BlendSpace;
+use crate::envmap::{
+    PbrImprovements, PlanarReflection, ReflectionEnhancements, SceneProbe, MAX_PLANAR_REFLECTIONS,
+    MAX_SCENE_PROBES,
+};
 use crate::light::{self, LocalLight};
-use crate::envmap::{PlanarReflection, PbrImprovements, ReflectionEnhancements, SceneProbe, MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES};
 use crate::morph::{MorphInstance, NO_EXCLUSIVE_GROUP};
 use crate::prefab::{PrefabInstance, PrefabTable, PrefabTemplate};
 use crate::text::ScreenText;

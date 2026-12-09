@@ -14,6 +14,9 @@ use crate::volfog::VolFogPass;
 
 use super::*;
 
+// 部分纹理字段（透射 placeholder / backface 纹理）由对应 view 间接持有，
+// 保留为资源生命周期锚点；逐字段读取点已随 P0→B 级升级迁移。
+#[allow(dead_code)]
 pub struct Renderer {
     pub(crate) particle_sprites: Vec<crate::particle::ParticleSprite>,
     pub(crate) particle_additive_sprites: Vec<crate::particle::ParticleSprite>,
@@ -274,10 +277,7 @@ impl Renderer {
         self.particle_sprites = sprites;
     }
 
-    pub fn set_particle_additive_sprites(
-        &mut self,
-        sprites: Vec<crate::particle::ParticleSprite>,
-    ) {
+    pub fn set_particle_additive_sprites(&mut self, sprites: Vec<crate::particle::ParticleSprite>) {
         self.particle_additive_sprites = sprites;
     }
 

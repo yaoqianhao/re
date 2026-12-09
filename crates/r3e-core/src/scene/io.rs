@@ -126,10 +126,8 @@ impl Scene {
             .map(|p| p.sanitized())
             .collect();
         // G4-P3：平面反射逐个收敛，超上限截断（与 shader 的 4 槽容量对齐）。
-        scene.reflection_enhancements = file
-            .reflection_enhancements
-            .unwrap_or_default()
-            .sanitized();
+        scene.reflection_enhancements =
+            file.reflection_enhancements.unwrap_or_default().sanitized();
         scene.pbr_improvements = file.pbr_improvements.unwrap_or_default().sanitized();
         scene.planar_reflections = file
             .planar_reflections

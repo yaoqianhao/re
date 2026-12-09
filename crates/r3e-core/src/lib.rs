@@ -14,9 +14,9 @@ pub mod blend_space;
 pub mod camera;
 pub mod character;
 pub mod cmd_spec;
+pub mod edge;
 pub mod env;
 pub mod envmap;
-pub mod edge;
 pub mod fog_volume;
 pub mod frustum;
 pub mod glyph_atlas;
@@ -33,14 +33,14 @@ pub mod pick;
 pub mod planar;
 
 pub use planar::{oblique_projection, reflection_matrix, reflection_normal, Vec4Plane};
+pub mod fluid_smoke;
+pub mod god_rays;
 pub mod postfx;
 pub mod prefab;
 pub mod prefab_schema;
 pub mod procedural;
-pub mod fluid_smoke;
 pub mod query;
 pub mod scene;
-pub mod god_rays;
 pub mod scene_desc;
 pub mod scene_fog;
 pub mod scene_material;
@@ -88,10 +88,17 @@ pub use env::{
 };
 pub use envmap::{
     build_probe, cube_dir_face, cube_face_dir, decode_radiance, equirect_to_cubemap, equirect_uv,
-    linear_to_rgbe, prefilter_specular, probe_blend_weights, probe_weight,
-    roughness_probe_factor, Cubemap, EnvironmentMapSettings, HdrImage, PlanarReflection, PbrImprovements, PrefilteredEnv, ReflectionEnhancements, ProbeSource, SceneProbe,
-    CUBE_FACES, CUBE_FACE_NAMES, DEFAULT_CUBE_FACE_SIZE, DEFAULT_SPECULAR_MIPS, MAX_CUBE_FACE_SIZE,
-    MAX_EQUIRECT_PIXELS, MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES, MAX_SPECULAR_MIPS, PREFILTER_SAMPLES,
+    linear_to_rgbe, prefilter_specular, probe_blend_weights, probe_weight, roughness_probe_factor,
+    Cubemap, EnvironmentMapSettings, HdrImage, PbrImprovements, PlanarReflection, PrefilteredEnv,
+    ProbeSource, ReflectionEnhancements, SceneProbe, CUBE_FACES, CUBE_FACE_NAMES,
+    DEFAULT_CUBE_FACE_SIZE, DEFAULT_SPECULAR_MIPS, MAX_CUBE_FACE_SIZE, MAX_EQUIRECT_PIXELS,
+    MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES, MAX_SPECULAR_MIPS, PREFILTER_SAMPLES,
+};
+pub use fluid_smoke::{
+    fluid_backtrace, fluid_cell_index, fluid_curl, fluid_divergence, fluid_grid_coord,
+    fluid_pressure_jacobi, fluid_sample_scalar, fluid_subtract_gradient, fluid_vorticity_force,
+    FluidSmokeSettings, FluidSourceMode, DEFAULT_FLUID_RESOLUTION, MAX_FLUID_PRESSURE_ITERATIONS,
+    MAX_FLUID_RESOLUTION, MIN_FLUID_RESOLUTION,
 };
 pub use fog_volume::{fog_volume_factor, FogVolume, FogVolumeShape, MAX_FOG_VOLUMES};
 pub use frustum::Frustum;
@@ -99,6 +106,12 @@ pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 pub use glyph_atlas::{
     AtlasInsert, AtlasSlot, GlyphAtlas, GlyphKey, ShelfAllocator, DEFAULT_MAX_PAGES,
     DEFAULT_PAGE_SIZE,
+};
+pub use god_rays::{
+    occlusion_value, radial_accumulate, radial_decay, sun_disk, GodRaysSettings,
+    DEFAULT_GODRAYS_DECAY, DEFAULT_GODRAYS_DENSITY, DEFAULT_GODRAYS_EXPOSURE,
+    DEFAULT_GODRAYS_SAMPLES, DEFAULT_GODRAYS_SUN_RADIUS, DEFAULT_GODRAYS_THRESHOLD,
+    DEFAULT_GODRAYS_WEIGHT, GODRAYS_DIVISOR, MAX_GODRAYS_SAMPLES, MIN_GODRAYS_SAMPLES,
 };
 pub use input::{ButtonEdge, InputState, KeyCode, KeyboardState, PadState};
 pub use light::{
@@ -119,8 +132,8 @@ pub use material::{
     DEFAULT_ROUGHNESS, DIELECTRIC_F0, MAX_EMISSIVE, MIN_ROUGHNESS,
 };
 pub use mesh::{
-    generate_mip_levels, MaterialData, MeshData, MeshPartData, MeshProvider, TextureImage, Vertex,
-    MipColorSpace, DEFAULT_TANGENT,
+    generate_mip_levels, MaterialData, MeshData, MeshPartData, MeshProvider, MipColorSpace,
+    TextureImage, Vertex, DEFAULT_TANGENT,
 };
 pub use morph::{
     shape_mask_bits, MorphInstance, MorphIssue, MorphSet, MorphTarget, ShapeSlots, ALL_SHAPE_MASK,
@@ -160,18 +173,6 @@ pub use query::{Component, NodeDetail, NodeKind, NodeView, Query, QueryStats, DE
 pub use scene::{
     AnimDecl, AssetDecl, ObjectDesc, PhysicsDesc, PhysicsSceneDesc, Scene, SceneFile, ShadowDesc,
 };
-pub use fluid_smoke::{
-    fluid_backtrace, fluid_cell_index, fluid_curl, fluid_divergence, fluid_grid_coord,
-    fluid_pressure_jacobi, fluid_sample_scalar, fluid_subtract_gradient, fluid_vorticity_force,
-    FluidSmokeSettings, FluidSourceMode, DEFAULT_FLUID_RESOLUTION, MAX_FLUID_PRESSURE_ITERATIONS,
-    MAX_FLUID_RESOLUTION, MIN_FLUID_RESOLUTION,
-};
-pub use god_rays::{
-    occlusion_value, radial_accumulate, radial_decay, sun_disk, GodRaysSettings,
-    DEFAULT_GODRAYS_DECAY, DEFAULT_GODRAYS_DENSITY, DEFAULT_GODRAYS_EXPOSURE,
-    DEFAULT_GODRAYS_SAMPLES, DEFAULT_GODRAYS_SUN_RADIUS, DEFAULT_GODRAYS_THRESHOLD,
-    DEFAULT_GODRAYS_WEIGHT, GODRAYS_DIVISOR, MAX_GODRAYS_SAMPLES, MIN_GODRAYS_SAMPLES,
-};
 pub use scene_fog::{scene_fog_factor, SceneFogMode, SceneFogSettings};
 pub use volumetric_fog::{
     beam_light_visibility, fbm3, fog_density_at, froxel_cell_index, froxel_density_at, hash3,
@@ -183,16 +184,17 @@ pub use volumetric_fog::{
 // 「模板未注册」报错前缀：上层（runtime / script / editor-host）要按它分流
 // Conflict 与 Invalid，不能自己去 contains 中文字面量。定义在 `scene::prefab`，
 // 那里是 `Scene` 的实例化实现，前缀由它签出（E02 判据⑪），这里只是转出来。
-pub use scene::prefab::ERR_UNKNOWN_TEMPLATE;
+pub use edge::EdgeSettings;
 pub use material_anim::{
     channel_bases, mdex_channel_cpu, mdex_triggered_time_cpu, mdex_wave_cpu, ChannelDecl,
     MaterialAnimations, WaveKind, CHANNEL_NAMES, WAVE_NAMES,
 };
+pub use scene::prefab::ERR_UNKNOWN_TEMPLATE;
 pub use scene_material::{
     normalize_material_ref, resolve_texture_path, PbrExtras, SceneMaterialDecl, ALPHA_CUTOFF_MAX,
-    PARALLAX_STRENGTH_MAX, RIM_INTENSITY_MAX, RIM_POWER_MAX, RIM_POWER_MIN,
-    SCENE_MATERIAL_MAX, SCENE_MATERIAL_NAME_MAX_LEN, TEXTURE_PATH_MAX_LEN,
-    TEXTURE_SLOTS, UV_OFFSET_MAX, UV_ROTATION_MAX, UV_SCALE_MAX, UV_SCALE_MIN,
+    PARALLAX_STRENGTH_MAX, RIM_INTENSITY_MAX, RIM_POWER_MAX, RIM_POWER_MIN, SCENE_MATERIAL_MAX,
+    SCENE_MATERIAL_NAME_MAX_LEN, TEXTURE_PATH_MAX_LEN, TEXTURE_SLOTS, UV_OFFSET_MAX,
+    UV_ROTATION_MAX, UV_SCALE_MAX, UV_SCALE_MIN,
 };
 pub use scene_stack::{
     AnimRuntime, RuntimeSnapshot, SceneArchive, SceneCommand, SceneStack, StackEntry,
@@ -210,7 +212,6 @@ pub use skin_align::{
     world_aabb_center, AlignAnchor, AlignProbe, AlignStats, AlignVerdict, LocomotionKind,
     ALIGN_FLYING_THRESHOLD, ALIGN_GROUND_THRESHOLD, ALIGN_SAMPLE_EVERY,
 };
-pub use edge::EdgeSettings;
 pub use spawn::{SpawnDecl, SPAWN_MAX, SPAWN_NAME_MAX_LEN};
 pub use ssao::{
     ao_from_occlusion, hash_u32, hemisphere_kernel, is_occluded, kernel_dir, kernel_scale,

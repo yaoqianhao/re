@@ -22,3 +22,7 @@ output/
 # 引用关系见 docs/ASSETS.md §18（资产层）与 §28.3（特效现状）
 assets/Animation/
 assets/fx/
+
+# glTF 示例资产（本地素材源，不入版本库）
+glTF-Sample-Assets/
+glTF-Sample-Viewer/

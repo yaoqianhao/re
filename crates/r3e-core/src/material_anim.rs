@@ -14,10 +14,11 @@
 use serde::{Deserialize, Serialize};
 
 /// 波形编号。数值与 shader 真源 `mdex_wave` 的 switch case 一一对应，不可改动。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WaveKind {
     /// 0 · 正弦：呼吸、脉动、水波。
+    #[default]
     Sine = 0,
     /// 1 · 三角：往复、扫描。
     Triangle = 1,
@@ -54,12 +55,6 @@ impl WaveKind {
             Self::Noise => "Noise",
             Self::Envelope => "Envelope",
         }
-    }
-}
-
-impl Default for WaveKind {
-    fn default() -> Self {
-        Self::Sine
     }
 }
 
@@ -110,7 +105,11 @@ impl ChannelDecl {
         Self {
             amp,
             // amp==0 时 speed 无意义，归零以走直通分支。
-            speed: if amp == 0.0 { 0.0 } else { finite(self.speed, 0.0) },
+            speed: if amp == 0.0 {
+                0.0
+            } else {
+                finite(self.speed, 0.0)
+            },
             wave: if self.wave <= 5 { self.wave } else { 0 },
             phase: finite(self.phase, 0.0).clamp(0.0, 0.999999),
         }
@@ -124,12 +123,7 @@ impl ChannelDecl {
     /// 打包成 shader 用的 `(base, amp, speed, phase)`，phase 整数部分编码波形。
     pub fn pack(self, base: f32) -> [f32; 4] {
         let s = self.sanitized();
-        [
-            base,
-            s.amp,
-            s.speed,
-            s.wave as f32 + s.phase,
-        ]
+        [base, s.amp, s.speed, s.wave as f32 + s.phase]
     }
 }
 
@@ -238,7 +232,8 @@ impl MaterialAnimations {
 
     /// 逐通道收敛。
     pub fn sanitized(self) -> Self {
-        let clean = |c: Option<ChannelDecl>| c.map(ChannelDecl::sanitized).filter(|d| !d.is_static());
+        let clean =
+            |c: Option<ChannelDecl>| c.map(ChannelDecl::sanitized).filter(|d| !d.is_static());
         Self {
             emissive: clean(self.emissive),
             metallic: clean(self.metallic),
@@ -312,7 +307,7 @@ impl MaterialAnimations {
             self.tint_hue,
         ]
         .iter()
-        .filter(|c| c.map_or(false, |d| !d.is_static()))
+        .filter(|c| c.is_some_and(|d| !d.is_static()))
         .count()
     }
 }
@@ -320,6 +315,7 @@ impl MaterialAnimations {
 /// 波形求值的 CPU 参考实现（与 shader 真源 `mdex_wave` 同公式）。
 ///
 /// `wave` 传 [`WaveKind::as_u32`]；`x` 是已含相位的角变量。
+#[allow(clippy::excessive_precision)] // 43758.5453 与 WGSL 逐字同源，见函数内说明
 pub fn mdex_wave_cpu(wave: u32, x: f32) -> f32 {
     let tau = std::f32::consts::TAU;
     let t = (x / tau).fract();
@@ -334,6 +330,8 @@ pub fn mdex_wave_cpu(wave: u32, x: f32) -> f32 {
                 -1.0
             }
         }
+        // 43758.5453 与 shader.wgsl / edge_common.wgsl 的 mdex_wave E4 逐字同源，
+        // 改动精度会破坏 CPU/GPU 一致性（edge_common_contract 锁定该字面量）。
         4 => (((t * 64.0).floor() * 12.9898).sin() * 43758.5453).fract() * 2.0 - 1.0,
         _ => {
             let elapsed = x / std::f32::consts::TAU;
@@ -502,10 +500,22 @@ mod tests {
     fn d6_capped_keeps_highest_priority_channels() {
         // D6：质量档位按槽位优先级截断，不是按振幅大小（档位切换不漂移）。
         let a = MaterialAnimations {
-            emissive: Some(ChannelDecl { amp: 0.1, ..Default::default() }),
-            metallic: Some(ChannelDecl { amp: 0.1, ..Default::default() }),
-            roughness: Some(ChannelDecl { amp: 0.9, ..Default::default() }),
-            tint_hue: Some(ChannelDecl { amp: 0.9, ..Default::default() }),
+            emissive: Some(ChannelDecl {
+                amp: 0.1,
+                ..Default::default()
+            }),
+            metallic: Some(ChannelDecl {
+                amp: 0.1,
+                ..Default::default()
+            }),
+            roughness: Some(ChannelDecl {
+                amp: 0.9,
+                ..Default::default()
+            }),
+            tint_hue: Some(ChannelDecl {
+                amp: 0.9,
+                ..Default::default()
+            }),
             ..Default::default()
         };
         assert_eq!(a.active_count(), 4);
@@ -519,6 +529,9 @@ mod tests {
         assert!(a.capped(0).is_neutral(), "budget=0 等价于关掉动态");
         assert_eq!(a.capped(12), a, "budget>=12 不变");
         assert_eq!(CHANNEL_NAMES.len(), 12);
-        assert_eq!(WAVE_NAMES, ["sine", "triangle", "saw", "pulse", "noise", "envelope"]);
+        assert_eq!(
+            WAVE_NAMES,
+            ["sine", "triangle", "saw", "pulse", "noise", "envelope"]
+        );
     }
 }

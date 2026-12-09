@@ -106,7 +106,7 @@ fn 统计与测绘口径一致() {
     // 无参与单实例两版；六条里两条带 rpc）。M4 起 `character_mode` / `character_hover`
     // / `character_flight` 三条并入（+3 唯一名 / +3 次注册，三条带 rpc）。M2-F09 起
     // `anim_ik_sole` 并入 `anim` 域（+1 唯一名 / +1 次注册）。数字变了说明有人加了命令却没更新
-    // `docs/m0/M0S2_API_SPLIT.md` 的口径表。
+    // `docs/已完成/M0S2_API_SPLIT.md` 的口径表。
     assert_eq!(
         counts.len(),
         387,

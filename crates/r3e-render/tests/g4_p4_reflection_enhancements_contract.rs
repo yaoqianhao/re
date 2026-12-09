@@ -13,8 +13,11 @@ fn g4_p4_shader_validates() {
     let module = naga::front::wgsl::parse_str(SHADER)
         .unwrap_or_else(|e| panic!("shader 解析失败: {}", e.emit_to_string(SHADER)));
     let mut v = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-    v.validate(&module).unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    );
+    v.validate(&module)
+        .unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
 }
 
 #[test]
@@ -39,7 +42,9 @@ fn g4_p4_leak_clamp_and_grazing_boost() {
     // 漏光钳制：局部探针采样值用 SH 辐照度 × PI 做上界。
     assert!(SHADER.contains("u_camera.reflection_enhance.x > 0.0"));
     assert!(SHADER.contains("let bound = env_irradiance(dir) * PI;"));
-    assert!(SHADER.contains("value = min(value, mix(value, bound, u_camera.reflection_enhance.x));"));
+    assert!(
+        SHADER.contains("value = min(value, mix(value, bound, u_camera.reflection_enhance.x));")
+    );
     // 掠射增强：(1-n·v)² 放大，0 = 关闭。
     assert!(SHADER.contains("u_camera.reflection_enhance.y > 0.0"));
     assert!(SHADER.contains("let grazing = 1.0 - clamp(ndv, 0.0, 1.0);"));

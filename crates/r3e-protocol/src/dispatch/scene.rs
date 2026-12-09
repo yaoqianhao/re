@@ -509,10 +509,7 @@ pub(super) fn dispatch_scene(
                 _ => 13,
             };
             if budget > 12 {
-                return Response::fail(
-                    id,
-                    RpcFailure::invalid_params("budget 必须在 0..=12"),
-                );
+                return Response::fail(id, RpcFailure::invalid_params("budget 必须在 0..=12"));
             }
             match api.material_setbudget(budget) {
                 Ok(r) => Response::ok(id, r),

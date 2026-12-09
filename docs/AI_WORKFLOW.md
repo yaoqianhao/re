@@ -63,7 +63,7 @@ cargo xtask verify                        # 期望：exit=0；热态 14.6–20.4
 
 | 门的报错 | 含义 | 正确动作 |
 |---|---|---|
-| `fmt` 非 0 | 格式未统一 | `cargo fmt --all` 后重跑 |
+| `fmt` 非 0 | 格式未统一 | `cargo fmt` 后重跑（2026-12-09 起不带 `--all`：只管本仓 workspace 成员，`--all` 会连带扫 path 依赖 `../Particle`，口径与 CI 不一致） |
 | `clippy -D warnings` | 有警告 | 修代码，**不要** 加 `#[allow]` 绕过（除非该 allow 有注释说明理由） |
 | `test` 数下降 | 删了测试或测试被 feature 屏蔽 | 恢复测试；确实要删 → 先改 `tests_baseline.json` 并在提交信息写明原因 |
 | `doc-gate` 违规 | 出现第二份真值 / 绕过写入口 | 改回单一真值，不准把文件加进白名单 |

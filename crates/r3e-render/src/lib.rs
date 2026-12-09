@@ -3,28 +3,28 @@
 //! S1 起内置图元的几何生成不再属于本 crate：请用 `r3e_core::procedural::builtin_mesh`
 //! 或 `r3e_core::ProceduralProvider`。这里只导出 wgpu 布局与渲染器本体。
 
+pub mod edge_pass;
 pub mod envprobe;
+pub mod fluid_smoke;
+pub mod froxel;
 pub mod gfx;
+pub mod god_rays;
 pub mod gpu_caps;
 pub mod gpu_particle;
 pub mod instance_upload;
 pub mod mesh;
 pub mod occlusion;
 pub mod particle;
-pub mod trail_ribbon;
 pub mod pbr;
 pub mod postfx;
 pub mod renderer;
 pub mod ssao;
 pub mod terrain;
 pub mod text;
+pub mod trail_ribbon;
 pub mod transparency;
 pub mod ui;
 pub mod upload_staging;
-pub mod fluid_smoke;
-pub mod froxel;
-pub mod god_rays;
-pub mod edge_pass;
 pub mod volfog;
 
 pub use envprobe::{
@@ -48,7 +48,6 @@ pub use occlusion::{
     MIN_READBACK_INTERVAL,
 };
 pub use particle::{ParticleSprite, TexturedSpriteGroup};
-pub use trail_ribbon::{build_ribbon_mesh, RibbonMesh, RibbonVertex};
 pub use pbr::{MaterialUniform, SceneMaterialKey, SurfaceKey};
 pub use postfx::{PostFxPass, PostFxStats, BLOOM_LEVELS, HDR_FORMAT};
 pub use renderer::{
@@ -65,6 +64,7 @@ pub use terrain::{
     TERRAIN_WGSL,
 };
 pub use text::{GlyphUpload, TextBuild, TextInstance, TextPass, TextStats};
+pub use trail_ribbon::{build_ribbon_mesh, RibbonMesh, RibbonVertex};
 pub use ui::{
     images_to_load, plan_ui, plan_ui_limited, UiBatch, UiBuild, UiImageProvider, UiInstance,
     UiPass, UiStats, MAX_UI_QUADS, MAX_UI_TEXTURE_DIM,

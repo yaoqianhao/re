@@ -9,7 +9,8 @@ const MAT: &str = include_str!("../src/renderer/material.rs");
 fn gltf_extras_reach_gpu() {
     // AIR → MaterialData：字段存在且从 info 传递。
     assert!(MESH.contains("pub pbr_extras: crate::scene_material::PbrExtras"));
-    assert!(TI.contains("pbr_extras: info.pbr_extras.clone()"));
+    // clippy 已去掉 Copy 类型上的 .clone()，断言跟随当前源码形态。
+    assert!(TI.contains("pbr_extras: info.pbr_extras,"));
     // 场景材质 → MaterialData：extras 随场景声明填入。
     assert!(SM.contains("pbr_extras: self.extras"));
     // MaterialUniform：SceneMaterialKey 优先，回退 MaterialData.pbr_extras。

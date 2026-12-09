@@ -807,8 +807,7 @@ impl MorphInstance {
     pub fn exclusive_group_count(&self) -> usize {
         let count = self.target_count.min(MAX_MORPH_TARGETS);
         let mut seen: Vec<u8> = Vec::new();
-        for index in 0..count {
-            let group = self.exclusive[index];
+        for &group in self.exclusive.iter().take(count) {
             if group != NO_EXCLUSIVE_GROUP && !seen.contains(&group) {
                 seen.push(group);
             }

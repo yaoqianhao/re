@@ -29,8 +29,7 @@ fn default_mask_flag_is_zero() {
         emissive: true,
         ..PbrMapFlags::default()
     };
-    let uniform =
-        MaterialUniform::build_with_maps([1.0; 4], 0.0, 0.6, [1.0; 3], false, maps);
+    let uniform = MaterialUniform::build_with_maps([1.0; 4], 0.0, 0.6, [1.0; 3], false, maps);
     assert_eq!(uniform.emissive[3], 0.0, "贴图挂载不等于遮罩开启");
 }
 
@@ -43,8 +42,7 @@ fn mask_flag_written_to_emissive_alpha() {
         ..PbrMapFlags::default()
     };
     assert_eq!(maps.emissive_alpha_flag(), 1.0);
-    let uniform =
-        MaterialUniform::build_with_maps([1.0; 4], 0.0, 0.6, [1.0; 3], false, maps);
+    let uniform = MaterialUniform::build_with_maps([1.0; 4], 0.0, 0.6, [1.0; 3], false, maps);
     assert_eq!(uniform.emissive[3], 1.0, "遮罩开关必须写进 emissive.a");
     assert_eq!(uniform.params2, [0.0, 0.0, 0.0, 1.0], "params2 布局不变");
 }

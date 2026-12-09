@@ -3,10 +3,10 @@
 //! `fluid_smoke.wgsl` 逐字搬运，本测试锁住关键常量与循环结构。
 
 use r3e_core::{
-    fluid_cell_index, fluid_curl, fluid_divergence, fluid_pressure_jacobi,
-    fluid_sample_scalar, fluid_subtract_gradient, fluid_vorticity_force, FluidSmokeSettings,
-    FluidSourceMode, DEFAULT_FLUID_RESOLUTION, MAX_FLUID_PRESSURE_ITERATIONS,
-    MAX_FLUID_RESOLUTION, MIN_FLUID_RESOLUTION,
+    fluid_cell_index, fluid_curl, fluid_divergence, fluid_pressure_jacobi, fluid_sample_scalar,
+    fluid_subtract_gradient, fluid_vorticity_force, FluidSmokeSettings, FluidSourceMode,
+    DEFAULT_FLUID_RESOLUTION, MAX_FLUID_PRESSURE_ITERATIONS, MAX_FLUID_RESOLUTION,
+    MIN_FLUID_RESOLUTION,
 };
 
 const WGSL: &str = include_str!("../src/fluid_smoke.wgsl");

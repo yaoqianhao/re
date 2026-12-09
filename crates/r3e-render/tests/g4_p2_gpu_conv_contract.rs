@@ -11,12 +11,16 @@ fn g4_p2_conv_shader_validates() {
     let module = naga::front::wgsl::parse_str(CONV)
         .unwrap_or_else(|e| panic!("probe_conv.wgsl 解析失败: {}", e.emit_to_string(CONV)));
     let mut v = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-    v.validate(&module).unwrap_or_else(|e| panic!("卷积 shader 验证失败: {e:?}"));
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    );
+    v.validate(&module)
+        .unwrap_or_else(|e| panic!("卷积 shader 验证失败: {e:?}"));
 
     let main = naga::front::wgsl::parse_str(SHADER)
         .unwrap_or_else(|e| panic!("主 shader 解析失败: {}", e.emit_to_string(SHADER)));
-    v.validate(&main).unwrap_or_else(|e| panic!("主 shader 验证失败: {e:?}"));
+    v.validate(&main)
+        .unwrap_or_else(|e| panic!("主 shader 验证失败: {e:?}"));
 }
 
 #[test]
@@ -50,8 +54,13 @@ fn g4_p2_conv_src_layer_wired() {
     // 回归锁：src_layer 必须来自 face_src.y（曾漏传导致永远采样 layer 0）。
     assert!(CONV.contains("let src_layer = u32(params.face_src.y);"));
     assert!(CONV.contains("textureSampleLevel(t_src, s_linear, uv, src_layer, 0.0)"));
-    assert!(CAPTURE.contains("face as f32, face as f32, 0.0, 0.0,"),
-        "face 必须同时传 face_src.x 与 face_src.y");
+    // 归一化空白后再比：rustfmt 会把数组字面量折行，断言不该绑在排版上。
+    // 语义锁仍是「face 连传两次」——src_layer 来自 face_src.y，漏传就永远采样 layer 0。
+    let compact: String = CAPTURE.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        compact.contains("faceasf32,faceasf32,0.0,0.0,"),
+        "face 必须同时传 face_src.x 与 face_src.y"
+    );
 }
 
 #[test]
@@ -60,8 +69,10 @@ fn g4_p2_no_cpu_readback() {
     assert!(!CAPTURE.contains("map_async"));
     assert!(!CAPTURE.contains("wait_indefinitely"));
     assert!(!CAPTURE.contains("f16_to_f32"));
-    assert!(CAPTURE.contains("texture_storage_2d<rgba16float, write>")
-        || CONV.contains("texture_storage_2d<rgba16float, write>"));
+    assert!(
+        CAPTURE.contains("texture_storage_2d<rgba16float, write>")
+            || CONV.contains("texture_storage_2d<rgba16float, write>")
+    );
     // 源必须是 D2Array（compute 按 face 索引采样），不是 6 张独立纹理。
     assert!(CONV.contains("texture_2d_array<f32>"));
     assert!(CAPTURE.contains("D2Array"));
@@ -72,7 +83,8 @@ fn g4_p2_storage_view_single_mip() {
     // wgpu-core 要求 storage view 恰好一个 mip level。
     assert!(CAPTURE.contains("base_mip_level: mip"));
     assert!(CAPTURE.contains("mip_level_count: Some(1)"));
-    assert!(CAPTURE.contains("base_array_layer: target_layer * envprobe::CUBE_FACES as u32 + face as u32"));
+    assert!(CAPTURE
+        .contains("base_array_layer: target_layer * envprobe::CUBE_FACES as u32 + face as u32"));
 }
 
 /// G4-P2 多探针轮转：每个 capture 探针独立计帧 + 游标轮转，避免第二个永不刷新。
@@ -85,8 +97,10 @@ fn g4_p2_multi_probe_rotation() {
     assert!(state.contains("probe_capture_ticks: Vec<u64>"));
     assert!(capture.contains("for (i, d) in self.probe_data.iter().enumerate()"));
     assert!(capture.contains("*tick = tick.wrapping_add(1);"));
-    assert!(!capture.contains("self.probe_captures == 0 && self.probe_envs.get(i + 1).is_some()"),
-        "不得再用全局计数判断 refresh=0");
+    assert!(
+        !capture.contains("self.probe_captures == 0 && self.probe_envs.get(i + 1).is_some()"),
+        "不得再用全局计数判断 refresh=0"
+    );
 
     // 轮转游标：从游标之后扫描一圈，选中后推进游标。
     assert!(state.contains("probe_capture_cursor: usize"));

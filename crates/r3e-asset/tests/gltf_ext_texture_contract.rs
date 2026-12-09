@@ -7,14 +7,26 @@ use std::path::Path;
 fn gltf_transmission_texture_parsed() {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../glTF-Sample-Assets/Models/TransmissionTest/glTF-Binary/TransmissionTest.glb");
-    if !p.exists() { return; }
+    if !p.exists() {
+        return;
+    }
     let e = import_glb(&p).unwrap();
-    let with_tex = e.materials.iter().filter(|m| m.ext_transmission_texture.is_some()).count();
-    assert!(with_tex >= 3, "TransmissionTest 应有多张 transmissionTexture，实际 {with_tex}");
+    let with_tex = e
+        .materials
+        .iter()
+        .filter(|m| m.ext_transmission_texture.is_some())
+        .count();
+    assert!(
+        with_tex >= 3,
+        "TransmissionTest 应有多张 transmissionTexture，实际 {with_tex}"
+    );
     // 贴图下标必须落在有效范围。
     for m in &e.materials {
         if let Some(i) = m.ext_transmission_texture {
-            assert!((i as usize) < e.textures.len(), "transmissionTexture 下标越界");
+            assert!(
+                (i as usize) < e.textures.len(),
+                "transmissionTexture 下标越界"
+            );
         }
     }
 }
@@ -23,7 +35,9 @@ fn gltf_transmission_texture_parsed() {
 fn gltf_ext_textures_neutral_default() {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../glTF-Sample-Assets/Models/Avocado/glTF-Binary/Avocado.glb");
-    if !p.exists() { return; }
+    if !p.exists() {
+        return;
+    }
     let e = import_glb(&p).unwrap();
     for m in &e.materials {
         assert_eq!(m.ext_transmission_texture, None);

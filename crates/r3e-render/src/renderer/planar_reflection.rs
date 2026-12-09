@@ -9,10 +9,8 @@
 
 use super::*;
 use crate::mesh::InstanceRaw;
-use r3e_core::{
-    oblique_projection, reflection_matrix, Camera, PlanarReflection, Scene, Vec4Plane,
-};
 use glam::Vec4;
+use r3e_core::{oblique_projection, reflection_matrix, Camera, PlanarReflection, Scene, Vec4Plane};
 
 /// 与 `pbr::fnv1a_64` 逐字同源的材质名 hash（8 位掩码口径）。
 /// 契约测试会锁定两处实现一致，避免材质名与反射过滤位对不上。
@@ -26,6 +24,8 @@ fn material_name_mask(name: &str) -> u32 {
 }
 
 /// 单个平面反射的 GPU 资源（尺寸变化时重建）。
+// RTT 资源：texture/depth 由 view 间接使用，size 供调试与未来 LOD；字段保留但不逐字段读取。
+#[allow(dead_code)]
 struct PlanarSlot {
     size: u32,
     texture: wgpu::Texture,
@@ -40,6 +40,8 @@ struct PlanarSlot {
 pub(crate) struct PlanarReflectionPass {
     slots: Vec<PlanarSlot>,
     pipeline: wgpu::RenderPipeline,
+    // 布局句柄：由 pipeline_layout 持有，字段保留便于后续解绑/重建。
+    #[allow(dead_code)]
     camera_layout: wgpu::BindGroupLayout,
 }
 
@@ -60,7 +62,10 @@ impl PlanarReflectionPass {
                 module: shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &[Some(crate::mesh::vertex_layout()), Some(InstanceRaw::layout())],
+                buffers: &[
+                    Some(crate::mesh::vertex_layout()),
+                    Some(InstanceRaw::layout()),
+                ],
             },
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -75,7 +80,10 @@ impl PlanarReflectionPass {
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                ..Default::default()
+            },
             fragment: Some(wgpu::FragmentState {
                 module: shader,
                 entry_point: Some("fs_main"),
@@ -95,7 +103,11 @@ impl PlanarReflectionPass {
             .take(r3e_core::MAX_PLANAR_REFLECTIONS)
             .map(|r| Self::create_slot(device, &camera_layout, r.size))
             .collect();
-        Self { slots, pipeline, camera_layout }
+        Self {
+            slots,
+            pipeline,
+            camera_layout,
+        }
     }
 
     fn create_slot(
@@ -105,18 +117,28 @@ impl PlanarReflectionPass {
     ) -> PlanarSlot {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("r3e-planar-reflection-color"),
-            size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: crate::postfx::HDR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("r3e-planar-reflection-depth"),
-            size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -139,18 +161,30 @@ impl PlanarReflectionPass {
                 resource: camera_buffer.as_entire_binding(),
             }],
         });
-        PlanarSlot { size, texture, view, depth, depth_view, camera_buffer, camera_bind_group }
+        PlanarSlot {
+            size,
+            texture,
+            view,
+            depth,
+            depth_view,
+            camera_buffer,
+            camera_bind_group,
+        }
     }
 
     pub(crate) fn views(&self) -> Vec<wgpu::TextureView> {
         self.slots.iter().map(|s| s.view.clone()).collect()
     }
 
+    // 尺寸查询 API：供反射调试与外部统计预留，当前无调用点。
+    #[allow(dead_code)]
     pub(crate) fn sizes(&self) -> Vec<u32> {
         self.slots.iter().map(|s| s.size).collect()
     }
 
     /// 编码所有平面反射 RTT。返回 `(draw_calls, instances)` 统计。
+    // clippy::too_many_arguments：平面反射 RTT 编码显式接收设备/队列/编码器/相机/几何组，参数多是有意的依赖注入
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode(
         &self,
         device: &wgpu::Device,
@@ -168,10 +202,25 @@ impl PlanarReflectionPass {
             let slot = &self.slots[i];
             // 镜像相机：位置与朝向都关于平面反射。
             let rmat = reflection_matrix(r.normal, r.distance);
-            let mirrored_pos = rmat * Vec4::new(main_camera.position.x, main_camera.position.y, main_camera.position.z, 1.0);
-            let mirrored_target = rmat * Vec4::new(main_camera.target.x, main_camera.target.y, main_camera.target.z, 1.0);
-            let mirrored_up = (rmat * Vec4::new(main_camera.up.x, main_camera.up.y, main_camera.up.z, 0.0)).truncate().normalize();
-            let mut reflect_camera = Camera {
+            let mirrored_pos = rmat
+                * Vec4::new(
+                    main_camera.position.x,
+                    main_camera.position.y,
+                    main_camera.position.z,
+                    1.0,
+                );
+            let mirrored_target = rmat
+                * Vec4::new(
+                    main_camera.target.x,
+                    main_camera.target.y,
+                    main_camera.target.z,
+                    1.0,
+                );
+            let mirrored_up = (rmat
+                * Vec4::new(main_camera.up.x, main_camera.up.y, main_camera.up.z, 0.0))
+            .truncate()
+            .normalize();
+            let reflect_camera = Camera {
                 position: mirrored_pos.truncate(),
                 target: mirrored_target.truncate(),
                 up: mirrored_up,
@@ -190,9 +239,9 @@ impl PlanarReflectionPass {
             // oblique 修改的是**投影矩阵**（作用于 view 空间点），必须再乘 view
             // 才是 shader 用的 view_proj。之前直接把 oblique(P) 当 view_proj 存，
             // 跳过了 view 变换 → RTT 全黑。
-            let view_proj = oblique_projection(
-                reflect_camera.projection(), reflect_camera.view(), plane,
-            ) * reflect_camera.view();
+            let view_proj =
+                oblique_projection(reflect_camera.projection(), reflect_camera.view(), plane)
+                    * reflect_camera.view();
 
             let mut uniform = *base_uniform;
             uniform.view_proj = view_proj.to_cols_array_2d();
@@ -209,7 +258,10 @@ impl PlanarReflectionPass {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.0, g: 0.0, b: 0.0, a: 1.0,
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
                     },
@@ -278,10 +330,17 @@ impl Renderer {
         }
         let sizes: Vec<u32> = refs.iter().map(|r| r.size).collect();
         if self.planar_sizes != sizes || self.planar_pass.is_none() {
-            let Some((pipeline_layout, camera_layout, shader)) = self.probe_capture_resources.clone()
-            else { return (0, 0); };
+            let Some((pipeline_layout, camera_layout, shader)) =
+                self.probe_capture_resources.clone()
+            else {
+                return (0, 0);
+            };
             let pass = PlanarReflectionPass::new(
-                &self.device, &pipeline_layout, &camera_layout, &shader, &refs,
+                &self.device,
+                &pipeline_layout,
+                &camera_layout,
+                &shader,
+                &refs,
             );
             // 注意：RTT 编码期间材质不能采样正在被写入的 RTT（usage 冲突），
             // 因此 views 在编码之后才设给主 pass 用。
@@ -295,32 +354,65 @@ impl Renderer {
         for (i, r) in refs.iter().enumerate() {
             uniform.planar_params[i] = [r.normal[0], r.normal[1], r.normal[2], r.distance];
             // materials 为空 = 所有材质（掩码 0）；非空 = 各材质名 8 位掩码 OR。
-            let material_mask = r.materials.iter().fold(0u32, |m, name| {
-                m | material_name_mask(name)
-            });
-            uniform.planar_extra[i] = [
-                r.intensity, r.size as f32, material_mask as f32, 0.0,
-            ];
+            let material_mask = r
+                .materials
+                .iter()
+                .fold(0u32, |m, name| m | material_name_mask(name));
+            uniform.planar_extra[i] = [r.intensity, r.size as f32, material_mask as f32, 0.0];
             let rmat = reflection_matrix(r.normal, r.distance);
-            let mp = rmat * Vec4::new(scene.camera.position.x, scene.camera.position.y, scene.camera.position.z, 1.0);
-            let mt = rmat * Vec4::new(scene.camera.target.x, scene.camera.target.y, scene.camera.target.z, 1.0);
-            let mu = (rmat * Vec4::new(scene.camera.up.x, scene.camera.up.y, scene.camera.up.z, 0.0)).truncate().normalize();
+            let mp = rmat
+                * Vec4::new(
+                    scene.camera.position.x,
+                    scene.camera.position.y,
+                    scene.camera.position.z,
+                    1.0,
+                );
+            let mt = rmat
+                * Vec4::new(
+                    scene.camera.target.x,
+                    scene.camera.target.y,
+                    scene.camera.target.z,
+                    1.0,
+                );
+            let mu = (rmat
+                * Vec4::new(scene.camera.up.x, scene.camera.up.y, scene.camera.up.z, 0.0))
+            .truncate()
+            .normalize();
             let rc = Camera {
-                position: mp.truncate(), target: mt.truncate(), up: mu,
-                fov_deg: scene.camera.fov_deg, znear: scene.camera.znear,
-                zfar: scene.camera.zfar.min(100.0), aspect: 1.0, // RTT 是正方形，必须与 encode 同口径
+                position: mp.truncate(),
+                target: mt.truncate(),
+                up: mu,
+                fov_deg: scene.camera.fov_deg,
+                znear: scene.camera.znear,
+                zfar: scene.camera.zfar.min(100.0),
+                aspect: 1.0, // RTT 是正方形，必须与 encode 同口径
             };
             let plane = Vec4Plane::from_normal_distance(r.normal, r.distance);
             let vp = oblique_projection(rc.projection(), rc.view(), plane) * rc.view();
-            uniform.planar_view_proj[i] = vp.to_cols_array_2d().into_iter().flatten().collect::<Vec<_>>().try_into().unwrap();
+            uniform.planar_view_proj[i] = vp
+                .to_cols_array_2d()
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
         }
-        self.queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
+        self.queue
+            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
         self.last_camera_uniform = uniform;
 
-        let Some(pass) = self.planar_pass.take() else { return (0, 0); };
+        let Some(pass) = self.planar_pass.take() else {
+            return (0, 0);
+        };
         let stats = pass.encode(
-            &self.device, &self.queue, encoder, &*self, groups,
-            &scene.camera, &uniform, &refs,
+            &self.device,
+            &self.queue,
+            encoder,
+            &*self,
+            groups,
+            &scene.camera,
+            &uniform,
+            &refs,
         );
         self.planar_pass = Some(pass);
         // RTT 编码完成后，把反射视图交给主 pass 的材质（此时不再有 writing 冲突）。

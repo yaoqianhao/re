@@ -10,8 +10,11 @@ fn g5_pbr_phase2_shader_validates() {
     let m = naga::front::wgsl::parse_str(SHADER)
         .unwrap_or_else(|e| panic!("shader 解析失败: {}", e.emit_to_string(SHADER)));
     let mut v = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-    v.validate(&m).unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    );
+    v.validate(&m)
+        .unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
 }
 
 #[test]
@@ -27,7 +30,13 @@ fn g5_pbr_phase2_data_model() {
     // uniform 末尾两个 vec4，总长 400。
     assert!(SHADER.contains("pbr_extras: vec4<f32>"));
     assert!(SHADER.contains("pbr_extras2: vec4<f32>"));
-    assert!(PBR.contains("448"));
+    // MaterialUniform 的 448 字节断言随测试块外移到 pbr_tests.rs，
+    // 这里改为验证该断言仍存在（原 PBR.contains("448") 验的是测试自己的字面量）。
+    const PBR_TESTS: &str = include_str!("../src/pbr_tests.rs");
+    assert!(
+        PBR_TESTS.contains("size_of::<MaterialUniform>()"),
+        "pbr_tests.rs 必须保留 MaterialUniform 大小断言"
+    );
     assert!(MAT.contains("m.pbr_extras()"));
 }
 
@@ -37,8 +46,12 @@ fn g5_pbr_phase2_zero_migration() {
     assert!(CORE_SM.contains("ior: 1.5"));
     assert!(CORE_SM.contains("skip_serializing_if = \"PbrExtras::is_neutral\""));
     // shader 每项都有 uniform 守卫。
-    for gate in ["u_material.pbr_extras.x > 0.0", "u_material.pbr_extras.z > 0.0",
-                 "u_material.pbr_extras.w > 0.0", "u_material.pbr_extras2.y > 0.0"] {
+    for gate in [
+        "u_material.pbr_extras.x > 0.0",
+        "u_material.pbr_extras.z > 0.0",
+        "u_material.pbr_extras.w > 0.0",
+        "u_material.pbr_extras2.y > 0.0",
+    ] {
         assert!(SHADER.contains(gate), "缺少守卫: {gate}");
     }
     // 非场景材质（Asset/Surface/Default）不写 extras，保持全 0。
@@ -67,5 +80,8 @@ fn g5_pbr_phase2_order() {
     let aniso = SHADER.find("PBR-6 各向异性").unwrap();
     let trans = SHADER.find("B 级完全版 transmission").unwrap();
     let ambient = SHADER.find("ambient_term = ambient_term * ao;").unwrap();
-    assert!(aniso < trans && trans < ambient, "直接光项必须先于透射与环境合成");
+    assert!(
+        aniso < trans && trans < ambient,
+        "直接光项必须先于透射与环境合成"
+    );
 }

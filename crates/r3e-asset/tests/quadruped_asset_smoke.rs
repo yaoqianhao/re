@@ -8,7 +8,7 @@
 //! cargo test -p r3e-asset --test quadruped_asset_smoke -- --ignored --nocapture
 //! ```
 //!
-//! 这里锁的是 `docs/m2/M2_F_PLAN.md` §20.1 的真值表口径：骨骼 52、clip 88
+//! 这里锁的是 `docs/未完成/M2_F_PLAN.md` §20.1 的真值表口径：骨骼 52、clip 88
 //! （全部 `Arm_Dog|` 前缀）、bbox X 0.2249 × Y 0.6383 × Z 0.9689 m、
 //! 16202 顶点 / 7918 三角。声明样板 `assets/labs/anim_quadruped/quadruped.r3e.json`
 //! 折用的 Walk/Trot/Idle 三个片段必须真实存在——声明写错名字时，运行期只会

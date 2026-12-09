@@ -23,7 +23,7 @@ use r3e_character::{
 use r3e_physics::port::PhysicsQueryPort;
 use r3e_physics::{Physics, PhysicsKind};
 
-/// 高度误差容差（米）：2 厘米。放宽它就得先改 `docs/m2/M2_B_PLAN.md` §7.1。
+/// 高度误差容差（米）：2 厘米。放宽它就得先改 `docs/已完成/M2_B_PLAN.md` §7.1。
 const RAMP_HEIGHT_TOL: f32 = 0.02;
 
 /// 踏板半长（米）：要够 120 帧走完（≈9 米），最短的 40° 档也得留足投影长度。

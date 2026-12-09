@@ -20,7 +20,7 @@
 //!
 //! 未纳入（M1）：`DespawnNode` / `RenameNode` / `SetAnim*` / `SetMorph*`。前者需要 core
 //! 侧补「删除前像 → 重新插入」的 API（`Node` 无法由公开接口再造），后三者要等命令面
-//! 覆盖动画与形变域，见 `docs/m0/M0S3_DOC_LAYER.md` §7 偏离登记。
+//! 覆盖动画与形变域，见 `docs/已完成/M0S3_DOC_LAYER.md` §7 偏离登记。
 
 mod env;
 mod material;
@@ -69,6 +69,8 @@ pub trait Command {
 /// 注意：`ObjectDesc` / `Camera` 在 core 里没有 `PartialEq`，所以这里不推导 `PartialEq`；
 /// 命令相等性请按变体 + 前像字段自行比对（测试里用 `matches!`）。
 #[derive(Debug, Clone)]
+// 命令枚举是公开 API，Box 变体会改变外部 matches!/构造写法；大小差异是可接受的。
+#[allow(clippy::large_enum_variant)]
 pub enum CommandKind {
     /// 新建物件。撤销按名字删除（`spawn` 重名即失败，名字唯一，删除精确）。
     SpawnNode {

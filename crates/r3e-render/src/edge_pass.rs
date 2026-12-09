@@ -28,6 +28,8 @@ pub use r3e_core::edge::EdgeSettings;
 
 pub struct EdgePass {
     _params_buffer: wgpu::Buffer,
+    // wgpu 资源句柄：bind group 依赖其布局，持有以维持校验期生命周期；当前无读取点。
+    #[allow(dead_code)]
     params_layout: wgpu::BindGroupLayout,
     params_bind_group: wgpu::BindGroup,
     source_layout: wgpu::BindGroupLayout,

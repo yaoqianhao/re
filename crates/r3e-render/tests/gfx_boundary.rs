@@ -37,7 +37,22 @@ fn rs_files(dir: &Path) -> Vec<PathBuf> {
         if path.is_dir() {
             out.extend(rs_files(&path));
         } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            out.push(path);
+            // 测试外移产物（*_tests.rs 或 *_tests/ 子目录）与 #[cfg(test)] 块
+            // 同等性质，不算生产代码。
+            let is_test_file = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.ends_with("_tests.rs"))
+                .unwrap_or(false)
+                || path.ancestors().skip(1).any(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.ends_with("_tests"))
+                        .unwrap_or(false)
+                });
+            if !is_test_file {
+                out.push(path);
+            }
         }
     }
     out

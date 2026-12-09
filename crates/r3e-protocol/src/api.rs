@@ -1,16 +1,5 @@
-//! [`EngineApi`]：宿主（`r3e-app`）要实现的引擎操作集合。
-//!
-//! 73 个方法（加 `NavApi` 的十条共 83）全部在**主线程**调用，实现方可以直接借用
-//! `Scene` / `Physics` / 脚本宿主；
-//! 缺省实现返回「未实现」，宿主可以只点亮当期需要的方法（`METHOD_NOT_FOUND`）。
-//!
-//! # 为什么导航那十条不在这个文件里
-//!
-//! [`NavApi`] 拆到了 [`nav`] 子模块：它们的回包契约注释最长（四种寻路结局、「没烘过」
-//! 的口径、文件路径不许隐式产生副作用），挤在这里会让本文件先被注释撞破 `lint-size`
-//! 的 800 行线。`EngineApi: NavApi` 继承之后**调用方零改动**——`api.nav_bake(..)`
-//! 仍然只在 `EngineApi` 上调用，宿主只多写一个 `impl NavApi`。
-
+//! [`EngineApi`]：宿主要实现的引擎操作集合，全部在**主线程**调用，缺省返回「未实现」。
+//! 导航 / prefab / anim 拆到同名子 trait，`EngineApi` 继承，调用方零改动。
 use serde_json::Value;
 
 use crate::character::{
@@ -32,22 +21,11 @@ use crate::verify::VerifyQuery;
 mod anim;
 mod nav;
 mod prefab;
-
 pub use anim::AnimApi;
 pub use nav::NavApi;
 pub use prefab::{PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
-
-/// 宿主（`r3e-app`）要实现的引擎操作集合。
-///
-/// 全部方法都在**主线程**调用；实现方可以直接借用 `Scene` / `Physics` / 脚本宿主。
-/// 缺省实现返回「未实现」，这样宿主可以只点亮本期需要的方法。
-///
-/// 继承 [`NavApi`]：导航十条在 [`nav`] 子模块里定义，宿主在那里实现真逻辑，
-/// 其余实现方写一个空的 `impl NavApi for .. {}` 就沿用「未实现」缺省。
-///
-/// 继承 [`PrefabApi`]：prefab 两条（`prefab.spawn` / `prefab.info`）在 [`prefab`]
-/// 子模块里定义；继承 [`AnimApi`]：anim 两条（`anim.events` / `anim.ik`）在
-/// [`anim`] 子模块里定义。口径同上——只实现不动的那部分，其余走缺省。
+/// 宿主要实现的引擎操作集合。缺省返回「未实现」，宿主只点亮本期需要的方法。
+/// 继承 [`NavApi`] / [`PrefabApi`] / [`AnimApi`]，调用方一律通过 `EngineApi` 访问。
 pub trait EngineApi: NavApi + PrefabApi + AnimApi {
     fn info(&mut self) -> EngineInfo;
 

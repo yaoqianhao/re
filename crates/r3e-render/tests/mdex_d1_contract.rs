@@ -16,9 +16,17 @@ fn uniform_layout_is_368_bytes_with_channels_at_offset_112() {
     let u = MaterialUniform::default();
     let base = &u as *const MaterialUniform as usize;
     let channels = &u.channels as *const [[f32; 4]; 12] as usize;
-    assert_eq!(channels - base, 112, "通道表必须紧跟 edge 之后（offset 112）");
+    assert_eq!(
+        channels - base,
+        112,
+        "通道表必须紧跟 edge 之后（offset 112）"
+    );
     let triggers = &u.triggers as *const [[f32; 4]; 3] as usize;
-    assert_eq!(triggers - base, 304, "触发时刻表必须紧跟通道表之后（offset 304）");
+    assert_eq!(
+        triggers - base,
+        304,
+        "触发时刻表必须紧跟通道表之后（offset 304）"
+    );
 }
 
 #[test]
@@ -95,7 +103,10 @@ fn cpu_wave_matches_shader_formula_at_anchors() {
     // 与 edge_common.wgsl::mdex_wave 同公式，逐波形锚点。
     let tau = std::f32::consts::TAU;
     assert!(mdex_wave_cpu(0, 0.0).abs() < 1e-6, "sine(0)=0");
-    assert!((mdex_wave_cpu(1, tau * 0.25) - 0.0).abs() < 0.01, "tri 1/4≈0");
+    assert!(
+        (mdex_wave_cpu(1, tau * 0.25) - 0.0).abs() < 0.01,
+        "tri 1/4≈0"
+    );
     assert!((mdex_wave_cpu(2, 0.0) + 1.0).abs() < 1e-6, "saw(0)=-1");
     assert_eq!(mdex_wave_cpu(3, 0.0), -1.0, "pulse 前半=-1");
     assert_eq!(mdex_wave_cpu(3, tau * 0.6), 1.0, "pulse 后半=+1");
@@ -295,7 +306,8 @@ fn static_scene_is_bitwise_identical() {
             decl.edge_speed,
             channels,
             [f32::MIN; 12],
-            [0.0, 0.0], 0.0,
+            [0.0, 0.0],
+            0.0,
         )
     };
     let u_legacy = build(&legacy, ch_legacy);
@@ -315,7 +327,9 @@ fn d5_shader_uses_triggered_time_for_all_twelve_channels() {
     let shader = include_str!("../src/shader.wgsl");
     for i in 0..12 {
         assert!(
-            shader.contains(&format!("mdex_triggered_time(mdex_now, mdex_trigger_at({i}u))")),
+            shader.contains(&format!(
+                "mdex_triggered_time(mdex_now, mdex_trigger_at({i}u))"
+            )),
             "槽 {i} 未接触发时刻换算"
         );
     }
@@ -363,9 +377,25 @@ fn g2_uv_transform_identity_is_noop_and_key_distinguishes_changes() {
 
     // uniform 确实写入变换值。
     let u = MaterialUniform::build_full(
-        [1.0; 4], 0.0, 0.5, [0.0; 3], false,
-        Default::default(), [2.0, 3.0], 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.05, 0.0,
-        [[0.0; 4]; 12], [f32::MIN; 12], [0.25, -0.1], 0.5,
+        [1.0; 4],
+        0.0,
+        0.5,
+        [0.0; 3],
+        false,
+        Default::default(),
+        [2.0, 3.0],
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0,
+        0.0,
+        0.05,
+        0.0,
+        [[0.0; 4]; 12],
+        [f32::MIN; 12],
+        [0.25, -0.1],
+        0.5,
     );
     assert_eq!(u.uv_transform[0], 0.25);
     assert_eq!(u.uv_transform[1], -0.1);

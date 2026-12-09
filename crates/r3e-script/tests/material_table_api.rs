@@ -5,11 +5,11 @@
 //! `upsert_scene_material` / `remove_scene_material` / `material_decl` /
 //! `set_material_ref` / `material_ref_of`。
 
-use r3e_physics::PhysicsFacade;
-use r3e_physics::Physics;
-use r3e_script::ScriptHost;
 use r3e_core::{InputState, Scene};
 use r3e_doc::Document;
+use r3e_physics::Physics;
+use r3e_physics::PhysicsFacade;
+use r3e_script::ScriptHost;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -83,7 +83,11 @@ fn g6_sanitizes_out_of_range_values() {
     // 与 RPC / 场景 JSON 同一套 sanitized：粗糙度夹到合法区间、emissive 非负。
     f.run("upsert_scene_material(\"bad\", -5.0, 99.0, -1.0, 0.0, 0.0)");
     let decl = f.scene.borrow().scene_material("bad").cloned().unwrap();
-    assert!(decl.metallic >= 0.0 && decl.metallic <= 1.0, "{:?}", decl.metallic);
+    assert!(
+        decl.metallic >= 0.0 && decl.metallic <= 1.0,
+        "{:?}",
+        decl.metallic
+    );
     assert!(decl.roughness <= 1.0, "{:?}", decl.roughness);
     assert!(decl.emissive[0] >= 0.0, "{:?}", decl.emissive);
 

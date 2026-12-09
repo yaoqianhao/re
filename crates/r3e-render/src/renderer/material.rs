@@ -162,39 +162,54 @@ impl MaterialCache {
                 },
                 // G4-P3：4 张平面反射 RTT（D2, Rgba16Float 线性过滤）。
                 wgpu::BindGroupLayoutEntry {
-                    binding: 10, visibility: wgpu::ShaderStages::FRAGMENT,
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
-                    binding: 11, visibility: wgpu::ShaderStages::FRAGMENT,
+                    binding: 11,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
-                    binding: 12, visibility: wgpu::ShaderStages::FRAGMENT,
+                    binding: 12,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
-                    binding: 13, visibility: wgpu::ShaderStages::FRAGMENT,
+                    binding: 13,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
                 // 扩展贴图（KHR_materials_*）：transmission / thickness / anisotropy / clearcoat。
                 wgpu::BindGroupLayoutEntry {
-                    binding: 14, visibility: wgpu::ShaderStages::FRAGMENT,
+                    binding: 14,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -422,8 +437,13 @@ impl MaterialCache {
         );
         // KHR transmissionTexture：灰度数据图，未挂时绑白图、flag=0 不采样。
         let (ext_trans_view, ext_trans_flag) = self.resolve_pbr_map(
-            device, queue, data.ext_transmission_texture, library,
-            TextureColorSpace::Linear, self.white.clone());
+            device,
+            queue,
+            data.ext_transmission_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
         let ext_map_flags = [if ext_trans_flag { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0];
         let maps = PbrMapFlags {
             normal: normal_map,
@@ -444,15 +464,15 @@ impl MaterialCache {
             None => surface.map(|s| s.emissive()).unwrap_or([0.0; 3]),
         };
         // 造边 RIM（P9）：场景材质专属，缺省 0 / 3 = 关闭且旧画面逐像素一致。
-        let (rim_intensity, rim_power) = scene_material
-            .map(|m| m.rim())
-            .unwrap_or((0.0, 3.0));
+        let (rim_intensity, rim_power) = scene_material.map(|m| m.rim()).unwrap_or((0.0, 3.0));
         // 换边（P10）：场景材质专属，缺省 (0,0,0.05,0) = 关闭且旧画面逐像素一致。
         let (edge_mode, edge_threshold, edge_softness, edge_speed) = scene_material
             .map(|m| m.edge())
             .unwrap_or((0, 0.0, 0.05, 0.0));
         // MDEX 通道（D2）：随 scene key 携带但不参与身份；无场景材质时全零。
-        let channels = scene_material.map(|m| m.channels()).unwrap_or([[0.0; 4]; 12]);
+        let channels = scene_material
+            .map(|m| m.channels())
+            .unwrap_or([[0.0; 4]; 12]);
         let triggers = scene_material
             .map(|m| m.triggers())
             .unwrap_or([f32::MIN; 12]);
@@ -469,7 +489,11 @@ impl MaterialCache {
             maps,
             data.uv_scale,
             // normal A 视差强度：只在挂了 normal 贴图时有意义，走 params.w 原保留位。
-            if maps.normal { data.parallax_strength } else { 0.0 },
+            if maps.normal {
+                data.parallax_strength
+            } else {
+                0.0
+            },
             // alphaTest 阈值：0 时 shader 完全不读底色贴图 alpha，旧画面逐像素一致。
             data.alpha_cutoff,
             // 造边 RIM（P9）：0 时 shader 一段都不执行，旧画面逐像素一致。
@@ -561,19 +585,24 @@ impl MaterialCache {
                 },
                 // G4-P3：4 张平面反射 RTT。
                 wgpu::BindGroupEntry {
-                    binding: 10, resource: wgpu::BindingResource::TextureView(&self.planar_views[0]),
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(&self.planar_views[0]),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 11, resource: wgpu::BindingResource::TextureView(&self.planar_views[1]),
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&self.planar_views[1]),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 12, resource: wgpu::BindingResource::TextureView(&self.planar_views[2]),
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(&self.planar_views[2]),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 13, resource: wgpu::BindingResource::TextureView(&self.planar_views[3]),
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&self.planar_views[3]),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 14, resource: wgpu::BindingResource::TextureView(&ext_trans_view),
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(&ext_trans_view),
                 },
             ],
         });

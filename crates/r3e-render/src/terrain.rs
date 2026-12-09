@@ -397,6 +397,8 @@ impl TerrainPass {
     }
 
     /// 写入材质层参数与相机矩阵。
+    // clippy::too_many_arguments：地形 uniform 更新显式接收队列/相机/层参数/块表，参数多是有意的依赖注入
+    #[allow(clippy::too_many_arguments)]
     pub fn update_uniforms(
         &self,
         queue: &wgpu::Queue,

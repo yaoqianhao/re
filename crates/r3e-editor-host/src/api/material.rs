@@ -148,7 +148,9 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
         metallic_roughness: decl.metallic_roughness,
         occlusion: decl.occlusion,
         emissive_map: decl.emissive_map,
-        emissive_alpha_mask: decl.emissive_alpha_mask.unwrap_or(defaults.emissive_alpha_mask),
+        emissive_alpha_mask: decl
+            .emissive_alpha_mask
+            .unwrap_or(defaults.emissive_alpha_mask),
         uv_scale: decl.uv_scale.unwrap_or(defaults.uv_scale),
         uv_offset: decl.uv_offset.unwrap_or(defaults.uv_offset),
         uv_rotation: decl.uv_rotation.unwrap_or(defaults.uv_rotation),
@@ -167,13 +169,11 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
         // core 侧 sanitize（非有限归零、wave 越界回 0、amp=0 时 speed 归零），
         // 与场景 JSON 走同一条收敛口径。
         animations: match decl.animations {
-            Some(ref value) => serde_json::from_value::<r3e_core::MaterialAnimations>(
-                value.clone(),
-            )
-            .map_err(|e| {
-                RpcFailure::invalid_params(format!("animations 格式错误：{e}"))
-            })?
-            .sanitized(),
+            Some(ref value) => {
+                serde_json::from_value::<r3e_core::MaterialAnimations>(value.clone())
+                    .map_err(|e| RpcFailure::invalid_params(format!("animations 格式错误：{e}")))?
+                    .sanitized()
+            }
             None => defaults.animations,
         },
     }

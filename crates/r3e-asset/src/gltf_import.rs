@@ -1,22 +1,4 @@
 //! glTF 2.0 / `.glb` 导入器（S3）。
-//!
-//! 只做一件事：把 glTF 读成 `AssetEntry`（AIR），然后交给 `r3e-core::air::normalize`
-//! 统一归一化。**不引入任何 glTF 专属的运行时结构**，因此渲染 / 物理 / 脚本依旧只认识
-//! `MeshData` + `MaterialData` 一套数据。
-//!
-//! 坐标：glTF 右手 +Y up / -Z front → 引擎 +Y up / +Z front。
-//! 换轴用 `Axes::GLTF`（行列式为负，`bake_transform` 会自动翻转绕序），因此**不要在
-//! 这里手动交换索引**。
-//!
-//! 已知限制（`docs/ASSETS.md` 同频）：
-//! * 不支持 Draco / meshopt 压缩、KTX2 / basis 贴图（需要额外解码器）；
-//! * 不支持多套 UV（只用 TEXCOORD_0）；
-//! * `.gltf` 的 base64 data URI 缓冲区不支持，请用 `.glb` 或外部 `.bin`。
-//!
-//! 形变（扩展三十六）：支持 `primitive.targets` 的位置 / 法线增量，导入后成为
-//! `MeshData::morph`；同一网格多个 primitive 的形状按 `targets` 下标合并，
-//! 只用前 `MAX_MORPH_TARGETS` 个（每实例权重是 `MORPH_WEIGHT_GROUPS` 组 `vec4`，
-//! 扩展三十九后 2 组 = 8 个形状）。切线增量忽略。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -137,47 +119,85 @@ fn parse_pbr_extras(material: &gltf::Material<'_>) -> r3e_core::scene_material::
         e.thickness = v.thickness_factor().max(0.0);
         e.attenuation_distance = v.attenuation_distance().max(0.0);
         let c = v.attenuation_color();
-        e.attenuation_color = [c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0)];
+        e.attenuation_color = [
+            c[0].clamp(0.0, 1.0),
+            c[1].clamp(0.0, 1.0),
+            c[2].clamp(0.0, 1.0),
+        ];
     }
 
     // 手动解析 gltf crate 不支持的扩展。
     let num = |v: Option<&serde_json::Value>, key: &str| -> Option<f32> {
-        v.and_then(|x| x.get(key)).and_then(|x| x.as_f64()).map(|x| x as f32)
+        v.and_then(|x| x.get(key))
+            .and_then(|x| x.as_f64())
+            .map(|x| x as f32)
     };
     // JSON 兜底：无校验回退路径下 gltf-json 的 typed extension 可能未填充，
     // 直接从原始 extension_value 读（键名与 glTF 规范逐字一致）。
     if let Some(t) = material.extension_value("KHR_materials_transmission") {
-        if let Some(v) = num(Some(t), "transmissionFactor") { e.transmission = v.clamp(0.0, 1.0); }
+        if let Some(v) = num(Some(t), "transmissionFactor") {
+            e.transmission = v.clamp(0.0, 1.0);
+        }
     }
     if let Some(i) = material.extension_value("KHR_materials_ior") {
-        if let Some(v) = num(Some(i), "ior") { e.ior = v.clamp(1.0, 2.5); }
+        if let Some(v) = num(Some(i), "ior") {
+            e.ior = v.clamp(1.0, 2.5);
+        }
     }
     if let Some(vv) = material.extension_value("KHR_materials_volume") {
-        if let Some(v) = num(Some(vv), "thicknessFactor") { e.thickness = v.max(0.0); }
-        if let Some(v) = num(Some(vv), "attenuationDistance") { e.attenuation_distance = v.max(0.0); }
+        if let Some(v) = num(Some(vv), "thicknessFactor") {
+            e.thickness = v.max(0.0);
+        }
+        if let Some(v) = num(Some(vv), "attenuationDistance") {
+            e.attenuation_distance = v.max(0.0);
+        }
         if let Some(c) = vv.get("attenuationColor").and_then(|x| x.as_array()) {
-            let arr: Vec<f32> = c.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
-            if arr.len() == 3 { e.attenuation_color = [arr[0].clamp(0.,1.), arr[1].clamp(0.,1.), arr[2].clamp(0.,1.)]; }
+            let arr: Vec<f32> = c
+                .iter()
+                .filter_map(|x| x.as_f64())
+                .map(|x| x as f32)
+                .collect();
+            if arr.len() == 3 {
+                e.attenuation_color = [
+                    arr[0].clamp(0., 1.),
+                    arr[1].clamp(0., 1.),
+                    arr[2].clamp(0., 1.),
+                ];
+            }
         }
     }
     if let Some(cc) = material.extension_value("KHR_materials_clearcoat") {
-        if let Some(v) = num(Some(cc), "clearcoatFactor") { e.clearcoat = v.clamp(0.0, 1.0); }
-        if let Some(v) = num(Some(cc), "clearcoatRoughnessFactor") { e.clearcoat_roughness = v.clamp(0.0, 1.0); }
+        if let Some(v) = num(Some(cc), "clearcoatFactor") {
+            e.clearcoat = v.clamp(0.0, 1.0);
+        }
+        if let Some(v) = num(Some(cc), "clearcoatRoughnessFactor") {
+            e.clearcoat_roughness = v.clamp(0.0, 1.0);
+        }
     }
     if let Some(sh) = material.extension_value("KHR_materials_sheen") {
-        if let Some(v) = num(Some(sh), "sheenStrengthFactor") { e.sheen = v.clamp(0.0, 1.0); }
-        else if let Some(c) = sh.get("sheenColorFactor").and_then(|x| x.as_array()) {
+        if let Some(v) = num(Some(sh), "sheenStrengthFactor") {
+            e.sheen = v.clamp(0.0, 1.0);
+        } else if let Some(c) = sh.get("sheenColorFactor").and_then(|x| x.as_array()) {
             // 无 sheenStrengthFactor 时（旧版扩展）用颜色的最大分量作为强度。
-            let m = c.iter().filter_map(|x| x.as_f64()).fold(0.0_f64, |a, b| a.max(b));
+            let m = c
+                .iter()
+                .filter_map(|x| x.as_f64())
+                .fold(0.0_f64, |a, b| a.max(b));
             e.sheen = (m as f32).clamp(0.0, 1.0);
         }
-        if let Some(v) = num(Some(sh), "sheenRoughnessFactor") { e.sheen_roughness = v.clamp(0.0, 1.0); }
+        if let Some(v) = num(Some(sh), "sheenRoughnessFactor") {
+            e.sheen_roughness = v.clamp(0.0, 1.0);
+        }
     }
     if let Some(an) = material.extension_value("KHR_materials_anisotropy") {
-        if let Some(v) = num(Some(an), "anisotropyStrength") { e.anisotropy = v.clamp(0.0, 1.0); }
+        if let Some(v) = num(Some(an), "anisotropyStrength") {
+            e.anisotropy = v.clamp(0.0, 1.0);
+        }
     }
     if let Some(d) = material.extension_value("KHR_materials_dispersion") {
-        if let Some(v) = num(Some(d), "dispersion") { e.dispersion = (v / 10.0).clamp(0.0, 1.0); }
+        if let Some(v) = num(Some(d), "dispersion") {
+            e.dispersion = (v / 10.0).clamp(0.0, 1.0);
+        }
     }
     e
 }
@@ -194,15 +214,10 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         check_glb_integrity(path)?;
     }
     // gltf crate 1.4 不认识 KHR_materials_clearcoat/sheen/anisotropy 等扩展，
-    // 遇到 extensionsRequired 会直接拒绝。对 .glb 回退到「无校验解析」：
-    // 容器完整性已在上面单独校验，Khronos 官方样例结构可信；未知扩展随后由
-    // 本模块手动解析。旧资产仍走严格 open()，行为逐字节不变。
     let gltf = match gltf::Gltf::open(path) {
         Ok(g) => g,
         Err(strict_err) => {
             // 未知扩展（clearcoat/sheen/anisotropy 等 gltf 1.4 不认识）时回退到
-            // 无校验解析。对 .glb 与文本 .gltf 都适用：外部 .bin / .png 由本模块
-            // 通过 base_dir.join(uri) 自行加载，不依赖 gltf crate 的 blob。
             if !strict_err.to_string().contains("Unsupported extension") {
                 return Err(load_error(path, format!("glTF 解析失败: {strict_err}")));
             }
@@ -416,241 +431,6 @@ fn build_nodes(document: &gltf::Document, parents: &[Option<usize>]) -> Vec<Node
 }
 
 /// 从 KHR 扩展 JSON 里取某个贴图槽的 texture index 并登记。
-fn ext_texture_by_json(
-    document: &gltf::Document,
-    value: Option<&serde_json::Value>,
-    key: &str,
-    textures: &mut Vec<TextureInfo>,
-    decoded: &mut HashMap<usize, u32>,
-    buffers: &[Vec<u8>],
-    base_dir: &Path,
-) -> Option<u32> {
-    let idx = value?
-        .get(key)?
-        .get("index")?
-        .as_u64()? as usize;
-    let texture = document.textures().nth(idx)?;
-    register_texture(textures, decoded, Some(texture), buffers, base_dir)
-}
-
-/// 材质 + 贴图。贴图下标以 `AssetEntry::textures` 为准，同一 image 只解码一次。
-fn import_materials(
-    document: &gltf::Document,
-    buffers: &[Vec<u8>],
-    base_dir: &Path,
-) -> (Vec<MaterialInfo>, Vec<TextureInfo>) {
-    let mut textures: Vec<TextureInfo> = Vec::new();
-    let mut decoded: HashMap<usize, u32> = HashMap::new();
-    let mut materials: Vec<MaterialInfo> = Vec::new();
-
-    for material in document.materials() {
-        let pbr = material.pbr_metallic_roughness();
-        let mut info = MaterialInfo {
-            index: material.index().unwrap_or(materials.len()) as u32,
-            name: material
-                .name()
-                .map(|n| n.to_string())
-                .unwrap_or_else(|| format!("material{}", materials.len())),
-            base_color: pbr.base_color_factor(),
-            metallic: pbr.metallic_factor(),
-            roughness: pbr.roughness_factor(),
-            textures: Vec::new(),
-            base_color_texture: None,
-            normal_texture: None,
-            roughness_texture: None,
-            roughness_is_packed: false,
-            occlusion_texture: None,
-            ao_is_packed: false,
-            alpha_cutoff: 0.0,
-            pbr_extras: parse_pbr_extras(&material),
-            ext_transmission_texture: None,
-            ext_thickness_texture: None,
-            ext_anisotropy_texture: None,
-            ext_clearcoat_texture: None,
-        };
-
-        // glTF 的贴图槽位是显式字段（不像 FBX 靠槽名猜），逐个登记即可。
-        // 注意：同一张 image 被多个槽位引用时只解码一次，靠 `decoded` 去重。
-        // 法线与 AO 挂在 `material` 上（不在 pbr 子结构里），槽位名按 glTF 规范取。
-        let slots: [(&str, Option<u32>); 4] = [
-            (
-                "BaseColor",
-                register_texture(
-                    &mut textures,
-                    &mut decoded,
-                    pbr.base_color_texture().map(|info| info.texture()),
-                    buffers,
-                    base_dir,
-                ),
-            ),
-            (
-                "Normal",
-                register_texture(
-                    &mut textures,
-                    &mut decoded,
-                    material.normal_texture().map(|info| info.texture()),
-                    buffers,
-                    base_dir,
-                ),
-            ),
-            (
-                "MetallicRoughness",
-                register_texture(
-                    &mut textures,
-                    &mut decoded,
-                    pbr.metallic_roughness_texture().map(|info| info.texture()),
-                    buffers,
-                    base_dir,
-                ),
-            ),
-            (
-                "Occlusion",
-                register_texture(
-                    &mut textures,
-                    &mut decoded,
-                    material.occlusion_texture().map(|info| info.texture()),
-                    buffers,
-                    base_dir,
-                ),
-            ),
-        ];
-        for (slot_name, slot) in slots {
-            let Some(index) = slot else { continue };
-            match slot_name {
-                "BaseColor" => info.base_color_texture = Some(index),
-                "Normal" => info.normal_texture = Some(index),
-                // metallicRoughness 合并图落到粗糙度槽位：粗糙度在 G、金属度在 B
-                "MetallicRoughness" => {
-                    info.roughness_texture = Some(index);
-                    info.roughness_is_packed = true;
-                }
-                _ => info.occlusion_texture = Some(index),
-            }
-            if let Some(tex) = textures.get(index as usize) {
-                info.textures.push(tex.clone());
-            }
-        }
-        // 扩展贴图：优先用 gltf typed API（transmission/volume），
-        // 其余走 extension_value 手动取 texture index。
-        info.ext_transmission_texture = material.transmission()
-            .and_then(|t| t.transmission_texture())
-            .and_then(|ti| register_texture(&mut textures, &mut decoded, Some(ti.texture()), buffers, base_dir))
-            .or_else(|| ext_texture_by_json(document, material.extension_value("KHR_materials_transmission"),
-                "transmissionTexture", &mut textures, &mut decoded, buffers, base_dir));
-        info.ext_thickness_texture = material.volume()
-            .and_then(|v| v.thickness_texture())
-            .and_then(|ti| register_texture(&mut textures, &mut decoded, Some(ti.texture()), buffers, base_dir))
-            .or_else(|| ext_texture_by_json(document, material.extension_value("KHR_materials_volume"),
-                "thicknessTexture", &mut textures, &mut decoded, buffers, base_dir));
-        info.ext_anisotropy_texture = ext_texture_by_json(document,
-            material.extension_value("KHR_materials_anisotropy"), "anisotropyTexture",
-            &mut textures, &mut decoded, buffers, base_dir);
-        info.ext_clearcoat_texture = ext_texture_by_json(document,
-            material.extension_value("KHR_materials_clearcoat"), "clearcoatTexture",
-            &mut textures, &mut decoded, buffers, base_dir);
-
-        // AO 合并：register_texture 按 image_index 去重，ORM 合并图被两个槽位引用时
-        // roughness 与 occlusion 会得到相同下标 → shader 可复用那次采样读 R 通道。
-        info.ao_is_packed = match (info.roughness_texture, info.occlusion_texture) {
-            (Some(r), Some(a)) => r == a && info.roughness_is_packed,
-            _ => false,
-        };
-        // alphaTest：glTF 规范只有 MASK 模式吃 alphaCutoff（缺省 0.5）；
-        // OPAQUE / BLEND 一律 0——BLEND 需要混合管线，属于后续能力，不能误开裁剪。
-        if matches!(material.alpha_mode(), gltf::material::AlphaMode::Mask) {
-            info.alpha_cutoff = material.alpha_cutoff().unwrap_or(0.5).clamp(0.0, 1.0);
-        }
-        materials.push(info);
-    }
-    (materials, textures)
-}
-
-/// 把一张 glTF 贴图登记进扁平表（已登记过则复用下标），解码失败返回 `None`。
-fn register_texture(
-    textures: &mut Vec<TextureInfo>,
-    decoded: &mut HashMap<usize, u32>,
-    texture: Option<gltf::texture::Texture<'_>>,
-    buffers: &[Vec<u8>],
-    base_dir: &Path,
-) -> Option<u32> {
-    let texture = texture?;
-    let image_index = texture.source().index();
-    if let Some(index) = decoded.get(&image_index) {
-        return Some(*index);
-    }
-    let image = decode_image(&texture.source(), buffers, base_dir)?;
-    let index = textures.len() as u32;
-    let source_name = match texture.source().source() {
-        gltf::image::Source::Uri { uri, .. } => uri.to_string(),
-        gltf::image::Source::View { .. } => format!("embedded#{image_index}"),
-    };
-    textures.push(TextureInfo {
-        index,
-        element_id: image_index as u32,
-        slot: slot_name_of(&texture.source().source()),
-        filename: source_name,
-        relative_filename: String::new(),
-        absolute_filename: String::new(),
-        embedded: matches!(texture.source().source(), gltf::image::Source::View { .. }),
-        content_bytes: 0,
-        has_file: true,
-        uv_set: "UV0".to_string(),
-        image: Some(image),
-    });
-    decoded.insert(image_index, index);
-    Some(index)
-}
-
-/// 只用于日志/元数据的贴图名（真正的用途由 `MaterialInfo` 的槽位字段表达）。
-fn slot_name_of(source: &gltf::image::Source<'_>) -> String {
-    match source {
-        gltf::image::Source::Uri { uri, .. } => uri.to_string(),
-        gltf::image::Source::View { .. } => "embedded".to_string(),
-    }
-}
-
-/// 解码一张 glTF 贴图（bufferView 内嵌或外部文件）。
-fn decode_image(image_source: &gltf::Image<'_>, buffers: &[Vec<u8>], base_dir: &Path) -> Option<Arc<TextureImage>> {
-    let bytes: Vec<u8> = match image_source.source() {
-        gltf::image::Source::View { view, mime_type } => {
-            let buffer = buffers.get(view.buffer().index())?;
-            let start = view.offset();
-            let end = start + view.length();
-            if end > buffer.len() {
-                log::warn!(
-                    "glTF: 贴图 bufferView 越界（{start}..{end} / {}）",
-                    buffer.len()
-                );
-                return None;
-            }
-            log::debug!("glTF: 解码内嵌贴图 {mime_type} {} 字节", view.length());
-            buffer[start..end].to_vec()
-        }
-        gltf::image::Source::Uri { uri, .. } => {
-            if uri.starts_with("data:") {
-                log::warn!("glTF: base64 data URI 贴图不支持，已跳过");
-                return None;
-            }
-            let file = base_dir.join(uri);
-            match std::fs::read(&file) {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    log::warn!("glTF: 读不到外部贴图 `{}`: {e}", file.display());
-                    return None;
-                }
-            }
-        }
-    };
-    let image = image::load_from_memory(&bytes).ok()?;
-    let rgba = image.to_rgba8();
-    Some(Arc::new(TextureImage::new(
-        rgba.width(),
-        rgba.height(),
-        rgba.into_raw(),
-    )))
-}
-
-/// 骨骼表：关节顺序严格等于 `skin.joints()` 顺序（顶点里的 JOINT_0 就是这个下标）。
 fn import_skins(
     document: &gltf::Document,
     worlds: &[Mat4],
@@ -749,8 +529,6 @@ fn assemble_morph(
                 }
             }
             // 扩展三十七：切线增量同样按 primitive 范围搬进整网格形状。
-            // 只有**部分** primitive 给切线时，没给的那段保持 0 —— 与法线通道的
-            // 处理一致（缺通道 = 该段不贡献，而不是整个形状弃用）。
             if let Some(deltas) = chunk.tangents.get(t) {
                 if !deltas.is_empty() {
                     has_tangents = true;
@@ -836,8 +614,6 @@ fn import_mesh<'a>(
 
         let base = data.vertices.len() as u32;
         // ---------- 扩展三十六：形变形状（morph target） ----------
-        // 每个 primitive 自带的增量只覆盖本 primitive 的顶点，先原样收下来，
-        // 等全部顶点拼完后按整网格顶点范围对齐（见循环之后的组装）。
         let mut shape_positions: Vec<Vec<[f32; 3]>> = Vec::new();
         let mut shape_normals: Vec<Vec<[f32; 3]>> = Vec::new();
         let mut shape_tangents: Vec<Vec<[f32; 3]>> = Vec::new();
@@ -992,200 +768,11 @@ fn import_mesh<'a>(
     })
 }
 
-/// 动画：把 glTF 通道按节点合并成统一时间轴的 `AnimKey`。
-fn import_animations(
-    document: &gltf::Document,
-    nodes: &[NodeAsset],
-    buffers: &[Vec<u8>],
-    path_of: &HashMap<u32, String>,
-) -> Vec<AnimClip> {
-    let mut clips: Vec<AnimClip> = Vec::new();
-    for animation in document.animations() {
-        // node → 三通道采样表
-        #[derive(Default)]
-        struct Channels {
-            times: Vec<f32>,
-            translation: Option<(Vec<f32>, Vec<[f32; 3]>)>,
-            rotation: Option<(Vec<f32>, Vec<[f32; 4]>)>,
-            scale: Option<(Vec<f32>, Vec<[f32; 3]>)>,
-        }
-        let mut per_node: HashMap<usize, Channels> = HashMap::new();
+#[path = "gltf_anim.rs"]
+mod gltf_anim;
+use gltf_anim::import_animations;
 
-        for channel in animation.channels() {
-            let target = channel.target();
-            let node = target.node();
-            let reader =
-                channel.reader(|buffer| buffers.get(buffer.index()).map(|bytes| bytes.as_slice()));
-            let Some(times) = reader.read_inputs().map(|i| i.collect::<Vec<f32>>()) else {
-                continue;
-            };
-            if times.is_empty() {
-                continue;
-            }
-            let Some(outputs) = reader.read_outputs() else {
-                continue;
-            };
-            let entry = per_node.entry(node.index()).or_default();
-            entry.times.extend(times.iter().copied());
-            match (target.property(), outputs) {
-                (
-                    gltf::animation::Property::Translation,
-                    gltf::animation::util::ReadOutputs::Translations(t),
-                ) => {
-                    entry.translation = Some((times, t.collect()));
-                }
-                (
-                    gltf::animation::Property::Rotation,
-                    gltf::animation::util::ReadOutputs::Rotations(r),
-                ) => {
-                    // glTF 输出是 (x, y, z, w)
-                    entry.rotation = Some((times, r.into_f32().collect()));
-                }
-                (
-                    gltf::animation::Property::Scale,
-                    gltf::animation::util::ReadOutputs::Scales(s),
-                ) => {
-                    entry.scale = Some((times, s.collect()));
-                }
-                (property, _) => {
-                    log::debug!("glTF: 动画通道 {property:?} 不支持，已跳过");
-                }
-            }
-        }
-
-        let mut tracks: Vec<AnimTrack> = Vec::new();
-        for (node_index, channels) in per_node {
-            let Some(bind) = nodes.get(node_index) else {
-                continue;
-            };
-            let mut times = channels.times.clone();
-            times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            times.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-            if times.len() < 2 {
-                continue; // 常量通道不参与播放
-            }
-            let mut keys: Vec<AnimKey> = Vec::with_capacity(times.len());
-            for t in &times {
-                let position = channels
-                    .translation
-                    .as_ref()
-                    .and_then(|(kt, kv)| sample_vec3(kt, kv, *t))
-                    .map(mirror_translation)
-                    .unwrap_or(bind.position);
-                let rotation = channels
-                    .rotation
-                    .as_ref()
-                    .and_then(|(kt, kv)| sample_quat(kt, kv, *t))
-                    .map(|q| mirror_rotation([q[0], q[1], q[2], q[3]]))
-                    .unwrap_or(bind.rotation);
-                let scale = channels
-                    .scale
-                    .as_ref()
-                    .and_then(|(kt, kv)| sample_vec3(kt, kv, *t))
-                    .unwrap_or(bind.scale);
-                let (rx, ry, rz, rw) = (rotation[0], rotation[1], rotation[2], rotation[3]);
-                keys.push(AnimKey {
-                    time: *t,
-                    position: Vec3::from(position),
-                    rotation: Quat::from_xyzw(rx, ry, rz, rw).normalize(),
-                    scale: Vec3::from(scale),
-                });
-            }
-            tracks.push(AnimTrack {
-                node_path: path_of
-                    .get(&(node_index as u32))
-                    .cloned()
-                    .unwrap_or_else(|| bind.path.clone()),
-                node_index: node_index as u32,
-                keys,
-            });
-        }
-
-        if tracks.is_empty() {
-            log::debug!(
-                "glTF: 动画 `{}` 没有变化的通道，跳过",
-                animation.name().unwrap_or("<unnamed>")
-            );
-            continue;
-        }
-        let mut clip = AnimClip {
-            name: animation
-                .name()
-                .map(|n| n.to_string())
-                .unwrap_or_else(|| format!("anim{}", animation.index())),
-            duration: 0.0,
-            tracks,
-        };
-        for track in &mut clip.tracks {
-            r3e_core::anim::rebase_track(track);
-        }
-        clip.duration = r3e_core::anim::clip_duration(&clip.tracks);
-        clips.push(clip);
-    }
-    clips
-}
-
-/// 线性/阶梯采样 vec3 通道。
-fn sample_vec3(times: &[f32], values: &[[f32; 3]], t: f32) -> Option<[f32; 3]> {
-    if times.is_empty() || values.is_empty() {
-        return None;
-    }
-    if t <= times[0] {
-        return values.first().copied();
-    }
-    let last = times.len().min(values.len()) - 1;
-    if t >= times[last] {
-        return values.get(last).copied();
-    }
-    for i in 0..last {
-        if t >= times[i] && t <= times[i + 1] {
-            let span = times[i + 1] - times[i];
-            let w = if span.abs() < 1e-9 {
-                0.0
-            } else {
-                (t - times[i]) / span
-            };
-            let (a, b) = (values[i], values[i + 1]);
-            return Some([
-                a[0] + (b[0] - a[0]) * w,
-                a[1] + (b[1] - a[1]) * w,
-                a[2] + (b[2] - a[2]) * w,
-            ]);
-        }
-    }
-    values.get(last).copied()
-}
-
-/// 线性采样四元数通道（nlerp，关键帧已重采样到统一时间轴，误差可忽略）。
-fn sample_quat(times: &[f32], values: &[[f32; 4]], t: f32) -> Option<[f32; 4]> {
-    if times.is_empty() || values.is_empty() {
-        return None;
-    }
-    if t <= times[0] {
-        return values.first().copied();
-    }
-    let last = times.len().min(values.len()) - 1;
-    if t >= times[last] {
-        return values.get(last).copied();
-    }
-    for i in 0..last {
-        if t >= times[i] && t <= times[i + 1] {
-            let span = times[i + 1] - times[i];
-            let w = if span.abs() < 1e-9 {
-                0.0
-            } else {
-                (t - times[i]) / span
-            };
-            let a = Quat::from_xyzw(values[i][0], values[i][1], values[i][2], values[i][3]);
-            let b = Quat::from_xyzw(
-                values[i + 1][0],
-                values[i + 1][1],
-                values[i + 1][2],
-                values[i + 1][3],
-            );
-            let q = a.slerp(b, w).normalize();
-            return Some([q.x, q.y, q.z, q.w]);
-        }
-    }
-    values.get(last).copied()
-}
+/// 骨骼表：关节顺序严格等于 `skin.joints()` 顺序（顶点里的 JOINT_0 就是这个下标）。
+#[path = "gltf_material.rs"]
+mod gltf_material;
+use gltf_material::import_materials;

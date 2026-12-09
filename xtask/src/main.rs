@@ -147,7 +147,10 @@ fn verify() -> i32 {
     let root = root();
     let mut failed: Vec<String> = Vec::new();
 
-    if !run_cargo(&root, &["fmt", "--all", "--", "--check"]) {
+    // 2026-12-09：去掉 --all。--all 会把 path 依赖（../Particle 三 crate）也纳入
+    // rustfmt，导致本仓格式门被另一个仓库的格式债拖红，且 CI 只 checkout 本仓、
+    // 根本没有该路径，口径本地/CI 不一致。本仓格式只对本仓 19 个 workspace 成员负责。
+    if !run_cargo(&root, &["fmt", "--", "--check"]) {
         failed.push("cargo fmt --check".into());
     }
     if !run_cargo(

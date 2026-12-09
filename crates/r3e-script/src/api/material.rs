@@ -83,7 +83,12 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
             }
             queue_scene_cmd(
                 &c,
-                SceneCommand::material_pulse(material.trim(), slot as u32, amp as f32, speed as f32),
+                SceneCommand::material_pulse(
+                    material.trim(),
+                    slot as u32,
+                    amp as f32,
+                    speed as f32,
+                ),
             )
         },
     );
@@ -94,9 +99,6 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         if material.trim().is_empty() {
             return false;
         }
-        queue_scene_cmd(
-            &c,
-            SceneCommand::material_reset_channels(material.trim()),
-        )
+        queue_scene_cmd(&c, SceneCommand::material_reset_channels(material.trim()))
     });
 }

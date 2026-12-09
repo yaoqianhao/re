@@ -30,8 +30,7 @@ fn default_ao_flag_is_zero() {
         occlusion: true,
         ..PbrMapFlags::default()
     };
-    let uniform =
-        MaterialUniform::build_with_maps([1.0; 4], 0.0, 0.6, [0.0; 3], false, flags);
+    let uniform = MaterialUniform::build_with_maps([1.0; 4], 0.0, 0.6, [0.0; 3], false, flags);
     assert_eq!(uniform.uv_scale[2], 0.0, "独立 AO 图不得置合并位");
 }
 
@@ -46,8 +45,7 @@ fn ao_flag_written_to_uv_scale_z() {
         ..PbrMapFlags::default()
     };
     assert_eq!(maps.ao_flag(), 1.0);
-    let uniform =
-        MaterialUniform::build_with_maps([1.0; 4], 0.0, 0.6, [0.0; 3], false, maps);
+    let uniform = MaterialUniform::build_with_maps([1.0; 4], 0.0, 0.6, [0.0; 3], false, maps);
     assert_eq!(uniform.uv_scale[2], 1.0, "AO 合并标志必须写进 uv_scale.z");
     assert_eq!(uniform.uv_scale[3], 1.0, "metallic 标志仍在 uv_scale.w");
     assert_eq!(uniform.params2, [0.0, 1.0, 1.0, 0.0], "params2 布局不变");
@@ -61,7 +59,10 @@ fn ao_flag_requires_both_maps() {
         ao_is_packed: true,
         ..MaterialData::default()
     };
-    assert!(!PbrMapFlags::from_material(&only_ao).ao_packed, "只有 AO 图不算合并");
+    assert!(
+        !PbrMapFlags::from_material(&only_ao).ao_packed,
+        "只有 AO 图不算合并"
+    );
 
     let both = MaterialData {
         roughness_texture: Some((r3e_core::AssetId(1), 1)),
@@ -107,9 +108,20 @@ fn scene_key_distinguishes_packed_by_textures() {
         occlusion: Some("ao_separate.png".into()),
         ..SceneMaterialDecl::default()
     };
-    assert_ne!(SceneMaterialKey::new(&packed, None), SceneMaterialKey::new(&separate, None));
-    assert!(SceneMaterialKey::new(&packed, None).to_material_data().ao_is_packed);
-    assert!(!SceneMaterialKey::new(&separate, None).to_material_data().ao_is_packed);
+    assert_ne!(
+        SceneMaterialKey::new(&packed, None),
+        SceneMaterialKey::new(&separate, None)
+    );
+    assert!(
+        SceneMaterialKey::new(&packed, None)
+            .to_material_data()
+            .ao_is_packed
+    );
+    assert!(
+        !SceneMaterialKey::new(&separate, None)
+            .to_material_data()
+            .ao_is_packed
+    );
 }
 
 /// shader 必须：① 读 uv_scale.z 作开关；② 从 packed.r 取 AO；

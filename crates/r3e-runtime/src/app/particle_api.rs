@@ -170,6 +170,7 @@ impl EngineApp {
     ///
     /// `resolve_scene_path` 会把相对路径锚到场景文件目录；粒子效果的
     /// `texture_path` 按工作目录解析，spawn 的 effect 路径保持同一口径。
+    #[allow(dead_code)] // 兼容旧调用点的预留入口，当前主路径已改走 spawn 传参
     fn resolve_effect_path(&self, effect: &str) -> PathBuf {
         let path = PathBuf::from(effect);
         if path.is_absolute() {

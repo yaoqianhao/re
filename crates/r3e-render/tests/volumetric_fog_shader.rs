@@ -70,9 +70,7 @@ fn density_offset_and_blend_formula_match() {
     // alpha 混合的输入：scatter 与 coverage 由 WGSL 产出，rust 侧用 One/OneMinusSrcAlpha
     assert!(WGSL.contains("let shaped = n * n * (3.0 - 2.0 * n)"));
     assert!(WGSL.contains("params.fog0.x * shaped * hw"));
-    assert!(WGSL.contains(
-        "transmittance * a * (params.scatter.rgb + beam_inscatter(rd, p))"
-    ));
+    assert!(WGSL.contains("transmittance * a * (params.scatter.rgb + beam_inscatter(rd, p))"));
 }
 
 #[test]
@@ -99,7 +97,10 @@ fn froxel_formula_linearization_and_strength_match_core() {
     assert!((d - 6.0).abs() < 1e-5, "中心密度应为 2·3 = 6: {d}");
     assert_eq!(froxel_density_at(&f, &grid, [5.0, 0.0, 0.0]), 0.0);
     // 缺省 froxel 不参与任何计算。
-    assert_eq!(froxel_density_at(&FroxelSettings::default(), &grid, [0.0; 3]), 0.0);
+    assert_eq!(
+        froxel_density_at(&FroxelSettings::default(), &grid, [0.0; 3]),
+        0.0
+    );
 }
 
 #[test]
@@ -184,10 +185,10 @@ fn cpu_formula_anchors_are_stable() {
     // CPU 纯函数给出稳定锚点：契约测试锁住数值，WGSL 搬运错误会在截图对比时暴露。
     assert_eq!(hash3([0, 0, 0]), 0.0);
     let h = hash3([3, -2, 5]);
-    assert!(h >= 0.0 && h < 1.0);
+    assert!((0.0..1.0).contains(&h));
     assert!((value_noise3([3.0, -2.0, 5.0]) - h).abs() < 1e-6);
     let n = fbm3([0.3, 1.7, -0.9]);
-    assert!(n >= 0.0 && n <= 1.0);
+    assert!((0.0..=1.0).contains(&n));
 
     let s = VolumetricFogSettings {
         density: 0.6,

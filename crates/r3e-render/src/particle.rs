@@ -45,6 +45,8 @@ impl ParticleSprite {
 /// CPU 粒子路径按 sprite 分桶而不是按实例混合模式 —— 单管线单 draw 的
 /// 结构不动，只多一次 additive draw。
 #[derive(Default)]
+// 预留的 sprite 分桶结构（additive 通道未来接多桶时用），当前未实例化。
+#[allow(dead_code)]
 pub(crate) struct ParticleBuckets {
     pub alpha: Vec<ParticleSprite>,
     pub additive: Vec<ParticleSprite>,
@@ -242,8 +244,7 @@ impl ParticlePass {
                 operation: wgpu::BlendOperation::Add,
             },
         };
-        let additive_pipeline =
-            make_pipeline("particle-pipeline-additive", additive_blend);
+        let additive_pipeline = make_pipeline("particle-pipeline-additive", additive_blend);
         let textured_pipeline = make_pipeline_with(
             "particle-pipeline-textured",
             wgpu::BlendState::ALPHA_BLENDING,
@@ -289,6 +290,8 @@ impl ParticlePass {
         })
     }
 
+    // clippy::too_many_arguments：粒子准备显式接收设备/队列/相机/三组精灵缓冲，参数多是有意的依赖注入
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -352,23 +355,22 @@ impl ParticlePass {
                     });
                 match resolved {
                     Ok(view) => {
-                        let bind_group =
-                            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                                label: Some("particle-textured-group"),
-                                layout: &self.textured_layout,
-                                entries: &[
-                                    wgpu::BindGroupEntry {
-                                        binding: 0,
-                                        resource: wgpu::BindingResource::TextureView(&view),
-                                    },
-                                    wgpu::BindGroupEntry {
-                                        binding: 1,
-                                        resource: wgpu::BindingResource::Sampler(
-                                            &self.textured_sampler,
-                                        ),
-                                    },
-                                ],
-                            });
+                        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("particle-textured-group"),
+                            layout: &self.textured_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(&view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::Sampler(
+                                        &self.textured_sampler,
+                                    ),
+                                },
+                            ],
+                        });
                         self.textured_groups
                             .insert(group.texture_path.clone(), bind_group);
                     }
@@ -409,21 +411,18 @@ impl ParticlePass {
                 }
                 // 记录本次 draw 的实际数量，供 draw 阶段使用（与路径一一对应）。
                 self.textured_draws.push(group.texture_path.clone());
-                self.textured_counts
-                    .insert(group.texture_path.clone(), (alpha.len() as u32, additive.len() as u32));
+                self.textured_counts.insert(
+                    group.texture_path.clone(),
+                    (alpha.len() as u32, additive.len() as u32),
+                );
             }
         }
-        if sprites.is_empty()
-            && additive_sprites.is_empty()
-            && self.textured_draws.is_empty()
-        {
+        if sprites.is_empty() && additive_sprites.is_empty() && self.textured_draws.is_empty() {
             return;
         }
         let total = sprites.len().max(additive_sprites.len());
         if total > self.capacity {
-            let requested = total
-                .checked_next_power_of_two()
-                .unwrap_or(total);
+            let requested = total.checked_next_power_of_two().unwrap_or(total);
             let max_capacity =
                 device.limits().max_buffer_size / std::mem::size_of::<ParticleSprite>() as u64;
             if total as u64 > max_capacity {
@@ -445,12 +444,7 @@ impl ParticlePass {
             view_projection: camera.view_projection().to_cols_array_2d(),
             right: inverse.x_axis.to_array(),
             up: inverse.y_axis.to_array(),
-            position: [
-                camera.position.x,
-                camera.position.y,
-                camera.position.z,
-                0.0,
-            ],
+            position: [camera.position.x, camera.position.y, camera.position.z, 0.0],
         };
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&uniform));
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(sprites));
@@ -498,9 +492,7 @@ impl ParticlePass {
                 pass.draw(0..6, 0..additive_count);
             }
         }
-        if self.count == 0 && self.additive_count == 0 && self.textured_draws.is_empty() {
-            return;
-        }
+        if self.count == 0 && self.additive_count == 0 && self.textured_draws.is_empty() {}
     }
 }
 

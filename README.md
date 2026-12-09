@@ -77,9 +77,9 @@ D:\rust3d-engine
     ├─ ASSETS.md              # FBX 资产加载（P0–P4 已落地，含骨骼蒙皮）
     ├─ AI_ROADMAP.md / AI_WORKFLOW.md / CI_GPU_RUNNER.md / plugin-packaging.md
     ├─ capabilities.json      # 机读能力清单（cargo xtask gen-capabilities 生成，路径锁定）
-    ├─ m0/                    # M0 阶段私有文档（M0S1–M0S5）
-    ├─ m1/                    # M1 阶段私有文档（M1_PLAN 等），norms/ 下为三范式与夹具
-    └─ m2/                    # M2 阶段文档（索引 / 计划 / 决策 / 基线 / 性能计划 / A03 实施规划 / A03b 设计稿，入口 docs/m2/README.md）
+    ├─ m2/README.md           # M2 阶段索引（M2 未收口，保留在阶段目录）
+    ├─ 已完成/                # 88 篇：已实施/已验收/已拍板的专题与阶段文档（PBR/FX21/FX22/G4/KHRONOS/m0/m1/m2 收口件）
+    └─ 未完成/                # 4 篇：尚未实施的方案与进行中计划（扩展贴图接齐 / M2_PLAN / M2_F_PLAN / 能力槽位提案）
 ```
 
 workspace 共 **16 个引擎 crate** + 1 个 `xtask` 工具 crate，依赖单向：

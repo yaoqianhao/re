@@ -30,8 +30,7 @@ pub fn project_sun_uv(camera: &Camera, sun_dir: [f32; 3]) -> [f32; 2] {
         Vec3::Y
     };
     let far_point = camera.position + dir * (camera.zfar.max(10.0) * 2.0);
-    let clip = camera.view_projection()
-        * Vec4::new(far_point.x, far_point.y, far_point.z, 1.0);
+    let clip = camera.view_projection() * Vec4::new(far_point.x, far_point.y, far_point.z, 1.0);
     if clip.w <= 1e-6 {
         return [0.5, -0.25];
     }
@@ -352,14 +351,14 @@ impl GodRaysPass {
         }
 
         let params = GodRaysParams {
-            light_uv_screen: [light_uv[0], light_uv[1], self.full_size.0 as f32, self.full_size.1 as f32],
-            radial0: [fx.density, fx.decay, fx.weight, fx.exposure],
-            radial1: [
-                fx.intensity,
-                fx.threshold,
-                fx.sun_radius,
-                fx.samples as f32,
+            light_uv_screen: [
+                light_uv[0],
+                light_uv[1],
+                self.full_size.0 as f32,
+                self.full_size.1 as f32,
             ],
+            radial0: [fx.density, fx.decay, fx.weight, fx.exposure],
+            radial1: [fx.intensity, fx.threshold, fx.sun_radius, fx.samples as f32],
             tint: [fx.tint[0], fx.tint[1], fx.tint[2], fx.disk_strength],
             misc: [aspect.max(1e-4), 0.0, 0.0, 0.0],
         };
@@ -394,6 +393,8 @@ impl GodRaysPass {
         };
     }
 
+    // clippy::too_many_arguments：全屏 pass 显式接收编码目标/视口/开关，参数多是有意的依赖注入，避免隐式全局状态
+    #[allow(clippy::too_many_arguments)]
     fn fullscreen(
         &self,
         encoder: &mut wgpu::CommandEncoder,

@@ -145,10 +145,15 @@ fn point_faces_are_distinct_and_match_core() {
     let lights = vec![point_at("p", [3.0, 4.0, -2.0], 6.0, 20.0)];
     let uniform = LocalShadowUniform::from_lights(&lights, true);
     let light = lights[0].clone().sanitized();
-    for face in 0..POINT_SHADOW_FACES {
+    for (face, actual) in uniform
+        .view_proj
+        .iter()
+        .enumerate()
+        .take(POINT_SHADOW_FACES)
+    {
         let expected = light.shadow_face_view_projection(face).to_cols_array_2d();
         assert_eq!(
-            uniform.view_proj[face], expected,
+            *actual, expected,
             "第 {face} 层矩阵必须与 core 算的完全一致（深度 pass 与主通道共用）"
         );
     }

@@ -261,7 +261,7 @@ M1 的第一块地基：把 `r3e-doc` 里早已实现的 `Transaction`（一次�
 
 行数口径（本节表在 2026-11-15 M0-S1 收口后整体重算，并在 2026-11-16 M0-S5 收口时按同一口径再全量重算一次（新增 `r3e-protocol` 行、`r3e-editor` 缩为传输层、单测总数随 D6 补 10 条反例测试 1,466 → 1,476）：`crates/*/src/**/*.rs` 与 `crates/*/tests/**/*.rs` 递归全量统计，`xtask/` 不计入引擎规模）：
 `src` / `tests` 均为**含空行与注释的物理行数**；单测数按 `#[test]` 标注计（`cargo xtask check-tests` 以 `xtask/tests_baseline.json` 为准，
-该快照是硬门禁，只许涨不许跌）。M1 各卡（S1 → S3-A）只把**增量**记进快照与 `docs/m1/M1_PLAN.md`，本节 crate 级数字仍是 M0-S5 全量重算口径、未逐卡回填，
+该快照是硬门禁，只许涨不许跌）。M1 各卡（S1 → S3-A）只把**增量**记进快照与 `docs/已完成/M1_PLAN.md`，本节 crate 级数字仍是 M0-S5 全量重算口径、未逐卡回填，
 因此以单测数看当前真值应直接读 `xtask/tests_baseline.json`（M1-S3-A 后合计 **1,564**），行数看 `cargo xtask lint-size`。2026-11-14 M0-S0 那次统计存在 glob 漏计（`r3e-render` 记 10,520，同一口径递归实测 13,074），
 本版按递归全量对全部 crate 重算修正，因此合计与旧版不可逐字对比，只与 `src`/`tests` 实测值对比。
 下表历史段落记录各扩展的**增量**，用于回溯当时的边际成本，不与本节合计行相加；其中出现的 `renderer.rs` 一律指
@@ -510,7 +510,7 @@ Release 二进制 14.3 MB（14,957,056 字节；`[profile.release]` 已开 `lto 
 | 门 | 命令 | 当前口径 |
 | --- | --- | --- |
 | **一键门禁** | `cargo xtask verify` | fmt + clippy + test + lint-size + check-tests + doc-gate + dep-check --strict + gen-capabilities --check + invariants 九道门串起来跑，**全部硬门**，任一失败即非 0 退出。M0-S5 收口实测 **20.4s**（预算 120s，热态口径；含 crate 重编译时最长实测 138.5s，属编译成本，不按门禁违规处理）。日常只需这一条 |
-| 格式 | `cargo fmt --all --check` | 0 diff（rustfmt 由 `rust-toolchain.toml` 固定组件） |
+| 格式 | `cargo fmt --check` | 0 diff（rustfmt 由 `rust-toolchain.toml` 固定组件）。2026-12-09 起不带 `--all`：只校验本仓 19 个 workspace 成员；`--all` 会把 path 依赖 `../Particle` 三 crate 也纳入，而 CI 只 checkout 本仓、无该路径，口径不一致 |
 | 单测（默认特性） | `cargo test --workspace` | 1,476 passed / 0 failed（111 个 test result 行，含 12 个 doctest） |
 | 单测（Rapier） | `cargo test --workspace --features rapier` | 1,480 passed / 0 failed；比默认特性多 4 条，来源是**只在该特性下编译**的 `ccd_penetration.rs`（文件级 `#![cfg(feature = "rapier")]`，3 测）与 `backend_contract.rs::rapier_stacks_bodies_and_reports_collision_events`（1 测）。**踩坑**：该轮若在链接 `r3e-app` bin 目标时报 `undefined reference to 'anon.*.llvm.*'`（mingw `ld` 与新 rustc 的 UB 检查符号命名不兼容、只报链接阶段），先 `cargo clean -p r3e-app -p r3e-render` 再重编即恢复，不是代码问题 |
 | 静态检查 | `cargo clippy --workspace --all-targets -- -D warnings`（另跑 `--features rapier`） | 0 warning，**`-D warnings` 下零告警才算过** |

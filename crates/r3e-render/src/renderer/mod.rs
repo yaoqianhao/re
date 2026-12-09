@@ -14,11 +14,11 @@ mod pass;
 mod planar_reflection;
 mod probe_capture;
 mod shadow;
-mod transmission_pass;
 mod staging;
 mod state;
 mod stats;
 mod terrain_pass;
+mod transmission_pass;
 mod types;
 mod uniforms;
 mod upload;
@@ -49,10 +49,10 @@ pub use uniforms::{
 // ---- crate 内部跨模块可见（拆分前是同文件私有项）----
 pub(crate) use crate::pbr::SceneMaterialKey;
 pub(crate) use buffers::{
-    create_black_cube_array_texture, create_black_cube_texture, create_depth_target, create_flat_normal_texture,
-    create_local_shadow_target, create_msaa_targets, create_shadow_bind_group,
-    create_depth_placeholder, create_shadow_target, create_white_texture, upload_texture, ShadowBindInputs,
-    TextureColorSpace,
+    create_black_cube_array_texture, create_black_cube_texture, create_depth_placeholder,
+    create_depth_target, create_flat_normal_texture, create_local_shadow_target,
+    create_msaa_targets, create_shadow_bind_group, create_shadow_target, create_white_texture,
+    upload_texture, ShadowBindInputs, TextureColorSpace,
 };
 pub(crate) use material::MaterialCache;
 pub(crate) use mesh_cache::{GpuMesh, GpuPart, MeshMorph, MAX_MORPH_TABLE_FLOATS};

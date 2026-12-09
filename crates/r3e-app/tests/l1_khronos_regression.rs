@@ -67,7 +67,9 @@ fn tolerance() -> Tolerance {
 /// 跑一个模型并比对；返回 `Err(跳过原因)`。
 fn run_model(model: &str) -> Result<(), String> {
     let root = repo_root();
-    let scene = root.join("assets/regression/l1").join(format!("{model}.json"));
+    let scene = root
+        .join("assets/regression/l1")
+        .join(format!("{model}.json"));
     let glb = format!("glTF-Sample-Assets/Models/{model}/glTF-Binary/{model}.glb");
     if !scene.is_file() || !root.join(&glb).is_file() {
         return Err(format!("场景或 glb 缺失: {} / {glb}", scene.display()));
@@ -103,7 +105,12 @@ fn run_model(model: &str) -> Result<(), String> {
     match output.status.code() {
         Some(0) => {}
         Some(2) => return Err("渲染器不可用（无 GPU 或窗口创建失败），跳过".to_string()),
-        other => return Err(format!("r3e 异常退出: {other:?}\n{}", &log[log.len().min(log.len().saturating_sub(800))..])),
+        other => {
+            return Err(format!(
+                "r3e 异常退出: {other:?}\n{}",
+                &log[log.len().min(log.len().saturating_sub(800))..]
+            ))
+        }
     }
     if !actual.is_file() {
         return Err(format!("进程退出 0 但没有落盘截图: {}", actual.display()));
@@ -164,9 +171,17 @@ fn l1_khronos_baselines() {
 fn l1_baselines_present_with_capture_size() {
     for model in MODELS {
         let p = baseline_path(model);
-        assert!(p.is_file(), "L1 基准图缺失: {}\n请用 R3E_UPDATE_BASELINE=1 建档", p.display());
+        assert!(
+            p.is_file(),
+            "L1 基准图缺失: {}\n请用 R3E_UPDATE_BASELINE=1 建档",
+            p.display()
+        );
         let f = RgbaFrame::load_png(&p).unwrap_or_else(|e| panic!("{} 无法解码: {e}", p.display()));
-        assert_eq!((f.width, f.height), (CAPTURE_WIDTH, CAPTURE_HEIGHT),
-            "{} 尺寸漂移", p.display());
+        assert_eq!(
+            (f.width, f.height),
+            (CAPTURE_WIDTH, CAPTURE_HEIGHT),
+            "{} 尺寸漂移",
+            p.display()
+        );
     }
 }

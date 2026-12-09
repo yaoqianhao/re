@@ -123,7 +123,10 @@ fn ui_calls_common_primitives() {
         "ui.wgsl 片元阶段未调用 edge_coverage"
     );
     // 旧的 rounded_box 定义与内联 smoothstep 必须彻底消失。
-    assert!(!UI.contains("fn rounded_box("), "ui.wgsl 仍保留旧 rounded_box 定义");
+    assert!(
+        !UI.contains("fn rounded_box("),
+        "ui.wgsl 仍保留旧 rounded_box 定义"
+    );
     assert!(
         !UI.contains("1.0 - smoothstep(-aa, aa, in.dist)"),
         "ui.wgsl 仍保留旧内联覆盖率公式"
@@ -292,7 +295,11 @@ fn rim_and_depth_outline_numeric_anchors() {
     assert!(rim(mid, 6.0) < rim(mid, 2.0), "幂次越大边缘越窄");
     // E7：中心与四邻深度相等 → 0；出现断崖 → 接近 1；阈值以下视为 0。
     fn outline(c: f32, n: f32, s: f32, e: f32, w: f32, threshold: f32) -> f32 {
-        let d = (c - n).abs().max((c - s).abs()).max((c - e).abs()).max((c - w).abs());
+        let d = (c - n)
+            .abs()
+            .max((c - s).abs())
+            .max((c - e).abs())
+            .max((c - w).abs());
         let t = ((d - threshold) / threshold).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     }
@@ -332,7 +339,11 @@ fn edge_settings_neutral_by_default() {
 #[test]
 fn swap_edge_primitives_match_main_shader() {
     // E4/E8/E9 在 shader.wgsl 内嵌（换边接入），函数名与真源一致，无别名。
-    for name in ["edge_noise_threshold", "edge_burn_band", "edge_toon_coverage"] {
+    for name in [
+        "edge_noise_threshold",
+        "edge_burn_band",
+        "edge_toon_coverage",
+    ] {
         assert_eq!(
             body(MAIN, name, &[]),
             body(COMMON, name, &[]),
@@ -452,15 +463,27 @@ fn dynamic_dissolve_time_drive_and_camera_layout() {
         .collect();
     assert_eq!(lines.len(), 3, "动态消融时间驱动段被改动：{lines:?}");
     // Camera 末尾必须有 frame_time，与 renderer/uniforms.rs 同源。
-    assert!(MAIN.contains("frame_time: vec4<f32>,"), "shader.wgsl Camera 缺 frame_time");
+    assert!(
+        MAIN.contains("frame_time: vec4<f32>,"),
+        "shader.wgsl Camera 缺 frame_time"
+    );
     let terrain = include_str!("../src/terrain.wgsl");
-    assert!(terrain.contains("frame_time: vec4<f32>,"), "terrain.wgsl Camera 缺 frame_time");
+    assert!(
+        terrain.contains("frame_time: vec4<f32>,"),
+        "terrain.wgsl Camera 缺 frame_time"
+    );
 }
 
 #[test]
 fn mdex_primitives_match_main_shader() {
     // MDEX1/MDEX2 在 shader.wgsl 内嵌（D2 接线），函数名与真源一致，无别名。
-    for name in ["mdex_wave", "mdex_channel", "mdex_hue_rotate", "mdex_triggered_time", "mdex_uv_transform"] {
+    for name in [
+        "mdex_wave",
+        "mdex_channel",
+        "mdex_hue_rotate",
+        "mdex_triggered_time",
+        "mdex_uv_transform",
+    ] {
         assert_eq!(
             body(MAIN, name, &[]),
             body(COMMON, name, &[]),

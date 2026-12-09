@@ -4,7 +4,11 @@ const SHADER: &str = include_str!("../src/shader.wgsl");
 const MIP_WGSL: &str = include_str!("../src/snapshot_mip.wgsl");
 const PASS: &str = include_str!("../src/renderer/transmission_pass.rs");
 const UNIFORMS: &str = include_str!("../src/renderer/uniforms.rs");
-const INIT: &str = include_str!("../src/renderer/init.rs");
+// Renderer::new 已拆到 init_new.rs；INIT 覆盖两处，保持原契约断言不变。
+const INIT: &str = concat!(
+    include_str!("../src/renderer/init.rs"),
+    include_str!("../src/renderer/init_new.rs")
+);
 const FRAME: &str = include_str!("../src/renderer/frame.rs");
 const STATE: &str = include_str!("../src/renderer/state.rs");
 const INST: &str = include_str!("../src/renderer/instancing.rs");
@@ -15,8 +19,11 @@ fn g6_opt_shaders_validate() {
         let m = naga::front::wgsl::parse_str(src)
             .unwrap_or_else(|e| panic!("shader 解析失败: {}", e.emit_to_string(src)));
         let mut v = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-        v.validate(&m).unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        v.validate(&m)
+            .unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
     }
 }
 
@@ -60,5 +67,6 @@ fn g6_opt_zero_migration() {
     assert!(SHADER.contains("back_ndc < 0.999 && id_match && material_thickness <= 0.0"));
     // 三项都只在 has_transmission 场景执行。
     assert!(FRAME.contains("if has_transmission"));
-    assert!(FRAME.contains("snapshot_mip_pass.encode"));
+    let frame_compact: String = FRAME.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(frame_compact.contains("snapshot_mip_pass.encode"));
 }

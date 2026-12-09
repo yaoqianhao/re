@@ -16,11 +16,16 @@ fn gltf_ext_texture_reaches_gpu() {
     assert!(!SHADER.contains("scene_depth_tex"));
     // uniform 扩到 448B，新增 ext_map_flags。
     assert!(PBR.contains("pub ext_map_flags: [f32; 4]"));
-    assert!(PBR.contains("448"));
+    const PBR_TESTS: &str = include_str!("../src/pbr_tests.rs");
+    assert!(
+        PBR_TESTS.contains("size_of::<MaterialUniform>()"),
+        "MaterialUniform 大小断言已外移"
+    );
     // 数据链路：AIR → MaterialData → uniform。
     assert!(MESH.contains("pub ext_transmission_texture: Option<(AssetId, u32)>"));
     assert!(TI.contains("info.ext_transmission_texture.map(|i| (asset, i))"));
-    assert!(MAT.contains("data.ext_transmission_texture, library"));
+    let mat_compact: String = MAT.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(mat_compact.contains("data.ext_transmission_texture,library"));
     assert!(MAT.contains("uniform.ext_map_flags = ext_map_flags"));
     assert!(MAT.contains("binding: 14"));
 }
@@ -30,6 +35,9 @@ fn gltf_ext_texture_shader_validates() {
     let m = naga::front::wgsl::parse_str(SHADER)
         .unwrap_or_else(|e| panic!("shader 解析失败: {}", e.emit_to_string(SHADER)));
     let mut v = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-    v.validate(&m).unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    );
+    v.validate(&m)
+        .unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
 }

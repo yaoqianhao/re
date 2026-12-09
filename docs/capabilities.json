@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 429,
-    "rpc": 90,
-    "script_only": 339,
+    "commands": 436,
+    "rpc": 92,
+    "script_only": 344,
     "domains": 18,
     "invariants": 47
   },
@@ -2080,6 +2080,18 @@
       "since": "M0-backfill"
     },
     {
+      "name": "material_decl",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "PBR-G6"
+    },
+    {
       "name": "material_of",
       "domain": "scene",
       "rpc": null,
@@ -2090,6 +2102,18 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "material_ref_of",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "PBR-G6"
     },
     {
       "name": "mesh.stats",
@@ -3115,6 +3139,18 @@
       "since": "M0-backfill"
     },
     {
+      "name": "remove_scene_material",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "PBR-G6"
+    },
+    {
       "name": "rotate",
       "domain": "scene",
       "rpc": null,
@@ -3162,6 +3198,16 @@
       "since": "M0-backfill"
     },
     {
+      "name": "scene.material.dynamics",
+      "domain": "meta",
+      "rpc": "scene.material.dynamics",
+      "params": [],
+      "returns": "Value",
+      "reversible": true,
+      "cost": "linear",
+      "since": "MDEX-D6"
+    },
+    {
       "name": "scene.material.list",
       "domain": "meta",
       "rpc": "scene.material.list",
@@ -3170,6 +3216,16 @@
       "reversible": true,
       "cost": "linear",
       "since": "M1-S4-D"
+    },
+    {
+      "name": "scene.material.setbudget",
+      "domain": "meta",
+      "rpc": "scene.material.setbudget",
+      "params": [],
+      "returns": "Value",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "MDEX-D6"
     },
     {
       "name": "scene.material.upsert",
@@ -3977,6 +4033,19 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "set_material_ref",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "PBR-G6"
     },
     {
       "name": "set_mesh",
@@ -5311,6 +5380,23 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "upsert_scene_material",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "PBR-G6"
     }
   ],
   "invariants": [

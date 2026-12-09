@@ -30,39 +30,53 @@ fn assert_extension_changes_image(variant: &str) {
         "{variant} 开启后与 base 无可见差异（bad_ratio={}），扩展可能未生效",
         diff.bad_ratio
     );
-    eprintln!("L3 {variant}: bad_ratio={:.6}, max_delta={}, bbox={:?}",
-        diff.bad_ratio, diff.max_delta, diff.bbox);
+    eprintln!(
+        "L3 {variant}: bad_ratio={:.6}, max_delta={}, bbox={:?}",
+        diff.bad_ratio, diff.max_delta, diff.bbox
+    );
 }
 
 #[test]
 fn l3_clearcoat_ab() {
-    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") { return; }
+    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") {
+        return;
+    }
     assert_extension_changes_image("clearcoat");
 }
 
 #[test]
 fn l3_anisotropy_ab() {
-    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") { return; }
+    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") {
+        return;
+    }
     assert_extension_changes_image("anisotropy");
 }
 
 #[test]
 fn l3_transmission_ab() {
-    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") { return; }
+    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") {
+        return;
+    }
     assert_extension_changes_image("transmission");
 }
 
 #[test]
 fn l3_sheen_ab() {
-    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") { return; }
+    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") {
+        return;
+    }
     assert_extension_changes_image("sheen");
 }
 
 #[test]
 fn l3_base_frame_is_rendered() {
-    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") { return; }
+    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") {
+        return;
+    }
     let p = l3_path("base.png");
-    if !p.exists() { return; }
+    if !p.exists() {
+        return;
+    }
     let frame = RgbaFrame::load_png(&p).expect("base.png 应可解码");
     assert_eq!((frame.width, frame.height), (800, 450));
 }

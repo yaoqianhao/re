@@ -408,7 +408,11 @@ fn mdex_demo_scenes_validate_against_schema() {
     // D3：mdex 演示场景也必须通过 schema 校验（文件名 scene_* 已在统一遍历网内）。
     // 这里再显式断言三份场景存在且含合法 animations，防止它们被误删后无人察觉。
     let assets = repo_root().join("assets/quality/stage3");
-    for name in ["scene_mdex_breath.json", "scene_mdex_flow.json", "scene_mdex_roughness.json"] {
+    for name in [
+        "scene_mdex_breath.json",
+        "scene_mdex_flow.json",
+        "scene_mdex_roughness.json",
+    ] {
         let path = assets.join(name);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("读不到 {}（{e}）", path.display()));

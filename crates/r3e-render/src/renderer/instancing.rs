@@ -9,20 +9,14 @@ use crate::transparency;
 
 use super::*;
 
-/// 批次键：网格 + 物件级 PBR 材质 + 场景材质（`materials[]` 表项解析结果）。
-///
-/// 抽成别名只为压平 clippy 的 `type_complexity`：这个三元组在分组键、
-/// 分桶键、`PreparedNode` 里反复出现，语义是同一个「批次键」。
+/// 批次键：网格 + 物件级 PBR 材质 + 场景材质；抽别名压平 clippy 的 `type_complexity`。
 type GroupKey = (
     MeshRef,
     Option<SurfaceKey>,
     Option<crate::pbr::SceneMaterialKey>,
 );
 
-/// 分桶键：批次键三元组平铺 + 是否半透明段（同一个批次键可能在两段各成一个桶）。
-///
-/// 用平铺而不是 `(GroupKey, bool)`：插入与取出两侧都按「三元组 + 段标记」书写，
-/// 嵌套写法会让 `buckets.entry((k.0, k.1, k.2, transparent))` 这类调用点全要改。
+/// 分桶键：批次键三元组 + 是否半透明段；平铺写法让两侧键构造一致（见 GroupKey）。
 type BucketKey = (
     MeshRef,
     Option<SurfaceKey>,
@@ -33,9 +27,7 @@ type BucketKey = (
 impl Renderer {
     /// 把场景里可见的物件整理成按 `MeshRef` 分组的实例区间，并上传到 GPU。
     ///
-    /// 返回值附带本帧的剔除统计
-    /// `(绘制分组, 剔除数, 缺包围盒数, 全部可见物件的世界包围盒)`；
-    /// 最后一项供阴影通道生成光源正交相机（阶段 D）。
+    /// 返回值 ；供阴影通道生成光源相机。
     pub(crate) fn prepare_instances(&mut self, scene: &Scene) -> InstancePlan {
         // 更新相机 / 光照 uniform
         let mut camera = scene.camera;
@@ -126,7 +118,12 @@ impl Renderer {
             fog_volume_count: super::pack_fog_volumes(&scene.fog_volumes).0,
             fog_volumes: super::pack_fog_volumes(&scene.fog_volumes).1,
             // 动态消融：x = 场景时间（秒），material.edge.w>0 时据此自动推进阈值。
-            frame_time: [scene.time.max(0.0), self.size.0 as f32, self.size.1 as f32, 0.0],
+            frame_time: [
+                scene.time.max(0.0),
+                self.size.0 as f32,
+                self.size.1 as f32,
+                0.0,
+            ],
             // G4-P1：局部探针数组。data[i] = [px,py,pz,radius, intensity,lodBias,_,_]
             // → shader 的 2 个 vec4。probe_data 为空时 probe_meta.x=0 → 走旧单探针路径。
             probe_meta: [self.probe_data.len() as f32, 0.0, 0.0, 0.0],
@@ -169,12 +166,8 @@ impl Renderer {
         // 半透明键集中在 `transparent_keys`，排到所有不透明键之后 —— 于是
         // `groups` 天然形成「不透明段 + 半透明段」，绘制时只需切换一次管线。
         //
-        // 扩展二十七：旧写法是「外层遍历批次键、内层遍历全场景」，同一份场景要按
-        // `键数 × 节点数` 反复过滤一遍；键数（网格 × 材质组合）几十上百时，这层过滤
-        // 的开销盖过了它省下的东西。现在改成**单次遍历 + 分桶**：每个实例只在自己的
-        // 桶里被收一次，视锥/遮挡剔除与关节槽位分配一并跟进这一遍。桶内顺序仍是场景
-        // 迭代顺序，键的登记顺序仍是「首次出现」且不透明在前，所以摊平出来的
-        // `groups` 区间与旧实现逐个相同（像素基线不动）。
+        // 扩展二十七：单次遍历 + 分桶，取代旧「键数 × 节点数」重复过滤。
+        // 桶内保持场景迭代序、键保持首次出现序且不透明在前，`groups` 逐项与旧实现相同。
         let mut opaque_keys: Vec<GroupKey> = Vec::new();
         let mut transparent_keys: Vec<GroupKey> = Vec::new();
         // 桶键带「段」标志：同一个 (网格, 材质) 组合可能同时落在不透明段与半透明段
@@ -486,13 +479,9 @@ impl Renderer {
                 .or_insert_with(|| self.mesh_material_alpha(key.0));
             // B 级：有 transmission 的材质强制归入透明段——保证它不写进 scene_snapshot，
             // 折射采样才能看到背后的真实几何而不是自己的白球。
-            let material_transmission = item
-                .key
-                .2
-                .map(|m| m.has_transmission())
-                .unwrap_or(false);
-            let transparent = transparency::is_transparent(item.color.w * mesh_alpha)
-                || material_transmission;
+            let material_transmission = item.key.2.map(|m| m.has_transmission()).unwrap_or(false);
+            let transparent =
+                transparency::is_transparent(item.color.w * mesh_alpha) || material_transmission;
             // 键顺序与旧实现同构：不透明键一段、半透明键一段，各段内按首次出现
             let bucket_keys = if transparent {
                 &mut transparent_keys
@@ -571,7 +560,8 @@ impl Renderer {
             if upload.count > 0 {
                 let offset = (self.morph_instance_weights.len() / 32) as u32;
                 if offset < mesh::MAX_MORPH_INSTANCES as u32 {
-                    self.morph_instance_weights.extend_from_slice(&upload.weights);
+                    self.morph_instance_weights
+                        .extend_from_slice(&upload.weights);
                     self.morph_instance_slots.extend_from_slice(&upload.slots);
                     morph_offset = offset;
                     morph_count = upload.count;
@@ -788,7 +778,6 @@ impl Renderer {
         // 扩展三十五：本帧的实例 + 关节脏段都已打进暂存区，这里一次性写进当前槽。
         // 放在两条上传路径之后，所以一帧只有一次 `write_buffer`。
         self.staging.flush(&self.queue);
-
         InstancePlan {
             groups,
             transparent_start,

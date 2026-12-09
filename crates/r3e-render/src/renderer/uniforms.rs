@@ -25,6 +25,8 @@ pub(crate) fn max_axis_scale(world: &glam::Mat4) -> f32 {
 /// metallic / roughness / emissive）用 [`SurfaceKey`] 参与键值，保证同一网格的
 /// 不同 PBR 参数各自成批、互不串味。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+// 键类型必须保持 Copy（每帧按值哈希/比较），Box 大变体会破坏该契约。
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum MaterialKey {
     Default,
     Asset {

@@ -125,15 +125,22 @@ fn programmatic_source_accumulates_density() {
         *v /= len;
     }
     let sample = |wx: f32, wy: f32, wz: f32| -> f32 {
-        let ix = (((wx + 4.0) / 8.0 * dim as f32 - 0.5).round() as isize).clamp(0, dim as isize - 1);
-        let iy = (((wy - 0.0) / 8.0 * dim as f32 - 0.5).round() as isize).clamp(0, dim as isize - 1);
-        let iz = (((wz + 4.0) / 8.0 * dim as f32 - 0.5).round() as isize).clamp(0, dim as isize - 1);
+        let ix =
+            (((wx + 4.0) / 8.0 * dim as f32 - 0.5).round() as isize).clamp(0, dim as isize - 1);
+        let iy =
+            (((wy - 0.0) / 8.0 * dim as f32 - 0.5).round() as isize).clamp(0, dim as isize - 1);
+        let iz =
+            (((wz + 4.0) / 8.0 * dim as f32 - 0.5).round() as isize).clamp(0, dim as isize - 1);
         dens[(iz as usize * dim as usize + iy as usize) * dim as usize + ix as usize]
     };
     let ray_max = (0..32)
         .map(|k| {
             let t = (k as f32 + 0.5) * 8.0 / 32.0;
-            sample(cam[0] + dir[0] * t, cam[1] + dir[1] * t, cam[2] + dir[2] * t)
+            sample(
+                cam[0] + dir[0] * t,
+                cam[1] + dir[1] * t,
+                cam[2] + dir[2] * t,
+            )
         })
         .fold(0.0f32, f32::max);
     assert!(ray_max > 0.5, "中心射线应穿过烟团, ray_max={ray_max}");

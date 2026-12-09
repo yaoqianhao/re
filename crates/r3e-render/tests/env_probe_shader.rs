@@ -149,7 +149,9 @@ fn specular_branch_falls_back_to_analytic_sky() {
     );
     // 默认值：解析天空在前，探针赋值在后（赋值顺序反了等于探针永远不生效）
     let default_at = body.find("env_radiance(dominant, roughness)").unwrap();
-    let branch_at = body.find("probe_specular(reflect_dir, roughness, in.world_position)").unwrap();
+    let branch_at = body
+        .find("probe_specular(reflect_dir, roughness, in.world_position)")
+        .unwrap();
     assert!(
         default_at < branch_at,
         "env_radiance 必须是默认值，探针只能覆盖它"
@@ -303,7 +305,9 @@ fn g4_p1_zone_probe_shader_contract() {
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
     );
-    validator.validate(&module).unwrap_or_else(|e| panic!("G4-P1 shader 验证失败：{e}"));
+    validator
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("G4-P1 shader 验证失败：{e}"));
 
     assert!(SHADER.contains("var t_env_cube_array: texture_cube_array<f32>;"));
     assert!(SHADER.contains("@group(1) @binding(9)"));
@@ -313,7 +317,10 @@ fn g4_p1_zone_probe_shader_contract() {
     assert!(SHADER.contains("if u_camera.probe_meta.x < 0.5"));
     // 采样顺序：array_index（整数）在 lod 之前（wgpu30/naga 的实际签名）。
     assert!(SHADER.contains("s_base_color, dir, 0u, lod"));
-    assert!(!SHADER.contains("dir, lod, 0.0"), "不能把 index 放 lod 之后");
+    assert!(
+        !SHADER.contains("dir, lod, 0.0"),
+        "不能把 index 放 lod 之后"
+    );
 
     // CPU 与 shader 的 smoothstep 权重逐点一致。
     for d in [0.0_f32, 0.25, 0.5, 0.75, 1.0, 1.5] {

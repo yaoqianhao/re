@@ -19,7 +19,6 @@ pub const MORPH_WEIGHT_BASE_LOCATION: u32 = 12;
 /// `@location(12 + 组号)` 与这里的偏移必须由同一个数推出来，两处手抄必错。
 pub const MORPH_WEIGHT_OFFSET: u32 = 96;
 
-
 /// 打包形状序号用的 `u32` 字数：每字装 4 个 `u8` 序号（槽容量按 4 向上取整）。
 ///
 /// 用 `u8` 而不是 `u32` 存单个序号是这次改造的核心 —— 形状总数因此**与 32 位宽脱钩**
@@ -57,7 +56,6 @@ pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
         attributes: &VERTEX_ATTRIBUTES,
     }
 }
-
 
 /// 扩展四十二：把形状序号列表打成 `u32` 字（每字 4 个 `u8`，小端：第 `i` 字节 = 槽 `g*4+i`）。
 ///
@@ -138,7 +136,6 @@ impl InstanceRaw {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,14 +198,10 @@ mod tests {
             std::mem::size_of::<InstanceRaw>()
         );
         assert_eq!(
-            layout.array_stride,
-            96,
+            layout.array_stride, 96,
             "model64 + color16 + meta16 + 每组权重 16 × 组数 + 序号 vec4（4 字 × 4 字节）"
         );
-        assert_eq!(
-            layout.array_stride, 96,
-            "model64 + color16 + meta16"
-        );
+        assert_eq!(layout.array_stride, 96, "model64 + color16 + meta16");
         assert_eq!(layout.attributes.len(), 6);
         assert_eq!(layout.attributes[5].shader_location, 10);
         assert_eq!(layout.attributes[5].format, wgpu::VertexFormat::Uint32x4);

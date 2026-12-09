@@ -395,7 +395,7 @@ mod tests {
         // 裙边是竖直的挡板，横向分量为 0，单独计数。
         let mut up = 0;
         let mut vertical = 0;
-        for tri in item.indices.chunks_exact(3) {
+        for tri in item.indices.as_chunks::<3>().0 {
             let a = item.vertices[tri[0] as usize].position;
             let b = item.vertices[tri[1] as usize].position;
             let c = item.vertices[tri[2] as usize].position;

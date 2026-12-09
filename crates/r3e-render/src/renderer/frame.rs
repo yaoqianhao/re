@@ -44,9 +44,7 @@ impl Renderer {
     }
 
     /// 取一帧 swapchain 纹理。`None` = 本帧应跳过（surface 失效 / 非致命错误）。
-    ///
-    /// 抽出来是为了让 [`Self::render`] 与 [`Self::capture_frame`] 共用同一段
-    /// 「拿到可绘制目标」前后的错误处理，而不是各抄一份。
+    /// 供 [`Self::render`] 与 [`Self::capture_frame`] 共用同一段错误处理。
     pub(crate) fn acquire_surface_frame(&mut self) -> Option<wgpu::SurfaceTexture> {
         match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) => Some(f),
@@ -66,10 +64,8 @@ impl Renderer {
         }
     }
 
-    /// 把场景渲染到任意目标视图（窗口 swapchain 纹理或离屏纹理）。
-    ///
-    /// 这是**唯一**的绘制实现：窗口渲染与截图都走这里，所以截图内容与用户看到的
-    /// 画面逐像素同源（阴影 / 遮蔽 / 后处理 / 文本 / UI 全部包含）。
+    /// 把场景渲染到任意目标视图；窗口与截图共用此实现，画面逐像素同源。
+    /// 阴影 / 遮蔽 / 后处理 / 文本 / UI 全部包含。
     pub(crate) fn render_to_view(&mut self, scene: &Scene, view: &wgpu::TextureView) {
         // 扩展二十二：先把上一轮读回的深度取回来（非阻塞），再看本帧有没有金字塔可用。
         // 关闭时这里只做一次 `enabled` 判断，不 poll、不动 buffer。
@@ -234,8 +230,6 @@ impl Renderer {
         );
 
         // 扩展三十五：把本帧暂存环里的块拷贝录进编码器 —— 之前 `prepare_*` 阶段
-        // 只往暂存槽写了一次，真正的「槽 → 实例/关节缓冲」搬运在这里按段展开。
-        // 必须紧跟编码器创建、在任何绘制 pass 之前，且本帧一定会被提交。
         self.staging
             .record(&mut encoder, &self.instance_buffer, &self.joint_buffer);
 
@@ -251,8 +245,6 @@ impl Renderer {
         let mut shadow_draws = 0u32;
 
         // 阶段 D / 扩展十六：方向光阴影。每级一次 pass，只写进对应层的深度图，
-        // 不触碰颜色附件；级数 = 1 时与阶段 D 的单一全场景阴影图完全等价。
-        // 扩展二十四：每级只提交落在该级覆盖范围内的遮挡体（掩码为空即全量提交）。
         for level in 0..shadow_plan.levels as usize {
             let runs = shadow_runs(&groups, shadow_plan.masks.get(level).map(|m| m.as_slice()));
             shadow_draws += self.draw_shadow_pass(
@@ -268,11 +260,7 @@ impl Renderer {
             );
         }
 
-        // 扩展十八 C：局部光源阴影。层号由 `plan_local_shadows` 的固定槽位决定
-        // （点光 6 面、聚光 1 面），每层一次 pass、一次矩阵 uniform。
-        // 没有任何灯投影时 `local_shadow_layers` 为空，这一段整体跳过。
-        // 局部阴影不做按级裁剪：它们的视锥互不重叠且每盏灯覆盖范围独立，
-        // 用方向光的级联掩码套上去只会更慢（扩展二十四明确不覆盖这条路径）。
+        // 扩展十八 C：局部光源阴影（点光 6 面 / 聚光 1 面），无灯投影时整段跳过。
         let local_runs = shadow_runs(&groups, None);
         for layer in &local_shadow_layers {
             let idx = *layer as usize;
@@ -290,14 +278,10 @@ impl Renderer {
         }
 
         // 扩展十九：深度预通道。主通道的深度挂在 4× 附件上、不能给遮蔽通道采样，
-        // 所以先用单采样 `depth_view` 把不透明批次的深度铺一遍。
-        // 只画不透明段：半透明物件本来就不写深度。
         let depth_prepass_draws =
             self.draw_depth_prepass(&mut encoder, &groups[..transparent_start]);
 
         // 扩展二十二：把这张单采样深度整张 copy 到回读缓冲，供**后续帧**做遮挡判定。
-        // 读回是低频的（默认每 4 帧一次），且在飞期间不再发起新的 copy；
-        // 关闭时 `encode_readback` 根本不会被调用，命令缓冲与之前逐字节一致。
         let depth_readback = occlusion_settings.enabled
             && self.occlusion.encode_readback(
                 &self.device,
@@ -315,10 +299,16 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("r3e-backface-depth-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.backface_depth_view, depth_slice: None,
+                    view: &self.backface_depth_view,
+                    depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 1.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -330,7 +320,9 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&self.backface_pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
@@ -344,9 +336,6 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("r3e-main-pass"),
                 // 扩展十三：主通道写离屏 HDR 目标（Rgba16Float，线性），
-                // 高亮不再被 sRGB 8 位目标直接切平；贴到屏幕由 composite 完成。
-                // 扩展十九：颜色先光栅化到 4× 多重采样附件上，由硬件 resolve
-                // 进同一个 HDR 目标 —— 后处理链照旧只看到单采样纹理。
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &self.msaa_color_view,
                     depth_slice: None,
@@ -386,13 +375,9 @@ impl Renderer {
                 self.draw_group_range(&mut pass, &groups[..transparent_start]);
 
             // M2-C03b：地形是不透明几何，插在不透明段之后、半透明段之前。
-            // 独立管线而不是折进 PBR 批次：地形顶点只带 position/normal/uv/4 层权重，
-            // 硬塞进 PBR 布局要动每一个既有着色器入口（`mesh.rs` 的顶点槽已用满 15）。
             let terrain_draws = self.draw_terrain(&mut pass);
             if terrain_draws > 0 {
                 // B7c：地形用独立管线/layout，draw 会覆盖 group 0 为地形相机表（368 字节）。
-                // 透明段切回主 PBR 管线（group 0 期望 624 字节的 CameraUniform），
-                // 必须重设主 bind group，否则 wgpu 按旧地形表校验直接 Validation Error。
                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
             }
 
@@ -404,23 +389,36 @@ impl Renderer {
                 // 采到上一帧被后处理改写过的 HDR。
                 encoder.copy_texture_to_texture(
                     wgpu::TexelCopyTextureInfo {
-                        texture: self.postfx.hdr_texture(), mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All,
+                        texture: self.postfx.hdr_texture(),
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
                     },
                     wgpu::TexelCopyTextureInfo {
-                        texture: &self.scene_snapshot, mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All,
+                        texture: &self.scene_snapshot,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
                     },
-                    wgpu::Extent3d { width: self.size.0.max(1), height: self.size.1.max(1), depth_or_array_layers: 1 },
+                    wgpu::Extent3d {
+                        width: self.size.0.max(1),
+                        height: self.size.1.max(1),
+                        depth_or_array_layers: 1,
+                    },
                 );
                 // 生成 snapshot mip 链（粗糙透射按 roughness 采样不同 mip）。
-                self.snapshot_mip_pass.encode(&self.device, &self.queue, &mut encoder);
+                self.snapshot_mip_pass
+                    .encode(&self.device, &self.queue, &mut encoder);
                 self.shadow_bind_group = create_shadow_bind_group(
-                    &self.device, &self.shadow_layout,
+                    &self.device,
+                    &self.shadow_layout,
                     ShadowBindInputs {
-                        view: &self.shadow_view, sampler: &self.shadow_sampler,
-                        uniform: &self.shadow_uniform, lights: &self.lights_buffer,
-                        local_view: &self.local_shadow_view, local_uniform: &self.local_shadow_uniform,
+                        view: &self.shadow_view,
+                        sampler: &self.shadow_sampler,
+                        uniform: &self.shadow_uniform,
+                        lights: &self.lights_buffer,
+                        local_view: &self.local_shadow_view,
+                        local_uniform: &self.local_shadow_uniform,
                         scene_color: &self.scene_snapshot_view,
                         trans_sampler: &self.trans_sampler,
                         backface_depth: &self.backface_depth_view,
@@ -430,16 +428,25 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("r3e-transparent-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.msaa_color_view, depth_slice: None,
+                    view: &self.msaa_color_view,
+                    depth_slice: None,
                     resolve_target: Some(self.postfx.hdr_view()),
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.msaa_depth_view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Discard,
+                    }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             pass.set_bind_group(2, &self.joint_bind_group, &[]);
@@ -527,12 +534,8 @@ impl Renderer {
         }
 
         // 扩展十三：后处理链在文本 / UI 之前收口。
-        // 顺序很关键——composite 是唯一写 surface 的通道，文本与 UI 随后往它上面
-        // 用 LoadOp::Load 叠加，这样 HUD 的颜色不会被曝光与色调映射二次调色。
         let postfx_settings = scene.postfx.unwrap_or_default();
         // B7a L4：体积雾场夹在「主通道画完」与「composite 写 surface」之间。
-        // 半分辨率 raymarch 读深度，散射图 alpha 混合进 HDR（tonemap 之前）。
-        // 关闭时整段跳过、零 GPU 命令，HDR 与旧场景逐像素一致。
         let volfog_settings = scene.volumetric_fog.unwrap_or_default();
         self.volfog.render(
             &self.device,
@@ -550,16 +553,11 @@ impl Renderer {
         self.stats.froxel = self.froxel.stats();
         self.stats.fluid_smoke = self.fluid_smoke.stats();
         // B8 屏幕空间 God Rays：volfog 之后、SSAO 与 composite 之前。
-        // 光源屏幕点优先用场景显式 god_rays.light_uv；否则从 environment.sun_dir
-        // （或方向光的反方向）投影一个远点得到。关闭时 god_rays.render 零命令。
         let god_uv = scene.god_rays.and_then(|g| g.light_uv).unwrap_or_else(|| {
-            let sun_dir = scene
-                .environment
-                .map(|e| e.sun_dir)
-                .unwrap_or_else(|| {
-                    let d = scene.light.direction;
-                    [-d.x, -d.y, -d.z]
-                });
+            let sun_dir = scene.environment.map(|e| e.sun_dir).unwrap_or_else(|| {
+                let d = scene.light.direction;
+                [-d.x, -d.y, -d.z]
+            });
             crate::god_rays::project_sun_uv(&scene.camera, sun_dir)
         });
         self.god_rays.render(
@@ -608,8 +606,6 @@ impl Renderer {
         self.stats.postfx = self.postfx.stats();
 
         // M1 文字渲染：主通道画完后叠加屏幕空间文本。
-        // 独立 pass（LoadOp::Load）+ 独立管线，不共享深度与相机，关掉即彻底不跑。
-        // 场景开关（脚本 set_text_enabled）优先：关掉时只传空切片，通道一次 GPU 命令都不发
         let texts = if scene.text_enabled {
             &scene.texts[..]
         } else {
@@ -617,8 +613,6 @@ impl Renderer {
         };
 
         // M1 最小 UI：与文本同构的独立 passes。层次关系只需调换两个通道的提交顺序：
-        // 默认 UI 先画、文本后画 = 文本压在 UI 之上（HUD 数字盖在血条上）；
-        // 脚本 set_ui_above_text(true) 则反过来。两者都写 LoadOp::Load，顺序即层次。
         let uis = if scene.ui_enabled {
             &scene.ui[..]
         } else {
@@ -684,13 +678,8 @@ impl Renderer {
     }
 
     /// 离屏渲染一帧并把像素读回 CPU（P0-4 截图）。
-    ///
-    /// 走的是 [`Self::render_to_view`]，因此画面与窗口里看到的同源：阴影 / 遮蔽 /
-    /// 后处理 / 文本 / UI 全部在内。区别只有两点：目标是普通纹理（不碰 swapchain，
-    /// 不依赖窗口是否可见），以及读回后 alpha 一律写成 255（surface 的 alpha 模式
-    /// 可能是 Opaque，原样落盘会得到一张全透明 PNG）。
-    ///
-    /// 本方法会推进一帧：`frame_index`、阴影 pass、后处理累积历史都会前进一格。
+    /// 走 [`Self::render_to_view`]，画面与窗口同源；区别是目标为普通纹理、读回 alpha 置 255。
+    /// 本方法会推进一帧（frame_index / 阴影 / 后处理历史各前进一格）。
     pub fn capture_frame(&mut self, scene: &Scene) -> Result<CapturedFrame, String> {
         let (width, height) = self.size;
         if width == 0 || height == 0 {

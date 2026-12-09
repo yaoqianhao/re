@@ -34,7 +34,11 @@ pub fn reflection_matrix(normal: [f32; 3], distance: f32) -> Mat4 {
 pub fn reflection_normal(normal: [f32; 3], distance: f32, point: Vec3) -> Vec3 {
     let n = Vec3::from_array(normal);
     let signed = n.dot(point) - distance;
-    if signed >= 0.0 { n } else { -n }
+    if signed >= 0.0 {
+        n
+    } else {
+        -n
+    }
 }
 
 /// 斜投影（oblique near-plane clipping）：修改投影矩阵第 3 行，使近裁剪面贴合平面。
@@ -49,8 +53,8 @@ pub fn reflection_normal(normal: [f32; 3], distance: f32, point: Vec3) -> Vec3 {
 pub fn oblique_projection(projection: Mat4, view: Mat4, clip_plane_world: Vec4Plane) -> Mat4 {
     let plane = clip_plane_world.to_view(view);
     let p = plane.0; // (nx, ny, nz, d)，view 空间
-    // 平面法线在 view 空间的 z 分量接近 0 时（平面几乎平行视线），
-    // 投影会病态；退回原投影，由 shader 的距离窗兜底防污染。
+                     // 平面法线在 view 空间的 z 分量接近 0 时（平面几乎平行视线），
+                     // 投影会病态；退回原投影，由 shader 的距离窗兜底防污染。
     if p.z.abs() < 1e-5 || !p.z.is_finite() {
         return projection;
     }
@@ -115,36 +119,58 @@ mod tests {
         // 回归锁：斜裁剪必须保留平面上方的物体，裁掉平面下方的几何。
         // 曾因把投影 row2 的 z 系数误设为 0，导致球 NDC z=-1.75 被裁、倒影全空。
         let cam = crate::camera::Camera {
-            position: Vec3::new(0.0, 2.5, 6.0), target: Vec3::new(0.0, 0.8, 0.0),
-            up: Vec3::Y, fov_deg: 50.0, znear: 0.05, zfar: 100.0, aspect: 1.0,
+            position: Vec3::new(0.0, 2.5, 6.0),
+            target: Vec3::new(0.0, 0.8, 0.0),
+            up: Vec3::Y,
+            fov_deg: 50.0,
+            znear: 0.05,
+            zfar: 100.0,
+            aspect: 1.0,
         };
         let r = reflection_matrix([0.0, 1.0, 0.0], 0.0);
         let mp = r * Vec3::new(0.0, 2.5, 6.0).extend(1.0);
         let mt = r * Vec3::new(0.0, 0.8, 0.0).extend(1.0);
         let mu = (r * Vec3::Y.extend(0.0)).truncate().normalize();
         let rc = crate::camera::Camera {
-            position: mp.truncate(), target: mt.truncate(), up: mu,
-            fov_deg: cam.fov_deg, znear: cam.znear, zfar: cam.zfar, aspect: 1.0,
+            position: mp.truncate(),
+            target: mt.truncate(),
+            up: mu,
+            fov_deg: cam.fov_deg,
+            znear: cam.znear,
+            zfar: cam.zfar,
+            aspect: 1.0,
         };
         let view = rc.view();
         let proj = oblique_projection(
-            rc.projection(), view, Vec4Plane::from_normal_distance([0.0, 1.0, 0.0], 0.0),
+            rc.projection(),
+            view,
+            Vec4Plane::from_normal_distance([0.0, 1.0, 0.0], 0.0),
         );
         let ball = (proj * view * Vec3::new(0.0, 1.0, 0.0).extend(1.0)).z;
         let w = (proj * view * Vec3::new(0.0, 1.0, 0.0).extend(1.0)).w;
         let ball_ndc = ball / w;
-        assert!((0.0..=1.0).contains(&ball_ndc),
-            "平面上方的球必须保留在视锥内，实际 NDC z={ball_ndc}");
+        assert!(
+            (0.0..=1.0).contains(&ball_ndc),
+            "平面上方的球必须保留在视锥内，实际 NDC z={ball_ndc}"
+        );
         let below = proj * view * Vec3::new(0.0, -1.0, 0.0).extend(1.0);
-        assert!(below.z < 0.0,
-            "平面下方的几何必须被裁（NDC z<0），实际 {}", below.z / below.w);
+        assert!(
+            below.z < 0.0,
+            "平面下方的几何必须被裁（NDC z<0），实际 {}",
+            below.z / below.w
+        );
     }
 
     #[test]
     fn oblique_projection_is_idempotent_on_degenerate() {
         let cam = crate::camera::Camera {
-            position: Vec3::ZERO, target: -Vec3::Z, up: Vec3::Y,
-            fov_deg: 60.0, znear: 0.1, zfar: 100.0, aspect: 1.0,
+            position: Vec3::ZERO,
+            target: -Vec3::Z,
+            up: Vec3::Y,
+            fov_deg: 60.0,
+            znear: 0.1,
+            zfar: 100.0,
+            aspect: 1.0,
         };
         let proj = cam.projection();
         let view = Mat4::IDENTITY;

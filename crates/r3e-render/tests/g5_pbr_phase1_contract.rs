@@ -11,8 +11,11 @@ fn g5_pbr_phase1_shader_validates() {
     let m = naga::front::wgsl::parse_str(SHADER)
         .unwrap_or_else(|e| panic!("shader 解析失败: {}", e.emit_to_string(SHADER)));
     let mut v = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-    v.validate(&m).unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    );
+    v.validate(&m)
+        .unwrap_or_else(|e| panic!("shader 验证失败: {e:?}"));
 }
 
 #[test]
@@ -25,8 +28,12 @@ fn g5_pbr_phase1_data_model_and_zero_migration() {
     assert!(UNIFORMS.contains("pub(crate) pbr_improve: [f32; 4]"));
     assert!(UNIFORMS.contains("1408"));
     // 每项都有 uniform 守卫，缺省 0 时逐像素旧路径。
-    for gate in ["pbr_improve.x > 0.0", "pbr_improve.y > 0.0",
-                 "pbr_improve.z > 0.0", "pbr_improve.w > 0.0"] {
+    for gate in [
+        "pbr_improve.x > 0.0",
+        "pbr_improve.y > 0.0",
+        "pbr_improve.z > 0.0",
+        "pbr_improve.w > 0.0",
+    ] {
         assert!(SHADER.contains(gate), "缺少开关守卫: {gate}");
     }
 }

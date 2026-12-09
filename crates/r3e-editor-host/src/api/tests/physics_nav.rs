@@ -738,10 +738,21 @@ fn material_d6_budget_caps_channels() {
     let set = api.material_setbudget(2).expect("setbudget 应成功");
     assert_eq!(set["budget"], 2);
 
-    let dynamics = api.material_dynamics("cap", 4, 0.0).expect("dynamics 应成功");
-    assert_eq!(dynamics["activeCount"], 2, "3 个活跃通道应被截到 2：{dynamics}");
+    let dynamics = api
+        .material_dynamics("cap", 4, 0.0)
+        .expect("dynamics 应成功");
+    assert_eq!(
+        dynamics["activeCount"], 2,
+        "3 个活跃通道应被截到 2：{dynamics}"
+    );
     assert_eq!(dynamics["capacity"], 2, "{dynamics}");
     assert_eq!(dynamics["budgetLimited"], true, "{dynamics}");
-    assert_eq!(dynamics["channels"][2]["active"], true, "roughness 是第二活跃槽，应保留：{dynamics}");
-    assert_eq!(dynamics["channels"][11]["active"], false, "tintHue 应被截断：{dynamics}");
+    assert_eq!(
+        dynamics["channels"][2]["active"], true,
+        "roughness 是第二活跃槽，应保留：{dynamics}"
+    );
+    assert_eq!(
+        dynamics["channels"][11]["active"], false,
+        "tintHue 应被截断：{dynamics}"
+    );
 }
