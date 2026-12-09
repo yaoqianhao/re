@@ -15,8 +15,12 @@ fn gltf_extras_reach_gpu() {
     assert!(SM.contains("pbr_extras: self.extras"));
     // MaterialUniform：SceneMaterialKey 优先，回退 MaterialData.pbr_extras。
     assert!(MAT.contains("let extras = if let Some(m) = scene_material"));
-    assert!(MAT.contains("e.pack().0, e.pack().1, e.pack().2, e.pack().3"));
+    assert!(
+        MAT.contains("e.pack().5,"),
+        "阶段 B 的 pbr_extras5/6 必须写入 uniform"
+    );
     assert!(MAT.contains("uniform.pbr_extras4 = extras.3"));
+    assert!(MAT.contains("uniform.pbr_extras6 = extras.5"));
 }
 
 #[test]

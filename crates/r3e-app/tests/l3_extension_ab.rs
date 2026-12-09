@@ -16,8 +16,8 @@ fn l3_path(name: &str) -> std::path::PathBuf {
 }
 
 /// 体验证：开启某扩展后，画面必须有可见差异（否则等于没接上）。
-fn assert_extension_changes_image(variant: &str) {
-    let base = l3_path("base.png");
+fn assert_extension_changes_image_with_base(variant: &str, base_name: &str) {
+    let base = l3_path(&format!("{base_name}.png"));
     let candidate = l3_path(&format!("{variant}.png"));
     if !base.exists() || !candidate.exists() {
         eprintln!("L3 截图缺失（{variant}），跳过；先运行产图步骤");
@@ -34,6 +34,10 @@ fn assert_extension_changes_image(variant: &str) {
         "L3 {variant}: bad_ratio={:.6}, max_delta={}, bbox={:?}",
         diff.bad_ratio, diff.max_delta, diff.bbox
     );
+}
+
+fn assert_extension_changes_image(variant: &str) {
+    assert_extension_changes_image_with_base(variant, "base");
 }
 
 #[test]
@@ -79,4 +83,36 @@ fn l3_base_frame_is_rendered() {
     }
     let frame = RgbaFrame::load_png(&p).expect("base.png 应可解码");
     assert_eq!((frame.width, frame.height), (800, 450));
+}
+
+#[test]
+fn l3_emissive_strength_ab() {
+    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") {
+        return;
+    }
+    assert_extension_changes_image_with_base("emissive_strength", "base_emissive");
+}
+
+#[test]
+fn l3_anisotropy_rotation_ab() {
+    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") {
+        return;
+    }
+    assert_extension_changes_image("anisotropy_rotation");
+}
+
+#[test]
+fn l3_specular_ab() {
+    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") {
+        return;
+    }
+    assert_extension_changes_image("specular");
+}
+
+#[test]
+fn l3_iridescence_ab() {
+    if std::env::var("R3E_VISUAL_REGRESSION").as_deref() != Ok("1") {
+        return;
+    }
+    assert_extension_changes_image("iridescence");
 }

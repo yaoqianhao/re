@@ -1720,11 +1720,17 @@
       "type": "object"
     },
     "PbrExtras": {
-      "description": "场景材质表的一行：名字 + 三标量 + 五张贴图路径 + uv 缩放。\n\n标量口径与 [`SurfaceMaterial`] 严格一致（同一个 `sanitized` 实现），这样「内联材质」\n与「引用材质」在数值语义上不会漂移：改一个地方，两条路径同时生效。\nPBR 第二阶段：材质扩展参数（clearcoat / anisotropy / transmission / sheen）。\n全部缺省 0 = 关闭，老场景零迁移。",
+      "description": "与「引用材质」在数值语义上不会漂移：改一个地方，两条路径同时生效。\nPBR 第二阶段：材质扩展参数（clearcoat / anisotropy / transmission / sheen）。\n全部缺省 0 = 关闭，老场景零迁移。",
       "properties": {
         "anisotropy": {
           "default": 0.0,
           "description": "各向异性强度 0..1（0 = 各向同性 GGX）。",
+          "format": "float",
+          "type": "number"
+        },
+        "anisotropyRotation": {
+          "default": 0.0,
+          "description": "各向异性方向角（弧度，KHR_materials_anisotropy.anisotropyRotation）。0 = 原方向。",
           "format": "float",
           "type": "number"
         },
@@ -1767,9 +1773,33 @@
           "format": "float",
           "type": "number"
         },
+        "emissiveStrength": {
+          "default": 1.0,
+          "description": "自发光强度倍率（KHR_materials_emissive_strength）。1 = 不变；缺省 0 表示未声明（按 1 处理）。",
+          "format": "float",
+          "type": "number"
+        },
         "ior": {
           "default": 1.5,
           "description": "折射率 IOR 1..2.5（缺省 1.5）。",
+          "format": "float",
+          "type": "number"
+        },
+        "iridescence": {
+          "default": 0.0,
+          "description": "KHR_materials_iridescence：iridescenceFactor（0..1，缺省 0）。",
+          "format": "float",
+          "type": "number"
+        },
+        "iridescenceIor": {
+          "default": 1.2999999523162842,
+          "description": "KHR_materials_iridescence：iridescenceIOR（1..2.5，缺省 1.3）。",
+          "format": "float",
+          "type": "number"
+        },
+        "iridescenceThickness": {
+          "default": 400.0,
+          "description": "KHR_materials_iridescence：薄膜厚度（nm，缺省 400）。",
           "format": "float",
           "type": "number"
         },
@@ -1788,6 +1818,27 @@
         "sheenTint": {
           "default": 0.0,
           "description": "绒感色调强度 0..1。",
+          "format": "float",
+          "type": "number"
+        },
+        "specularColor": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "KHR_materials_specular：specularColorFactor（线性 RGB，缺省白）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "specularFactor": {
+          "default": 1.0,
+          "description": "KHR_materials_specular：specularFactor（线性，缺省 1）。",
           "format": "float",
           "type": "number"
         },

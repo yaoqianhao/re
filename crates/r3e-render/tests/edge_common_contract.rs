@@ -511,6 +511,9 @@ fn main_shader_wires_d2_four_channels() {
     assert_eq!(lines.len(), 7, "D2 四通道接线被改动：{lines:?}");
     // 四个替换点必须生效：roughness 与 emissive 走 dyn 值，uv 加偏移。
     assert!(MAIN.contains("var roughness_scalar = dyn_roughness;"));
-    assert!(MAIN.contains("+ u_material.emissive.rgb * emissive_map_term * dyn_emissive;"));
+    assert!(
+        MAIN.contains("+ u_material.emissive.rgb * emissive_map_term * dyn_emissive"),
+        "D2 动态自发光接线被改（阶段 B 增加了 emissiveStrength 乘法）"
+    );
     assert!(MAIN.contains("+ vec2<f32>(mdex_uv_u, mdex_uv_v)"));
 }
