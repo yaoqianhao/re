@@ -41,6 +41,8 @@ pub struct Renderer {
     pub(crate) config: wgpu::SurfaceConfiguration,
     pub(crate) size: (u32, u32),
     pub(crate) pipeline: wgpu::RenderPipeline,
+    /// 扩展贴图 shader 变体的 pipeline/layout 缓存（懒创建，mask=NONE 走主 pipeline）。
+    pub(crate) variant_pipelines: crate::renderer::variant_pipelines::VariantPipelines,
     /// 半透明管线（扩展十九）：与 `pipeline` 同着色器、同 alpha 混合，
     /// 唯一差别是 `depth_write_enabled = false` —— 半透明物件要参与深度测试
     /// （近处仍能挡住远处），但不能把深度写进去，否则会挡掉后画的同类物件。

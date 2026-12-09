@@ -22,6 +22,7 @@ mod transmission_pass;
 mod types;
 mod uniforms;
 mod upload;
+pub mod variant_pipelines;
 
 #[cfg(test)]
 mod tests;

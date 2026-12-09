@@ -641,6 +641,11 @@ impl Renderer {
             config,
             size: (width, height),
             pipeline,
+            variant_pipelines: crate::renderer::variant_pipelines::VariantPipelines::new(
+                &camera_layout,
+                &joint_layout,
+                &shadow_layout,
+            ),
             transparent_pipeline,
             depth_prepass_pipeline,
             camera_buffer,
