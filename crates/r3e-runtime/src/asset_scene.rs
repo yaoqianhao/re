@@ -193,7 +193,7 @@ pub(crate) fn spawn_asset_nodes(
 
         // 有节点树时建骨架（动画片段顺带登记）；纯静态资产不额外造节点
         if !entry.nodes.is_empty() && (!entry.animations.is_empty() || !entry.skins.is_empty()) {
-            let skel = spawn_asset_anim(scene, entry, spec, &path_str, show_bones);
+            let skel = spawn_asset_anim(scene, entry, spec, &path_str, show_bones, &mesh_nodes);
 
             // P4：骨架就位后立刻以「静止姿态」绑定蒙皮 —— 逆绑定矩阵必须取这一刻的
             // 世界矩阵，任何动画推进之后再绑都会把当前姿态误当绑定姿态。
@@ -289,6 +289,51 @@ pub(crate) fn attach_morph_bindings_with(
         bound += 1;
     }
     bound
+}
+
+/// B：无蒙皮资产把可见网格节点挂到对应骨架节点下，让节点动画真正驱动它。
+///
+/// 有蒙皮资产不走这里：网格顶点由 skin 变形，独立根 + 补偿矩阵链路保持逐位不变。
+/// 无蒙皮时顶点已烘焙资产世界空间（gltf_import bake_transform），网格 TRS 必须归单位，
+/// 否则"骨架局部 × 网格 spec"会双重施加摆放变换。
+fn attach_unskinned_meshes(
+    scene: &mut Scene,
+    entry: &r3e_asset::AssetEntry,
+    mesh_nodes: &[NodeId],
+    ids: &[Option<NodeId>],
+) {
+    if entry
+        .meshes
+        .iter()
+        .any(|m| m.skin.is_some() || !m.morph.is_empty())
+    {
+        // 有蒙皮走 skin 链路；带形变目标是独立的 morph 动画路径，
+        // 两者的网格节点都必须维持独立根（TRS 由资产/spec 直接给定）。
+        return;
+    }
+    let mut attached = 0usize;
+    for (mi, mesh) in entry.meshes.iter().enumerate() {
+        let Some(&mesh_node) = mesh_nodes.get(mi) else {
+            continue;
+        };
+        // 按 node_path 找到资产内节点下标（NodeAsset.mesh 是反向索引，这里用路径对齐）
+        let Some(na) = entry.nodes.iter().find(|n| n.path == mesh.node_path) else {
+            continue;
+        };
+        let Some(Some(joint)) = ids.get(na.index as usize) else {
+            continue;
+        };
+        if let Some(node) = scene.get_mut(mesh_node) {
+            node.parent = Some(*joint);
+            node.transform.position = glam::Vec3::ZERO;
+            node.transform.rotation = glam::Quat::IDENTITY;
+            node.transform.scale = glam::Vec3::ONE;
+            attached += 1;
+        }
+    }
+    if attached > 0 {
+        log::info!("无蒙皮节点动画：{attached} 个网格节点挂到骨架树，动画将直接驱动可见网格");
+    }
 }
 
 /// 一个资产实例建出来的骨架句柄：节点下标 → 场景节点，供蒙皮按 `node_index` 对齐。
@@ -408,6 +453,7 @@ pub(crate) fn spawn_asset_anim(
     spec: &AssetSpec,
     path_str: &str,
     show_bones: bool,
+    mesh_nodes: &[NodeId],
 ) -> Option<SkeletonSpawn> {
     let stem = Path::new(path_str)
         .file_stem()
@@ -418,7 +464,11 @@ pub(crate) fn spawn_asset_anim(
     let prefix = {
         let mut p = stem.clone();
         let mut n = 0u32;
-        while !scene.find_all(&format!("{p}/")).is_empty() && n < 100 {
+        // 阶段 B+A：裸名也要查——网格节点可能已占用 file_stem（单节点 glTF 的常见情形），
+        // 只查 "{p}/" 会漏掉它，导致实例根 spawn 失败、动画实例全程未注册。
+        while (!scene.find_all(&format!("{p}/")).is_empty() || scene.find_id(&p).is_some())
+            && n < 100
+        {
             n += 1;
             p = format!("{stem}#{n}");
         }
@@ -535,6 +585,11 @@ pub(crate) fn spawn_asset_anim(
         }
     }
     debug_assert!(!ids.is_empty() || entry.nodes.is_empty());
+
+    // B：无蒙皮资产把可见网格节点挂到对应骨架节点下。
+    // 顶点已烘焙资产世界空间，网格 TRS 归单位；动画驱动骨架节点后网格自动跟随。
+    // 有蒙皮资产维持独立根（skin 传导），逐位不变。
+    attach_unskinned_meshes(scene, entry, mesh_nodes, &ids);
 
     // `--show-bones`：每个骨架节点挂一个小方块，动画推进时方块跟着动。
     // P4 蒙皮上线前，这是唯一能用肉眼确认「节点 TRS 采样生效」的手段。
