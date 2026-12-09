@@ -154,8 +154,8 @@ pub fn validate_with(mesh: &MeshData, joint_count: Option<usize>) -> Vec<AirIssu
         return issues;
     }
 
-    // 不变量 5：三角列表
-    if mesh.indices.len() % 3 != 0 {
+    // 不变量 5：三角列表（非三角 mode 免检，点/线索引天然非 3 倍数）。
+    if mesh.primitive_mode >= 4 && mesh.indices.len() % 3 != 0 {
         issues.push(AirIssue::new(
             AirIssueKind::IndexNotTriangleList,
             format!("索引数 {} 不是 3 的倍数", mesh.indices.len()),
@@ -293,7 +293,7 @@ pub fn validate_parts(mesh: &MeshData, parts: &[MeshPartData]) -> Vec<AirIssue> 
     let total = mesh.indices.len() as u32;
     let mut cursor = 0u32;
     for (i, part) in parts.iter().enumerate() {
-        if part.index_count % 3 != 0 {
+        if mesh.primitive_mode >= 4 && part.index_count % 3 != 0 {
             issues.push(
                 AirIssue::new(
                     AirIssueKind::PartsCoverage,

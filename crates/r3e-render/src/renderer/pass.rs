@@ -85,20 +85,37 @@ impl Renderer {
                 } else {
                     None
                 };
-                if want != current_variant {
-                    let pipe = match want {
-                        None => main_pipeline,
-                        Some(vk) => {
-                            let variant = if transparent {
-                                self.variant_pipelines.get_transparent_pipeline(vk)
-                            } else {
-                                self.variant_pipelines.get_pipeline(vk)
-                            };
-                            match variant {
-                                Some(p) => p,
-                                None => main_pipeline, // 未预热到则安全回退主 pipeline
+                // 阶段 C：点/线图元强制走专用 pipeline（无扩展贴图变体概念）。
+                // depth-only pass（shadow/prepass）的目标格式与 HDR 管线不兼容，
+                // 那里沿用主 pipeline 的默认行为，不切非三角管线。
+                let nontri = if keep_default_material {
+                    None
+                } else if gpu.primitive_mode <= 3 {
+                    if gpu.primitive_mode == 0 {
+                        Some(&self.point_pipeline)
+                    } else {
+                        Some(&self.line_pipeline)
+                    }
+                } else {
+                    None
+                };
+                if nontri.is_some() || want != current_variant {
+                    let pipe = match nontri {
+                        Some(p) => p,
+                        None => match want {
+                            None => main_pipeline,
+                            Some(vk) => {
+                                let variant = if transparent {
+                                    self.variant_pipelines.get_transparent_pipeline(vk)
+                                } else {
+                                    self.variant_pipelines.get_pipeline(vk)
+                                };
+                                match variant {
+                                    Some(p) => p,
+                                    None => main_pipeline, // 未预热到则安全回退主 pipeline
+                                }
                             }
-                        }
+                        },
                     };
                     pass.set_pipeline(pipe);
                     current_variant = want;

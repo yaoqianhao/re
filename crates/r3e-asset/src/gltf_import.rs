@@ -563,6 +563,7 @@ fn import_mesh<'a>(
     buffers: &'a [Vec<u8>],
 ) -> Result<MeshAsset, AssetError> {
     let mut data = MeshData::default();
+    let mut mesh_mode: Option<u8> = None;
     let mut parts: Vec<MaterialPart> = Vec::new();
     let mut prim_morphs: Vec<MorphChunk> = Vec::new();
     let mut skinned = false;
@@ -596,15 +597,27 @@ fn import_mesh<'a>(
             Some(i) => i.into_u32().collect(),
             None => (0..positions.len() as u32).collect(),
         };
-        let triangles: Vec<u32> = match primitive.mode() {
-            gltf::mesh::Mode::Triangles => indices,
-            gltf::mesh::Mode::TriangleStrip => normalize::triangles_from_strip(&indices),
-            gltf::mesh::Mode::TriangleFan => normalize::triangles_from_fan(&indices),
-            other => {
-                log::warn!("glTF: primitive 模式 {other:?} 不是三角形，已跳过（只支持三角网格）");
-                continue;
+        let mode_byte = crate::gltf_primitive::mode_byte(primitive.mode());
+        // 一个 mesh 理论上可含不同 mode 的 primitive；渲染层按 mesh 选一条
+        // pipeline，所以取首个 primitive 的 mode，其余不同 mode 给出警告。
+        // 用 Option 记录"是否已定"，避免与 mode=0(POINTS) 混淆。
+        match mesh_mode {
+            None => {
+                mesh_mode = Some(mode_byte);
+                data.primitive_mode = mode_byte;
             }
-        };
+            Some(first) if first != mode_byte => {
+                log::warn!(
+                    "glTF: 网格 `{}` 混合 primitive mode（{} 与 {}），按首个 {} 渲染",
+                    mesh.name().unwrap_or("<unnamed>"),
+                    first,
+                    mode_byte,
+                    first
+                );
+            }
+            _ => {}
+        }
+        let triangles = crate::gltf_primitive::indices_for_mode(primitive.mode(), indices);
 
         if normals.is_none() {
             missing_normals = true;
@@ -656,9 +669,12 @@ fn import_mesh<'a>(
             data.vertices.push(vertex);
         }
         // 每个 primitive 一段连续三角形区间，对应一个材质分区。
-        let first_triangle = (data.indices.len() / 3) as u32;
+        // 三角形按 3 个索引一组换算；点/线直接用索引数（GpuPart 的 first_index
+        // /index_count 单位随 primitive_mode 变化，见 importer::mesh_parts）。
+        let unit = if data.primitive_mode >= 4 { 3 } else { 1 };
+        let first_triangle = (data.indices.len() / unit) as u32;
         data.indices.extend(triangles.into_iter().map(|i| base + i));
-        let triangle_count = (data.indices.len() / 3) as u32 - first_triangle;
+        let triangle_count = (data.indices.len() / unit) as u32 - first_triangle;
         let material = primitive.material();
         parts.push(MaterialPart {
             material_index: material.index().map(|m| m as u32),
@@ -672,7 +688,7 @@ fn import_mesh<'a>(
         return Err(load_error(
             path,
             format!(
-                "网格 `{}` 没有任何可用的三角形",
+                "网格 `{}` 没有可用的顶点或索引",
                 mesh.name().unwrap_or("<unnamed>")
             ),
         ));
@@ -754,6 +770,7 @@ fn import_mesh<'a>(
         normals,
         uvs: uv_out,
         indices: data.indices.clone(),
+        primitive_mode: data.primitive_mode,
         material_parts: parts,
         aabb_min: min,
         aabb_max: max,

@@ -12,6 +12,9 @@ pub struct GpuMesh {
     /// 材质分区（P2 起）。至少一段；无材质信息时是整网格一段的 `Default`。
     /// 各段 `index_count` 之和即本网格的三角形索引总数。
     pub(crate) parts: Vec<GpuPart>,
+    /// glTF primitive mode（0=POINTS,1=LINES,2=LINE_LOOP,3=LINE_STRIP,>=4=三角）。
+    /// draw 时据此选 PointList / LineList / TriangleList pipeline。
+    pub(crate) primitive_mode: u8,
     /// 扩展三十六：该网格在全局形变表里的位置（无形状为 `None`）。
     pub(crate) morph: Option<MeshMorph>,
 }

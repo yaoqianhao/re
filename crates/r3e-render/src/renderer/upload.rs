@@ -220,6 +220,7 @@ pub(crate) fn upload_mesh(
         vertex_buffer,
         index_buffer,
         parts,
+        primitive_mode: data.primitive_mode,
         // 形变登记要往全局表里追加，只能由 `MeshCache::ensure` 在拿到 `&mut self`
         // 之后填，`upload_mesh` 这个自由函数不认识缓存。
         morph: None,

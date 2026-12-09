@@ -10,6 +10,7 @@ mod init;
 mod instancing;
 mod material;
 mod mesh_cache;
+mod nontri_pipeline;
 mod pass;
 mod planar_reflection;
 mod probe_capture;

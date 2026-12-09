@@ -117,6 +117,10 @@ impl Vertex {
 pub struct MeshData {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// glTF primitive mode（0=POINTS,1=LINES,2=LINE_LOOP,3=LINE_STRIP,
+    /// 4=TRIANGLES,5=TRIANGLE_STRIP,6=TRIANGLE_FAN）。渲染层据此选 topology。
+    /// 缺省 4（三角形），既有构造路径零迁移。
+    pub primitive_mode: u8,
     /// 扩展三十六：顶点形变形状（表情 / 口型）。空表示该网格没有 morph 能力。
     ///
     /// 与 `vertices` 共享顶点下标空间，长度必须等于 `vertices.len()` ——
@@ -129,6 +133,7 @@ impl MeshData {
         Self {
             vertices,
             indices,
+            primitive_mode: 4,
             morph: MorphSet::default(),
         }
     }
@@ -162,6 +167,7 @@ impl MeshData {
         Self {
             vertices,
             indices,
+            primitive_mode: 4,
             morph: MorphSet::default(),
         }
     }
@@ -194,6 +200,7 @@ impl MeshData {
         Self {
             vertices,
             indices,
+            primitive_mode: 4,
             morph: MorphSet::default(),
         }
     }

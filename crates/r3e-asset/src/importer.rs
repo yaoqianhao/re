@@ -184,10 +184,14 @@ pub fn audit_entry(entry: &AssetEntry) -> Vec<String> {
 fn mesh_parts(asset: r3e_core::AssetId, mesh: &crate::MeshAsset) -> Vec<MeshPartData> {
     mesh.material_parts
         .iter()
-        .map(|part| MeshPartData {
-            first_index: part.triangle_offset * 3,
-            index_count: part.triangle_count * 3,
-            material: part.material_index.map(|m| (asset, m)),
+        .map(|part| {
+            // 三角形 3 索引一组；点/线（mode<4）在导入时已按索引单位记数。
+            let unit = if mesh.primitive_mode >= 4 { 3 } else { 1 };
+            MeshPartData {
+                first_index: part.triangle_offset * unit,
+                index_count: part.triangle_count * unit,
+                material: part.material_index.map(|m| (asset, m)),
+            }
         })
         .collect()
 }
@@ -252,6 +256,7 @@ mod tests {
             normals,
             uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
             indices,
+            primitive_mode: 4,
             material_parts: vec![crate::MaterialPart {
                 material_index: None,
                 material_name: String::new(),

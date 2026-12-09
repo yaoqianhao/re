@@ -477,6 +477,22 @@ impl Renderer {
             cache: None,
         });
 
+        // 阶段 C：点/线图元 pipeline（构造逻辑见 nontri_pipeline.rs）。
+        let point_pipeline = super::nontri_pipeline::create_nontri_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+            wgpu::PrimitiveTopology::PointList,
+            "r3e-point-pipeline",
+        );
+        let line_pipeline = super::nontri_pipeline::create_nontri_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+            wgpu::PrimitiveTopology::LineList,
+            "r3e-line-pipeline",
+        );
+
         let (depth_texture, depth_view) = create_depth_target(&device, width, height);
         // 扩展十九：MSAA 附件。颜色附件由硬件 resolve 进 HDR 目标，
         let (msaa_color, msaa_color_view, msaa_depth, msaa_depth_view) =
@@ -641,6 +657,8 @@ impl Renderer {
             config,
             size: (width, height),
             pipeline,
+            point_pipeline,
+            line_pipeline,
             variant_pipelines: crate::renderer::variant_pipelines::VariantPipelines::new(
                 &camera_layout,
                 &joint_layout,

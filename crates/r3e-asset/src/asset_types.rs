@@ -89,6 +89,8 @@ pub struct MeshAsset {
     /// UV，已做 `v' = 1 - v` 翻转（引擎 UV 原点在左上）。
     pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
+    /// glTF primitive mode（见 MeshData::primitive_mode）；非 glTF 来源恒为 4。
+    pub primitive_mode: u8,
     pub material_parts: Vec<MaterialPart>,
     pub aabb_min: [f32; 3],
     pub aabb_max: [f32; 3],
@@ -176,6 +178,7 @@ impl MeshAsset {
                 self.indices.clone(),
             )
         };
+        mesh.primitive_mode = self.primitive_mode;
         mesh.recompute_tangents();
         // 形变目标（扩展三十六）：增量本就基于已换轴的基，直接整体搬运。
         // 空集时不写，保持 `MeshData::morph` 的默认值不变（旧路径逐字节一致）。
