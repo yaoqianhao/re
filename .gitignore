@@ -26,3 +26,6 @@ assets/fx/
 # glTF 示例资产（本地素材源，不入版本库）
 glTF-Sample-Assets/
 glTF-Sample-Viewer/
+
+# WorkBuddy 本地工作记忆（会话日志，不入版本库）
+.workbuddy/

@@ -18,6 +18,7 @@ pub mod particle;
 pub mod pbr;
 pub mod postfx;
 pub mod renderer;
+pub mod shader_variants;
 pub mod ssao;
 pub mod terrain;
 pub mod text;
