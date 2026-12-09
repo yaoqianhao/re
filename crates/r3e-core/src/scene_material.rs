@@ -107,6 +107,10 @@ pub struct PbrExtras {
     pub attenuation_distance: f32,
     /// B 级：色散强度 0..1，RGB 三通道 IOR 偏移量。
     pub dispersion: f32,
+    /// 自发光强度倍率（KHR_materials_emissive_strength）。1 = 不变；缺省 0 表示未声明（按 1 处理）。
+    pub emissive_strength: f32,
+    /// 各向异性方向角（弧度，KHR_materials_anisotropy.anisotropyRotation）。0 = 原方向。
+    pub anisotropy_rotation: f32,
 }
 impl Default for PbrExtras {
     fn default() -> Self {
@@ -123,6 +127,8 @@ impl Default for PbrExtras {
             attenuation_color: [1.0, 1.0, 1.0],
             attenuation_distance: 0.0,
             dispersion: 0.0,
+            emissive_strength: 1.0,
+            anisotropy_rotation: 0.0,
         }
     }
 }
@@ -133,6 +139,8 @@ impl PbrExtras {
             && self.transmission <= 0.0
             && self.sheen <= 0.0
             && self.dispersion <= 0.0
+            && self.emissive_strength <= 1.0
+            && self.anisotropy_rotation.abs() <= 1e-6
     }
     pub fn pack(&self) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
         let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
@@ -158,8 +166,8 @@ impl PbrExtras {
             [
                 c(self.attenuation_distance, 0., 1e4),
                 c(self.dispersion, 0., 1.),
-                0.0,
-                0.0,
+                c(self.emissive_strength, 0., 100.),
+                c(self.anisotropy_rotation, -6.2832, 6.2832),
             ],
         )
     }

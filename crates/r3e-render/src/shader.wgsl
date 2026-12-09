@@ -93,7 +93,7 @@ struct Material {
     pbr_extras: vec4<f32>,
     // PBR-5~8：x=ior, y=sheen, z=sheenRough, w=sheenTint。
     pbr_extras2: vec4<f32>,
-    // B 级：x=thickness, y/z/w=attenuationColor；下一 vec4 x=attenuationDistance, y=dispersion。
+    // B 级：x=thickness, y/z/w=attenuationColor；下一 vec4 x=attenuationDistance, y=dispersion, z=emissiveStrength, w=anisoRotation。
     pbr_extras3: vec4<f32>,
     pbr_extras4: vec4<f32>,
     // 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat（0/1）。
@@ -1513,7 +1513,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // PBR-6 各向异性：用屏幕空间导数构造切线方向，拉伸 GGX 分布。
     if u_material.pbr_extras.z > 0.0 && ndl > 0.0 {
-        let t = normalize(dpdx(in.world_position) + 1e-6);
+        let t0 = normalize(dpdx(in.world_position) + 1e-6);
+        let bitan0 = normalize(cross(n, t0));
+        // KHR_materials_anisotropy.anisotropyRotation：绕法线旋转切线基。
+        let ang = u_material.pbr_extras4.w;
+        let t = normalize(t0 * cos(ang) + bitan0 * sin(ang));
         let bitan = normalize(cross(n, t));
         let aniso = clamp(u_material.pbr_extras.z, 0.0, 1.0);
         let ax = max(roughness * roughness * (1.0 + aniso * 0.9), 1e-4);
@@ -1688,7 +1692,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let lit = (diffuse + specular) * radiance * ndl * shadow
         + local_term
         + ambient_term
-        + u_material.emissive.rgb * emissive_map_term * dyn_emissive;
+        + u_material.emissive.rgb * emissive_map_term * dyn_emissive
+            * max(u_material.pbr_extras4.z, 0.0);
 
     // L3 场景雾：主 pass fragment 末尾按视深/高度一次 mix（覆盖不透明+半透明网格）。
     // 远处偏色：把吸收色按雾因子混进散射色，再 mix(lit, fog_color, factor)。
@@ -1716,7 +1721,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 用自发光色作为边缘色，避免新增材质字段；只加不减，不参与雾与曝光以外的项。
     if dyn_rim > 0.0 {
         let rim_factor = edge_apply_rim(ndv, dyn_rim_power);
-        final_rgb = final_rgb + u_material.emissive.rgb * rim_factor * dyn_rim;
+        final_rgb = final_rgb + u_material.emissive.rgb * rim_factor * dyn_rim
+            * max(u_material.pbr_extras4.z, 0.0);
     }
     // 消融灼烧边（P10）：只加不减，不受光照与雾影响。
     final_rgb = final_rgb + burn_glow;

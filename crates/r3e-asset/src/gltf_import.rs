@@ -199,6 +199,16 @@ fn parse_pbr_extras(material: &gltf::Material<'_>) -> r3e_core::scene_material::
             e.dispersion = (v / 10.0).clamp(0.0, 1.0);
         }
     }
+    if let Some(em) = material.extension_value("KHR_materials_emissive_strength") {
+        if let Some(v) = num(Some(em), "emissiveStrength") {
+            e.emissive_strength = v.max(0.0);
+        }
+    }
+    if let Some(an) = material.extension_value("KHR_materials_anisotropy") {
+        if let Some(v) = num(Some(an), "anisotropyRotation") {
+            e.anisotropy_rotation = v;
+        }
+    }
     e
 }
 

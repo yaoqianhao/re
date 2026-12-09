@@ -77,7 +77,7 @@ pub struct MaterialUniform {
     pub pbr_extras2: [f32; 4],
     /// B 级：x=thickness, y/z/w=attenuationColor。
     pub pbr_extras3: [f32; 4],
-    /// B 级：x=attenuationDistance, y=dispersion, zw 保留。
+    /// B 级：x=attenuationDistance, y=dispersion, z=emissiveStrength, w=anisoRotation。
     pub pbr_extras4: [f32; 4],
     /// 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat。
     pub ext_map_flags: [f32; 4],
@@ -405,7 +405,7 @@ impl MaterialUniform {
             pbr_extras: [0.0; 4],
             pbr_extras2: [1.5, 0.0, 0.0, 0.0], // ior=1.5 缺省
             pbr_extras3: [0.0, 1.0, 1.0, 1.0], // attenuationColor=white 缺省
-            pbr_extras4: [0.0; 4],
+            pbr_extras4: [0.0, 0.0, 1.0, 0.0], // z=emissiveStrength 缺省 1，避免乘 0 破坏零迁移
             ext_map_flags: [0.0; 4],
             // y = RIM 强度（0 关闭），z = RIM 幂次。第二道收敛与
             // scene_material::sanitize_rim_* 同口径，绕过文档层也不会收到 NaN。
