@@ -578,7 +578,13 @@ fn import_mesh<'a>(
         if positions.is_empty() {
             continue;
         }
-        let normals = reader.read_normals().map(|n| n.collect::<Vec<_>>());
+        // 阶段 D1：量化 NORMAL 走自定义解码（gltf crate 只接受 F32 会崩）。
+        let normals = crate::gltf_quantization::read_normals(
+            &primitive,
+            buffers,
+            mesh.name().unwrap_or("<unnamed>"),
+            prim_index,
+        );
         let uvs = reader
             .read_tex_coords(0)
             .map(|t| t.into_f32().collect::<Vec<_>>());

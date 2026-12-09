@@ -1,55 +1,59 @@
-//! 阶段 A：严格校验失败的"可修复"预处理。
+//! 阶段 A/D：严格校验失败的"可修复"预处理。
 //!
-//! gltf-json 1.4 的 `animation.channel.target` 把 `node` 定为必需字段，
-//! `path` 也只接受四个标准值。KHR_animation_pointer 扩展定义了新寻址方式：
-//! target 用 `extensions.KHR_animation_pointer.pointer` 指向任意 JSON 路径
-//! （材质参数 / 节点可见性 / 贴图变换），不带 node、path 为 "pointer"。
-//! serde 反序列化报 `missing field node`；即便补 node，Checked<Property>
-//! 对 "pointer" 仍是 Invalid，访问 target.property().unwrap() 会 panic。
+//! gltf-json 1.4 不接受两类合法扩展，需要在字节层面修复后走无校验解析：
+//!   - A: KHR_animation_pointer 的 target 用 extensions.pointer 取代 node/path
+//!   - D: EXT_texture_webp 的 image 放在扩展里，标准 texture.source 缺失
 //!
-//! 这里**剔除这些 pointer 通道**，保留其余标准动画与全部几何/材质。本引擎
-//! 不实现 animation_pointer（材质/可见性动画），剔除后资产可导入、静态画面
-//! 正确；该动画类型属于后续能力。
+//! 支持文本 glTF 与 GLB（修复 JSON chunk 后重组，同步 header/chunk 长度）。
 
 use serde_json::Value;
 
-/// 若资产含 KHR_animation_pointer 通道，剔除后返回新字节；无则 None。
-/// 同时支持文本 glTF 与 GLB（修复其 JSON chunk 后原样拼回 BIN chunk）。
-pub(crate) fn repair_pointer_targets(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
+/// 对资产 JSON 施加修复 f；返回 Some(新字节) 表示有改动。
+fn map_json(bytes: &[u8], f: impl FnOnce(&mut Value) -> usize) -> Result<Option<Vec<u8>>, String> {
+    // GLB：header(12) + JSON chunk + BIN chunk；只改第一个 JSON chunk。
     if bytes.len() >= 20 && &bytes[0..4] == b"glTF" {
         let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
         let json_type = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
         let end = 20usize.saturating_add(json_len).min(bytes.len());
-        if json_type == 0x4E4F534A && end >= 20 {
-            if let Some(fixed_json) = repair_json_chunk(&bytes[20..end])? {
-                let pad = (4 - fixed_json.len() % 4) % 4;
-                let chunk_len = fixed_json.len() + pad;
-                let mut out = Vec::with_capacity(bytes.len() + chunk_len);
-                // GLB header 的 total length（offset 8）必须同步更新，
-                // 否则 gltf crate 按旧长度读会报 "could not completely read the object"。
-                let total_after = 12usize + chunk_len + (bytes.len() - end);
-                out.extend_from_slice(&bytes[0..8]);
-                out.extend_from_slice(&(total_after as u32).to_le_bytes());
-                out.extend_from_slice(&(chunk_len as u32).to_le_bytes());
-                out.extend_from_slice(&json_type.to_le_bytes());
-                out.extend_from_slice(&fixed_json);
-                out.extend(std::iter::repeat(b' ').take(pad));
-                out.extend_from_slice(&bytes[end..]);
-                return Ok(Some(out));
-            }
+        if json_type != 0x4E4F534A || end < 20 {
+            return Ok(None);
         }
+        let mut root = serde_json::from_slice::<Value>(&bytes[20..end])
+            .map_err(|e| format!("解析 GLB JSON chunk 失败: {e}"))?;
+        if f(&mut root) == 0 {
+            return Ok(None);
+        }
+        let fixed =
+            serde_json::to_vec(&root).map_err(|e| format!("序列化修复后的 glTF 失败: {e}"))?;
+        let pad = (4 - fixed.len() % 4) % 4;
+        let chunk_len = fixed.len() + pad;
+        let total = 12usize + chunk_len + (bytes.len() - end);
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(&bytes[0..8]);
+        out.extend_from_slice(&(total as u32).to_le_bytes());
+        out.extend_from_slice(&(chunk_len as u32).to_le_bytes());
+        out.extend_from_slice(&json_type.to_le_bytes());
+        out.extend_from_slice(&fixed);
+        out.extend(std::iter::repeat(b' ').take(pad));
+        out.extend_from_slice(&bytes[end..]);
+        return Ok(Some(out));
+    }
+    // 文本 glTF
+    let mut root =
+        serde_json::from_slice::<Value>(bytes).map_err(|e| format!("解析 glTF JSON 失败: {e}"))?;
+    if f(&mut root) == 0 {
         return Ok(None);
     }
-    repair_json_chunk(bytes)
+    serde_json::to_vec(&root)
+        .map(Some)
+        .map_err(|e| format!("序列化修复后的 glTF 失败: {e}"))
 }
 
-/// 剔除 JSON 中的 pointer 通道；无剔除返回 None。
-fn repair_json_chunk(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    let Ok(mut root) = serde_json::from_slice::<Value>(bytes) else {
-        return Ok(None);
-    };
+/// 剔除 KHR_animation_pointer 通道。本引擎不实现材质/可见性动画，
+/// 且 gltf-json 的 Target.node 必需 + Property 仅四值，无法反序列化。
+fn repair_pointer_targets(root: &mut Value) -> usize {
     let Some(animations) = root.get_mut("animations").and_then(|v| v.as_array_mut()) else {
-        return Ok(None);
+        return 0;
     };
     let mut removed = 0usize;
     for anim in animations.iter_mut() {
@@ -63,29 +67,52 @@ fn repair_json_chunk(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
                 .and_then(|v| v.as_str())
                 .map(|s| s == "pointer")
                 .unwrap_or(false);
-            let has_ext_pointer = target
+            let has_ext = target
                 .and_then(|t| t.get("extensions"))
                 .and_then(|v| v.get("KHR_animation_pointer"))
                 .and_then(|v| v.get("pointer"))
                 .is_some();
-            let drop = is_pointer || has_ext_pointer;
+            let drop = is_pointer || has_ext;
             if drop {
                 removed += 1;
             }
             !drop
         });
     }
-    if removed == 0 {
-        return Ok(None);
+    if removed > 0 {
+        log::info!("glTF: 剔除 {removed} 个 KHR_animation_pointer 通道（本引擎不支持该动画类型）");
     }
-    log::info!("glTF: 剔除 {removed} 个 KHR_animation_pointer 通道（本引擎不支持该动画类型）");
-    serde_json::to_vec(&root)
-        .map(Some)
-        .map_err(|e| format!("序列化修复后的 glTF 失败: {e}"))
+    removed
 }
 
-/// 严格校验失败后的回退加载：先判断是否可恢复，必要时修复字节，再无校验解析。
-/// 返回 Err(String) 直接作为资产导入错误。
+/// 把 EXT_texture_webp 的 source 提升为标准 texture.source。
+/// image.mimeType 已是 image/webp，image::load_from_memory 会自动识别解码。
+fn repair_webp_sources(root: &mut Value) -> usize {
+    let Some(textures) = root.get_mut("textures").and_then(|v| v.as_array_mut()) else {
+        return 0;
+    };
+    let mut fixed = 0usize;
+    for tex in textures.iter_mut() {
+        if tex.get("source").is_some() {
+            continue; // 已有标准 source，不动
+        }
+        let webp_source = tex
+            .get("extensions")
+            .and_then(|e| e.get("EXT_texture_webp"))
+            .and_then(|w| w.get("source"))
+            .and_then(|s| s.as_u64());
+        if let (Some(src), Some(obj)) = (webp_source, tex.as_object_mut()) {
+            obj.insert("source".into(), Value::Number(src.into()));
+            fixed += 1;
+        }
+    }
+    if fixed > 0 {
+        log::info!("glTF: 提升 {fixed} 个 EXT_texture_webp source 为标准 texture.source");
+    }
+    fixed
+}
+
+/// 严格校验失败后的回退加载：按错误类型施加对应修复，再无校验解析。
 pub(crate) fn load_after_strict_failure(
     path: &std::path::Path,
     strict_err: &str,
@@ -98,7 +125,9 @@ pub(crate) fn load_after_strict_failure(
     }
     let bytes = std::fs::read(path).map_err(|e| format!("读取 glTF 文件失败: {e}"))?;
     let bytes = if strict_err.contains("missing field `node`") {
-        repair_pointer_targets(&bytes)?.unwrap_or(bytes)
+        map_json(&bytes, repair_pointer_targets)?.unwrap_or(bytes)
+    } else if strict_err.contains("EXT_texture_webp") || strict_err.contains("image/webp") {
+        map_json(&bytes, repair_webp_sources)?.unwrap_or(bytes)
     } else {
         bytes
     };
