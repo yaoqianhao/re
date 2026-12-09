@@ -53,37 +53,46 @@ fn repo_root() -> PathBuf {
 }
 
 fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, String> {
-    let mut cmd = Command::new(root.join("target/debug/r3e.exe"));
-    cmd.current_dir(root);
-    for a in args {
-        cmd.arg(a);
-    }
-    // 用 std::process 的超时：轮询 try_wait（Windows 无 wait_timeout）
-    let mut child = cmd
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+    // stdout/stderr 直接落临时文件，避免 pipe + try_wait + wait_with_output
+    // 在 Windows 上的死锁（84 网格模型输出 1194 行时 pipe 缓冲区满必现）。
+    let tmp = std::env::temp_dir().join(format!("r3e_r1_{}.log", std::process::id()));
+    let _ = fs::remove_file(&tmp);
+    let log_file = fs::File::create(&tmp).map_err(|e| format!("建临时日志失败: {e}"))?;
+    let err_file = log_file
+        .try_clone()
+        .map_err(|e| format!("克隆日志句柄失败: {e}"))?;
+
+    let mut child = Command::new(root.join("target/debug/r3e.exe"))
+        .current_dir(root)
+        .args(args)
+        .stdout(std::process::Stdio::from(log_file))
+        .stderr(std::process::Stdio::from(err_file))
         .spawn()
         .map_err(|e| format!("启动 r3e 失败: {e}"))?;
+
     let start = std::time::Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) => {
                 if start.elapsed().as_secs() > timeout_secs {
                     let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = fs::remove_file(&tmp);
                     return Err(format!("r3e 超时 {timeout_secs}s"));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                std::thread::sleep(std::time::Duration::from_millis(30));
             }
-            Err(e) => return Err(format!("try_wait 失败: {e}")),
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("try_wait 失败: {e}"));
+            }
         }
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("读取输出失败: {e}"))?;
-    let mut log = String::from_utf8_lossy(&out.stdout).to_string();
-    log.push_str(&String::from_utf8_lossy(&out.stderr));
-    match out.status.code() {
+    };
+
+    let log = fs::read_to_string(&tmp).unwrap_or_default();
+    let _ = fs::remove_file(&tmp);
+    match status.code() {
         Some(0) => Ok(log),
         Some(2) => Err("渲染器不可用（无 GPU）".to_string()),
         other => Err(format!(
@@ -128,6 +137,36 @@ fn parse_aabb(log: &str) -> Option<[f32; 6]> {
     }
 }
 
+/// dump-asset 输出含 "骨骼表:" 即为蒙皮模型。
+fn has_skin(log: &str) -> bool {
+    log.contains("骨骼表:")
+}
+
+/// 蒙皮模型：相机对准原始 AABB 中心，距离按原始包围球算（不归一化，
+/// 因为 --asset 自动 spawn 的模型在原坐标系）。
+fn camera_for_skinned(aabb: [f32; 6], back: bool) -> [f32; 7] {
+    let cx = (aabb[0] + aabb[3]) / 2.0;
+    let cy = (aabb[1] + aabb[4]) / 2.0;
+    let cz = (aabb[2] + aabb[5]) / 2.0;
+    let sx = aabb[3] - aabb[0];
+    let sy = aabb[4] - aabb[1];
+    let sz = aabb[5] - aabb[2];
+    let max_edge = sx.max(sy).max(sz).max(1e-4);
+    // 对角线包围球对细长模型过远（RiggedSimple z=9.15 算出 d=15.9 导致
+    // 模型缩成一点）。改用 max_edge * 系数，从斜角看细长模型反而更清楚。
+    let d = (max_edge * 0.55).max(1.0);
+    let sign = if back { -1.0 } else { 1.0 };
+    [
+        cx + d * 0.55,
+        cy + d * 0.3,
+        cz + d * sign,
+        cx,
+        cy,
+        cz,
+        FOV_DEG,
+    ]
+}
+
 fn has_animations(asset: &Path) -> bool {
     let Ok(bytes) = fs::read(asset) else {
         return false;
@@ -142,12 +181,32 @@ fn has_animations(asset: &Path) -> bool {
     text.contains("\"animations\"")
 }
 
-fn camera_for(_aabb: [f32; 6]) -> [f32; 7] {
-    // 统一缩放到最大边=1 的标准尺度，相机固定 —— 避免极小/极大模型
-    // 分别撞到 near/far 裁剪面（BoomBox 边长 0.02 / Fox 跨度 150 都实测空白）。
+fn camera_for(aabb: [f32; 6], back: bool) -> [f32; 7] {
+    // 模型已归一化到最大边=1。相机距离按包围球半径算；
+    // 视线方向选在**最短轴**上，避免细长模型沿视线投影成 tiny 端面
+    // （RiggedSimple z 跨 9.15，从 z 看只有一个小截面）。
+    let sx = aabb[3] - aabb[0];
+    let sy = aabb[4] - aabb[1];
+    let sz = aabb[5] - aabb[2];
+    let max_edge = sx.max(sy).max(sz).max(1e-6);
+    let n = [sx / max_edge, sy / max_edge, sz / max_edge];
+    let r = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt() / 2.0;
     let half_fov = (FOV_DEG * std::f32::consts::PI / 180.0) / 2.0;
-    let d = (0.5 / half_fov.tan() * MARGIN).max(2.0);
-    [d * 0.6, d * 0.35, d, 0.0, 0.0, 0.0, FOV_DEG]
+    let d = (r / half_fov.tan() * MARGIN).max(2.0);
+    // 找最短轴作为视线方向（该轴投影面积最大）
+    let mut min_i = 0;
+    for i in 1..3 {
+        if n[i] < n[min_i] {
+            min_i = i;
+        }
+    }
+    let sign = if back { -1.0 } else { 1.0 };
+    let mut pos = [0.0, 0.0, 0.0];
+    pos[min_i] = d * sign;
+    // 给一点斜角，避免完全正对导致某些单面片被剔除
+    pos[(min_i + 1) % 3] += d * 0.25;
+    pos[(min_i + 2) % 3] += d * 0.15;
+    [pos[0], pos[1], pos[2], 0.0, 0.0, 0.0, FOV_DEG]
 }
 
 /// 把 AABB 中心归零、最大边归一到 1 所需的 scale 与平移。
@@ -162,8 +221,46 @@ fn normalize_transform(aabb: [f32; 6]) -> ([f32; 3], f32) {
     ([cx, cy, cz], 1.0 / max_edge)
 }
 
-fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7], center: [f32; 3], scale: f32) -> String {
+/// 官方截图是 gif 才生成动画 GIF（如 RecursiveSkeletons 官方是 jpg，
+/// 虽然资产带动画但展示为静态图——避免无谓的 12 帧渲染）。
+fn official_is_gif(model_dir: &Path) -> bool {
+    let path = model_dir.join("metadata.json");
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    v.get("screenshot")
+        .and_then(|s| s.as_str())
+        .map(|s| s.to_ascii_lowercase().ends_with(".gif"))
+        .unwrap_or(false)
+}
+
+fn scene_json(
+    model: &str,
+    asset_rel: &str,
+    cam: [f32; 7],
+    center: [f32; 3],
+    scale: f32,
+    skinned: bool,
+) -> String {
     let f = |v: f32| format!("{v:.6}");
+    // 蒙皮模型不能用 #0 单网格 + 手动变换（会破坏骨架绑定），
+    // 必须让 --asset 自动 spawn 整个资产。
+    let objects = if skinned {
+        String::new()
+    } else {
+        format!(
+            r#"{{ "name": "{model}", "mesh": "asset:{asset_rel}#0", "position": [{}, {}, {}], "scale": [{}, {}, {}] }}"#,
+            f(-center[0] * scale),
+            f(-center[1] * scale),
+            f(-center[2] * scale),
+            f(scale),
+            f(scale),
+            f(scale),
+        )
+    };
     format!(
         r#"{{
  "name": "R1 {model}",
@@ -171,7 +268,7 @@ fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7], center: [f32; 3], sca
  "light": {{ "direction": [0.3, 1.0, 0.4], "color": [1.0, 0.97, 0.94], "intensity": 1.5, "ambient": [0.3, 0.3, 0.34] }},
  "environment": {{ "skyZenith": [0.35,0.45,0.65], "skyHorizon": [0.6,0.62,0.68], "ground": [0.2,0.18,0.16], "intensity": 1.0 }},
  "background": [0.08, 0.1, 0.15, 1.0],
- "objects": [{{ "name": "{model}", "mesh": "asset:{asset_rel}#0", "position": [{}, {}, {}], "scale": [{}, {}, {}] }}]
+ "objects": [{objects}]
 }}"#,
         f(cam[0]),
         f(cam[1]),
@@ -180,12 +277,6 @@ fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7], center: [f32; 3], sca
         f(cam[4]),
         f(cam[5]),
         f(cam[6]),
-        f(-center[0] * scale),
-        f(-center[1] * scale),
-        f(-center[2] * scale),
-        f(scale),
-        f(scale),
-        f(scale),
     )
 }
 
@@ -285,8 +376,16 @@ fn main() {
 
         // 2. dump-asset 读 AABB
         let dump = run_r3e(&root, &["--dump-asset", asset_arg], 60);
+        let skinned = dump.as_ref().map(|l| has_skin(l)).unwrap_or(false);
         let (aabb, cam) = match dump.as_ref().ok().and_then(|l| parse_aabb(l)) {
-            Some(a) => (a, camera_for(a)),
+            Some(a) => {
+                let c = if skinned {
+                    camera_for_skinned(a, false)
+                } else {
+                    camera_for(a, false)
+                };
+                (a, c)
+            }
             None => {
                 records.insert(
                     model.clone(),
@@ -309,7 +408,7 @@ fn main() {
         let scene_path = frames_dir.join(format!("_scene_{model}.json"));
         if fs::write(
             &scene_path,
-            scene_json(model, asset_arg, cam, center, scale),
+            scene_json(model, asset_arg, cam, center, scale, skinned),
         )
         .is_err()
         {
@@ -353,19 +452,69 @@ fn main() {
             ],
             120,
         );
-        let png_ok = cap.is_ok()
-            && png.is_file()
-            && fs::metadata(&png).map(|m| m.len() > 25000).unwrap_or(false);
-        let mut note = if png_ok {
+        let png_ok =
+            |p: &Path| p.is_file() && fs::metadata(p).map(|m| m.len() > 25000).unwrap_or(false);
+        let mut png_ok_flag = cap.is_ok() && png_ok(&png);
+        let mut note = if png_ok_flag {
             None
         } else {
+            eprintln!(
+                "  静态图失败: skinned={} cam={:?} cap_err={:?} size={:?}",
+                skinned,
+                cam,
+                cap.as_ref().err(),
+                fs::metadata(&png).ok().map(|m| m.len())
+            );
             cap.err()
                 .or_else(|| Some("截图过小或缺失（疑似空白）".into()))
         };
 
+        // Fallback：正面空白时（平面模型背面剔除），翻到 -z 侧重试一次。
+        if !png_ok_flag {
+            let back_cam = if skinned {
+                camera_for_skinned(aabb, true)
+            } else {
+                camera_for(aabb, true)
+            };
+            let back_scene = frames_dir.join(format!("_scene_back_{model}.json"));
+            if fs::write(
+                &back_scene,
+                scene_json(model, asset_arg, back_cam, center, scale, skinned),
+            )
+            .is_ok()
+            {
+                let back_rel = back_scene
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let retry = run_r3e(
+                    &root,
+                    &[
+                        &back_rel,
+                        "assets/quality/stage3/pbr_noop.rhai",
+                        "--asset",
+                        asset_arg,
+                        "--window-size",
+                        &size,
+                        "--capture-frame",
+                        &png.to_string_lossy(),
+                        "--capture-after",
+                        "3",
+                    ],
+                    120,
+                );
+                if retry.is_ok() && png_ok(&png) {
+                    png_ok_flag = true;
+                    note = Some("使用背面相机（平面模型正面被剔除）".into());
+                }
+                let _ = fs::remove_file(&back_scene);
+            }
+        }
+
         // 5. 动画 GIF
         let mut gif_name = None;
-        if has_animations(&asset) {
+        if has_animations(&asset) && official_is_gif(&dir) {
             let mut ok = true;
             for i in 0..GIF_FRAMES {
                 let frame = frames_dir.join(format!("{model}_{i:03}.png"));
@@ -387,7 +536,17 @@ fn main() {
                     ],
                     120,
                 );
-                if r.is_err() || !frame.is_file() {
+                let frame_ok = frame.is_file()
+                    && fs::metadata(&frame)
+                        .map(|m| m.len() > 15000)
+                        .unwrap_or(false);
+                if r.is_err() || !frame_ok {
+                    eprintln!(
+                        "  GIF 帧 {i} 失败: run={:?} frame_ok={} size={:?}",
+                        r.as_ref().err(),
+                        frame_ok,
+                        fs::metadata(&frame).ok().map(|m| m.len())
+                    );
                     ok = false;
                     break;
                 }
@@ -407,7 +566,7 @@ fn main() {
             }
         }
         let _ = fs::remove_file(&scene_path);
-        if !png_ok {
+        if !png_ok_flag {
             // 失败项不留空白 PNG，避免与成功产物混淆。
             let _ = fs::remove_file(&png);
         }
@@ -417,7 +576,7 @@ fn main() {
             ModelRecord {
                 model: model.clone(),
                 asset: Some(asset_rel),
-                status: if png_ok {
+                status: if png_ok_flag {
                     "success".into()
                 } else {
                     "failed: screenshot".into()
