@@ -351,6 +351,7 @@ impl SceneMaterialDecl {
         let ids = self.texture_asset_ids(base_dir);
         crate::mesh::MaterialData {
             name: self.name.clone(),
+            pbr_extras: self.extras,
             base_color: [1.0, 1.0, 1.0, 1.0],
             metallic: self.metallic,
             roughness: self.roughness,

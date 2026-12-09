@@ -1177,6 +1177,7 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             ao_is_packed: false,
             // AIR 格式不携带 alphaMode/alphaCutoff，恒 0 保持旧资产逐像素一致。
             alpha_cutoff: 0.0,
+            pbr_extras: r3e_core::scene_material::PbrExtras::default(),
         };
         for slot in [
             material.base_color_texture,

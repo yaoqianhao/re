@@ -8,7 +8,12 @@ license.workspace = true
 [dependencies]
 r3e-core.workspace = true
 ufbx = "0.11.5"
-gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+gltf = { version = "1.4", default-features = false, features = [
+    "utils", "names", "extensions",
+    # glTF-Sample-Assets 对接：让带 PBR 扩展的样例能导入并读取参数。
+    "KHR_texture_transform", "KHR_materials_ior", "KHR_materials_transmission",
+    "KHR_materials_volume", "KHR_materials_specular",
+] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "bmp", "dds"] }
 log.workspace = true
 thiserror.workspace = true

@@ -165,6 +165,8 @@ pub struct MaterialInfo {
     /// glTF `alphaMode=MASK` 的裁剪阈值；`0` = 关闭（缺省）。
     /// FBX / AIR 无此语义，恒 `0` 保证旧资产逐像素一致。
     pub alpha_cutoff: f32,
+    /// glTF `KHR_materials_*` 扩展解析出的 PBR 参数（缺省中性，旧资产零迁移）。
+    pub pbr_extras: r3e_core::scene_material::PbrExtras,
 }
 
 /// 网格内的一个材质分区（连续三角形段）。
@@ -1083,6 +1085,7 @@ fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path) -> Materi
         occlusion_texture: None,
         ao_is_packed: false,
         alpha_cutoff: 0.0,
+        pbr_extras: r3e_core::scene_material::PbrExtras::default(),
     }
 }
 

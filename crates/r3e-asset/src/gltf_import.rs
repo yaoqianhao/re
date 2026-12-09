@@ -117,6 +117,71 @@ fn header_len(path: &Path) -> u64 {
     std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
+/// 解析 glTF 材质扩展为 PbrExtras。
+///
+/// gltf crate 1.4 原生支持 transmission / ior / volume / specular，
+/// 但不认识 clearcoat / sheen / anisotropy / dispersion，这些走 `extension_value`
+/// 手动解析原始 JSON。缺失或类型不符的字段一律退回中性值，保证旧资产零迁移。
+fn parse_pbr_extras(material: &gltf::Material<'_>) -> r3e_core::scene_material::PbrExtras {
+    use r3e_core::scene_material::PbrExtras;
+    let mut e = PbrExtras::default();
+
+    // gltf 原生扩展。
+    if let Some(ior) = material.ior() {
+        e.ior = ior.clamp(1.0, 2.5);
+    }
+    if let Some(t) = material.transmission() {
+        e.transmission = t.transmission_factor().clamp(0.0, 1.0);
+    }
+    if let Some(v) = material.volume() {
+        e.thickness = v.thickness_factor().max(0.0);
+        e.attenuation_distance = v.attenuation_distance().max(0.0);
+        let c = v.attenuation_color();
+        e.attenuation_color = [c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0)];
+    }
+
+    // 手动解析 gltf crate 不支持的扩展。
+    let num = |v: Option<&serde_json::Value>, key: &str| -> Option<f32> {
+        v.and_then(|x| x.get(key)).and_then(|x| x.as_f64()).map(|x| x as f32)
+    };
+    // JSON 兜底：无校验回退路径下 gltf-json 的 typed extension 可能未填充，
+    // 直接从原始 extension_value 读（键名与 glTF 规范逐字一致）。
+    if let Some(t) = material.extension_value("KHR_materials_transmission") {
+        if let Some(v) = num(Some(t), "transmissionFactor") { e.transmission = v.clamp(0.0, 1.0); }
+    }
+    if let Some(i) = material.extension_value("KHR_materials_ior") {
+        if let Some(v) = num(Some(i), "ior") { e.ior = v.clamp(1.0, 2.5); }
+    }
+    if let Some(vv) = material.extension_value("KHR_materials_volume") {
+        if let Some(v) = num(Some(vv), "thicknessFactor") { e.thickness = v.max(0.0); }
+        if let Some(v) = num(Some(vv), "attenuationDistance") { e.attenuation_distance = v.max(0.0); }
+        if let Some(c) = vv.get("attenuationColor").and_then(|x| x.as_array()) {
+            let arr: Vec<f32> = c.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
+            if arr.len() == 3 { e.attenuation_color = [arr[0].clamp(0.,1.), arr[1].clamp(0.,1.), arr[2].clamp(0.,1.)]; }
+        }
+    }
+    if let Some(cc) = material.extension_value("KHR_materials_clearcoat") {
+        if let Some(v) = num(Some(cc), "clearcoatFactor") { e.clearcoat = v.clamp(0.0, 1.0); }
+        if let Some(v) = num(Some(cc), "clearcoatRoughnessFactor") { e.clearcoat_roughness = v.clamp(0.0, 1.0); }
+    }
+    if let Some(sh) = material.extension_value("KHR_materials_sheen") {
+        if let Some(v) = num(Some(sh), "sheenStrengthFactor") { e.sheen = v.clamp(0.0, 1.0); }
+        else if let Some(c) = sh.get("sheenColorFactor").and_then(|x| x.as_array()) {
+            // 无 sheenStrengthFactor 时（旧版扩展）用颜色的最大分量作为强度。
+            let m = c.iter().filter_map(|x| x.as_f64()).fold(0.0_f64, |a, b| a.max(b));
+            e.sheen = (m as f32).clamp(0.0, 1.0);
+        }
+        if let Some(v) = num(Some(sh), "sheenRoughnessFactor") { e.sheen_roughness = v.clamp(0.0, 1.0); }
+    }
+    if let Some(an) = material.extension_value("KHR_materials_anisotropy") {
+        if let Some(v) = num(Some(an), "anisotropyStrength") { e.anisotropy = v.clamp(0.0, 1.0); }
+    }
+    if let Some(d) = material.extension_value("KHR_materials_dispersion") {
+        if let Some(v) = num(Some(d), "dispersion") { e.dispersion = (v / 10.0).clamp(0.0, 1.0); }
+    }
+    e
+}
+
 /// 读入 glTF（`.glb` 内嵌二进制或 `.gltf` + 外部 `.bin`）。
 pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     // `.glb` 先查容器完整性：截断的文件交给 gltf crate 只会得到
@@ -128,8 +193,26 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     {
         check_glb_integrity(path)?;
     }
-    let gltf =
-        gltf::Gltf::open(path).map_err(|e| load_error(path, format!("glTF 解析失败: {e}")))?;
+    // gltf crate 1.4 不认识 KHR_materials_clearcoat/sheen/anisotropy 等扩展，
+    // 遇到 extensionsRequired 会直接拒绝。对 .glb 回退到「无校验解析」：
+    // 容器完整性已在上面单独校验，Khronos 官方样例结构可信；未知扩展随后由
+    // 本模块手动解析。旧资产仍走严格 open()，行为逐字节不变。
+    let gltf = match gltf::Gltf::open(path) {
+        Ok(g) => g,
+        Err(strict_err) => {
+            let is_glb = path.extension().and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("glb"));
+            let unsupported = strict_err.to_string().contains("Unsupported extension");
+            if !is_glb || !unsupported {
+                return Err(load_error(path, format!("glTF 解析失败: {strict_err}")));
+            }
+            let bytes = std::fs::read(path)
+                .map_err(|e| load_error(path, format!("读取 glb 失败: {e}")))?;
+            log::warn!("glTF: 未知扩展，跳过严格校验并手动解析: {strict_err}");
+            gltf::Gltf::from_slice_without_validation(&bytes)
+                .map_err(|e| load_error(path, format!("glTF 解析失败（无校验回退）: {e}")))?
+        }
+    };
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let display = path.display().to_string();
     let id = AssetId::from_path(&display);
@@ -360,6 +443,7 @@ fn import_materials(
             occlusion_texture: None,
             ao_is_packed: false,
             alpha_cutoff: 0.0,
+            pbr_extras: parse_pbr_extras(&material),
         };
 
         // glTF 的贴图槽位是显式字段（不像 FBX 靠槽名猜），逐个登记即可。

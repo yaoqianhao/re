@@ -188,6 +188,7 @@ fn slot_name(slot: TextureSlot) -> &'static str {
 pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData {
     MaterialData {
         name: info.name.clone(),
+        pbr_extras: info.pbr_extras.clone(),
         base_color: info.base_color,
         metallic: info.metallic,
         roughness: info.roughness,

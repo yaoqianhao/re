@@ -684,6 +684,7 @@ impl SceneMaterialKey {
         let slot = |id: Option<AssetId>| id.map(|asset| (asset, 0));
         MaterialData {
             name: String::new(),
+            pbr_extras: Default::default(),
             base_color: [1.0, 1.0, 1.0, 1.0],
             metallic: params.metallic,
             roughness: params.roughness,

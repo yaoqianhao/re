@@ -475,14 +475,20 @@ impl MaterialCache {
         // 非场景材质（Default / Asset / Surface）mask=0 → 不参与名过滤。
         let mut uniform = uniform;
         uniform.uv_transform[3] = scene_material.map(|m| m.reflect_mask()).unwrap_or(0) as f32;
-        // PBR-5~8：从材质数据覆盖扩展参数（非场景材质保持全 0）。
-        if let Some(m) = scene_material {
+        // PBR-5~8：扩展参数优先取场景材质 key（场景 JSON 的 materials[].extras），
+        // 否则回退到资产导入得到的 MaterialData.pbr_extras（glTF KHR_materials_*）。
+        // 两条路径都缺省中性，旧资产逐字节一致。
+        let extras = if let Some(m) = scene_material {
             let (a, b, c, d) = m.pbr_extras();
-            uniform.pbr_extras = a;
-            uniform.pbr_extras2 = b;
-            uniform.pbr_extras3 = c;
-            uniform.pbr_extras4 = d;
-        }
+            (a, b, c, d)
+        } else {
+            let e = &data.pbr_extras;
+            (e.pack().0, e.pack().1, e.pack().2, e.pack().3)
+        };
+        uniform.pbr_extras = extras.0;
+        uniform.pbr_extras2 = extras.1;
+        uniform.pbr_extras3 = extras.2;
+        uniform.pbr_extras4 = extras.3;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),
             size: std::mem::size_of::<MaterialUniform>() as u64,
