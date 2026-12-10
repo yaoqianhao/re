@@ -28,6 +28,7 @@ pub use r3e_core::AssetId;
 use thiserror::Error;
 
 pub mod air_import;
+pub(crate) mod gltf_axes;
 pub(crate) mod gltf_data_uri;
 pub mod gltf_import;
 pub(crate) mod gltf_instancing;

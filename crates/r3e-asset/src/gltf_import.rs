@@ -712,7 +712,8 @@ fn import_mesh<'a>(
 
     // 蒙皮网格的顶点按 glTF 规范处于「骨架空间」，忽略节点自身的变换；
     // 静态网格则把世界变换烘进顶点（与 FBX 导入一致：`positions` 即世界空间）。
-    if !skinned {
+    // 轴约定矩阵必须同样烘进蒙皮顶点，否则与骨骼 bind 空间错位。
+    if !skinned || crate::gltf_axes::is_axis_convention(world) {
         normalize::bake_transform(&mut data, world);
     } else if world != Mat4::IDENTITY {
         log::debug!(

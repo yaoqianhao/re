@@ -276,13 +276,14 @@ fn scene_json(
 
 /// 视线沿 Y 时 lookAt 的 up(+Y) 会退化 → 画面旋转（Z-up 人形模型躺倒）。
 /// 此时改用 +Z 作 up，让画面垂直方向对齐模型高度轴。
-fn camera_up(cam: [f32; 7], skinned: bool) -> String {
+fn camera_up(cam: [f32; 7], _skinned: bool) -> String {
     let dy = (cam[1] - cam[4]).abs();
     let dx = (cam[0] - cam[3]).abs();
     let dz = (cam[2] - cam[5]).abs();
-    if skinned || (dy > dx && dy > dz) {
-        // 蒙皮角色（glTF 多为 Z-up 约定，身高沿 z）：up 对齐 -z 才能站正；
-        // 或者视线沿 y 时 up=+Y 退化，也改用 -z。
+    // glTF 导入已把 Z-up 资产统一到 Y-up（见 gltf_import::is_axis_convention），
+    // 角色视线沿 z（厚度轴）、up=+Y 即正视。仅当视线沿 y 时 up=+Y 退化，
+    // 才改用 -z 避免 lookAt 退化导致画面旋转。
+    if dy > dx && dy > dz {
         "[0.0, 0.0, -1.0]".to_string()
     } else {
         "[0.0, 1.0, 0.0]".to_string()
