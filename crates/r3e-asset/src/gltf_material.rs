@@ -37,6 +37,7 @@ pub(super) fn import_materials(
             base_color: pbr.base_color_factor(),
             emissive_factor: [0.0, 0.0, 0.0],
             emissive_texture: None,
+            uv_rotation: 0.0,
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
             textures: Vec::new(),

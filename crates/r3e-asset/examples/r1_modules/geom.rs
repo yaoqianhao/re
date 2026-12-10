@@ -4,27 +4,35 @@ pub(crate) const MARGIN: f32 = 1.55;
 pub(crate) const FOV_DEG: f32 = 50.0;
 
 pub(crate) fn parse_anim_duration(log: &str) -> Option<f32> {
-    let mut max_dur = 0.0_f32;
-    let mut found = false;
-    for line in log.lines() {
-        let t = line.trim();
-        // 只认动画表行：`"Cube Animation"  3.00s  1 条轨道 / 181 关键帧`。
-        // 日志里其它 "2.50s"（颜色轨道）不是节点动画时长，不能混进来。
-        if !t.contains("条轨道") {
-            continue;
-        }
-        for tok in t.split_whitespace() {
-            if let Some(num) = tok.strip_suffix('s') {
-                if let Ok(v) = num.parse::<f32>() {
-                    if v > 0.0 {
-                        max_dur = max_dur.max(v);
-                        found = true;
+    let scan = |only_trs: bool| -> Option<f32> {
+        let mut max_dur = 0.0_f32;
+        let mut found = false;
+        for line in log.lines() {
+            let t = line.trim();
+            // 节点动画行带"条轨道"；材质动画行带"关键帧 /"。
+            // 有节点动画时优先用它，避免把颜色轨道的短时长误当周期。
+            let hit = if only_trs {
+                t.contains("条轨道")
+            } else {
+                t.contains("关键帧 /")
+            };
+            if !hit {
+                continue;
+            }
+            for tok in t.split_whitespace() {
+                if let Some(num) = tok.strip_suffix('s') {
+                    if let Ok(v) = num.parse::<f32>() {
+                        if v > 0.0 {
+                            max_dur = max_dur.max(v);
+                            found = true;
+                        }
                     }
                 }
             }
         }
-    }
-    found.then_some(max_dur)
+        found.then_some(max_dur)
+    };
+    scan(true).or_else(|| scan(false))
 }
 
 pub(crate) fn parse_aabb(log: &str) -> Option<[f32; 6]> {

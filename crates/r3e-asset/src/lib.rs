@@ -36,6 +36,7 @@ pub(crate) mod gltf_instancing;
 pub(crate) mod gltf_material_extras;
 pub(crate) mod gltf_primitive;
 pub(crate) mod gltf_quantization;
+pub(crate) mod gltf_rotation_anim;
 pub(crate) mod gltf_strict_repair;
 pub mod importer;
 pub mod texture_import;
@@ -491,6 +492,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         animations,
         morph_animations: Vec::new(),
         color_animations: Vec::new(),
+        rotation_animations: Vec::new(),
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),

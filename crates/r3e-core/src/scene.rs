@@ -353,6 +353,11 @@ pub struct Scene {
     pub morph_anims: Vec<crate::anim::MorphAnimInstance>,
     /// 材质颜色动画实例（KHR_animation_pointer）。逐帧采样写回 node.color。
     pub color_anims: Vec<crate::anim::ColorAnimInstance>,
+    /// 纹理旋转动画实例（KHR_texture_transform/rotation）。
+    pub rotation_anims: Vec<crate::anim::RotationAnimInstance>,
+    /// 运行期由 rotation_anims 写回的 (资产, 材质下标) → UV 旋转弧度。
+    /// 渲染侧每帧读取并更新材质 uniform；不进场景文件 / state_hash。
+    pub material_uv_rotations: std::collections::HashMap<(crate::AssetId, u32), f32>,
     /// 2D 屏幕空间文本（M1 文字渲染）。渲染层每帧据此重新排版，是文本的唯一真源。
     /// 顺序即绘制顺序（后画的盖住先画的）。
     pub texts: Vec<ScreenText>,
@@ -469,6 +474,8 @@ impl Scene {
             morphs: Vec::new(),
             morph_anims: Vec::new(),
             color_anims: Vec::new(),
+            rotation_anims: Vec::new(),
+            material_uv_rotations: std::collections::HashMap::new(),
             texts: Vec::new(),
             text_enabled: true,
             ui: Vec::new(),

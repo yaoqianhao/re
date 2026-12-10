@@ -14,6 +14,8 @@ impl Renderer {
 
     /// Returns whether a surface frame was acquired and submitted.
     pub fn render_report(&mut self, scene: &Scene) -> bool {
+        self.material_cache
+            .sync_uv_rotations(&scene.material_uv_rotations);
         let Some(frame) = self.acquire_surface_frame() else {
             if let Some(particles) = &mut self.gpu_particle_pass {
                 // 离屏步不渲阴影，恢复禁用 dummy（避免沿用上一帧的旧阴影视图）。

@@ -28,6 +28,8 @@ pub(crate) struct GpuMaterial {
     pub(crate) channels: [[f32; 4]; 12],
     /// D5：当前 GPU 的触发时刻表（offset 304 起的 48B）。
     pub(crate) triggers: [f32; 12],
+    /// 当前 GPU 已写入的 uv 旋转（uniform offset 352 起 vec4 的 z 分量）。
+    pub(crate) uv_rotation: f32,
 }
 
 /// 材质缓存：材质键 → bind group；贴图按 `(资产, 贴图下标)` 单独缓存，避免重复上传。
@@ -57,6 +59,9 @@ pub(crate) struct MaterialCache {
     /// shader 里 planar_meta.x=0 保证不采样。
     pub(crate) planar_views: Vec<wgpu::TextureView>,
     pub(crate) materials: HashMap<MaterialKey, GpuMaterial>,
+    /// 运行期 UV 旋转覆盖（KHR_texture_transform/rotation 动画）。
+    /// 由 render_report 每帧从 Scene 同步；ensure 命中时写 uniform offset 352。
+    pub(crate) uv_rot_overrides: HashMap<(AssetId, u32), f32>,
     /// 变体 material layout 缓存（只含该变体用到的 binding）。
     variant_layouts: HashMap<crate::shader_variants::VariantKey, wgpu::BindGroupLayout>,
     pub(crate) textures: HashMap<(AssetId, u32, TextureColorSpace), wgpu::TextureView>,
@@ -117,12 +122,21 @@ impl MaterialCache {
             fallback_env_cube_array,
             planar_views,
             materials: HashMap::new(),
+            uv_rot_overrides: HashMap::new(),
             variant_layouts: HashMap::new(),
             textures: HashMap::new(),
             max_texture_dim: 8192,
         };
         cache.max_texture_dim = device.limits().max_texture_dimension_2d;
         cache
+    }
+
+    /// 每帧同步动画 UV 旋转覆盖；空表时清空，避免残留上一帧值。
+    pub(crate) fn sync_uv_rotations(&mut self, overrides: &HashMap<(AssetId, u32), f32>) {
+        self.uv_rot_overrides.clear();
+        for (k, v) in overrides {
+            self.uv_rot_overrides.insert(*k, *v);
+        }
     }
 
     pub(crate) fn get(&self, key: MaterialKey) -> Option<&GpuMaterial> {
@@ -208,6 +222,14 @@ impl MaterialCache {
             MaterialKey::Scene(scene_key) => Some(scene_key.triggers()),
             _ => None,
         };
+        // UV 旋转动画覆盖：资产材质按 (asset,index) 查表；场景/默认材质不参与。
+        let new_uv_rot = match key {
+            MaterialKey::Asset { asset, index }
+            | MaterialKey::AssetSurface { asset, index, .. } => {
+                self.uv_rot_overrides.get(&(asset, index)).copied()
+            }
+            _ => None,
+        };
         if let Some(existing) = self.materials.get_mut(&key) {
             if let Some(channels) = new_channels {
                 if existing.channels != channels {
@@ -230,6 +252,12 @@ impl MaterialCache {
                         queue.write_buffer(&existing._uniform, 304, &bytes);
                         existing.triggers = triggers;
                     }
+                }
+            }
+            if let Some(rot) = new_uv_rot {
+                if (existing.uv_rotation - rot).abs() > 1e-6 {
+                    queue.write_buffer(&existing._uniform, 360, &rot.to_ne_bytes());
+                    existing.uv_rotation = rot;
                 }
             }
             return;
@@ -580,6 +608,7 @@ impl MaterialCache {
             GpuMaterial {
                 bind_group,
                 variant_key,
+                uv_rotation: uniform.uv_transform[2],
                 _uniform: buffer,
                 channels: new_channels.unwrap_or([[0.0; 4]; 12]),
                 triggers: new_triggers.unwrap_or([f32::MIN; 12]),

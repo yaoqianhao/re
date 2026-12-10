@@ -34,7 +34,7 @@ impl AssetImporter for GltfImporter {
     }
 }
 
-fn load_error(path: &Path, message: impl Into<String>) -> AssetError {
+pub(super) fn load_error(path: &Path, message: impl Into<String>) -> AssetError {
     AssetError::Load {
         path: path.display().to_string(),
         message: message.into(),
@@ -50,51 +50,6 @@ pub fn import_glb(path: &Path) -> Result<AssetEntry, AssetError> {
 ///
 /// 真实踩坑：半途中断的下载会留下「头部声明 438044 字节、实际 31816 字节」的文件，
 /// 直接喂给 gltf crate 只会得到一句 `failed to fill whole buffer`。
-fn check_glb_integrity(path: &Path) -> Result<(), AssetError> {
-    use std::io::Read;
-
-    let mut file =
-        std::fs::File::open(path).map_err(|e| load_error(path, format!("打不开文件: {e}")))?;
-    let mut header = [0u8; 12];
-    if let Err(e) = file.read_exact(&mut header) {
-        return Err(load_error(
-            path,
-            format!(
-                "文件不足 12 字节的 GLB 头（实际 {} 字节）: {e}",
-                header_len(path)
-            ),
-        ));
-    }
-    if &header[0..4] != b"glTF" {
-        return Err(load_error(
-            path,
-            "不是 GLB 容器（文件头缺少 `glTF` magic），若这是文本 glTF 请改用 .gltf 扩展名",
-        ));
-    }
-    let version = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
-    if version != 2 {
-        return Err(load_error(
-            path,
-            format!("GLB 版本为 {version}，只支持 glTF 2.0"),
-        ));
-    }
-    let declared = u32::from_le_bytes([header[8], header[9], header[10], header[11]]) as u64;
-    let actual = header_len(path);
-    if declared != actual {
-        return Err(load_error(
-            path,
-            if declared > actual {
-                format!(
-                    "GLB 文件被截断：头部声明 {declared} 字节，实际只有 {actual} 字节（下载/复制可能未完成）"
-                )
-            } else {
-                format!("GLB 头部声明 {declared} 字节，文件实际 {actual} 字节（头部损坏或存在多余尾随数据）")
-            },
-        ));
-    }
-    Ok(())
-}
-
 fn header_len(path: &Path) -> u64 {
     std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
@@ -212,7 +167,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("glb"))
     {
-        check_glb_integrity(path)?;
+        gltf_glb::check_integrity(path)?;
     }
     // gltf crate 1.4 不认识 KHR_materials_clearcoat/sheen/anisotropy 等扩展，
     let gltf = match gltf::Gltf::open(path) {
@@ -310,6 +265,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let animations = import_animations(&document, &nodes, &buffers, &path_of);
     let morph_animations = gltf_anim::import_morph_animations(&document, &node_mesh, &buffers);
     let color_animations = crate::gltf_color_anim::import_color_tracks(&document, &buffers);
+    let rotation_animations = import_rotation_tracks(&document, &buffers);
     Ok(AssetEntry {
         id,
         source_path: display,
@@ -320,6 +276,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         animations,
         morph_animations,
         color_animations,
+        rotation_animations,
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),
@@ -792,9 +749,13 @@ fn import_mesh<'a>(
 
 #[path = "gltf_anim.rs"]
 mod gltf_anim;
+use crate::gltf_rotation_anim::import_rotation_tracks;
 use gltf_anim::import_animations;
 
 /// 骨骼表：关节顺序严格等于 `skin.joints()` 顺序（顶点里的 JOINT_0 就是这个下标）。
 #[path = "gltf_material.rs"]
 mod gltf_material;
 use gltf_material::import_materials;
+
+#[path = "gltf_glb.rs"]
+mod gltf_glb;

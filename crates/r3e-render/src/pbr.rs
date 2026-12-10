@@ -723,6 +723,7 @@ impl SceneMaterialKey {
             ext_clearcoat_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
+            uv_rotation: 0.0,
             metallic: params.metallic,
             roughness: params.roughness,
             base_color_texture: slot(self.textures[0]),

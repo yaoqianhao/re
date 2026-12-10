@@ -551,3 +551,33 @@ impl ColorAnimInstance {
         }
     }
 }
+
+/// KHR_texture_transform/rotation 动画实例（运行期播放状态）。
+#[derive(Debug, Clone)]
+pub struct RotationAnimInstance {
+    pub name: String,
+    pub track: std::sync::Arc<crate::rotation_anim::RotationTrack>,
+    /// 使用该材质的网格所属资产 + 材质下标（用于渲染侧定位 uniform）。
+    pub asset: crate::AssetId,
+    pub material_index: u32,
+    pub time: f32,
+    pub speed: f32,
+    pub looping: bool,
+    pub playing: bool,
+}
+
+impl RotationAnimInstance {
+    pub fn advance(&mut self, dt: f32) {
+        if !self.playing {
+            return;
+        }
+        self.time += dt * self.speed;
+        let duration = self.track.duration().max(1e-4);
+        if self.looping {
+            self.time = self.time.rem_euclid(duration);
+        } else if self.time >= duration {
+            self.time = duration;
+            self.playing = false;
+        }
+    }
+}

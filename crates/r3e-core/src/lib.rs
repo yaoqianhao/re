@@ -32,6 +32,7 @@ pub mod node;
 pub mod occlusion;
 pub mod pick;
 pub mod planar;
+pub mod rotation_anim;
 
 pub use planar::{oblique_projection, reflection_matrix, reflection_normal, Vec4Plane};
 pub mod fluid_smoke;
@@ -191,6 +192,7 @@ pub use material_anim::{
     channel_bases, mdex_channel_cpu, mdex_triggered_time_cpu, mdex_wave_cpu, ChannelDecl,
     MaterialAnimations, WaveKind, CHANNEL_NAMES, WAVE_NAMES,
 };
+pub use rotation_anim::{RotationKey, RotationTrack};
 pub use scene::prefab::ERR_UNKNOWN_TEMPLATE;
 pub use scene_material::{
     normalize_material_ref, resolve_texture_path, PbrExtras, SceneMaterialDecl, ALPHA_CUTOFF_MAX,

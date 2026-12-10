@@ -202,6 +202,13 @@ pub(crate) fn spawn_asset_nodes(
                 bind_asset_skins(scene, entry, &path_str, &skel, &mesh_nodes);
             }
         }
+        crate::asset_material_anims::register_material_anims(
+            scene,
+            entry,
+            &mesh_nodes,
+            &path_str,
+            spec.anim.as_ref(),
+        );
     }
     if skipped_dup > 0 {
         log::info!(
@@ -664,8 +671,6 @@ pub(crate) fn spawn_asset_anim(
             );
         }
     }
-
-    crate::asset_color_anim::register_color_anims(scene, entry, mesh_nodes, &prefix, &decl);
 
     // 把该资产的全部片段登记到场景，供脚本 `set_anim_clip` 切换（idle → run → atk）
     for anim in &entry.animations {

@@ -324,6 +324,8 @@ pub struct MaterialData {
     /// 线性自发光强度（glTF emissiveFactor）；与 emissive_texture 相乘。
     /// 缺省 [0;3] 保证旧资产零迁移。
     pub emissive_factor: [f32; 3],
+    /// glTF KHR_texture_transform rotation（弧度）。缺省 0 零迁移。
+    pub uv_rotation: f32,
     pub metallic: f32,
     pub roughness: f32,
     /// base color 贴图：`(资产, 该资产贴图表下标)`。
@@ -382,6 +384,7 @@ impl Default for MaterialData {
             ext_clearcoat_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
+            uv_rotation: 0.0,
             metallic: 0.0,
             roughness: 0.6,
             base_color_texture: None,

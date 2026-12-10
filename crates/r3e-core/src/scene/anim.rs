@@ -26,7 +26,13 @@ impl Scene {
             ..
         } = self;
         anim_event_queue.clear();
-        if animations.is_empty() {
+        // 无节点动画时不能提前返回：morph / 颜色 / UV 旋转轨道可能仍独立存在
+        // （如 KHR_animation_pointer-only 资产没有任何 TRS 片段）。
+        if animations.is_empty()
+            && self.morph_anims.is_empty()
+            && self.color_anims.is_empty()
+            && self.rotation_anims.is_empty()
+        {
             return;
         }
 
@@ -228,6 +234,19 @@ impl Scene {
             for (node, color) in writes {
                 if let Some(n) = self.nodes.get_mut(&node) {
                     n.color = glam::Vec4::from_array(color);
+                }
+            }
+        }
+
+        // KHR_texture_transform/rotation 动画：采样弧度写进材质覆盖表，
+        // 渲染侧每帧据此更新 uv_transform uniform。
+        if !self.rotation_anims.is_empty() {
+            self.material_uv_rotations.clear();
+            for inst in &mut self.rotation_anims {
+                inst.advance(dt);
+                if let Some(angle) = inst.track.sample(inst.time) {
+                    self.material_uv_rotations
+                        .insert((inst.asset, inst.material_index), angle);
                 }
             }
         }
