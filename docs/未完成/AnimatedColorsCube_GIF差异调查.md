@@ -1,0 +1,104 @@
+# AnimatedColorsCube GIF 差异调查
+
+> 日期：2026-12-10
+> 触发：用户报告 R1 生成的 GIF 与官方 `Models/AnimatedColorsCube/screenshot/` 下的 GIF 有区别
+> 结论：**颜色动画通道 `KHR_animation_pointer` 未实现**——官方立方体会变色，项目版本只有位移、颜色恒为红。
+
+---
+
+## 1. 两边的 GIF 基本信息
+
+| | 官方 screenshot.gif | 项目 R1 产物 |
+|---|---|---|
+| 尺寸 | 150×84（另有 screenshot-large.gif 800×450） | 640×360 |
+| 帧数 | 18 | 12 |
+| 色彩 | 256 色全局色表 | 全局 2 色 + 局部色表 |
+| 背景 | 深灰紫 | 蓝灰 |
+
+画幅/帧数/背景差异是 R1 工具的统一配置（与所有模型一致），**不是本次重点**。
+
+## 2. 内容差异（核心）
+
+逐帧对比（提取两边第 0 / 6 / 12 帧）：
+
+| 帧 | 官方 | 项目 R1 |
+|---|---|---|
+| 0 | 上方红、左下红、中绿、右蓝（4 个方块） | 相同布局与颜色 |
+| 6 | 上方**绿**、左下红、中绿、右蓝 | 上方仍**红**（与第 0 帧一致） |
+
+**官方的上立方体在变色，项目的始终不变。** 其余方块颜色固定（红/绿/蓝是各自的静态材质）。
+
+## 3. 根因：KHR_animation_pointer 未实现
+
+源 glTF（`AnimatedColorsCube.glb`）动画通道：
+
+```
+anim[0] "Cube Animation"  channels=3
+  ch0: target node=0, path=translation      ← 项目已处理
+  ch1: target node=0, path=rotation         ← 项目已处理
+  ch2: target.extensions.KHR_animation_pointer.pointer
+       = "/materials/0/pbrMetallicRoughness/baseColorFactor"
+       path="pointer"                       ← 项目跳过 ❌
+```
+
+`extensionsUsed = ["KHR_animation_pointer"]`。
+
+`baseColorFactor` 通道有 **151 个关键帧**（t=0 ~ 2.5s，每 1/60 秒一帧），值在红 `(0.8,0.02,0.02)` → 绿 `(0.02,0.8,0.02)` → 蓝 `(0.02,0.02,0.8)` → 红之间循环。官方 renderer 正确驱动了它，所以上立方体持续变色。
+
+### 项目侧现状
+
+`crates/r3e-asset/src/gltf_anim.rs` 的通道匹配只处理三种：
+
+```rust
+match (target.property(), outputs) {
+    (Translation, Translations(t)) => ...
+    (Rotation, Rotations(r)) => ...
+    (Scale, Scales(s)) => ...
+    (property, _) => log::debug!("glTF: 动画通道 {property:?} 不支持，已跳过"),
+}
+```
+
+`pointer` 通道落入最后一支被跳过。全仓库 grep 无 `KHR_animation_pointer` / `animation_pointer` 的任何处理代码。
+
+### 不是"缺基础设施"，而是"没接线"
+
+项目已有 `r3e-core/src/material_anim.rs`（`MaterialAnimations`，12 个通道：emissive / metallic / roughness / alpha / rim / tint_hue 等），`SceneMaterialDecl::animations` 字段也已存在。但：
+
+1. `MaterialAnimations` 的通道是**波形参数**（`base/amp/speed/phase`，见 `ChannelDecl`），不是 glTF 的**关键帧序列**——语义不同，不能直接套用
+2. 没有 `base_color` 通道（最接近的 `tint_hue` 是色相旋转，不等价于 RGBA 插值）
+3. 模块注释明确写"只定义数据结构与纯函数，**不接线到渲染路径**（D2+ 的事）"
+
+所以这不是打开一个开关就能修的，需要新增一条"关键帧驱动的材质颜色动画"链路。
+
+## 4. 修复成本评估
+
+要完整支持需要：
+
+| 层 | 工作 |
+|---|---|
+| glTF 导入 | 解析 `KHR_animation_pointer` 的 JSON pointer 路径（`/materials/N/pbrMetallicRoughness/baseColorFactor`），读 VEC4 关键帧；`gltf` crate 的 channel.reader() 对 pointer 通道的 outputs 读取需验证 |
+| 数据模型 | 新增材质颜色关键帧轨道（不与现有波形 `ChannelDecl` 混用） |
+| 运行时 | 按 clip 时间求值 baseColorFactor，推送到场景材质（每帧更新 uniform） |
+| 场景序列化 | 让 R1 场景的材质声明能携带/引用该轨道 |
+
+相对可控的**局部方案**：在 glTF 导入时把 `baseColorFactor` 关键帧采样成一张小查找表，挂到 `MaterialInfo` 上；渲染侧每帧按动画时间取色。但同样要动运行时材质更新路径，不是纯导入侧补丁。
+
+## 5. 其它差异说明
+
+- **背景色**：R1 统一用 `background: [0.08,0.1,0.15]`（深蓝灰），官方用深灰紫——所有模型都这样，非本模型特例
+- **尺寸**：R1 固定 640×360，官方 150×84 / 800×450——工具配置差异
+- **帧数**：R1 固定 12 帧（`GIF_FRAMES`），官方 18 帧——工具配置差异
+- **立方体数量/布局/位移**：两边一致，说明节点动画（translation/rotation）导入正确
+
+---
+
+## 6. 关键位置速查
+
+| 内容 | 位置 |
+|---|---|
+| 动画通道匹配（跳过 pointer） | `crates/r3e-asset/src/gltf_anim.rs` `import_animations()` |
+| 材质动画数据结构（波形，非关键帧） | `crates/r3e-core/src/material_anim.rs` |
+| 场景材质 animations 字段 | `crates/r3e-core/src/scene_material.rs` L274 |
+| 官方 GIF | `glTF-Sample-Assets/Models/AnimatedColorsCube/screenshot/screenshot.gif` |
+| R1 GIF | `glTF-Sample-Assets/screenshot/R1/AnimatedColorsCube/AnimatedColorsCube_glTF.gif` |
+| 源 glTF | `glTF-Sample-Assets/Models/AnimatedColorsCube/glTF-Binary/AnimatedColorsCube.glb` |
