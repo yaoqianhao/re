@@ -51,21 +51,58 @@ echo "[1/3] 构建 r3e 二进制..."
 cargo build -q -p r3e-app --bin r3e
 
 echo "[2/3] 抓取（日志重定向到文件，避免 Windows pipe 死锁）..."
-cargo run -q -p r3e-asset --example r1_capture -- "${ARGS[@]}" 2>&1 | tee /tmp/r1_regression.log | grep -E "^\[|总计|产物目录" || true
+# 注意：不要用 `| grep ... || true` 吞掉退出码——抓取失败必须显式报错，
+# 否则会在旧 manifest 上报假成功、产物目录空空如也却返回 0。
+set +e
+cargo run -q -p r3e-asset --example r1_capture -- "${ARGS[@]}" > /tmp/r1_regression.log 2>&1
+CAP_RC=$?
+set -e
+grep -E "^\[|总计|产物目录" /tmp/r1_regression.log || true
+if [[ $CAP_RC -ne 0 ]]; then
+    echo "错误：抓取失败（退出码 $CAP_RC），完整日志：/tmp/r1_regression.log" >&2
+    tail -30 /tmp/r1_regression.log >&2
+    exit "$CAP_RC"
+fi
 
-echo "[3/3] 产物统计..."
+echo "[3/3] 产物统计（校验文件真实落盘）..."
 python - <<'PY'
 import json
 from pathlib import Path
 r1 = Path("glTF-Sample-Assets/screenshot/R1")
 manifest = r1 / "_manifest.json"
 if not manifest.exists():
-    print("无 manifest，抓取可能失败")
+    print("错误：无 manifest，抓取未产出结果")
     raise SystemExit(1)
 recs = json.loads(manifest.read_text(encoding="utf-8"))
+if not recs:
+    print("错误：manifest 为空——指定的模型名可能不存在，或无可用资产")
+    raise SystemExit(1)
 ok = sum(r["status"] == "success" for r in recs)
 bad = sum(r["status"].startswith("failed") for r in recs)
 gifs = sum(r.get("gif") is not None for r in recs)
 print(f"变体总数 {len(recs)} | 成功 {ok} | GIF {gifs} | 失败 {bad} | 成功率 {100*ok/len(recs):.1f}%")
+
+# 逐条核对成功记录的文件确实存在——manifest 写成功但文件没落盘要抓出来
+missing = []
+for r in recs:
+    if r["status"] != "success":
+        continue
+    model, variant = r["model"], r.get("variant")
+    label = f"{model}_{variant}"
+    for ext in ("png", "gif"):
+        f = r1 / model / f"{label}.{ext}"
+        # record 无 gif 字段时该变体不产 GIF，跳过
+        if ext == "gif" and r.get("gif") is None:
+            continue
+        if not f.is_file() or f.stat().st_size < 5000:
+            missing.append(str(f))
+if missing:
+    print("错误：以下成功记录的文件缺失或过小：")
+    for m in missing[:20]:
+        print("  ", m)
+    raise SystemExit(1)
+
 print("产物目录:", r1.resolve())
+models = sorted({r["model"] for r in recs})
+print(f"含 {len(models)} 个模型目录：{', '.join(models[:5])}" + (" ..." if len(models) > 5 else ""))
 PY
