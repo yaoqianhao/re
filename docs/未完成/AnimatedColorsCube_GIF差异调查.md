@@ -227,3 +227,34 @@ IridescentDishWithOlives / MorphStressTest / PotOfCoalsAnimationPointer）。
 KHR_animation_pointer 通道指向 `KHR_texture_transform/rotation`（纹理旋转），
 当前解析器只支持 baseColorFactor。引擎有 uv_rotation 基础设施但尚未接
 pointer 动画。这属于新的能力扩展，不在本次三问题范围。
+
+
+---
+
+## 12. 遗留问题解决：texture_transform rotation 动画（2026-12-10 夜）
+
+用户要求"接着做，解决遗留问题"——即 PotOfCoalsAnimationPointer 的
+`KHR_animation_pointer` 指向 `KHR_texture_transform/rotation` 的动画。
+
+实现（`feat(asset): support KHR_texture_transform/rotation pointer animation`）：
+- `RotationTrack`/`RotationKey`（core）：SCALAR 弧度关键帧 + 插值采样
+- `gltf_rotation_anim`：解析 pointer 路径（`/materials/N/.../KHR_texture_transform/rotation`）
+- `MaterialInfo`/`MaterialData`：携带静态 uv_rotation；**顺带补上完全缺失的
+  emissiveTexture/emissiveFactor 导入**（HotCoals 之前渲染成黑的根因）
+- `Scene`：rotation_anims + material_uv_rotations；`update_animations` 不再在
+  节点动画为空时提前返回（pointer-only 资产没有 TRS 片段）
+- Runtime：材质动画注册独立于节点动画/skin，pointer-only 资产也能注册
+- Renderer：MaterialCache 每帧从 Scene 同步 uv 旋转覆盖，命中缓存时写
+  uniform offset 360（仿 D4 通道更新机制）
+- R1：`parse_anim_duration` 在无节点动画时回退到材质动画时长
+
+**验证**：旋转实例注册成功（3+2 关键帧/4s），t=2.0 采样到 π；全量
+345 变体 / 313 成功 / 42 GIF / 32 失败不变，耗时 5m18s。verify/clippy/
+lint-size 全绿。
+
+**视觉说明**：GIF 帧间像素无差异——目标 HeatDome 材质（旋转其 normal /
+thickness 纹理）在 R1 渲染中是纯黑色、纹理不可见，所以即使 UV 旋转
+正确写入 uniform，画面也看不出变化。这是渲染能力边界（transmission /
+volume 材质的纹理未显示），不是动画链路故障。emissive 导入补齐后，
+HotCoals 的自发光数据已正确进入渲染管线，但官方的红色热辉光仍需要
+额外的后处理/色调映射支持。
