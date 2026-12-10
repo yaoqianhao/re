@@ -241,6 +241,8 @@ pub struct CliOptions {
     /// 物理、粒子全部同步变慢），不缩放墙钟——渲染仍按显示器节奏跑，只是
     /// 仿真时间流逝变慢。1.0 = 不缩放；≤0 视为无效（回退 1.0）。
     pub time_scale: Option<f32>,
+    /// `--fixed-dt <seconds>`：固定仿真步长（回归抓帧用，墙钟负载不影响动画相位）。
+    pub fixed_dt: Option<f32>,
 }
 
 pub struct EngineApp {

@@ -361,6 +361,15 @@ pub fn parse(argv: Vec<String>, root: PathBuf) -> Parsed {
                 }
                 continue;
             }
+            "--fixed-dt" => {
+                if let Some(v) = take_value("--fixed-dt", &mut i) {
+                    match v.trim().parse::<f32>() {
+                        Ok(x) if x > 0.0 => cli.fixed_dt = Some(x),
+                        _ => log::error!("--fixed-dt 取值应为正数秒，收到 `{v}`"),
+                    }
+                }
+                continue;
+            }
             "--time-scale" => {
                 if let Some(v) = take_value("--time-scale", &mut i) {
                     match v.trim().parse::<f32>() {

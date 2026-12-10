@@ -114,6 +114,34 @@ fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, Stri
 }
 
 /// 从 --dump-asset 输出解析所有网格 AABB 的并集。
+/// 固定仿真步长（秒）：让回归抓帧的动画相位与墙钟负载无关。
+const FIXED_DT: f32 = 1.0 / 60.0;
+
+/// 从 `--dump-asset` 报告读动画时长（取最长片段）。无动画返回 None。
+fn parse_anim_duration(log: &str) -> Option<f32> {
+    let mut max_dur = 0.0_f32;
+    let mut found = false;
+    for line in log.lines() {
+        let t = line.trim();
+        // 只认动画表行：`"Cube Animation"  3.00s  1 条轨道 / 181 关键帧`。
+        // 日志里其它 "2.50s"（颜色轨道）不是节点动画时长，不能混进来。
+        if !t.contains("条轨道") {
+            continue;
+        }
+        for tok in t.split_whitespace() {
+            if let Some(num) = tok.strip_suffix('s') {
+                if let Ok(v) = num.parse::<f32>() {
+                    if v > 0.0 {
+                        max_dur = max_dur.max(v);
+                        found = true;
+                    }
+                }
+            }
+        }
+    }
+    found.then_some(max_dur)
+}
+
 fn parse_aabb(log: &str) -> Option<[f32; 6]> {
     let mut min = [f32::MAX; 3];
     let mut max = [f32::MIN; 3];
@@ -290,7 +318,7 @@ fn camera_up(cam: [f32; 7], _skinned: bool) -> String {
     }
 }
 
-fn make_gif(frames_dir: &Path, model: &str, out: &Path) -> Result<(), String> {
+fn make_gif(frames_dir: &Path, model: &str, out: &Path, delay_ms: u32) -> Result<(), String> {
     let mut frames: Vec<image::RgbaImage> = Vec::new();
     for i in 0..GIF_FRAMES {
         let p = frames_dir.join(format!("{model}_{i:03}.png"));
@@ -309,7 +337,7 @@ fn make_gif(frames_dir: &Path, model: &str, out: &Path) -> Result<(), String> {
     let mut enc = GifEncoder::new_with_speed(file, 10);
     let _ = enc.set_repeat(Repeat::Infinite);
     for frame in &frames {
-        let delay = Delay::from_numer_denom_ms(GIF_DELAY_MS, 1);
+        let delay = Delay::from_numer_denom_ms(delay_ms, 1);
         let f = Frame::from_parts(frame.clone(), 0, 0, delay);
         enc.encode_frame(f)
             .map_err(|e| format!("GIF 编码失败: {e}"))?;
@@ -564,11 +592,20 @@ fn capture_variant(
     // 5. 动画 GIF
     let mut gif_name = None;
     if has_animations(&asset) && official_is_gif(&dir) {
+        // 有明确时长时按「完整周期 / 帧数」推抓帧间隔，让 GIF 覆盖整个动画
+        // （此前固定 4 帧间隔只覆盖前 ~0.7s，颜色/位移动画看不到后半段）。
+        let duration = dump.as_ref().ok().and_then(|d| parse_anim_duration(d));
+        let step_frames = duration
+            .map(|d| ((d / (GIF_FRAMES - 1) as f32 / FIXED_DT).round() as u32).max(1))
+            .unwrap_or(GIF_FRAME_STEP);
+        let gif_delay_ms = duration
+            .map(|d| ((d / GIF_FRAMES as f32) * 1000.0).round() as u32)
+            .unwrap_or(GIF_DELAY_MS);
         let mut ok = true;
         for i in 0..GIF_FRAMES {
             let frame = frames_dir.join(format!("{label}_{i:03}.png"));
             let _ = fs::remove_file(&frame);
-            let after = (3 + i * GIF_FRAME_STEP + 1).to_string();
+            let after = (3 + i * step_frames + 1).to_string();
             let r = run_r3e(
                 root,
                 &[
@@ -580,6 +617,8 @@ fn capture_variant(
                     &frame.to_string_lossy(),
                     "--capture-after",
                     &after,
+                    "--fixed-dt",
+                    &format!("{FIXED_DT:.8}"),
                 ],
                 120,
             );
@@ -602,7 +641,7 @@ fn capture_variant(
         }
         if ok {
             let gif = model_out.join(format!("{label}.gif"));
-            match make_gif(frames_dir, &label, &gif) {
+            match make_gif(frames_dir, &label, &gif, gif_delay_ms) {
                 Ok(()) => gif_name = Some(format!("{label}.gif")),
                 Err(e) => note = Some(format!("GIF 合成失败: {e}")),
             }

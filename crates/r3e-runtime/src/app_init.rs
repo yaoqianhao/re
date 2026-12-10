@@ -311,7 +311,7 @@ impl EngineApp {
             align_hud_frame: 0,
             exit_pending: false,
             editor,
-            fixed_dt: None,
+            fixed_dt: cli.fixed_dt,
             quality_capture: None,
             quality_error: None,
             quality_complete: false,
