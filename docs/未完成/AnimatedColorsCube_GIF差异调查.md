@@ -154,3 +154,27 @@ verify 十门绿 + clippy + lint-size + golden 未漂移。
 全量 R1 345 变体无回归。**代价**：全量耗时 17→41 分钟（长动画模型 `after`
 帧数变大，每帧独立进程从头渲染）；后续可考虑给 CLI 加"直接跳到动画时间"
 参数优化。
+
+
+---
+
+## 9. 优化第一层落地（2026-12-10 晚）
+
+按"后续优化方向"第一层执行，已提交 `perf(r1): capture GIF frames by anim.time seek`：
+
+- **做法**：每帧生成独立场景，`assets[].anim.time` 直接设为目标相位并 `play:false`
+  冻结；抓帧固定 `--capture-after 3`，不再逐帧推进到越来越大的 after。
+- **顺带修复**：`morph_anims` / `color_anims` 的 time/speed/looping/play 原先硬编码
+  默认值、不读 `AnimDecl`，与节点动画不同步。现在 `decl` 提前定义，三类轨道
+  共用同一份声明——跳相位时颜色/morph 与节点动画保持一致。
+
+**结果**：
+
+| 指标 | 优化前 | 优化后 |
+|---|---|---|
+| 全量 R1 耗时 | 41 分钟（引入 fixed-dt 后） | **14 分 53 秒** |
+| 全量结果 | 345 / 313 成功 / 32 GIF / 32 失败 | 完全一致 |
+| AnimatedColorsCube GIF | 3.0s / 12 帧 / 完整颜色循环 | 保持一致（相位分布更均匀） |
+
+比引入 fixed-dt 之前的 17 分钟还快——因为连原本的 4 帧步进也省掉了。
+verify / clippy / lint-size 全绿。
