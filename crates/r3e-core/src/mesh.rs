@@ -321,6 +321,9 @@ pub struct MaterialData {
     pub ext_clearcoat_texture: Option<(AssetId, u32)>,
     /// 线性 base color（与贴图相乘的染色因子）。
     pub base_color: [f32; 4],
+    /// 线性自发光强度（glTF emissiveFactor）；与 emissive_texture 相乘。
+    /// 缺省 [0;3] 保证旧资产零迁移。
+    pub emissive_factor: [f32; 3],
     pub metallic: f32,
     pub roughness: f32,
     /// base color 贴图：`(资产, 该资产贴图表下标)`。
@@ -378,6 +381,7 @@ impl Default for MaterialData {
             ext_anisotropy_texture: None,
             ext_clearcoat_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
+            emissive_factor: [0.0, 0.0, 0.0],
             metallic: 0.0,
             roughness: 0.6,
             base_color_texture: None,

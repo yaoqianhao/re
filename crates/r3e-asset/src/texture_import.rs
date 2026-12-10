@@ -195,6 +195,7 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         ext_anisotropy_texture: info.ext_anisotropy_texture.map(|i| (asset, i)),
         ext_clearcoat_texture: info.ext_clearcoat_texture.map(|i| (asset, i)),
         base_color: info.base_color,
+        emissive_factor: info.emissive_factor,
         metallic: info.metallic,
         roughness: info.roughness,
         base_color_texture: info.base_color_texture.map(|t| (asset, t)),
@@ -206,7 +207,7 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         // 网格资产暂不解析自发光贴图（glTF / FBX 的该槽位还没进 `MaterialInfo`），
         // uv 也不带平铺因子 —— 这两项由场景材质的「路径 → AssetId」通道提供。
         // 同理 emissive A 遮罩只在场景材质声明，资产侧恒 false（零迁移）。
-        emissive_texture: None,
+        emissive_texture: info.emissive_texture.map(|t| (asset, t)),
         emissive_alpha_mask: false,
         uv_scale: [1.0, 1.0],
         // 视差强度只在场景材质表声明；资产导入侧恒 0（零迁移，旧资产不受影响）。

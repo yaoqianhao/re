@@ -375,9 +375,11 @@ impl MaterialCache {
             ao_packed: roughness_map && occlusion_map && data.ao_is_packed,
         };
 
-        // 自发光强度：场景材质自带一份，物件级覆盖只对旧路径生效
+        // 自发光强度：场景材质 > 资产材质（glTF emissiveFactor）> 物件级覆盖。
+        // 资产 emissiveFactor 缺省 [0;3]，旧资产逐像素一致。
         let emissive = match scene_material {
             Some(material) => material.emissive(),
+            None if data.emissive_factor != [0.0; 3] => data.emissive_factor,
             None => surface.map(|s| s.emissive()).unwrap_or([0.0; 3]),
         };
         // 造边 RIM（P9）：场景材质专属，缺省 0 / 3 = 关闭且旧画面逐像素一致。

@@ -777,6 +777,8 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             index: material.index,
             name: material.name.clone(),
             base_color: material.base_color,
+            emissive_factor: [0.0, 0.0, 0.0],
+            emissive_texture: None,
             metallic: material.metallic,
             roughness: material.roughness,
             textures: Vec::new(),

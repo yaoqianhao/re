@@ -35,6 +35,8 @@ pub(super) fn import_materials(
                 .map(|n| n.to_string())
                 .unwrap_or_else(|| format!("material{}", materials.len())),
             base_color: pbr.base_color_factor(),
+            emissive_factor: [0.0, 0.0, 0.0],
+            emissive_texture: None,
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
             textures: Vec::new(),
@@ -113,6 +115,23 @@ pub(super) fn import_materials(
                 info.textures.push(tex.clone());
             }
         }
+        // 自发光：emissiveFactor 强度 + emissiveTexture 贴图。
+        // 两者必须同时存在才发光——渲染侧 emissive 强度缺省 0（零迁移）。
+        info.emissive_factor = material.emissive_factor();
+        let emissive_slot = register_texture(
+            &mut textures,
+            &mut decoded,
+            material.emissive_texture().map(|info| info.texture()),
+            buffers,
+            base_dir,
+        );
+        if let Some(index) = emissive_slot {
+            info.emissive_texture = Some(index);
+            if let Some(tex) = textures.get(index as usize) {
+                info.textures.push(tex.clone());
+            }
+        }
+
         // 扩展贴图：优先用 gltf typed API（transmission/volume），
         // 其余走 extension_value 手动取 texture index。
         info.ext_transmission_texture = material

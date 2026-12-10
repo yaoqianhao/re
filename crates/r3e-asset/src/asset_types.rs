@@ -36,6 +36,10 @@ pub struct MaterialInfo {
     pub name: String,
     /// 线性 base color。
     pub base_color: [f32; 4],
+    /// 线性自发光强度（glTF emissiveFactor）。零迁移：旧资产默认全 0。
+    pub emissive_factor: [f32; 3],
+    /// 自发光贴图在 `AssetEntry::textures` 中的下标（glTF emissiveTexture）。
+    pub emissive_texture: Option<u32>,
     pub metallic: f32,
     pub roughness: f32,
     pub textures: Vec<TextureInfo>,

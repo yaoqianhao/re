@@ -431,6 +431,7 @@ impl SceneMaterialDecl {
             ext_anisotropy_texture: None,
             ext_clearcoat_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
+            emissive_factor: [0.0, 0.0, 0.0],
             metallic: self.metallic,
             roughness: self.roughness,
             base_color_texture: slot_handle(ids[0]),
