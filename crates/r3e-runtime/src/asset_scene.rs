@@ -661,6 +661,8 @@ pub(crate) fn spawn_asset_anim(
         }
     }
 
+    crate::asset_color_anim::register_color_anims(scene, entry, mesh_nodes, &prefix);
+
     // 把该资产的全部片段登记到场景，供脚本 `set_anim_clip` 切换（idle → run → atk）
     for anim in &entry.animations {
         if !anim.is_empty() {

@@ -204,6 +204,34 @@ impl Scene {
             }
         }
 
+        // KHR_animation_pointer 材质颜色动画：采样 RGBA 绝对值，除掉材质静态色后
+        // 写回节点 color（渲染侧把 node.color 乘进 base color，除掉即得绝对值）。
+        if !self.color_anims.is_empty() {
+            let mut writes: Vec<(crate::NodeId, [f32; 4])> = Vec::new();
+            for inst in &mut self.color_anims {
+                inst.advance(dt);
+                let Some(mut rgba) = inst.track.sample(inst.time) else {
+                    continue;
+                };
+                for c in 0..4 {
+                    let base = inst.base_color[c];
+                    rgba[c] = if base.abs() > 1e-4 {
+                        rgba[c] / base
+                    } else {
+                        rgba[c]
+                    };
+                }
+                for node in inst.mesh_nodes.iter().flatten() {
+                    writes.push((*node, rgba));
+                }
+            }
+            for (node, color) in writes {
+                if let Some(n) = self.nodes.get_mut(&node) {
+                    n.color = glam::Vec4::from_array(color);
+                }
+            }
+        }
+
         // M2 F04（D21 FP6=A）：先根运动后 IK（D9）。挂在写回之后闭环，`app.rs` 零改动；
         // 没有实例声明 `ik` 时这里在首次扫描后就返回，逐帧姿态与 F02 逐位一致（判据④）。
         self.apply_foot_ik();

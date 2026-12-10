@@ -519,3 +519,35 @@ impl MorphAnimInstance {
         }
     }
 }
+
+/// KHR_animation_pointer 材质颜色动画实例（运行期播放状态）。
+/// 与 MorphAnimInstance 同构：按材质下标绑定网格节点，逐帧采样写回 node.color。
+#[derive(Debug, Clone)]
+pub struct ColorAnimInstance {
+    pub name: String,
+    pub track: std::sync::Arc<crate::color_anim::ColorTrack>,
+    /// 使用该材质的网格节点（材质下标 → 场景节点 id）。
+    pub mesh_nodes: Vec<Option<crate::NodeId>>,
+    /// 材质静态 base color；写回节点颜色时除掉它，使最终 = 动画绝对值。
+    pub base_color: [f32; 4],
+    pub time: f32,
+    pub speed: f32,
+    pub looping: bool,
+    pub playing: bool,
+}
+
+impl ColorAnimInstance {
+    pub fn advance(&mut self, dt: f32) {
+        if !self.playing {
+            return;
+        }
+        self.time += dt * self.speed;
+        let duration = self.track.duration().max(1e-4);
+        if self.looping {
+            self.time = self.time.rem_euclid(duration);
+        } else if self.time >= duration {
+            self.time = duration;
+            self.playing = false;
+        }
+    }
+}
