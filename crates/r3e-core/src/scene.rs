@@ -345,6 +345,8 @@ pub struct Scene {
     /// 记录各形状的当前权重；渲染层每帧直接把它写进实例缓冲，
     /// 形变本身在顶点着色器里完成。顺序与 `skins` 无关。
     pub morphs: Vec<MorphInstance>,
+    /// morph 权重动画实例（glTF path="weights"）。运行期播放状态，不进场景文件 / state_hash。
+    pub morph_anims: Vec<crate::anim::MorphAnimInstance>,
     /// 2D 屏幕空间文本（M1 文字渲染）。渲染层每帧据此重新排版，是文本的唯一真源。
     /// 顺序即绘制顺序（后画的盖住先画的）。
     pub texts: Vec<ScreenText>,
@@ -459,6 +461,7 @@ impl Scene {
             anim_clips: HashMap::new(),
             skins: Vec::new(),
             morphs: Vec::new(),
+            morph_anims: Vec::new(),
             texts: Vec::new(),
             text_enabled: true,
             ui: Vec::new(),

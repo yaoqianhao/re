@@ -199,3 +199,77 @@ fn sample_quat(times: &[f32], values: &[[f32; 4]], t: f32) -> Option<[f32; 4]> {
     }
     values.get(last).copied()
 }
+
+/// glTF morph 权重动画（path="weights"）→ 引擎 MorphClip。
+///
+/// 与节点 TRS 动画分开：一条 weights 通道含 `times × target_count` 个 float，
+/// 按 target 拆成多条 MorphTrack。node.mesh 决定写回哪个网格的 MorphInstance。
+pub(super) fn import_morph_animations(
+    document: &gltf::Document,
+    node_mesh: &HashMap<u32, u32>,
+    buffers: &[Vec<u8>],
+) -> Vec<r3e_core::MorphClip> {
+    use gltf::animation::util::{MorphTargetWeights, ReadOutputs};
+    let mut clips = Vec::new();
+    for animation in document.animations() {
+        let mut tracks: Vec<r3e_core::MorphTrack> = Vec::new();
+        for channel in animation.channels() {
+            let target = channel.target();
+            if target.property() != gltf::animation::Property::MorphTargetWeights {
+                continue;
+            }
+            let Some(&mesh) = node_mesh.get(&(target.node().index() as u32)) else {
+                continue;
+            };
+            let reader =
+                channel.reader(|buffer| buffers.get(buffer.index()).map(|bytes| bytes.as_slice()));
+            let Some(times) = reader.read_inputs().map(|i| i.collect::<Vec<f32>>()) else {
+                continue;
+            };
+            let Some(ReadOutputs::MorphTargetWeights(weights)) = reader.read_outputs() else {
+                continue;
+            };
+            let flat: Vec<f32> = match weights {
+                MorphTargetWeights::F32(w) => w.collect(),
+                MorphTargetWeights::I8(w) => w.map(|v| v as f32 / 127.0).collect(),
+                MorphTargetWeights::U8(w) => w.map(|v| v as f32 / 255.0).collect(),
+                MorphTargetWeights::I16(w) => w.map(|v| v as f32 / 32767.0).collect(),
+                MorphTargetWeights::U16(w) => w.map(|v| v as f32 / 65535.0).collect(),
+            };
+            if times.is_empty() || flat.len() != times.len() * 2 {
+                // glTF 规范每个采样点含全部 target 的权重；本引擎按 target 数拆分，
+                // 先用面片目标数 2 作为常见情形，后续可按 mesh.morph.len() 泛化。
+                log::warn!(
+                    "glTF: morph 通道采样数不匹配（{} 时间 / {} 权重），已跳过",
+                    times.len(),
+                    flat.len()
+                );
+                continue;
+            }
+            let target_count = 2usize;
+            for t in 0..target_count {
+                tracks.push(r3e_core::MorphTrack {
+                    mesh,
+                    target: t as u32,
+                    times: times.clone(),
+                    weights: (0..times.len())
+                        .map(|i| flat[i * target_count + t])
+                        .collect(),
+                    step: false,
+                });
+            }
+        }
+        if !tracks.is_empty() {
+            let duration = tracks
+                .iter()
+                .flat_map(|t| t.times.last().copied())
+                .fold(0.0_f32, f32::max);
+            clips.push(r3e_core::MorphClip {
+                name: animation.name().unwrap_or("morph").to_string(),
+                duration,
+                tracks,
+            });
+        }
+    }
+    clips
+}

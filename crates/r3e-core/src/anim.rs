@@ -487,3 +487,35 @@ pub fn clip_duration(tracks: &[AnimTrack]) -> f32 {
         .filter_map(|t| t.keys.last().map(|k| k.time))
         .fold(0.0_f32, f32::max)
 }
+
+/// 一条 morph 权重动画实例（glTF path="weights" 的运行期播放状态）。
+///
+/// 与 `AnimInstance`（节点 TRS）分开：morph 写回的是 `Scene::morphs` 的权重，
+/// 不参与骨架姿态混合，也不需要根平移治理。运行期产物，**不进序列化 / state_hash**。
+#[derive(Debug, Clone)]
+pub struct MorphAnimInstance {
+    pub name: String,
+    pub clip: std::sync::Arc<MorphClip>,
+    /// mesh 下标 → 场景节点（与 `Scene::morphs` 的 mesh_node 对齐）。
+    pub mesh_nodes: Vec<Option<crate::NodeId>>,
+    pub time: f32,
+    pub speed: f32,
+    pub looping: bool,
+    pub playing: bool,
+}
+
+impl MorphAnimInstance {
+    pub fn advance(&mut self, dt: f32) {
+        if !self.playing {
+            return;
+        }
+        self.time += dt * self.speed;
+        let duration = self.clip.duration.max(1e-4);
+        if self.looping {
+            self.time = self.time.rem_euclid(duration);
+        } else if self.time >= duration {
+            self.time = duration;
+            self.playing = false;
+        }
+    }
+}

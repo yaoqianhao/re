@@ -634,6 +634,33 @@ pub(crate) fn spawn_asset_anim(
         log::info!("骨架可视化: `{prefix}` 共 {markers} 个标记方块");
     }
 
+    // glTF morph 权重动画：注册运行期实例，由 Scene::update_animations 逐帧采样写回。
+    if !entry.morph_animations.is_empty() {
+        let mesh_nodes_by_index: Vec<Option<r3e_core::NodeId>> = (0..entry.meshes.len())
+            .map(|i| mesh_nodes.get(i).copied())
+            .collect();
+        for clip in &entry.morph_animations {
+            if clip.is_empty() {
+                continue;
+            }
+            let name = format!("{prefix}/{}", clip.name);
+            scene.morph_anims.push(r3e_core::anim::MorphAnimInstance {
+                name: name.clone(),
+                clip: std::sync::Arc::new(clip.clone()),
+                mesh_nodes: mesh_nodes_by_index.clone(),
+                time: 0.0,
+                speed: 1.0,
+                looping: true,
+                playing: true,
+            });
+            log::info!(
+                "morph 动画实例 `{name}`：{} 条权重轨 / {:.2}s",
+                clip.tracks.len(),
+                clip.duration
+            );
+        }
+    }
+
     // 把该资产的全部片段登记到场景，供脚本 `set_anim_clip` 切换（idle → run → atk）
     for anim in &entry.animations {
         if !anim.is_empty() {

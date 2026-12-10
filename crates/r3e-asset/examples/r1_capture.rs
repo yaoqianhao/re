@@ -410,7 +410,10 @@ fn main() {
             .to_string_lossy()
             .replace('\\', "/");
 
-        // 4. 静态截图
+        // 4. 静态截图。gif_scene_rel 记录 GIF 该用哪个场景：
+        // 平面/薄片模型正面被剔除时会走背面 fallback，GIF 必须同步用背面场景，
+        // 否则动画帧全空白（静态图靠 fallback 成功、GIF 却用正面场景的坑）。
+        let mut gif_scene_rel = scene_rel.clone();
         let png = r1.join(format!("{model}.png"));
         let _ = fs::remove_file(&png);
         let size = format!("{}x{}", WIDTH, HEIGHT);
@@ -485,8 +488,11 @@ fn main() {
                 if retry.is_ok() && png_ok(&png) {
                     png_ok_flag = true;
                     note = Some("使用背面相机（平面模型正面被剔除）".into());
+                    // GIF 也用背面场景，且此时不能删——后面 GIF 抓取还要读它。
+                    gif_scene_rel = back_rel.clone();
+                } else {
+                    let _ = fs::remove_file(&back_scene);
                 }
-                let _ = fs::remove_file(&back_scene);
             }
         }
 
@@ -501,7 +507,7 @@ fn main() {
                 let r = run_r3e(
                     &root,
                     &[
-                        &scene_rel,
+                        &gif_scene_rel,
                         "assets/quality/stage3/pbr_noop.rhai",
                         "--window-size",
                         "640x360",
@@ -544,6 +550,7 @@ fn main() {
             }
         }
         let _ = fs::remove_file(&scene_path);
+        let _ = fs::remove_file(frames_dir.join(format!("_scene_back_{model}.json")));
         if !png_ok_flag {
             // 失败项不留空白 PNG，避免与成功产物混淆。
             let _ = fs::remove_file(&png);

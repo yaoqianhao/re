@@ -182,6 +182,28 @@ impl Scene {
             }
         }
 
+        // glTF morph 权重动画：每个实例推进时间后采样，写回对应节点的 MorphInstance。
+        // 与节点 TRS 通道并行、互不干扰；无 morph 实例时零开销。
+        if !self.morph_anims.is_empty() {
+            let mut writes: Vec<(crate::NodeId, usize, f32)> = Vec::new();
+            for inst in &mut self.morph_anims {
+                inst.advance(dt);
+                for (mesh, target, weight) in inst.clip.sample_all(inst.time) {
+                    if let Some(Some(node)) = inst.mesh_nodes.get(mesh as usize) {
+                        writes.push((*node, target as usize, weight));
+                    }
+                }
+            }
+            for (node, target, weight) in writes {
+                for morph in &mut self.morphs {
+                    if morph.mesh_node == node {
+                        let _ = morph.set_weight(target, weight);
+                        break;
+                    }
+                }
+            }
+        }
+
         // M2 F04（D21 FP6=A）：先根运动后 IK（D9）。挂在写回之后闭环，`app.rs` 零改动；
         // 没有实例声明 `ik` 时这里在首次扫描后就返回，逐帧姿态与 F02 逐位一致（判据④）。
         self.apply_foot_ik();
