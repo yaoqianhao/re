@@ -69,6 +69,12 @@ pub(crate) fn camera_for_model(aabb: [f32; 6], back: bool) -> [f32; 7] {
     let min_edge = size.iter().cloned().fold(f32::INFINITY, f32::min);
     let max_edge = size.iter().cloned().fold(0.0_f32, f32::max);
     let near_cubic = max_edge / min_edge.max(1e-4) < 1.35;
+    // 盘状：两个长轴相近、明显大于第三轴（如锅 X≈Z=0.08, Y=0.049）。
+    // 此时沿最短轴看会正对盘面（俯视锅口），丢失侧面轮廓——与官方斜视不符。
+    let mut sorted = size;
+    sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+    let disc_like =
+        sorted[0] / sorted[1].max(1e-4) < 1.35 && sorted[1] / sorted[2].max(1e-4) > 1.25;
     let mut axis = 0;
     for (i, v) in size.iter().enumerate().skip(1) {
         if *v < size[axis] {
@@ -86,9 +92,9 @@ pub(crate) fn camera_for_model(aabb: [f32; 6], back: bool) -> [f32; 7] {
     let d = (proj / (2.0 * half_fov.tan()) * MARGIN).max(1.2);
     let sign = if back { -1.0 } else { 1.0 };
     let mut pos = [cx, cy, cz];
-    if near_cubic {
-        // 接近立方体：经典 3/4 视角（与官方 snapshot 一致）；
-        // 三轴相近时"最短轴"方向任意，俯视会丢失轮廓。
+    if near_cubic || disc_like {
+        // 立方体或盘状：经典 3/4 视角（与官方 snapshot 一致）。
+        // 盘状（锅）若沿最短轴看会正对盘面俯视，丢侧面轮廓。
         pos[0] += d * 0.55 * sign;
         pos[1] += d * 0.35;
         pos[2] += d * 0.85 * sign;

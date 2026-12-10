@@ -148,10 +148,28 @@ fn official_is_gif(model_dir: &Path) -> bool {
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
         return false;
     };
-    v.get("screenshot")
+    let metadata_gif = v
+        .get("screenshot")
         .and_then(|s| s.as_str())
         .map(|s| s.to_ascii_lowercase().ends_with(".gif"))
-        .unwrap_or(false)
+        .unwrap_or(false);
+    if metadata_gif {
+        return true;
+    }
+    // 有些模型 metadata 指向 jpg，但官方在 screenshot/ 另放了动画 GIF
+    // （如 PotOfCoalsAnimationPointer.gif）。配合调用处的 has_animations
+    // 守卫，不会把纯静态模型的说明动图误判为动画。
+    fs::read_dir(model_dir.join("screenshot"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .any(|e| {
+            e.path()
+                .extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| x.eq_ignore_ascii_case("gif"))
+        })
 }
 
 fn scene_json(
@@ -393,6 +411,7 @@ fn capture_variant(
     // 平面/薄片模型正面被剔除时会走背面 fallback，GIF 必须同步用背面场景，
     // 否则动画帧全空白（静态图靠 fallback 成功、GIF 却用正面场景的坑）。
     let mut gif_scene_rel = scene_rel.clone();
+    let mut gif_cam = cam;
     let model_out = r1.join(model);
     let _ = fs::create_dir_all(&model_out);
     let png = model_out.join(format!("{label}.png"));
@@ -471,6 +490,7 @@ fn capture_variant(
                 note = Some("使用背面相机（平面模型正面被剔除）".into());
                 // GIF 也用背面场景，且此时不能删——后面 GIF 抓取还要读它。
                 gif_scene_rel = back_rel.clone();
+                gif_cam = back_cam;
             } else {
                 let _ = fs::remove_file(&back_scene);
             }
@@ -496,7 +516,7 @@ fn capture_variant(
                 let p = frames_dir.join(format!("_scene_gif_{label}_{i:03}.json"));
                 if fs::write(
                     &p,
-                    scene_json(&label, asset_arg, cam, center, scale, skinned, Some(t)),
+                    scene_json(&label, asset_arg, gif_cam, center, scale, skinned, Some(t)),
                 )
                 .is_err()
                 {
