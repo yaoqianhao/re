@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# r1_regression.sh —— R1 全资产 × 全格式变体回归（截图 + 动画 GIF）
+#
+# 用法（在 E:\re 仓库根执行）：
+#   bash scripts/r1_regression.sh              # 全量：153 模型 / 345 变体（~17 分钟）
+#   bash scripts/r1_regression.sh -m RiggedFigure   # 单模型：只跑该模型的所有格式变体
+#   bash scripts/r1_regression.sh -p 5         # 试点：按模型名排序取前 5 个
+#   bash scripts/r1_regression.sh -h           # 帮助
+#
+# 产物（不入库）：
+#   glTF-Sample-Assets/screenshot/R1/<模型>/<模型>_<格式>.png
+#   glTF-Sample-Assets/screenshot/R1/<模型>/<模型>_<格式>.gif   （仅官方标为 GIF 的资产）
+#   glTF-Sample-Assets/screenshot/R1/_manifest.json              （每条记录的 status/note/aabb/camera）
+#
+# 关键约定（脚本替你处理的历史坑）：
+#   1. r1_capture 硬编码调用 target/debug/r3e.exe —— 故先 build，否则跑出空结果
+#   2. 每模型目录下平铺所有格式变体（glTF / glTF-Binary / glTF-Draco / glTF-Embedded ...）
+#   3. 失败变体不生成截图/GIF，只在 manifest 里记 status=failed + 可读 note
+#   4. 当前基线：345 变体 / 313 成功 / 32 失败 / 32 GIF / 成功率 90.7%
+#      剩余失败均为阶段 D3/D4 未实施压缩扩展（Draco 17 + KTX/Quantized/Meshopt 15）
+#
+# 环境：Windows Git Bash；需 cargo + rust 工具链；仓库根执行。
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+ARGS=()
+MODE="全量"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -m|--model)
+            [[ $# -ge 2 ]] || { echo "错误：$1 需要一个模型名" >&2; exit 2; }
+            ARGS+=(--model "$2"); MODE="单模型 $2"; shift 2 ;;
+        -p|--pilot)
+            [[ $# -ge 2 ]] || { echo "错误：$1 需要一个数字" >&2; exit 2; }
+            ARGS+=(--pilot "$2"); MODE="试点前 $2 个模型"; shift 2 ;;
+        -h|--help)
+            sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        *)
+            echo "未知参数：$1（用 -h 看帮助）" >&2; exit 2 ;;
+    esac
+done
+
+echo "=== R1 逐格式变体回归（$MODE）==="
+echo "仓库根: $ROOT"
+
+# r1_capture 内部 spawn target/debug/r3e.exe，必须先构建该二进制
+echo "[1/3] 构建 r3e 二进制..."
+cargo build -q -p r3e-app --bin r3e
+
+echo "[2/3] 抓取（日志重定向到文件，避免 Windows pipe 死锁）..."
+cargo run -q -p r3e-asset --example r1_capture -- "${ARGS[@]}" 2>&1 | tee /tmp/r1_regression.log | grep -E "^\[|总计|产物目录" || true
+
+echo "[3/3] 产物统计..."
+python - <<'PY'
+import json
+from pathlib import Path
+r1 = Path("glTF-Sample-Assets/screenshot/R1")
+manifest = r1 / "_manifest.json"
+if not manifest.exists():
+    print("无 manifest，抓取可能失败")
+    raise SystemExit(1)
+recs = json.loads(manifest.read_text(encoding="utf-8"))
+ok = sum(r["status"] == "success" for r in recs)
+bad = sum(r["status"].startswith("failed") for r in recs)
+gifs = sum(r.get("gif") is not None for r in recs)
+print(f"变体总数 {len(recs)} | 成功 {ok} | GIF {gifs} | 失败 {bad} | 成功率 {100*ok/len(recs):.1f}%")
+print("产物目录:", r1.resolve())
+PY
