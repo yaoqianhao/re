@@ -1,8 +1,8 @@
 # RiggedFigure / CesiumMan 加载错误调查报告
 
 > 日期：2026-12-10　｜　触发：用户报告这两个模型"加载错误"
-> 结论：两个模型各有 4 个格式变体，其中 **glTF / glTF-Binary 正常**，**glTF-Draco 与 glTF-Embedded 失败**。
-> Draco 是已知未实施能力（阶段 D3）；Embedded 是**明确的代码 bug**，影响 32 个模型。
+> 结论：两个模型各有 4 个格式变体，其中 **glTF / glTF-Binary 正常**，**glTF-Draco 失败**（D3），**glTF-Embedded 曾失败但已修复**。
+> 状态更新（2026-12-10）：Embedded 的 base64 data URI 解码已实现（gltf_data_uri.rs），32 个资产全部解锁；Draco 仍为阶段 D3 未实施。
 
 ---
 
@@ -70,7 +70,7 @@ Draco 变体声明 `extensionsRequired: ["KHR_draco_mesh_compression"]`，压缩
 
 | 项 | 建议 | 理由 |
 |---|---|---|
-| glTF-Embedded | **修**（小改动） | 一处 base64 解码，解锁 32 个资产；base64 crate 或直接手写解码均可 |
+| glTF-Embedded | **已修**（2026-12-10） | gltf_data_uri.rs 手写 base64 解码，零依赖；32 个资产全部解锁，R1 成功率 81.4%→90.7% |
 | glTF-Draco | **暂缓**，登记为阶段 D3 | 需引入 draco 解码库，体积/依赖大，与之前 D 阶段"按需求取舍"的口径一致 |
 | 需求 1 格式变体回归 | **实施** | 让成功率反映真实覆盖，避免失败被单变体掩盖 |
 
