@@ -294,9 +294,8 @@ impl Renderer {
                 scene.frame,
             );
 
-        // B 级升级：backface 厚度 pass —— 用 Front cull 只画透射物体背面，
-        // 把背面 NDC 深度写进 R16Float，供正面 pass 算真实厚度。
-        let has_transmission = scene.materials.iter().any(|m| m.extras.transmission > 0.0);
+        let has_transmission = scene.materials.iter().any(|m| m.extras.transmission > 0.0)
+            || self.mesh_cache.has_asset_transmission();
         if has_transmission && transparent_start < groups.len() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("r3e-backface-depth-pass"),
@@ -330,7 +329,8 @@ impl Renderer {
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             pass.set_bind_group(2, &self.joint_bind_group, &[]);
             pass.set_bind_group(3, &self.backface_shadow_bind_group, &[]);
-            self.draw_group_range(&mut pass, &groups[transparent_start..], false, false, false);
+            // 背面厚度 pass 只画几何：group1 绑默认材质，避免变体 bind group 撞主 layout。
+            self.draw_group_range(&mut pass, &groups[transparent_start..], false, false, true);
         }
 
         let (transparent_draws, transparent_instances);

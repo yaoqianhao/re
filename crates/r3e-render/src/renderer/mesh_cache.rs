@@ -221,6 +221,17 @@ impl Default for MeshCache {
 }
 
 impl MeshCache {
+    /// 已上传网格的资产材质中是否有透射材质。
+    pub(crate) fn has_asset_transmission(&self) -> bool {
+        self.meshes.keys().any(|mesh| {
+            self.provider
+                .mesh_parts(*mesh)
+                .iter()
+                .filter_map(|part| part.material)
+                .filter_map(|(a, i)| self.provider.material(a, i))
+                .any(|m| m.pbr_extras.transmission > 0.0)
+        })
+    }
     /// 未注入资产库时的缓存：只有内置图元层。
     pub fn new() -> Self {
         Self {
