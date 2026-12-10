@@ -37,7 +37,12 @@ pub(crate) fn load_assets(specs: &[AssetSpec]) -> AssetLibrary {
             log::debug!("资产已导入过，跳过重复加载: {key}");
             continue;
         }
-        match library.load(&spec.path) {
+        // AIR 落盘文件（.air.json / .air.bin / 任意双扩展名）不靠扩展名分派：
+        // 常规 loader 失败后按内容嗅探再试一次，避免把 .air.bin 误判为未知 bin。
+        let loaded = library
+            .load(&spec.path)
+            .or_else(|_| library.load_air(&spec.path));
+        match loaded {
             Ok(id) => {
                 let (meshes, tris) = library
                     .get(id)
