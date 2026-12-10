@@ -32,6 +32,10 @@ const GIF_DELAY_MS: u32 = 100;
 #[derive(Debug, Clone, serde::Serialize)]
 struct ModelRecord {
     model: String,
+    /// 格式变体名（glTF / glTF-Binary / glTF-Draco / glTF-Embedded ...）。
+    /// 单变体模型为 None；逐变体回归时为 Some。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    variant: Option<String>,
     asset: Option<String>,
     status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -305,6 +309,326 @@ fn make_gif(frames_dir: &Path, model: &str, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 列出模型目录下所有含 gltf/glb 的格式变体子目录名（排除 screenshot）。
+fn discover_variants(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flat_map(|rd| rd.filter_map(|e| e.ok()))
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name == "screenshot" || find_asset_in(&e.path()).is_none() {
+                return None;
+            }
+            Some(name)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// 在变体目录里找第一个 .glb 或 .gltf。
+fn find_asset_in(dir: &Path) -> Option<PathBuf> {
+    let rd = fs::read_dir(dir).ok()?;
+    let mut entries: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            matches!(
+                p.extension().and_then(|x| x.to_str()),
+                Some("glb") | Some("gltf")
+            )
+        })
+        .collect();
+    entries.sort();
+    // glb 优先（与旧口径一致）
+    let glb = entries
+        .iter()
+        .find(|p| p.extension().and_then(|x| x.to_str()) == Some("glb"))
+        .cloned();
+    glb.or_else(|| entries.into_iter().next())
+}
+
+/// 从 dump 日志/错误里提取可读的失败根因（用于 manifest note）。
+fn failure_reason(dump: Option<&str>, err: &str) -> String {
+    let text = format!("{}\n{}", dump.unwrap_or(""), err);
+    let known = [
+        ("KHR_draco_mesh_compression", "Draco 压缩未支持（阶段 D3）"),
+        ("data:application", "data URI 内嵌缓冲未支持"),
+        ("没有可用的顶点或索引", "内嵌缓冲为空导致顶点缺失"),
+        ("Unsupported extension", "扩展不支持"),
+        ("Missing data", "accessor 缺 bufferView"),
+    ];
+    for (needle, desc) in known {
+        if text.contains(needle) {
+            return desc.to_string();
+        }
+    }
+    format!("dump-asset 失败: {err}")
+}
+
+/// 抓取单个模型 × 单格式变体的截图 / GIF，返回一条记录。
+fn capture_variant(
+    root: &Path,
+    models_dir: &Path,
+    r1: &Path,
+    frames_dir: &Path,
+    model: &str,
+    variant: &str,
+    progress: (usize, usize),
+) -> ModelRecord {
+    eprintln!("[{}/{}] {}/{}", progress.0, progress.1, model, variant);
+    let dir = models_dir.join(model);
+    // 1. 找资产：在指定格式变体目录里找 glb/gltf
+    let vdir = dir.join(variant);
+    let asset = find_asset_in(&vdir);
+    let Some(asset) = asset else {
+        return ModelRecord {
+            model: model.to_string(),
+            variant: Some(variant.to_string()),
+            asset: None,
+            status: "skipped: no asset".into(),
+            note: Some("无 glb 也无 gltf".into()),
+            aabb: None,
+            camera: None,
+            gif: None,
+        };
+    };
+    let label = format!("{model}_{variant}");
+    let asset_rel = asset
+        .strip_prefix(root)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    let asset_arg = asset_rel.as_str();
+
+    // 2. dump-asset 读 AABB
+    let dump = run_r3e(root, &["--dump-asset", asset_arg], 60);
+    let skinned = dump
+        .as_ref()
+        .map(|l| l.contains("骨骼表:"))
+        .unwrap_or(false);
+    let (aabb, cam) = match dump.as_ref().ok().and_then(|l| parse_aabb(l)) {
+        Some(a) => {
+            let (c, sc) = normalize_transform(a);
+            let norm = [
+                (a[0] - c[0]) * sc,
+                (a[1] - c[1]) * sc,
+                (a[2] - c[2]) * sc,
+                (a[3] - c[0]) * sc,
+                (a[4] - c[1]) * sc,
+                (a[5] - c[2]) * sc,
+            ];
+            (a, camera_for_model(norm, false))
+        }
+        None => {
+            return ModelRecord {
+                model: model.to_string(),
+                variant: Some(variant.to_string()),
+                asset: Some(asset_rel),
+                status: "failed: aabb".into(),
+                note: Some({
+                    let err_text = format!("{:?}", dump.as_ref().err());
+                    failure_reason(dump.as_ref().ok().map(|s| s.as_str()), &err_text)
+                }),
+                aabb: None,
+                camera: None,
+                gif: None,
+            };
+        }
+    };
+
+    // 3. 生成场景
+    let (center, scale) = normalize_transform(aabb);
+    let scene_path = frames_dir.join(format!("_scene_{label}.json"));
+    if fs::write(
+        &scene_path,
+        scene_json(&label, asset_arg, cam, center, scale, skinned),
+    )
+    .is_err()
+    {
+        return ModelRecord {
+            model: model.to_string(),
+            variant: Some(variant.to_string()),
+            asset: Some(asset_rel),
+            status: "failed: scene".into(),
+            note: Some("写场景失败".into()),
+            aabb: Some(aabb),
+            camera: Some(cam),
+            gif: None,
+        };
+    }
+    let scene_rel = scene_path
+        .strip_prefix(root)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+
+    // 4. 静态截图。gif_scene_rel 记录 GIF 该用哪个场景：
+    // 平面/薄片模型正面被剔除时会走背面 fallback，GIF 必须同步用背面场景，
+    // 否则动画帧全空白（静态图靠 fallback 成功、GIF 却用正面场景的坑）。
+    let mut gif_scene_rel = scene_rel.clone();
+    let model_out = r1.join(model);
+    let _ = fs::create_dir_all(&model_out);
+    let png = model_out.join(format!("{label}.png"));
+    let _ = fs::remove_file(&png);
+    let size = format!("{}x{}", WIDTH, HEIGHT);
+    let cap = run_r3e(
+        root,
+        &[
+            &scene_rel,
+            "assets/quality/stage3/pbr_noop.rhai",
+            "--window-size",
+            &size,
+            "--capture-frame",
+            &png.to_string_lossy(),
+            "--capture-after",
+            "3",
+        ],
+        120,
+    );
+    let png_ok =
+        |p: &Path| p.is_file() && fs::metadata(p).map(|m| m.len() > 25000).unwrap_or(false);
+    let mut png_ok_flag = cap.is_ok() && png_ok(&png);
+    let mut note = if png_ok_flag {
+        None
+    } else {
+        eprintln!(
+            "  静态图失败: cam={:?} cap_err={:?} size={:?}",
+            cam,
+            cap.as_ref().err(),
+            fs::metadata(&png).ok().map(|m| m.len())
+        );
+        cap.err()
+            .or_else(|| Some("截图过小或缺失（疑似空白）".into()))
+    };
+
+    // Fallback：正面空白时（平面模型背面剔除），翻到 -z 侧重试一次。
+    if !png_ok_flag {
+        let (c, sc) = normalize_transform(aabb);
+        let norm = [
+            (aabb[0] - c[0]) * sc,
+            (aabb[1] - c[1]) * sc,
+            (aabb[2] - c[2]) * sc,
+            (aabb[3] - c[0]) * sc,
+            (aabb[4] - c[1]) * sc,
+            (aabb[5] - c[2]) * sc,
+        ];
+        let back_cam = camera_for_model(norm, true);
+        let back_scene = frames_dir.join(format!("_scene_back_{label}.json"));
+        if fs::write(
+            &back_scene,
+            scene_json(model, asset_arg, back_cam, center, scale, skinned),
+        )
+        .is_ok()
+        {
+            let back_rel = back_scene
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let retry = run_r3e(
+                root,
+                &[
+                    &back_rel,
+                    "assets/quality/stage3/pbr_noop.rhai",
+                    "--window-size",
+                    &size,
+                    "--capture-frame",
+                    &png.to_string_lossy(),
+                    "--capture-after",
+                    "3",
+                ],
+                120,
+            );
+            if retry.is_ok() && png_ok(&png) {
+                png_ok_flag = true;
+                note = Some("使用背面相机（平面模型正面被剔除）".into());
+                // GIF 也用背面场景，且此时不能删——后面 GIF 抓取还要读它。
+                gif_scene_rel = back_rel.clone();
+            } else {
+                let _ = fs::remove_file(&back_scene);
+            }
+        }
+    }
+
+    // 5. 动画 GIF
+    let mut gif_name = None;
+    if has_animations(&asset) && official_is_gif(&dir) {
+        let mut ok = true;
+        for i in 0..GIF_FRAMES {
+            let frame = frames_dir.join(format!("{label}_{i:03}.png"));
+            let _ = fs::remove_file(&frame);
+            let after = (3 + i * GIF_FRAME_STEP + 1).to_string();
+            let r = run_r3e(
+                root,
+                &[
+                    &gif_scene_rel,
+                    "assets/quality/stage3/pbr_noop.rhai",
+                    "--window-size",
+                    "640x360",
+                    "--capture-frame",
+                    &frame.to_string_lossy(),
+                    "--capture-after",
+                    &after,
+                ],
+                120,
+            );
+            // GIF 帧是 640x360（静态图 1280x720），体积约为 1/4；
+            // 阈值按该分辨率下调，避免把有效动画帧误判为空白。
+            let frame_ok = frame.is_file()
+                && fs::metadata(&frame)
+                    .map(|m| m.len() > 5000)
+                    .unwrap_or(false);
+            if r.is_err() || !frame_ok {
+                eprintln!(
+                    "  GIF 帧 {i} 失败: run={:?} frame_ok={} size={:?}",
+                    r.as_ref().err(),
+                    frame_ok,
+                    fs::metadata(&frame).ok().map(|m| m.len())
+                );
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            let gif = model_out.join(format!("{label}.gif"));
+            match make_gif(frames_dir, &label, &gif) {
+                Ok(()) => gif_name = Some(format!("{label}.gif")),
+                Err(e) => note = Some(format!("GIF 合成失败: {e}")),
+            }
+        } else {
+            note = Some("动画序列帧抓取失败".into());
+        }
+        // 清理序列帧（不入库）
+        for i in 0..GIF_FRAMES {
+            let _ = fs::remove_file(frames_dir.join(format!("{label}_{i:03}.png")));
+        }
+    }
+    let _ = fs::remove_file(&scene_path);
+    let _ = fs::remove_file(frames_dir.join(format!("_scene_back_{label}.json")));
+    if !png_ok_flag {
+        // 失败项不留空白 PNG，避免与成功产物混淆。
+        let _ = fs::remove_file(&png);
+    }
+
+    ModelRecord {
+        model: model.to_string(),
+        variant: Some(variant.to_string()),
+        asset: Some(asset_rel),
+        status: if png_ok_flag {
+            "success".into()
+        } else {
+            "failed: screenshot".into()
+        },
+        note,
+        aabb: Some(aabb),
+        camera: Some(cam),
+        gif: gif_name,
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let pilot = args
@@ -336,269 +660,35 @@ fn main() {
     }
 
     let mut records = BTreeMap::new();
-    for (idx, model) in models.iter().enumerate() {
-        eprintln!("[{}/{}] {}", idx + 1, models.len(), model);
-        let dir = models_dir.join(model);
-        // 1. 找资产：优先 glb，否则 gltf
-        let glb = fs::read_dir(dir.join("glTF-Binary")).ok().and_then(|rd| {
-            rd.filter_map(|e| e.ok())
-                .find(|e| e.path().extension().and_then(|x| x.to_str()) == Some("glb"))
-                .map(|e| e.path())
-        });
-        let gltf = fs::read_dir(dir.join("glTF")).ok().and_then(|rd| {
-            rd.filter_map(|e| e.ok())
-                .find(|e| e.path().extension().and_then(|x| x.to_str()) == Some("gltf"))
-                .map(|e| e.path())
-        });
-        let Some(asset) = glb.or(gltf) else {
+    for model in &models {
+        let variants = discover_variants(&models_dir.join(model));
+        if variants.is_empty() {
             records.insert(
-                model.clone(),
+                format!("{model}::none"),
                 ModelRecord {
                     model: model.clone(),
+                    variant: None,
                     asset: None,
                     status: "skipped: no asset".into(),
-                    note: Some("无 glb 也无 gltf".into()),
+                    note: Some("无任何格式变体资产".into()),
                     aabb: None,
                     camera: None,
                     gif: None,
                 },
             );
-            continue;
-        };
-        let asset_rel = asset
-            .strip_prefix(&root)
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
-        let asset_arg = asset_rel.as_str();
-
-        // 2. dump-asset 读 AABB
-        let dump = run_r3e(&root, &["--dump-asset", asset_arg], 60);
-        let skinned = dump
-            .as_ref()
-            .map(|l| l.contains("骨骼表:"))
-            .unwrap_or(false);
-        let (aabb, cam) = match dump.as_ref().ok().and_then(|l| parse_aabb(l)) {
-            Some(a) => {
-                let (c, sc) = normalize_transform(a);
-                let norm = [
-                    (a[0] - c[0]) * sc,
-                    (a[1] - c[1]) * sc,
-                    (a[2] - c[2]) * sc,
-                    (a[3] - c[0]) * sc,
-                    (a[4] - c[1]) * sc,
-                    (a[5] - c[2]) * sc,
-                ];
-                (a, camera_for_model(norm, false))
-            }
-            None => {
-                records.insert(
-                    model.clone(),
-                    ModelRecord {
-                        model: model.clone(),
-                        asset: Some(asset_rel),
-                        status: "failed: aabb".into(),
-                        note: Some(format!("dump-asset 失败或无 AABB: {:?}", dump.err())),
-                        aabb: None,
-                        camera: None,
-                        gif: None,
-                    },
-                );
-                continue;
-            }
-        };
-
-        // 3. 生成场景
-        let (center, scale) = normalize_transform(aabb);
-        let scene_path = frames_dir.join(format!("_scene_{model}.json"));
-        if fs::write(
-            &scene_path,
-            scene_json(model, asset_arg, cam, center, scale, skinned),
-        )
-        .is_err()
-        {
-            records.insert(
-                model.clone(),
-                ModelRecord {
-                    model: model.clone(),
-                    asset: Some(asset_rel),
-                    status: "failed: scene".into(),
-                    note: Some("写场景失败".into()),
-                    aabb: Some(aabb),
-                    camera: Some(cam),
-                    gif: None,
-                },
+        }
+        for (vi, variant) in variants.iter().enumerate() {
+            let rec = capture_variant(
+                &root,
+                &models_dir,
+                &r1,
+                &frames_dir,
+                model,
+                variant,
+                (vi + 1, variants.len()),
             );
-            continue;
+            records.insert(format!("{model}::{variant}"), rec);
         }
-        let scene_rel = scene_path
-            .strip_prefix(&root)
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
-
-        // 4. 静态截图。gif_scene_rel 记录 GIF 该用哪个场景：
-        // 平面/薄片模型正面被剔除时会走背面 fallback，GIF 必须同步用背面场景，
-        // 否则动画帧全空白（静态图靠 fallback 成功、GIF 却用正面场景的坑）。
-        let mut gif_scene_rel = scene_rel.clone();
-        let png = r1.join(format!("{model}.png"));
-        let _ = fs::remove_file(&png);
-        let size = format!("{}x{}", WIDTH, HEIGHT);
-        let cap = run_r3e(
-            &root,
-            &[
-                &scene_rel,
-                "assets/quality/stage3/pbr_noop.rhai",
-                "--window-size",
-                &size,
-                "--capture-frame",
-                &png.to_string_lossy(),
-                "--capture-after",
-                "3",
-            ],
-            120,
-        );
-        let png_ok =
-            |p: &Path| p.is_file() && fs::metadata(p).map(|m| m.len() > 25000).unwrap_or(false);
-        let mut png_ok_flag = cap.is_ok() && png_ok(&png);
-        let mut note = if png_ok_flag {
-            None
-        } else {
-            eprintln!(
-                "  静态图失败: cam={:?} cap_err={:?} size={:?}",
-                cam,
-                cap.as_ref().err(),
-                fs::metadata(&png).ok().map(|m| m.len())
-            );
-            cap.err()
-                .or_else(|| Some("截图过小或缺失（疑似空白）".into()))
-        };
-
-        // Fallback：正面空白时（平面模型背面剔除），翻到 -z 侧重试一次。
-        if !png_ok_flag {
-            let (c, sc) = normalize_transform(aabb);
-            let norm = [
-                (aabb[0] - c[0]) * sc,
-                (aabb[1] - c[1]) * sc,
-                (aabb[2] - c[2]) * sc,
-                (aabb[3] - c[0]) * sc,
-                (aabb[4] - c[1]) * sc,
-                (aabb[5] - c[2]) * sc,
-            ];
-            let back_cam = camera_for_model(norm, true);
-            let back_scene = frames_dir.join(format!("_scene_back_{model}.json"));
-            if fs::write(
-                &back_scene,
-                scene_json(model, asset_arg, back_cam, center, scale, skinned),
-            )
-            .is_ok()
-            {
-                let back_rel = back_scene
-                    .strip_prefix(&root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let retry = run_r3e(
-                    &root,
-                    &[
-                        &back_rel,
-                        "assets/quality/stage3/pbr_noop.rhai",
-                        "--window-size",
-                        &size,
-                        "--capture-frame",
-                        &png.to_string_lossy(),
-                        "--capture-after",
-                        "3",
-                    ],
-                    120,
-                );
-                if retry.is_ok() && png_ok(&png) {
-                    png_ok_flag = true;
-                    note = Some("使用背面相机（平面模型正面被剔除）".into());
-                    // GIF 也用背面场景，且此时不能删——后面 GIF 抓取还要读它。
-                    gif_scene_rel = back_rel.clone();
-                } else {
-                    let _ = fs::remove_file(&back_scene);
-                }
-            }
-        }
-
-        // 5. 动画 GIF
-        let mut gif_name = None;
-        if has_animations(&asset) && official_is_gif(&dir) {
-            let mut ok = true;
-            for i in 0..GIF_FRAMES {
-                let frame = frames_dir.join(format!("{model}_{i:03}.png"));
-                let _ = fs::remove_file(&frame);
-                let after = (3 + i * GIF_FRAME_STEP + 1).to_string();
-                let r = run_r3e(
-                    &root,
-                    &[
-                        &gif_scene_rel,
-                        "assets/quality/stage3/pbr_noop.rhai",
-                        "--window-size",
-                        "640x360",
-                        "--capture-frame",
-                        &frame.to_string_lossy(),
-                        "--capture-after",
-                        &after,
-                    ],
-                    120,
-                );
-                // GIF 帧是 640x360（静态图 1280x720），体积约为 1/4；
-                // 阈值按该分辨率下调，避免把有效动画帧误判为空白。
-                let frame_ok = frame.is_file()
-                    && fs::metadata(&frame)
-                        .map(|m| m.len() > 5000)
-                        .unwrap_or(false);
-                if r.is_err() || !frame_ok {
-                    eprintln!(
-                        "  GIF 帧 {i} 失败: run={:?} frame_ok={} size={:?}",
-                        r.as_ref().err(),
-                        frame_ok,
-                        fs::metadata(&frame).ok().map(|m| m.len())
-                    );
-                    ok = false;
-                    break;
-                }
-            }
-            if ok {
-                let gif = r1.join(format!("{model}.gif"));
-                match make_gif(&frames_dir, model, &gif) {
-                    Ok(()) => gif_name = Some(format!("{model}.gif")),
-                    Err(e) => note = Some(format!("GIF 合成失败: {e}")),
-                }
-            } else {
-                note = Some("动画序列帧抓取失败".into());
-            }
-            // 清理序列帧（不入库）
-            for i in 0..GIF_FRAMES {
-                let _ = fs::remove_file(frames_dir.join(format!("{model}_{i:03}.png")));
-            }
-        }
-        let _ = fs::remove_file(&scene_path);
-        let _ = fs::remove_file(frames_dir.join(format!("_scene_back_{model}.json")));
-        if !png_ok_flag {
-            // 失败项不留空白 PNG，避免与成功产物混淆。
-            let _ = fs::remove_file(&png);
-        }
-
-        records.insert(
-            model.clone(),
-            ModelRecord {
-                model: model.clone(),
-                asset: Some(asset_rel),
-                status: if png_ok_flag {
-                    "success".into()
-                } else {
-                    "failed: screenshot".into()
-                },
-                note,
-                aabb: Some(aabb),
-                camera: Some(cam),
-                gif: gif_name,
-            },
-        );
     }
 
     let manifest = r1.join("_manifest.json");
