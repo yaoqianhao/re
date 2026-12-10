@@ -11,6 +11,10 @@
 #   glTF-Sample-Assets/screenshot/R1/<模型>/<模型>_<格式>.png
 #   glTF-Sample-Assets/screenshot/R1/<模型>/<模型>_<格式>.gif   （仅官方标为 GIF 的资产）
 #   glTF-Sample-Assets/screenshot/R1/_manifest.json              （每条记录的 status/note/aabb/camera）
+#   glTF-Sample-Assets/screenshot/R1/_generated_files.txt        （本次生成文件绝对路径清单）
+#
+# 执行结束会在终端逐行打印所有生成文件的绝对路径（全量约 345 行），
+# 同时写入 _generated_files.txt 便于查阅/复制。
 #
 # 关键约定（脚本替你处理的历史坑）：
 #   1. r1_capture 硬编码调用 target/debug/r3e.exe —— 故先 build，否则跑出空结果
@@ -82,8 +86,10 @@ bad = sum(r["status"].startswith("failed") for r in recs)
 gifs = sum(r.get("gif") is not None for r in recs)
 print(f"变体总数 {len(recs)} | 成功 {ok} | GIF {gifs} | 失败 {bad} | 成功率 {100*ok/len(recs):.1f}%")
 
-# 逐条核对成功记录的文件确实存在——manifest 写成功但文件没落盘要抓出来
+# 逐条核对成功记录的文件确实存在——manifest 写成功但文件没落盘要抓出来，
+# 同时收集真实生成的文件绝对路径，执行结束时逐行打印。
 missing = []
+generated = []
 for r in recs:
     if r["status"] != "success":
         continue
@@ -96,6 +102,8 @@ for r in recs:
             continue
         if not f.is_file() or f.stat().st_size < 5000:
             missing.append(str(f))
+        else:
+            generated.append(f.resolve())
 if missing:
     print("错误：以下成功记录的文件缺失或过小：")
     for m in missing[:20]:
@@ -105,4 +113,12 @@ if missing:
 print("产物目录:", r1.resolve())
 models = sorted({r["model"] for r in recs})
 print(f"含 {len(models)} 个模型目录：{', '.join(models[:5])}" + (" ..." if len(models) > 5 else ""))
+
+# 生成文件清单落盘，便于全量模式下查阅（命令行逐行打印见下）
+listing = r1 / "_generated_files.txt"
+listing.write_text("\n".join(str(p) for p in generated) + "\n", encoding="utf-8")
+print(f"\n=== 生成文件（{len(generated)} 个，绝对路径）===")
+for p in generated:
+    print(p)
+print(f"\n清单已写入: {listing.resolve()}")
 PY
