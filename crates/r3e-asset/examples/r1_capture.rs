@@ -13,18 +13,21 @@
 //!
 //! 产物不入库（用户决策）；目录 screenshots/R1 若不存在自动创建。
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "r1_modules/geom.rs"]
+mod r1_geom;
+#[path = "r1_modules/parallel.rs"]
+mod r1_parallel;
+use r1_geom::*;
 
 use image::codecs::gif::{GifEncoder, Repeat};
 use image::{Delay, Frame};
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
-const MARGIN: f32 = 1.55;
-const FOV_DEG: f32 = 50.0;
 const GIF_FRAMES: u32 = 12;
 const GIF_DELAY_MS: u32 = 100;
 
@@ -58,7 +61,10 @@ fn repo_root() -> PathBuf {
 fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, String> {
     // stdout/stderr 直接落临时文件，避免 pipe + try_wait + wait_with_output
     // 在 Windows 上的死锁（84 网格模型输出 1194 行时 pipe 缓冲区满必现）。
-    let tmp = std::env::temp_dir().join(format!("r3e_r1_{}.log", std::process::id()));
+    // 并行抓帧时同一进程内多个线程同时调用，文件名必须唯一（不能用 PID）。
+    static LOG_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = LOG_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("r3e_r1_{}_{seq}.log", std::process::id()));
     let _ = fs::remove_file(&tmp);
     let log_file = fs::File::create(&tmp).map_err(|e| format!("建临时日志失败: {e}"))?;
     let err_file = log_file
@@ -117,118 +123,9 @@ fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, Stri
 const FIXED_DT: f32 = 1.0 / 60.0;
 
 /// 从 `--dump-asset` 报告读动画时长（取最长片段）。无动画返回 None。
-fn parse_anim_duration(log: &str) -> Option<f32> {
-    let mut max_dur = 0.0_f32;
-    let mut found = false;
-    for line in log.lines() {
-        let t = line.trim();
-        // 只认动画表行：`"Cube Animation"  3.00s  1 条轨道 / 181 关键帧`。
-        // 日志里其它 "2.50s"（颜色轨道）不是节点动画时长，不能混进来。
-        if !t.contains("条轨道") {
-            continue;
-        }
-        for tok in t.split_whitespace() {
-            if let Some(num) = tok.strip_suffix('s') {
-                if let Ok(v) = num.parse::<f32>() {
-                    if v > 0.0 {
-                        max_dur = max_dur.max(v);
-                        found = true;
-                    }
-                }
-            }
-        }
-    }
-    found.then_some(max_dur)
-}
-
-fn parse_aabb(log: &str) -> Option<[f32; 6]> {
-    let mut min = [f32::MAX; 3];
-    let mut max = [f32::MIN; 3];
-    let mut found = false;
-    for line in log.lines() {
-        let t = line.trim();
-        // AABB 行可能带 "尺寸: (...)" 后缀，只取第一个 ')' 之前的部分。
-        for (prefix, is_min) in [("AABB min: (", true), ("AABB max: (", false)] {
-            if let Some(rest) = t.strip_prefix(prefix) {
-                let coords = rest.split(')').next().unwrap_or(rest);
-                let nums: Vec<f32> = coords
-                    .split(',')
-                    .filter_map(|s| s.trim().parse().ok())
-                    .collect();
-                if nums.len() == 3 {
-                    for i in 0..3 {
-                        if is_min {
-                            min[i] = min[i].min(nums[i]);
-                        } else {
-                            max[i] = max[i].max(nums[i]);
-                        }
-                    }
-                    found = true;
-                }
-            }
-        }
-    }
-    if found && min.iter().all(|v| v.is_finite()) && max.iter().all(|v| v.is_finite()) {
-        Some([min[0], min[1], min[2], max[0], max[1], max[2]])
-    } else {
-        None
-    }
-}
-
 /// 相机：资产已被场景 assets 段归一化（中心归零、最大边=1），
 /// 视线沿最短轴（投影面积最大），轻微斜角避免单面剔除。
-fn camera_for_model(aabb: [f32; 6], back: bool) -> [f32; 7] {
-    let cx = (aabb[0] + aabb[3]) / 2.0;
-    let cy = (aabb[1] + aabb[4]) / 2.0;
-    let cz = (aabb[2] + aabb[5]) / 2.0;
-    let size = [aabb[3] - aabb[0], aabb[4] - aabb[1], aabb[5] - aabb[2]];
-    let min_edge = size.iter().cloned().fold(f32::INFINITY, f32::min);
-    let max_edge = size.iter().cloned().fold(0.0_f32, f32::max);
-    let near_cubic = max_edge / min_edge.max(1e-4) < 1.35;
-    let mut axis = 0;
-    for (i, v) in size.iter().enumerate().skip(1) {
-        if *v < size[axis] {
-            axis = i;
-        }
-    }
-    let mut proj = 0.0_f32;
-    for (i, v) in size.iter().enumerate() {
-        if i != axis {
-            proj = proj.max(*v);
-        }
-    }
-    proj = proj.max(1e-4);
-    let half_fov = (FOV_DEG * std::f32::consts::PI / 180.0) / 2.0;
-    let d = (proj / (2.0 * half_fov.tan()) * MARGIN).max(1.2);
-    let sign = if back { -1.0 } else { 1.0 };
-    let mut pos = [cx, cy, cz];
-    if near_cubic {
-        // 接近立方体：经典 3/4 视角（与官方 snapshot 一致）；
-        // 三轴相近时"最短轴"方向任意，俯视会丢失轮廓。
-        pos[0] += d * 0.55 * sign;
-        pos[1] += d * 0.35;
-        pos[2] += d * 0.85 * sign;
-    } else {
-        // 扁平/细长模型：沿最短轴看，投影面积最大。
-        pos[axis] += d * sign;
-        pos[(axis + 1) % 3] += d * 0.12;
-        pos[(axis + 2) % 3] += d * 0.08;
-    }
-    [pos[0], pos[1], pos[2], cx, cy, cz, FOV_DEG]
-}
-
 /// 把 AABB 中心归零、最大边归一到 1 所需的 scale 与平移。
-fn normalize_transform(aabb: [f32; 6]) -> ([f32; 3], f32) {
-    let cx = (aabb[0] + aabb[3]) / 2.0;
-    let cy = (aabb[1] + aabb[4]) / 2.0;
-    let cz = (aabb[2] + aabb[5]) / 2.0;
-    let max_edge = (aabb[3] - aabb[0])
-        .max(aabb[4] - aabb[1])
-        .max(aabb[5] - aabb[2])
-        .max(1e-4);
-    ([cx, cy, cz], 1.0 / max_edge)
-}
-
 fn has_animations(asset: &Path) -> bool {
     let Ok(bytes) = fs::read(asset) else {
         return false;
@@ -309,20 +206,6 @@ fn scene_json(
 
 /// 视线沿 Y 时 lookAt 的 up(+Y) 会退化 → 画面旋转（Z-up 人形模型躺倒）。
 /// 此时改用 +Z 作 up，让画面垂直方向对齐模型高度轴。
-fn camera_up(cam: [f32; 7], _skinned: bool) -> String {
-    let dy = (cam[1] - cam[4]).abs();
-    let dx = (cam[0] - cam[3]).abs();
-    let dz = (cam[2] - cam[5]).abs();
-    // glTF 导入已把 Z-up 资产统一到 Y-up（见 gltf_import::is_axis_convention），
-    // 角色视线沿 z（厚度轴）、up=+Y 即正视。仅当视线沿 y 时 up=+Y 退化，
-    // 才改用 -z 避免 lookAt 退化导致画面旋转。
-    if dy > dx && dy > dz {
-        "[0.0, 0.0, -1.0]".to_string()
-    } else {
-        "[0.0, 1.0, 0.0]".to_string()
-    }
-}
-
 fn make_gif(frames_dir: &Path, model: &str, out: &Path, delay_ms: u32) -> Result<(), String> {
     let mut frames: Vec<image::RgbaImage> = Vec::new();
     for i in 0..GIF_FRAMES {
@@ -725,10 +608,33 @@ fn main() {
         models.truncate(n);
     }
 
-    let mut records = BTreeMap::new();
+    // 并行抓帧：CPU 侧导入可重叠，GPU 渲染串行化——并发度取 min(核数, 4)。
+    let jobs: Vec<(String, String)> = models
+        .iter()
+        .flat_map(|m| {
+            discover_variants(&models_dir.join(m))
+                .into_iter()
+                .map(|v| (m.clone(), v))
+        })
+        .collect();
+    let parallel = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(4);
+    let mut records = r1_parallel::run_parallel(jobs, parallel, |model, variant, progress| {
+        capture_variant(
+            &root,
+            &models_dir,
+            &r1,
+            &frames_dir,
+            model,
+            variant,
+            progress,
+        )
+    });
+    // 无变体模型补 skipped 记录
     for model in &models {
-        let variants = discover_variants(&models_dir.join(model));
-        if variants.is_empty() {
+        if discover_variants(&models_dir.join(model)).is_empty() {
             records.insert(
                 format!("{model}::none"),
                 ModelRecord {
@@ -742,18 +648,6 @@ fn main() {
                     gif: None,
                 },
             );
-        }
-        for (vi, variant) in variants.iter().enumerate() {
-            let rec = capture_variant(
-                &root,
-                &models_dir,
-                &r1,
-                &frames_dir,
-                model,
-                variant,
-                (vi + 1, variants.len()),
-            );
-            records.insert(format!("{model}::{variant}"), rec);
         }
     }
 

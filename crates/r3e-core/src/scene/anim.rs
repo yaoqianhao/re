@@ -371,14 +371,31 @@ impl Scene {
     }
 
     /// 跳转到指定时间（秒）。超出片段范围时按循环/钳制规则处理。
+    ///
+    /// 同时同步同资产（同前缀）的 morph / 颜色轨道实例——三类轨道在
+    /// `asset_scene` 里共用 `AnimDecl`，跳相位必须一起跳，否则颜色与姿态错位。
     pub fn set_anim_time(&mut self, name: &str, time: f32) -> bool {
-        match self.anim_instance_mut(name) {
-            Some(inst) => {
-                inst.time = time;
-                true
-            }
-            None => false,
+        let prefix = {
+            let Some(inst) = self.anim_instance(name) else {
+                return false;
+            };
+            inst.name.rsplit_once('/').map(|(p, _)| p.to_string())
+        };
+        if let Some(inst) = self.anim_instance_mut(name) {
+            inst.time = time;
         }
+        let Some(prefix) = prefix else { return true };
+        for inst in &mut self.morph_anims {
+            if inst.name.starts_with(&format!("{prefix}/")) {
+                inst.time = time;
+            }
+        }
+        for inst in &mut self.color_anims {
+            if inst.name.starts_with(&format!("{prefix}/")) {
+                inst.time = time;
+            }
+        }
+        true
     }
 
     /// 查询播放时间（秒），未命中返回 `None`。
@@ -473,4 +490,54 @@ impl Scene {
     }
 
     // ---------- 加载 ----------
+}
+
+#[cfg(test)]
+mod anim_seek_tests {
+    use super::*;
+    use crate::{ColorKey, ColorTrack, MorphClip};
+
+    #[test]
+    fn set_anim_time_syncs_morph_and_color_tracks() {
+        let mut scene = Scene::default();
+        let clip = std::sync::Arc::new(AnimClip {
+            name: "Walk".into(),
+            duration: 3.0,
+            tracks: Vec::new(),
+        });
+        let mut inst = AnimInstance::new("Hero/Walk", clip);
+        inst.time = 0.0;
+        scene.add_anim_instance(inst);
+
+        scene.morph_anims.push(crate::anim::MorphAnimInstance {
+            name: "Hero/Walk".into(),
+            clip: std::sync::Arc::new(MorphClip::default()),
+            mesh_nodes: vec![Some(1)],
+            time: 0.0,
+            speed: 1.0,
+            looping: true,
+            playing: true,
+        });
+        scene.color_anims.push(crate::anim::ColorAnimInstance {
+            name: "Hero/material#0/baseColorFactor".into(),
+            track: std::sync::Arc::new(ColorTrack {
+                material_index: 0,
+                keys: vec![ColorKey {
+                    time: 0.0,
+                    color: [1.0; 4],
+                }],
+            }),
+            mesh_nodes: vec![Some(1)],
+            base_color: [1.0; 4],
+            time: 0.0,
+            speed: 1.0,
+            looping: true,
+            playing: true,
+        });
+
+        assert!(scene.set_anim_time("Hero/Walk", 1.25));
+        assert_eq!(scene.anim_instance("Hero/Walk").unwrap().time, 1.25);
+        assert_eq!(scene.morph_anims[0].time, 1.25);
+        assert_eq!(scene.color_anims[0].time, 1.25);
+    }
 }
