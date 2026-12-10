@@ -43,6 +43,10 @@ pub struct CameraDesc {
     pub target: Option<[f32; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fov: Option<f32>,
+    /// 相机上方向。缺省 +Y；俯视（视线沿 Y）时必须显式给非平行轴，
+    /// 否则 lookAt 退化、画面旋转成任意角度（Z-up 人形模型会躺倒）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<[f32; 3]>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]

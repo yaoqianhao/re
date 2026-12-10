@@ -31,6 +31,12 @@ impl Scene {
             if let Some(f) = cam.fov {
                 scene.camera.fov_deg = f;
             }
+            if let Some(u) = cam.up {
+                let up = Vec3::from(u);
+                if up.length_squared() > 1e-8 {
+                    scene.camera.up = up.normalize();
+                }
+            }
         }
         if let Some(l) = file.light {
             if let Some(d) = l.direction {
@@ -187,6 +193,12 @@ impl Scene {
                 position: Some(self.camera.position.to_array()),
                 target: Some(self.camera.target.to_array()),
                 fov: Some(self.camera.fov_deg),
+                // 缺省 +Y 不写，保证旧场景 roundtrip 逐位不变（golden 不漂移）
+                up: if (self.camera.up - Vec3::Y).length_squared() > 1e-8 {
+                    Some(self.camera.up.to_array())
+                } else {
+                    None
+                },
             }),
             light: Some(self.light_desc()),
             environment: self.environment.map(|e| e.sanitized()),

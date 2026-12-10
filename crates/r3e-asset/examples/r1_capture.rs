@@ -219,7 +219,14 @@ fn official_is_gif(model_dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7], center: [f32; 3], scale: f32) -> String {
+fn scene_json(
+    model: &str,
+    asset_rel: &str,
+    cam: [f32; 7],
+    center: [f32; 3],
+    scale: f32,
+    skinned: bool,
+) -> String {
     let f = |v: f32| format!("{v:.6}");
     // 阶段 A4：用场景 assets 段整体归一化 + spawn 全部网格。
     // 相机基于归一化后的 AABB（最大边=1），避免极小/极大尺度模型被裁剪。
@@ -238,7 +245,7 @@ fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7], center: [f32; 3], sca
     format!(
         r#"{{
  "name": "R1 {model}",
- "camera": {{ "position": [{}, {}, {}], "target": [{}, {}, {}], "fov": {} }},
+ "camera": {{ "position": [{}, {}, {}], "target": [{}, {}, {}], "fov": {}, "up": {} }},
  "light": {{ "direction": [0.3, 1.0, 0.4], "color": [1.0, 0.97, 0.94], "intensity": 1.5, "ambient": [0.3, 0.3, 0.34] }},
  "environment": {{ "skyZenith": [0.35,0.45,0.65], "skyHorizon": [0.6,0.62,0.68], "ground": [0.2,0.18,0.16], "intensity": 1.0 }},
  "background": [0.08, 0.1, 0.15, 1.0],
@@ -252,7 +259,23 @@ fn scene_json(model: &str, asset_rel: &str, cam: [f32; 7], center: [f32; 3], sca
         f(cam[4]),
         f(cam[5]),
         f(cam[6]),
+        camera_up(cam, skinned),
     )
+}
+
+/// 视线沿 Y 时 lookAt 的 up(+Y) 会退化 → 画面旋转（Z-up 人形模型躺倒）。
+/// 此时改用 +Z 作 up，让画面垂直方向对齐模型高度轴。
+fn camera_up(cam: [f32; 7], skinned: bool) -> String {
+    let dy = (cam[1] - cam[4]).abs();
+    let dx = (cam[0] - cam[3]).abs();
+    let dz = (cam[2] - cam[5]).abs();
+    if skinned || (dy > dx && dy > dz) {
+        // 蒙皮角色（glTF 多为 Z-up 约定，身高沿 z）：up 对齐 -z 才能站正；
+        // 或者视线沿 y 时 up=+Y 退化，也改用 -z。
+        "[0.0, 0.0, -1.0]".to_string()
+    } else {
+        "[0.0, 1.0, 0.0]".to_string()
+    }
 }
 
 fn make_gif(frames_dir: &Path, model: &str, out: &Path) -> Result<(), String> {
@@ -351,6 +374,10 @@ fn main() {
 
         // 2. dump-asset 读 AABB
         let dump = run_r3e(&root, &["--dump-asset", asset_arg], 60);
+        let skinned = dump
+            .as_ref()
+            .map(|l| l.contains("骨骼表:"))
+            .unwrap_or(false);
         let (aabb, cam) = match dump.as_ref().ok().and_then(|l| parse_aabb(l)) {
             Some(a) => {
                 let (c, sc) = normalize_transform(a);
@@ -386,7 +413,7 @@ fn main() {
         let scene_path = frames_dir.join(format!("_scene_{model}.json"));
         if fs::write(
             &scene_path,
-            scene_json(model, asset_arg, cam, center, scale),
+            scene_json(model, asset_arg, cam, center, scale, skinned),
         )
         .is_err()
         {
@@ -462,7 +489,7 @@ fn main() {
             let back_scene = frames_dir.join(format!("_scene_back_{model}.json"));
             if fs::write(
                 &back_scene,
-                scene_json(model, asset_arg, back_cam, center, scale),
+                scene_json(model, asset_arg, back_cam, center, scale, skinned),
             )
             .is_ok()
             {

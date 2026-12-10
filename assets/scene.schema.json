@@ -368,6 +368,19 @@
             "array",
             "null"
           ]
+        },
+        "up": {
+          "description": "相机上方向。缺省 +Y；俯视（视线沿 Y）时必须显式给非平行轴，\n否则 lookAt 退化、画面旋转成任意角度（Z-up 人形模型会躺倒）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": "object"
