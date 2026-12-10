@@ -232,8 +232,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         let bytes = match buffer.source() {
             gltf::buffer::Source::Bin => gltf.blob.clone().unwrap_or_default(),
             gltf::buffer::Source::Uri(uri) if uri.starts_with("data:") => {
-                log::warn!("glTF: base64 data URI 缓冲区不支持，按空缓冲处理");
-                Vec::new()
+                crate::gltf_data_uri::decode_buffer_uri(uri)
             }
             gltf::buffer::Source::Uri(uri) => {
                 let file = base_dir.join(uri);

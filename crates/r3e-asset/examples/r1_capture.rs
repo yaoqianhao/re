@@ -99,10 +99,17 @@ fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, Stri
     match status.code() {
         Some(0) => Ok(log),
         Some(2) => Err("渲染器不可用（无 GPU）".to_string()),
-        other => Err(format!(
-            "r3e 退出码 {other:?}: {}",
-            &log[log.len().min(log.len().saturating_sub(500))..]
-        )),
+        other => {
+            // 按字节切尾部会切进 UTF-8 多字节字符中间（中文日志必现 panic），
+            // 用 char_indices 回退到安全边界。
+            let tail_start = log.len().saturating_sub(500);
+            let safe_start = log
+                .char_indices()
+                .map(|(i, _)| i)
+                .find(|&i| i >= tail_start)
+                .unwrap_or(log.len());
+            Err(format!("r3e 退出码 {other:?}: {}", &log[safe_start..]))
+        }
     }
 }
 
