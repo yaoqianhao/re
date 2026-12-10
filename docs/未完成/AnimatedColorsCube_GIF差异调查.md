@@ -195,3 +195,35 @@ verify / clippy / lint-size 全绿。
 
 **结果**：全量 R1 耗时 **14分53秒 → 4分42秒**（3.2x）；345 变体 / 313 成功 /
 32 GIF / 32 失败与基线完全一致，无 GPU 竞争导致的失败。verify / clippy / lint-size 全绿。
+
+
+---
+
+## 11. R1 三个视觉问题修复（2026-12-10 晚）
+
+用户报告 SimpleSkin GIF 空白、PotOfCoals 视角异常、PotOfCoalsAnimationPointer
+视角异常且无 GIF。逐个定位并修复（提交 `fix(r1): three visual regressions`）：
+
+1. **SimpleSkin GIF 空白**：第一层用 `anim.time` 重建每帧场景时，用了主相机 `cam`，
+   而静态 PNG 走了背面 fallback（平面模型正面被剔除）。修复：`gif_cam` 随
+   `gif_scene_rel` 一起在 fallback 时更新，GIF 帧沿用背面相机。
+   验证：GIF 首帧与静态 PNG 一致（灰白平面）。
+
+2. **PotOfCoals 俯视**：AABB 是扁圆盘（X=Z=0.08, Y=0.049），`camera_for_model`
+   把短轴当平面轴、沿 Y 正对看 → 俯视锅口。修复：新增 disc-like 判定
+   （两长轴相近、第三轴明显短），与 near-cubic 共用 3/4 斜视分支。
+   验证：能看到锅侧面与 logo，与官方视角类型一致。
+
+3. **PotOfCoalsAnimationPointer 无 GIF**：metadata.json 的 screenshot 指向 jpg，
+   官方动画 GIF 另存在 screenshot 目录。修复：`official_is_gif` 除 metadata
+   判定外，也接受 screenshot 目录下任意 .gif（仍有 `has_animations` 守卫）。
+   验证：生成 GIF。
+
+**全量**：345 变体 / 313 成功 / 32 失败不变；GIF 数 32→42（新增 5 个有动画
+但官方 GIF 另存的模型：AnimationPointerUVs / CommercialRefrigerator /
+IridescentDishWithOlives / MorphStressTest / PotOfCoalsAnimationPointer）。
+
+**遗留**：PotOfCoalsAnimationPointer 的 GIF 内容仍是静态的——它的两个
+KHR_animation_pointer 通道指向 `KHR_texture_transform/rotation`（纹理旋转），
+当前解析器只支持 baseColorFactor。引擎有 uv_rotation 基础设施但尚未接
+pointer 动画。这属于新的能力扩展，不在本次三问题范围。
