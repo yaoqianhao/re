@@ -178,3 +178,20 @@ verify 十门绿 + clippy + lint-size + golden 未漂移。
 
 比引入 fixed-dt 之前的 17 分钟还快——因为连原本的 4 帧步进也省掉了。
 verify / clippy / lint-size 全绿。
+
+
+---
+
+## 10. 优化第二层落地（2026-12-10 晚）
+
+按优化方向第二层执行，提交 `perf(r1): parallel capture across variants`：
+
+- **并行抓帧**：主循环改为 scoped threads + 工作队列，4 路并发处理 `(model, variant)`；
+  CPU 侧资产导入/纹理解码可重叠，GPU 渲染串行化故并发度封顶 4。
+- **日志文件名**：`run_r3e` 临时日志改用原子计数器（原先按 PID，多线程会撞名）。
+- **文件拆分**：`r1_capture.rs` 拆出 `r1_modules/{parallel,geom}.rs`，满足 lint-size。
+- **correctness fix**：`Scene::set_anim_time` 原先只设节点动画时间，现同步同前缀
+  morph / color 轨道（加单测），跳相位时三类动画保持一致。
+
+**结果**：全量 R1 耗时 **14分53秒 → 4分42秒**（3.2x）；345 变体 / 313 成功 /
+32 GIF / 32 失败与基线完全一致，无 GPU 竞争导致的失败。verify / clippy / lint-size 全绿。
