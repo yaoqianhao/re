@@ -309,7 +309,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     // ---- 动画 ----
     let animations = import_animations(&document, &nodes, &buffers, &path_of);
     let morph_animations = gltf_anim::import_morph_animations(&document, &node_mesh, &buffers);
-
+    let color_animations = crate::gltf_color_anim::import_color_tracks(&document, &buffers);
     Ok(AssetEntry {
         id,
         source_path: display,
@@ -319,6 +319,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         nodes,
         animations,
         morph_animations,
+        color_animations,
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),

@@ -29,6 +29,7 @@ use thiserror::Error;
 
 pub mod air_import;
 pub(crate) mod gltf_axes;
+pub(crate) mod gltf_color_anim;
 pub(crate) mod gltf_data_uri;
 pub mod gltf_import;
 pub(crate) mod gltf_instancing;
@@ -489,6 +490,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         nodes,
         animations,
         morph_animations: Vec::new(),
+        color_animations: Vec::new(),
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),

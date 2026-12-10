@@ -22,6 +22,18 @@ pub(super) fn import_animations(
         let mut per_node: HashMap<usize, Channels> = HashMap::new();
 
         for channel in animation.channels() {
+            // KHR_animation_pointer 颜色通道的 output 是 VEC4 RGBA，
+            // gltf crate 会按占位 TRS(VEC3) 读它而断言失败——必须在此提前跳过，
+            // 颜色轨道由 gltf_color_anim 单独解析。
+            if channel
+                .extras()
+                .as_ref()
+                .and_then(|e| serde_json::from_str::<serde_json::Value>(e.get()).ok())
+                .and_then(|v| v.get("_r3e_color_pointer").cloned())
+                .is_some()
+            {
+                continue;
+            }
             let target = channel.target();
             let node = target.node();
             let reader =

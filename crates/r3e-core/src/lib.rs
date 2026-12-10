@@ -14,6 +14,7 @@ pub mod blend_space;
 pub mod camera;
 pub mod character;
 pub mod cmd_spec;
+pub mod color_anim;
 pub mod edge;
 pub mod env;
 pub mod envmap;
@@ -184,6 +185,7 @@ pub use volumetric_fog::{
 // 「模板未注册」报错前缀：上层（runtime / script / editor-host）要按它分流
 // Conflict 与 Invalid，不能自己去 contains 中文字面量。定义在 `scene::prefab`，
 // 那里是 `Scene` 的实例化实现，前缀由它签出（E02 判据⑪），这里只是转出来。
+pub use color_anim::{ColorKey, ColorTrack};
 pub use edge::EdgeSettings;
 pub use material_anim::{
     channel_bases, mdex_channel_cpu, mdex_triggered_time_cpu, mdex_wave_cpu, ChannelDecl,

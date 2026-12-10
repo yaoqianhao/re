@@ -49,40 +49,69 @@ fn map_json(bytes: &[u8], f: impl FnOnce(&mut Value) -> usize) -> Result<Option<
         .map_err(|e| format!("序列化修复后的 glTF 失败: {e}"))
 }
 
-/// 剔除 KHR_animation_pointer 通道。本引擎不实现材质/可见性动画，
-/// 且 gltf-json 的 Target.node 必需 + Property 仅四值，无法反序列化。
+/// 让 KHR_animation_pointer 通道可被 gltf-json 反序列化。
+///
+/// gltf-json 的 `Target.node` 必需、`Property` 仅四值，"pointer" 通道无法解析。
+/// 这里给这类通道补 `node:0 / path:"translation"` 占位，**保留扩展字段**——
+/// 导入器靠 `target.extension_value("KHR_animation_pointer")` 识别真实意图，
+/// 从 sampler 的 accessor 直接读 RGBA 关键帧（见 gltf_anim::import_color_tracks）。
 fn repair_pointer_targets(root: &mut Value) -> usize {
     let Some(animations) = root.get_mut("animations").and_then(|v| v.as_array_mut()) else {
         return 0;
     };
-    let mut removed = 0usize;
+    let mut repaired = 0usize;
     for anim in animations.iter_mut() {
         let Some(channels) = anim.get_mut("channels").and_then(|v| v.as_array_mut()) else {
             continue;
         };
-        channels.retain(|channel| {
-            let target = channel.get("target");
+        for channel in channels.iter_mut() {
+            let Some(target) = channel.get_mut("target").and_then(|v| v.as_object_mut()) else {
+                continue;
+            };
             let is_pointer = target
-                .and_then(|t| t.get("path"))
+                .get("path")
                 .and_then(|v| v.as_str())
                 .map(|s| s == "pointer")
                 .unwrap_or(false);
             let has_ext = target
-                .and_then(|t| t.get("extensions"))
+                .get("extensions")
                 .and_then(|v| v.get("KHR_animation_pointer"))
                 .and_then(|v| v.get("pointer"))
                 .is_some();
-            let drop = is_pointer || has_ext;
-            if drop {
-                removed += 1;
+            if !is_pointer && !has_ext {
+                continue;
             }
-            !drop
-        });
+            // 取出 pointer 字符串，编码进 extras（gltf runtime 可从 Channel::extras 读）。
+            let pointer = target
+                .get("extensions")
+                .and_then(|v| v.get("KHR_animation_pointer"))
+                .and_then(|v| v.get("pointer"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("/materials/0/pbrMetallicRoughness/baseColorFactor")
+                .to_string();
+            // 占位字段：path 改成合法四值之一，node 补 0；扩展保留（未认识不报错）。
+            target.insert("path".into(), Value::String("translation".into()));
+            if !target.contains_key("node") {
+                target.insert("node".into(), Value::from(0u64));
+            }
+            // extras 写提示，导入器据此走颜色轨道解析而非 TRS。
+            let extras = channel
+                .as_object_mut()
+                .unwrap()
+                .entry("extras")
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            if let Some(obj) = extras.as_object_mut() {
+                obj.insert("_r3e_color_pointer".into(), Value::String(pointer));
+            }
+            repaired += 1;
+        }
     }
-    if removed > 0 {
-        log::info!("glTF: 剔除 {removed} 个 KHR_animation_pointer 通道（本引擎不支持该动画类型）");
+    if repaired > 0 {
+        log::info!(
+            "glTF: 保留 {repaired} 个 KHR_animation_pointer 通道（改为占位 TRS，扩展字段保留）"
+        );
     }
-    removed
+    repaired
 }
 
 /// 把 EXT_texture_webp 的 source 提升为标准 texture.source。

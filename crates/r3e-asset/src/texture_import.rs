@@ -113,6 +113,7 @@ pub fn import_texture(
         nodes: Vec::new(),
         animations: Vec::new(),
         morph_animations: Vec::new(),
+        color_animations: Vec::new(),
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),
