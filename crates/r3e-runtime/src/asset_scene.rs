@@ -634,6 +634,10 @@ pub(crate) fn spawn_asset_anim(
         log::info!("骨架可视化: `{prefix}` 共 {markers} 个标记方块");
     }
 
+    // 动画声明（起始时间/速度/循环/播放）对节点、morph、颜色三类轨道统一生效。
+    // 之前只用在节点实例上，morph/color 硬编码 0.0 —— 跳相位时会与节点动画错位。
+    let decl = spec.anim.clone().unwrap_or_default();
+
     // glTF morph 权重动画：注册运行期实例，由 Scene::update_animations 逐帧采样写回。
     if !entry.morph_animations.is_empty() {
         let mesh_nodes_by_index: Vec<Option<r3e_core::NodeId>> = (0..entry.meshes.len())
@@ -648,10 +652,10 @@ pub(crate) fn spawn_asset_anim(
                 name: name.clone(),
                 clip: std::sync::Arc::new(clip.clone()),
                 mesh_nodes: mesh_nodes_by_index.clone(),
-                time: 0.0,
-                speed: 1.0,
-                looping: true,
-                playing: true,
+                time: decl.time.unwrap_or(0.0),
+                speed: decl.speed.unwrap_or(1.0),
+                looping: decl.looping.unwrap_or(true),
+                playing: decl.play.unwrap_or(true),
             });
             log::info!(
                 "morph 动画实例 `{name}`：{} 条权重轨 / {:.2}s",
@@ -661,7 +665,7 @@ pub(crate) fn spawn_asset_anim(
         }
     }
 
-    crate::asset_color_anim::register_color_anims(scene, entry, mesh_nodes, &prefix);
+    crate::asset_color_anim::register_color_anims(scene, entry, mesh_nodes, &prefix, &decl);
 
     // 把该资产的全部片段登记到场景，供脚本 `set_anim_clip` 切换（idle → run → atk）
     for anim in &entry.animations {
@@ -671,7 +675,6 @@ pub(crate) fn spawn_asset_anim(
     }
 
     // 选片段：声明里的 clip（大小写不敏感）优先，否则第一个
-    let decl = spec.anim.clone().unwrap_or_default();
     let clip = match decl
         .clip
         .as_deref()

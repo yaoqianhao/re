@@ -26,7 +26,6 @@ const HEIGHT: u32 = 720;
 const MARGIN: f32 = 1.55;
 const FOV_DEG: f32 = 50.0;
 const GIF_FRAMES: u32 = 12;
-const GIF_FRAME_STEP: u32 = 4;
 const GIF_DELAY_MS: u32 = 100;
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -265,6 +264,7 @@ fn scene_json(
     center: [f32; 3],
     scale: f32,
     skinned: bool,
+    anim_time: Option<f32>,
 ) -> String {
     let f = |v: f32| format!("{v:.6}");
     // 阶段 A4：用场景 assets 段整体归一化 + spawn 全部网格。
@@ -272,8 +272,13 @@ fn scene_json(
     let asset_abs = std::fs::canonicalize(asset_rel)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_else(|_| asset_rel.to_string());
+    // GIF 抓帧用 anim.time 直接跳相位并冻结（play=false）：
+    // 每帧独立场景、固定 capture-after 3，避免长动画逐帧推进导致的巨量渲染。
+    let anim = anim_time
+        .map(|t| format!(r#", "anim": {{ "time": {}, "play": false }}"#, f(t)))
+        .unwrap_or_default();
     let assets = format!(
-        r#"{{ "path": "{asset_abs}", "scale": [{}, {}, {}], "position": [{}, {}, {}], "spawn": true }}"#,
+        r#"{{ "path": "{asset_abs}", "scale": [{}, {}, {}], "position": [{}, {}, {}], "spawn": true{anim} }}"#,
         f(scale),
         f(scale),
         f(scale),
@@ -480,7 +485,7 @@ fn capture_variant(
     let scene_path = frames_dir.join(format!("_scene_{label}.json"));
     if fs::write(
         &scene_path,
-        scene_json(&label, asset_arg, cam, center, scale, skinned),
+        scene_json(&label, asset_arg, cam, center, scale, skinned, None),
     )
     .is_err()
     {
@@ -555,7 +560,7 @@ fn capture_variant(
         let back_scene = frames_dir.join(format!("_scene_back_{label}.json"));
         if fs::write(
             &back_scene,
-            scene_json(model, asset_arg, back_cam, center, scale, skinned),
+            scene_json(model, asset_arg, back_cam, center, scale, skinned, None),
         )
         .is_ok()
         {
@@ -592,12 +597,9 @@ fn capture_variant(
     // 5. 动画 GIF
     let mut gif_name = None;
     if has_animations(&asset) && official_is_gif(&dir) {
-        // 有明确时长时按「完整周期 / 帧数」推抓帧间隔，让 GIF 覆盖整个动画
-        // （此前固定 4 帧间隔只覆盖前 ~0.7s，颜色/位移动画看不到后半段）。
+        // 每帧用 anim.time 直接跳到目标相位并冻结（play=false），固定抓第 3 帧。
+        // 不再逐帧推进到越来越大的 after —— 那是全量 17→41 分钟的根源。
         let duration = dump.as_ref().ok().and_then(|d| parse_anim_duration(d));
-        let step_frames = duration
-            .map(|d| ((d / (GIF_FRAMES - 1) as f32 / FIXED_DT).round() as u32).max(1))
-            .unwrap_or(GIF_FRAME_STEP);
         let gif_delay_ms = duration
             .map(|d| ((d / GIF_FRAMES as f32) * 1000.0).round() as u32)
             .unwrap_or(GIF_DELAY_MS);
@@ -605,18 +607,34 @@ fn capture_variant(
         for i in 0..GIF_FRAMES {
             let frame = frames_dir.join(format!("{label}_{i:03}.png"));
             let _ = fs::remove_file(&frame);
-            let after = (3 + i * step_frames + 1).to_string();
+            // 有时长则按周期等分相位并冻结；无时长回退原场景（仍能抓首帧）。
+            let scene_for_frame: std::borrow::Cow<str> = if let Some(d) = duration {
+                let t = d * i as f32 / GIF_FRAMES as f32;
+                let p = frames_dir.join(format!("_scene_gif_{label}_{i:03}.json"));
+                if fs::write(
+                    &p,
+                    scene_json(&label, asset_arg, cam, center, scale, skinned, Some(t)),
+                )
+                .is_err()
+                {
+                    ok = false;
+                    break;
+                }
+                std::borrow::Cow::Owned(p.to_string_lossy().into_owned())
+            } else {
+                std::borrow::Cow::Borrowed(gif_scene_rel.as_str())
+            };
             let r = run_r3e(
                 root,
                 &[
-                    &gif_scene_rel,
+                    &scene_for_frame,
                     "assets/quality/stage3/pbr_noop.rhai",
                     "--window-size",
                     "640x360",
                     "--capture-frame",
                     &frame.to_string_lossy(),
                     "--capture-after",
-                    &after,
+                    "3",
                     "--fixed-dt",
                     &format!("{FIXED_DT:.8}"),
                 ],
@@ -648,9 +666,10 @@ fn capture_variant(
         } else {
             note = Some("动画序列帧抓取失败".into());
         }
-        // 清理序列帧（不入库）
+        // 清理序列帧与逐帧场景（不入库）
         for i in 0..GIF_FRAMES {
             let _ = fs::remove_file(frames_dir.join(format!("{label}_{i:03}.png")));
+            let _ = fs::remove_file(frames_dir.join(format!("_scene_gif_{label}_{i:03}.json")));
         }
     }
     let _ = fs::remove_file(&scene_path);

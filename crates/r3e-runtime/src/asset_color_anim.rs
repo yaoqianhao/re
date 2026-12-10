@@ -4,7 +4,7 @@
 //! 按材质下标找到挂载该材质的网格节点，逐帧采样后写回节点 color
 //! （渲染侧把 node.color 乘进 base color，故实例记录材质静态色用于抵消）。
 
-use r3e_core::{NodeId, Scene};
+use r3e_core::{AnimDecl, NodeId, Scene};
 
 /// 为一次资产实例注册全部颜色动画轨道。
 pub(crate) fn register_color_anims(
@@ -12,6 +12,7 @@ pub(crate) fn register_color_anims(
     entry: &r3e_asset::AssetEntry,
     mesh_nodes: &[NodeId],
     prefix: &str,
+    decl: &AnimDecl,
 ) {
     if entry.color_animations.is_empty() {
         return;
@@ -38,10 +39,10 @@ pub(crate) fn register_color_anims(
             track: std::sync::Arc::new(track.clone()),
             mesh_nodes: nodes_for_mat,
             base_color,
-            time: 0.0,
-            speed: 1.0,
-            looping: true,
-            playing: true,
+            time: decl.time.unwrap_or(0.0),
+            speed: decl.speed.unwrap_or(1.0),
+            looping: decl.looping.unwrap_or(true),
+            playing: decl.play.unwrap_or(true),
         });
         log::info!(
             "材质颜色动画实例 `{name}`：{} 关键帧 / {:.2}s",
