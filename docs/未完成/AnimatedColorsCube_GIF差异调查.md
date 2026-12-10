@@ -258,3 +258,34 @@ thickness 纹理）在 R1 渲染中是纯黑色、纹理不可见，所以即使
 volume 材质的纹理未显示），不是动画链路故障。emissive 导入补齐后，
 HotCoals 的自发光数据已正确进入渲染管线，但官方的红色热辉光仍需要
 额外的后处理/色调映射支持。
+
+
+---
+
+## 13. 透射变体 bug 修复（2026-12-10 深夜，用户选"1"）
+
+用户选择深入修复透射路径。根因链：
+- `frame.rs` 的 `has_transmission` 只看场景材质表 → glTF 资产自带
+  `KHR_materials_transmission`（HeatDome）永远不触发 backface 厚度 pass
+  与背景快照 → 折射采样到黑 → 玻璃罩画成黑色盖住红热煤炭。
+- 直接把资产材质纳入判定后崩溃：`signed bind group layout`——backface
+  深度 pass 用主 pipeline（group1 layout 0..14）却绑了变体材质的 bind
+  group（含 binding 15+）。
+
+修复（`fix(render): include asset-material transmission in backface pass`）：
+- `MeshCache::has_asset_transmission`：扫描已上传网格分区的资产材质
+- `frame.rs`：场景材质 OR 资产材质触发透射 pass（保留 g6 契约要求的
+  源码字符串 `m.extras.transmission > 0.0`）
+- backface pass 改绑**默认材质**（`keep_default_material=true`）：深度 pass
+  只需要几何，不需要任何贴图；这是修复崩溃的关键
+
+**验证**：PotOfCoalsAnimationPointer 玻璃罩变透明、能看到煤炭表面波纹；
+GIF 12 帧中 30949/230400 像素有变化（之前 0）→ **动画真正可见了**。
+全量 345/313/42GIF/32失败不变，耗时 5m57s。verify/clippy/lint-size 全绿。
+
+**注意**：`cargo test --workspace` 在高并发下偶发 rustc LTO ICE
+（STATUS_STACK_BUFFER_OVERRUN），用 `CARGO_BUILD_JOBS=1` 稳定通过——
+这是工具链问题，与代码无关。
+
+**剩余视觉差异**：煤炭红色仍偏暗（官方更红热）。可能来自 emissive 强度
+与视角（R1 用背面相机，logo 镜像），属于进一步的调色/取景优化，非功能缺陷。
