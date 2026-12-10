@@ -2,7 +2,7 @@
 
 > 日期：2026-12-10
 > 触发：用户报告 R1 生成的 GIF 与官方 `Models/AnimatedColorsCube/screenshot/` 下的 GIF 有区别
-> 结论：**颜色动画通道 `KHR_animation_pointer` 未实现**——官方立方体会变色，项目版本只有位移、颜色恒为红。
+> 结论（已解决）：差异来自颜色动画通道 `KHR_animation_pointer` 未实现；现已完整实现，R1 GIF 与官方一致（上方方块红→绿变色）。
 
 ---
 
@@ -102,3 +102,27 @@ match (target.property(), outputs) {
 | 官方 GIF | `glTF-Sample-Assets/Models/AnimatedColorsCube/screenshot/screenshot.gif` |
 | R1 GIF | `glTF-Sample-Assets/screenshot/R1/AnimatedColorsCube/AnimatedColorsCube_glTF.gif` |
 | 源 glTF | `glTF-Sample-Assets/Models/AnimatedColorsCube/glTF-Binary/AnimatedColorsCube.glb` |
+
+
+---
+
+## 7. 解决状态（2026-12-10 实施）
+
+已完整实现 KHR_animation_pointer 的 baseColorFactor 动画，分两次提交：
+
+1. **导入侧**（`feat(asset): parse KHR_animation_pointer baseColorFactor`）
+   - `r3e-core/src/color_anim.rs`：`ColorTrack`/`ColorKey`，线性 RGBA 采样
+   - `gltf_color_anim.rs`：从通道 extras 读 pointer 路径，直接读 VEC4 accessor 关键帧
+   - `gltf_strict_repair`：不再剔除 pointer 通道，改为占位 TRS + extras 提示
+     （gltf-json 无法表示 pointer 通道；不处理会触发 VEC3/VEC4 断言 panic）
+   - `AssetEntry::color_animations`；gltf 开启 `extras` feature
+
+2. **运行时**（`feat(runtime): apply KHR_animation_pointer color tracks to mesh nodes`）
+   - `ColorAnimInstance`（core/anim.rs）+ `Scene::color_anims`
+   - `update_animations` 逐帧采样，除掉材质静态色后写回 `node.color`
+     （渲染侧本就把 node.color 乘进 base color，除掉即得动画绝对值）
+   - `asset_color_anim.rs`：按材质下标找网格节点并注册实例
+
+**验证**：AnimatedColorsCube 导入解析 151 关键帧 / 2.5s；R1 GIF 第 0 帧上方红、
+第 6 帧上方绿，与官方截图一致；全量 R1 345 变体 313 成功 / 32 GIF 无回归；
+verify 十门绿 + clippy + lint-size + golden 未漂移。
