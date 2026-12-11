@@ -44,6 +44,27 @@ const ACES_C: f32 = 2.43;
 const ACES_D: f32 = 0.59;
 const ACES_E: f32 = 0.14;
 
+// AgX（Blender / iolite minimal）：输入/输出矩阵为行主序，等价 core::postfx::AGX_INSET/OUTSET。
+const AGX_INSET_0: vec3<f32> = vec3<f32>(0.842479062253094, 0.0784335999999992, 0.0792237451477643);
+const AGX_INSET_1: vec3<f32> = vec3<f32>(0.0423282422610123, 0.878468636469772, 0.0791661274605434);
+const AGX_INSET_2: vec3<f32> = vec3<f32>(0.0423756549057051, 0.0784336, 0.879142973793104);
+const AGX_OUTSET_0: vec3<f32> = vec3<f32>(1.19687900512017, -0.0980208811401368, -0.0990297440797205);
+const AGX_OUTSET_1: vec3<f32> = vec3<f32>(-0.0528968517574562, 1.15190312990417, -0.0989611768448433);
+const AGX_OUTSET_2: vec3<f32> = vec3<f32>(-0.0529716355144438, -0.0980434501171241, 1.15107367264116);
+const AGX_MIN_EV: f32 = -12.47393;
+const AGX_MAX_EV: f32 = 4.026069;
+
+fn agx_mul(r0: vec3<f32>, r1: vec3<f32>, r2: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(r0, v), dot(r1, v), dot(r2, v));
+}
+
+fn agx_contrast(x: vec3<f32>) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return (x4 * x2) * 15.5 - (x4 * x) * 40.14 + x4 * 31.96
+        - (x2 * x) * 6.868 + x2 * 0.4298 + x * 0.1191 - vec3<f32>(0.00232);
+}
+
 // FXAA 双阈值：绝对 1/32 压暗部噪点，相对 1/8 避免把亮区渐变当边缘。
 const FXAA_EDGE_THRESHOLD_MIN: f32 = 0.03125;
 const FXAA_EDGE_THRESHOLD_RELATIVE: f32 = 0.125;
@@ -99,7 +120,7 @@ fn bright_pass(color: vec3<f32>, threshold: f32, knee: f32) -> vec3<f32> {
 }
 
 /// 曝光 + 色调映射，与 `core::postfx::tonemap(expose(..), mode)` 等价。
-/// `tonemap`: 0 = clamp / 1 = Reinhard / 2 = ACES。
+/// `tonemap`: 0=clamp / 1=Reinhard / 2=ACES / 3=PBR Neutral / 4=AgX。
 fn tonemap_color(color: vec3<f32>, exposure_scale: f32, mode: u32) -> vec3<f32> {
     let c = max(color, vec3<f32>(0.0)) * exposure_scale;
     if (mode == 1u) {
@@ -109,6 +130,31 @@ fn tonemap_color(color: vec3<f32>, exposure_scale: f32, mode: u32) -> vec3<f32> 
         let num = c * (vec3<f32>(ACES_A) * c + vec3<f32>(ACES_B));
         let den = c * (vec3<f32>(ACES_C) * c + vec3<f32>(ACES_D)) + vec3<f32>(ACES_E);
         return clamp(num / den, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if (mode == 3u) {
+        // PBR Neutral：与 core::postfx::tonemap_neutral 同源。
+        let start_compression = 0.8 - 0.04;
+        let x = min(c.r, min(c.g, c.b));
+        let offset = select(0.04, x - 6.25 * x * x, x < 0.08);
+        var col = c - vec3<f32>(offset);
+        let peak = max(col.r, max(col.g, col.b));
+        if (peak < start_compression) {
+            return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        let d = 1.0 - start_compression;
+        let new_peak = 1.0 - d * d / (peak + d - start_compression);
+        col = col * (new_peak / peak);
+        let desaturation = 0.15;
+        let g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
+        return clamp(mix(col, vec3<f32>(new_peak), g), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if (mode == 4u) {
+        // AgX：inset → log2 编码 → sigmoid → outset。输出线性，sRGB 编码交给 target。
+        var v = agx_mul(AGX_INSET_0, AGX_INSET_1, AGX_INSET_2, c);
+        v = clamp(log2(max(v, vec3<f32>(1e-10))), vec3<f32>(AGX_MIN_EV), vec3<f32>(AGX_MAX_EV));
+        v = (v - vec3<f32>(AGX_MIN_EV)) / (AGX_MAX_EV - AGX_MIN_EV);
+        v = agx_contrast(v);
+        return clamp(agx_mul(AGX_OUTSET_0, AGX_OUTSET_1, AGX_OUTSET_2, v), vec3<f32>(0.0), vec3<f32>(1.0));
     }
     // clamp：8 位 sRGB 目标上超过 1.0 的部分本来就会被切平，参考实现保持一致
     return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));

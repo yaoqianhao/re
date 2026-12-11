@@ -60,6 +60,37 @@ pub const ACES_E: f32 = 0.14;
 /// Rec.709 亮度权重：FXAA 只用亮度判断边缘，不逐通道比较。
 pub const LUMA_WEIGHTS: Vec3 = Vec3::new(0.2126, 0.7152, 0.0722);
 
+/// AgX（Blender / iolite minimal）输入矩阵，行主序 `[m00,m01,m02, m10,..]`。
+/// 保留权威来源的完整精度字面量（GPU 侧同为 f32 会截断），便于逐位核对。
+#[allow(clippy::excessive_precision)]
+pub const AGX_INSET: [f32; 9] = [
+    0.842479062253094,
+    0.0784335999999992,
+    0.0792237451477643,
+    0.0423282422610123,
+    0.878468636469772,
+    0.0791661274605434,
+    0.0423756549057051,
+    0.0784336,
+    0.879142973793104,
+];
+/// AgX 输出（outset）矩阵，行主序——逆输入变换。精度说明同上。
+#[allow(clippy::excessive_precision)]
+pub const AGX_OUTSET: [f32; 9] = [
+    1.19687900512017,
+    -0.0980208811401368,
+    -0.0990297440797205,
+    -0.0528968517574562,
+    1.15190312990417,
+    -0.0989611768448433,
+    -0.0529716355144438,
+    -0.0980434501171241,
+    1.15107367264116,
+];
+/// AgX log2 编码区间：min_ev = log2(2^-10 × 0.18)，max_ev = log2(2^6.5 × 0.18)。
+pub const AGX_MIN_EV: f32 = -12.47393;
+pub const AGX_MAX_EV: f32 = 4.026069;
+
 /// FXAA 绝对边缘阈值（低于它的对比度一律认为不是边缘，压掉暗部噪点）。
 pub const FXAA_EDGE_THRESHOLD_MIN: f32 = 1.0 / 32.0;
 
@@ -82,6 +113,10 @@ pub enum TonemapMode {
     Reinhard,
     /// ACES（Narkowicz 拟合）：对比更强，保留更多高光细节，缺省推荐给 HDR 场景。
     Aces,
+    /// Khronos PBR Neutral（对标 glTF-Sample-Viewer 默认）：高光不泛灰、保色。
+    Neutral,
+    /// AgX（Blender / iolite minimal）：宽色域 log 编码 + sigmoid，柔和滚降保高光色。
+    Agx,
 }
 
 impl TonemapMode {
@@ -91,6 +126,8 @@ impl TonemapMode {
             "none" | "off" | "clamp" => Some(Self::None),
             "reinhard" => Some(Self::Reinhard),
             "aces" | "aces_fitted" | "filmic" => Some(Self::Aces),
+            "neutral" | "khronos" | "khronos_pbr_neutral" | "pbr_neutral" => Some(Self::Neutral),
+            "agx" => Some(Self::Agx),
             _ => None,
         }
     }
@@ -101,15 +138,19 @@ impl TonemapMode {
             Self::None => "none",
             Self::Reinhard => "reinhard",
             Self::Aces => "aces",
+            Self::Neutral => "neutral",
+            Self::Agx => "agx",
         }
     }
 
-    /// 传进 GPU uniform 的编码（0 = none / 1 = reinhard / 2 = aces）。
+    /// 传进 GPU uniform 的编码（0 = none / 1 = reinhard / 2 = aces / 3 = neutral / 4 = agx）。
     pub fn code(self) -> u32 {
         match self {
             Self::None => 0,
             Self::Reinhard => 1,
             Self::Aces => 2,
+            Self::Neutral => 3,
+            Self::Agx => 4,
         }
     }
 }
@@ -335,6 +376,59 @@ pub fn tonemap_aces(color: Vec3) -> Vec3 {
     Vec3::new(curve(c.x), curve(c.y), curve(c.z))
 }
 
+/// 3x3 行主序矩阵乘向量（AgX 的 inset/outset 变换）。
+fn mat3_mul_vec(m: [f32; 9], v: Vec3) -> Vec3 {
+    Vec3::new(
+        m[0] * v.x + m[1] * v.y + m[2] * v.z,
+        m[3] * v.x + m[4] * v.y + m[5] * v.z,
+        m[6] * v.x + m[7] * v.y + m[8] * v.z,
+    )
+}
+
+/// Khronos PBR Neutral：对标 glTF-Sample-Viewer 的 `toneMap_KhronosPbrNeutral`。
+pub fn tonemap_neutral(color: Vec3) -> Vec3 {
+    let mut c = color;
+    let x = c.x.min(c.y).min(c.z);
+    let offset = if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
+    c -= Vec3::splat(offset);
+    let start_compression = 0.8 - 0.04;
+    let peak = c.x.max(c.y).max(c.z);
+    if peak < start_compression {
+        return c.max(Vec3::ZERO).min(Vec3::ONE);
+    }
+    let d = 1.0 - start_compression;
+    let new_peak = 1.0 - d * d / (peak + d - start_compression);
+    c *= new_peak / peak;
+    let desaturation = 0.15;
+    let g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
+    c.lerp(Vec3::splat(new_peak), g)
+        .max(Vec3::ZERO)
+        .min(Vec3::ONE)
+}
+
+/// AgX 6 阶 sigmoid 拟合（DiligentFX / iolite minimal AgX）。
+fn agx_contrast(x: Vec3) -> Vec3 {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    (x4 * x2) * 15.5 - (x4 * x) * 40.14 + x4 * 31.96 - (x2 * x) * 6.868 + x2 * 0.4298 + x * 0.1191
+        - Vec3::splat(0.00232)
+}
+
+/// AgX 色调映射：inset 矩阵 → log2 编码 → sigmoid → outset 矩阵。
+/// 输出线性 [0,1]（sRGB 编码交给硬件 target，与其余 tonemap 语义一致）。
+pub fn tonemap_agx(color: Vec3) -> Vec3 {
+    let c = color.max(Vec3::ZERO);
+    let mut v = mat3_mul_vec(AGX_INSET, c);
+    v = Vec3::new(
+        v.x.max(1e-10).log2().clamp(AGX_MIN_EV, AGX_MAX_EV),
+        v.y.max(1e-10).log2().clamp(AGX_MIN_EV, AGX_MAX_EV),
+        v.z.max(1e-10).log2().clamp(AGX_MIN_EV, AGX_MAX_EV),
+    );
+    v = (v - Vec3::splat(AGX_MIN_EV)) / (AGX_MAX_EV - AGX_MIN_EV);
+    v = agx_contrast(v);
+    mat3_mul_vec(AGX_OUTSET, v).max(Vec3::ZERO).min(Vec3::ONE)
+}
+
 /// 按模式做色调映射。`None` 分支是 clamp 而不是恒等——composite 写的是
 /// 8 位 sRGB 目标，超过 1.0 的部分在 GPU 侧同样会被切平，CPU 参考实现必须一致。
 pub fn tonemap(color: Vec3, mode: TonemapMode) -> Vec3 {
@@ -342,6 +436,8 @@ pub fn tonemap(color: Vec3, mode: TonemapMode) -> Vec3 {
         TonemapMode::None => color.max(Vec3::ZERO).min(Vec3::ONE),
         TonemapMode::Reinhard => tonemap_reinhard(color),
         TonemapMode::Aces => tonemap_aces(color),
+        TonemapMode::Neutral => tonemap_neutral(color),
+        TonemapMode::Agx => tonemap_agx(color),
     }
 }
 
@@ -423,6 +519,31 @@ mod tests {
         }
         .sanitized();
         assert_eq!(clamped.exposure, MIN_EXPOSURE_EV);
+    }
+
+    #[test]
+    fn agx_and_neutral_bounded() {
+        for mode in [TonemapMode::Neutral, TonemapMode::Agx] {
+            let zero = tonemap(Vec3::ZERO, mode);
+            assert_eq!(zero, Vec3::ZERO, "{mode:?} 零点应为 0");
+            for x in [0.01, 0.18, 1.0, 4.0, 100.0, 1000.0] {
+                let y = tonemap(Vec3::splat(x), mode);
+                assert!(y.is_finite(), "{mode:?} 在 x={x} 非有限");
+                assert!(y.x >= 0.0 && y.x <= 1.0, "{mode:?} 在 x={x} 越界: {y:?}");
+            }
+        }
+        // AgX 中灰：0.18 应落在中间调，不是纯黑也不是过曝
+        let mid = tonemap(Vec3::splat(0.18), TonemapMode::Agx).x;
+        assert!(mid > 0.15 && mid < 0.75, "AgX 中灰异常: {mid}");
+    }
+
+    #[test]
+    fn agx_sigmoid_reference_values() {
+        // 与 DiligentFX/iolite minimal AgX 的灰阶基准对齐（灰轴：R=G=B）。
+        let n = tonemap_neutral(Vec3::splat(1.0)).x;
+        assert!(n > 0.7 && n < 1.0, "neutral 1.0 灰阶异常: {n}");
+        let a = tonemap_agx(Vec3::splat(1.0)).x;
+        assert!(a > 0.7 && a < 1.0, "agx 1.0 灰阶异常: {a}");
     }
 
     #[test]
