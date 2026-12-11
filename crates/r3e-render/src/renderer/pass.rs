@@ -35,8 +35,8 @@ impl Renderer {
         let stride = std::mem::size_of::<InstanceRaw>() as u64;
         let mut draw_calls = 0u32;
         let mut instances = 0u32;
-        // 当前已绑定的 pipeline 是否为变体（None=主 pipeline）；避免重复 set。
-        let mut current_variant: Option<VariantKey> = None;
+        // 当前已绑定的 pipeline 状态：(变体 key, 是否双面)；避免重复 set。
+        let mut current_state: (Option<VariantKey>, bool) = (None, false);
         let main_pipeline = if transparent {
             &self.transparent_pipeline
         } else {
@@ -85,6 +85,12 @@ impl Renderer {
                 } else {
                     None
                 };
+                // 双面不透明材质走 cull=None 管线；透明管线本身已 cull=None，无需再切。
+                // depth-only pass（keep_default_material）统一用默认材质，也不切双面。
+                let double_sided = !transparent
+                    && !keep_default_material
+                    && material.double_sided
+                    && want.is_none();
                 // 阶段 C：点/线图元强制走专用 pipeline（无扩展贴图变体概念）。
                 // depth-only pass（shadow/prepass）的目标格式与 HDR 管线不兼容，
                 // 那里沿用主 pipeline 的默认行为，不切非三角管线。
@@ -99,10 +105,11 @@ impl Renderer {
                 } else {
                     None
                 };
-                if nontri.is_some() || want != current_variant {
+                if nontri.is_some() || (want, double_sided) != current_state {
                     let pipe = match nontri {
                         Some(p) => p,
                         None => match want {
+                            None if double_sided => &self.double_sided_pipeline,
                             None => main_pipeline,
                             Some(vk) => {
                                 let variant = if transparent {
@@ -118,7 +125,7 @@ impl Renderer {
                         },
                     };
                     pass.set_pipeline(pipe);
-                    current_variant = want;
+                    current_state = (want, double_sided);
                 }
                 pass.set_bind_group(1, &material.bind_group, &[]);
                 // 实例区间必须与 `set_vertex_buffer(1, ..range..)` 的区间一致：

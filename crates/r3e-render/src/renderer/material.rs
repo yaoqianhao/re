@@ -30,6 +30,8 @@ pub(crate) struct GpuMaterial {
     pub(crate) triggers: [f32; 12],
     /// 当前 GPU 已写入的 uv 旋转（uniform offset 352 起 vec4 的 z 分量）。
     pub(crate) uv_rotation: f32,
+    /// 双面材质：draw 时切到不写剔除的双面管线。
+    pub(crate) double_sided: bool,
 }
 
 /// 材质缓存：材质键 → bind group；贴图按 `(资产, 贴图下标)` 单独缓存，避免重复上传。
@@ -464,6 +466,8 @@ impl MaterialCache {
         // 非场景材质（Default / Asset / Surface）mask=0 → 不参与名过滤。
         let mut uniform = uniform;
         uniform.uv_transform[3] = scene_material.map(|m| m.reflect_mask()).unwrap_or(0) as f32;
+        // 双面标志写 alpha.w 保留位（0 = 单面，1 = 双面）：shader 据此翻转背面法线。
+        uniform.alpha[3] = if data.double_sided { 1.0 } else { 0.0 };
         // 扩展贴图挂载标志：资产材质从 MaterialData 解析，场景材质暂无扩展贴图 → 全 0。
         uniform.ext_map_flags = ext_map_flags;
         // PBR-5~8：扩展参数优先取场景材质 key（场景 JSON 的 materials[].extras），
@@ -617,6 +621,7 @@ impl MaterialCache {
                 _uniform: buffer,
                 channels: new_channels.unwrap_or([[0.0; 4]; 12]),
                 triggers: new_triggers.unwrap_or([f32::MIN; 12]),
+                double_sided: data.double_sided,
             },
         );
     }

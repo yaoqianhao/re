@@ -781,6 +781,7 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             emissive_factor: [0.0, 0.0, 0.0],
             emissive_texture: None,
             uv_rotation: 0.0,
+            double_sided: material.double_sided,
             metallic: material.metallic,
             roughness: material.roughness,
             textures: Vec::new(),

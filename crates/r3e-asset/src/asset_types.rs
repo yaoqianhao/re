@@ -61,6 +61,8 @@ pub struct MaterialInfo {
     /// glTF `alphaMode=MASK` 的裁剪阈值；`0` = 关闭（缺省）。
     /// FBX / AIR 无此语义，恒 `0` 保证旧资产逐像素一致。
     pub alpha_cutoff: f32,
+    /// glTF `doubleSided` / FBX `double sided`：双面材质不剔除背面。缺省 false 零迁移。
+    pub double_sided: bool,
     /// glTF `KHR_materials_*` 扩展解析出的 PBR 参数（缺省中性，旧资产零迁移）。
     pub pbr_extras: r3e_core::scene_material::PbrExtras,
     /// 扩展贴图槽：transmission / thickness / anisotropy / clearcoat（各一个）。

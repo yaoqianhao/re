@@ -110,6 +110,7 @@ pub(super) fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path
         emissive_factor: [0.0, 0.0, 0.0],
         emissive_texture: None,
         uv_rotation: 0.0,
+        double_sided: false,
         metallic: map_scalar(&pbr.metalness).clamp(0.0, 1.0),
         roughness: map_scalar(&pbr.roughness).clamp(0.0, 1.0),
         textures: extract_textures(mat, base_dir),

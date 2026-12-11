@@ -5,6 +5,7 @@
 
 mod backend;
 mod buffers;
+mod double_sided_pipeline;
 mod frame;
 mod init;
 mod instancing;

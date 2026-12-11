@@ -1369,8 +1369,11 @@ fn tangent_basis(geometric_n: vec3<f32>, world_tangent: vec3<f32>, handedness: f
 }
 
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let geometric_n = normalize(in.world_normal);
+fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    // 双面材质（u_material.alpha.w > 0.5）渲染背面时翻转法线，
+    // 否则背面按正面光照会得到错误的明暗。单面路径背面被剔除，永远不受影响。
+    let facing_sign = select(-1.0, 1.0, front_facing || u_material.alpha.w < 0.5);
+    let geometric_n = normalize(in.world_normal) * facing_sign;
     // 扩展 S4-A：平铺 uv。倍率为 (1,1) 时 `uv_tiled == in.uv`（逐像素相同），
     // 倍率不为 1 时所有贴图采样一起平铺 —— 只平铺部分贴图会让法线与底色错位。
     // 采样器走 Repeat：平铺后 uv 会超出 0..1，ClampToEdge 会把边缘拉成条带。

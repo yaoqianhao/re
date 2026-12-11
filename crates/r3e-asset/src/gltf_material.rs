@@ -40,6 +40,7 @@ pub(super) fn import_materials(
             uv_rotation: 0.0,
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
+            double_sided: material.double_sided(),
             textures: Vec::new(),
             base_color_texture: None,
             normal_texture: None,

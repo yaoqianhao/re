@@ -147,3 +147,26 @@ fn opaque_and_blend_leave_cutoff_disabled() {
         );
     }
 }
+
+#[test]
+fn double_sided_true_reads_from_gltf() {
+    let path = write_glb(
+        &fixture_dir("double_sided_true"),
+        r#", "doubleSided": true"#,
+    );
+    let entry = import_glb(&path).expect("导入 glb 失败");
+    assert!(
+        entry.materials[0].double_sided,
+        "glTF doubleSided=true 必须贯通到 MaterialInfo"
+    );
+}
+
+#[test]
+fn double_sided_absent_defaults_false() {
+    let path = write_glb(&fixture_dir("double_sided_absent"), "");
+    let entry = import_glb(&path).expect("导入 glb 失败");
+    assert!(
+        !entry.materials[0].double_sided,
+        "glTF 缺省 doubleSided=false（零迁移）"
+    );
+}

@@ -453,6 +453,7 @@ impl SceneMaterialDecl {
             uv_scale: self.uv_scale,
             parallax_strength: self.parallax_strength,
             alpha_cutoff: self.alpha_cutoff,
+            double_sided: false,
         }
     }
 

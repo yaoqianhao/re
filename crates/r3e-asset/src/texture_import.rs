@@ -216,6 +216,7 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         parallax_strength: 0.0,
         // alphaTest 阈值由 glTF alphaMode=MASK 提供，其余格式恒 0。
         alpha_cutoff: info.alpha_cutoff,
+        double_sided: info.double_sided,
     }
 }
 

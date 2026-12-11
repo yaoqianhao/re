@@ -41,6 +41,9 @@ pub struct Renderer {
     pub(crate) config: wgpu::SurfaceConfiguration,
     pub(crate) size: (u32, u32),
     pub(crate) pipeline: wgpu::RenderPipeline,
+    /// 双面不透明管线：与 `pipeline` 逐字段一致，唯独 `cull_mode = None`。
+    /// 供 glTF `doubleSided=true` 的材质使用；背面法线由 shader 按 alpha.w 翻转。
+    pub(crate) double_sided_pipeline: wgpu::RenderPipeline,
     /// 阶段 C：非三角图元 pipeline（PointList / LineList）。
     /// 与主管线同 shader/layout，只有 topology 与 cull_mode 不同。
     pub(crate) point_pipeline: wgpu::RenderPipeline,

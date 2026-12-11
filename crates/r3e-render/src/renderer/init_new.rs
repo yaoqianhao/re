@@ -477,6 +477,13 @@ impl Renderer {
             cache: None,
         });
 
+        // 双面不透明管线（构造逻辑见 double_sided_pipeline.rs）。
+        let double_sided_pipeline = super::double_sided_pipeline::create_double_sided_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+        );
+
         // 阶段 C：点/线图元 pipeline（构造逻辑见 nontri_pipeline.rs）。
         let point_pipeline = super::nontri_pipeline::create_nontri_pipeline(
             &device,
@@ -659,6 +666,7 @@ impl Renderer {
             pipeline,
             point_pipeline,
             line_pipeline,
+            double_sided_pipeline,
             variant_pipelines: crate::renderer::variant_pipelines::VariantPipelines::new(
                 &camera_layout,
                 &joint_layout,

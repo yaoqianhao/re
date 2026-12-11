@@ -371,6 +371,8 @@ pub struct MaterialData {
     /// 关闭时底色贴图的 alpha 完全不参与，逐像素与旧版一致。透传到
     /// `MaterialUniform::alpha.x`（96B uniform 的第六个 vec4）。
     pub alpha_cutoff: f32,
+    /// 双面材质：关闭背面剔除，背面法线在着色器翻转。缺省 false 零迁移。
+    pub double_sided: bool,
 }
 
 impl Default for MaterialData {
@@ -398,6 +400,7 @@ impl Default for MaterialData {
             uv_scale: [1.0, 1.0],
             parallax_strength: 0.0,
             alpha_cutoff: 0.0,
+            double_sided: false,
         }
     }
 }
