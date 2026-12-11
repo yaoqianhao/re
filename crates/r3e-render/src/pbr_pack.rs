@@ -1,0 +1,108 @@
+//! 材质 uniform 的打包辅助：MDEX 通道表（D1/D2）与 KHR_texture_transform 槽位表。
+//!
+//! 从 `pbr.rs` 拆出：该文件已经贴着 lint-size 的 800 行门禁，而这两块
+//! 都是「把 core 的描述塞进定长数组」的机械映射，与 `MaterialUniform`
+//! 的字段声明没有耦合，独立成文件更好读。
+
+use crate::pbr::MaterialUniform;
+
+/// 把场景材质的动画声明打包成 12 个通道（D1；D2+ 接线时用）。
+///
+/// 通道缺省全部 `(base=0, amp=0, speed=0, phase=0)`：
+/// `amp=0 && speed=0` 时 shader 的 `mdex_channel` 直接返回 base，零迁移。
+pub fn pack_channels(animations: &r3e_core::MaterialAnimations) -> [[f32; 4]; 12] {
+    let a = animations;
+    let mut out = [[0.0_f32; 4]; 12];
+    let slots: [Option<r3e_core::ChannelDecl>; 12] = [
+        a.emissive,
+        a.metallic,
+        a.roughness,
+        a.alpha,
+        a.rim,
+        a.rim_power,
+        a.dissolve,
+        a.dissolve_softness,
+        a.uv_u,
+        a.uv_v,
+        a.parallax,
+        a.tint_hue,
+    ];
+    // D1：base 暂为 0（D2 接线时改为对应静态参数值），通道关闭时恒等于 0。
+    for (dst, decl) in out.iter_mut().zip(slots) {
+        if let Some(d) = decl {
+            *dst = d.pack(0.0);
+        }
+    }
+    out
+}
+
+/// D2 接线版：把动画声明打包成 12 通道，base 取自各槽对应的静态参数值。
+///
+/// 通道关闭（amp=0 && speed=0）时 `mdex_channel` 直接返回 base —— 与未接通道
+/// 的旧画面逐像素一致，这是 D2 的零迁移保证。
+pub fn pack_channels_with_base(
+    animations: &r3e_core::MaterialAnimations,
+    decl: &r3e_core::SceneMaterialDecl,
+) -> [[f32; 4]; 12] {
+    let a = animations;
+    // D6：base 表由 core 提供，编辑器曲线预览取同一张表，避免两处口径分叉。
+    let bases = r3e_core::channel_bases(decl);
+    let decls: [Option<r3e_core::ChannelDecl>; 12] = [
+        a.emissive,
+        a.metallic,
+        a.roughness,
+        a.alpha,
+        a.rim,
+        a.rim_power,
+        a.dissolve,
+        a.dissolve_softness,
+        a.uv_u,
+        a.uv_v,
+        a.parallax,
+        a.tint_hue,
+    ];
+    let mut out = [[0.0_f32; 4]; 12];
+    for (i, (dst, decl_opt)) in out.iter_mut().zip(decls).enumerate() {
+        *dst = match decl_opt {
+            Some(d) => d.pack(bases[i]),
+            None => [bases[i], 0.0, 0.0, 0.0],
+        };
+    }
+    out
+}
+
+impl MaterialUniform {
+    /// 全恒等的槽位表：每个槽位 `(offset=0, rotation=0, 未挂载)` + `(scale=1,1)`。
+    ///
+    /// scale 显式写 1 而不是 0：挂载标志为 0 时着色器根本不看它，但保留真实
+    /// 数值能让抓帧/日志里读到的 uniform 是自解释的，不会误导后来者。
+    pub(crate) const fn identity_slot_uv() -> [[f32; 4]; 2 * r3e_core::UV_SLOT_COUNT] {
+        let mut out = [[0.0_f32; 4]; 2 * r3e_core::UV_SLOT_COUNT];
+        let mut slot = 0;
+        while slot < r3e_core::UV_SLOT_COUNT {
+            out[2 * slot + 1] = [1.0, 1.0, 0.0, 0.0];
+            slot += 1;
+        }
+        out
+    }
+
+    /// 写入逐贴图槽位的 `KHR_texture_transform`（offset / scale / rotation）。
+    ///
+    /// 恒等槽位写成挂载标志 0 —— 着色器直通返回原 uv，旧资产采样坐标逐位不变。
+    /// 每个字段都过一遍 [`r3e_core::UvTransform::sanitized`]，与导入层同口径。
+    pub fn with_slot_uv(
+        mut self,
+        slot_uv: &[r3e_core::UvTransform; r3e_core::UV_SLOT_COUNT],
+    ) -> Self {
+        self.tex_uv = Self::identity_slot_uv();
+        for (slot, transform) in slot_uv.iter().enumerate() {
+            let t = transform.sanitized();
+            if t.is_identity() {
+                continue;
+            }
+            self.tex_uv[2 * slot] = [t.offset[0], t.offset[1], t.rotation, 1.0];
+            self.tex_uv[2 * slot + 1] = [t.scale[0], t.scale[1], 0.0, 0.0];
+        }
+        self
+    }
+}

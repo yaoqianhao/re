@@ -15,8 +15,12 @@ use bytemuck::{Pod, Zeroable};
 use r3e_core::mesh::MaterialData;
 use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 
+// 通道打包与槽位表打包已拆到 `pbr_pack.rs`（本文件贴着 800 行门禁）。
+// 转发导出保持 `r3e_render::pbr::pack_channels*` 这条既有路径不变。
+pub use crate::pbr_pack::{pack_channels, pack_channels_with_base};
+
 /// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关 + uv 缩放 + alpha 裁剪
-/// + 换边 + 12 通道动态表 + 12 槽触发时刻。368 字节，16 字节对齐。
+/// + 换边 + 12 通道动态表 + 12 槽触发时刻 + 逐槽位 UV 变换。736 字节，16 字节对齐。
 ///
 /// 布局必须与 `shader.wgsl` 的 `Material` 结构逐字段一致：
 ///
@@ -32,8 +36,14 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 ///     channels:   array<vec4<f32>, 12>, // offset 112  MDEX 动态通道，不进 key
 ///     triggers:   array<vec4<f32>, 3>,  // offset 304  D5 一次性触发时刻（12 f32）
 ///     uv_transform: vec4<f32>,         // offset 352  G2 uv 变换（offset.xy + rotation）
+///     // … pbr_extras ~ pbr_extras6 / ext_map_flags 在 368..480
+///     tex_uv:     array<vec4<f32>, 16>, // offset 480  KHR_texture_transform 逐槽位变换
 /// };
 /// ```
+///
+/// 总长 480 + 256 = 736 字节。`tex_uv` **必须留在末尾**：
+/// `renderer/material.rs::ensure` 有三处按固定字节偏移热写
+/// （channels 112 起、triggers 304 起、uv 旋转 360），往中间插字段会让它们写错位。
 ///
 /// 通道表不进 `SceneMaterialKey`：动态值变化不触发 bind group 重建。
 /// D1 阶段通道恒为全零（零迁移）；D2+ 才把 `MaterialAnimations` 打包进来。
@@ -85,71 +95,18 @@ pub struct MaterialUniform {
     pub pbr_extras6: [f32; 4],
     /// 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat。
     pub ext_map_flags: [f32; 4],
-}
-
-/// 把场景材质的动画声明打包成 12 个通道（D1；D2+ 接线时用）。
-///
-/// 通道缺省全部 `(base=0, amp=0, speed=0, phase=0)`：
-/// `amp=0 && speed=0` 时 shader 的 `mdex_channel` 直接返回 base，零迁移。
-pub fn pack_channels(animations: &r3e_core::MaterialAnimations) -> [[f32; 4]; 12] {
-    let a = animations;
-    let mut out = [[0.0_f32; 4]; 12];
-    let slots: [Option<r3e_core::ChannelDecl>; 12] = [
-        a.emissive,
-        a.metallic,
-        a.roughness,
-        a.alpha,
-        a.rim,
-        a.rim_power,
-        a.dissolve,
-        a.dissolve_softness,
-        a.uv_u,
-        a.uv_v,
-        a.parallax,
-        a.tint_hue,
-    ];
-    // D1：base 暂为 0（D2 接线时改为对应静态参数值），通道关闭时恒等于 0。
-    for (dst, decl) in out.iter_mut().zip(slots) {
-        if let Some(d) = decl {
-            *dst = d.pack(0.0);
-        }
-    }
-    out
-}
-
-/// D2 接线版：把动画声明打包成 12 通道，base 取自各槽对应的静态参数值。
-///
-/// 通道关闭（amp=0 && speed=0）时 `mdex_channel` 直接返回 base —— 与未接通道
-/// 的旧画面逐像素一致，这是 D2 的零迁移保证。
-pub fn pack_channels_with_base(
-    animations: &r3e_core::MaterialAnimations,
-    decl: &r3e_core::SceneMaterialDecl,
-) -> [[f32; 4]; 12] {
-    let a = animations;
-    // D6：base 表由 core 提供，编辑器曲线预览取同一张表，避免两处口径分叉。
-    let bases = r3e_core::channel_bases(decl);
-    let decls: [Option<r3e_core::ChannelDecl>; 12] = [
-        a.emissive,
-        a.metallic,
-        a.roughness,
-        a.alpha,
-        a.rim,
-        a.rim_power,
-        a.dissolve,
-        a.dissolve_softness,
-        a.uv_u,
-        a.uv_v,
-        a.parallax,
-        a.tint_hue,
-    ];
-    let mut out = [[0.0_f32; 4]; 12];
-    for (i, (dst, decl_opt)) in out.iter_mut().zip(decls).enumerate() {
-        *dst = match decl_opt {
-            Some(d) => d.pack(bases[i]),
-            None => [bases[i], 0.0, 0.0, 0.0],
-        };
-    }
-    out
+    /// KHR_texture_transform：逐贴图槽位的 UV 仿射变换，每槽位 2 个 vec4。
+    ///
+    /// `[2s]   = (offset.x, offset.y, rotation, 挂载标志)`
+    /// `[2s+1] = (scale.x,  scale.y,  0,        0)`
+    ///
+    /// 槽位下标见 `r3e_core::uv_transform` 的 `UV_SLOT_*`，必须与
+    /// `shader.wgsl` 的同名常量一致。挂载标志 < 0.5 时着色器直通返回原 uv，
+    /// 因此全恒等（旧资产）时采样坐标与改造前逐位相同。
+    ///
+    /// 必须放在结构体末尾：`material.rs` 里有两处按**固定字节偏移**热写
+    /// （channels 112 起、triggers 304、uv 旋转 360），追加字段不受影响。
+    pub tex_uv: [[f32; 4]; 2 * r3e_core::UV_SLOT_COUNT],
 }
 
 /// 一张材质挂了哪些 PBR 数据贴图（扩展二十一）。
@@ -413,6 +370,9 @@ impl MaterialUniform {
             pbr_extras5: [1.0, 1.0, 1.0, 1.0],   // specularFactor=1, color=white
             pbr_extras6: [0.0, 1.3, 400.0, 0.0], // iridescence factor=0(关闭), ior=1.3, thickness=400nm
             ext_map_flags: [0.0; 4],
+            // KHR_texture_transform：缺省全恒等（挂载标志 0），采样坐标直通。
+            // 资产材质由 `with_slot_uv` 在 build_full 之后覆盖。
+            tex_uv: Self::identity_slot_uv(),
             // y = RIM 强度（0 关闭），z = RIM 幂次。第二道收敛与
             // scene_material::sanitize_rim_* 同口径，绕过文档层也不会收到 NaN。
             // RIM 关闭（强度=0）时 y/z 都写 0，保持 alpha 保留位全 0 的旧契约；
@@ -724,6 +684,8 @@ impl SceneMaterialKey {
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,
+            // 场景材质键不含逐贴图变换（材质级 uv 走 `uv_transform`），槽位表恒等。
+            slot_uv: [r3e_core::UvTransform::IDENTITY; r3e_core::UV_SLOT_COUNT],
             metallic: params.metallic,
             roughness: params.roughness,
             base_color_texture: slot(self.textures[0]),

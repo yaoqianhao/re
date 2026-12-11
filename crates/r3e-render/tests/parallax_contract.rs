@@ -183,15 +183,27 @@ fn shader_applies_parallax_to_all_samples() {
         SHADER.contains("tangent_basis(geometric_n, in.world_tangent, in.tangent_handedness)"),
         "视差需要 TBN 把视线转到切线空间"
     );
-    // 五类贴图采样都必须走 uv_parallax
+    // 五类贴图采样都必须走视差 uv。P1-A 之后每类再叠一层自己的
+    // `KHR_texture_transform`（`uv_bc` / `uv_nm` / `uv_mr` / `uv_ao` / `uv_em`），
+    // 这几个分量都由 `slot_uv(uv_parallax, 槽位)` 派生，恒等变换时逐位等于 uv_parallax。
     for sampler in [
-        "textureSample(t_base_color, s_uv, uv_parallax)",
-        "textureSample(t_normal_map, s_uv, uv_parallax)",
-        "textureSample(t_roughness_map, s_uv, uv_parallax)",
-        "textureSample(t_occlusion_map, s_uv, uv_parallax)",
-        "textureSample(t_emissive_map, s_uv, uv_parallax)",
+        "let uv_bc = slot_uv(uv_parallax, UV_SLOT_BASE_COLOR)",
+        "let uv_nm = slot_uv(uv_parallax, UV_SLOT_NORMAL)",
+        "let uv_mr = slot_uv(uv_parallax, UV_SLOT_METALLIC_ROUGHNESS)",
+        "let uv_ao = slot_uv(uv_parallax, UV_SLOT_OCCLUSION)",
+        "let uv_em = slot_uv(uv_parallax, UV_SLOT_EMISSIVE)",
     ] {
         assert!(SHADER.contains(sampler), "贴图采样未用视差 uv：{sampler}");
+    }
+    // 采样点本身必须用上面那几个分量，而不是退回 in.uv / uv_tiled。
+    for sampler in [
+        "textureSample(t_base_color, s_uv, uv_bc)",
+        "textureSample(t_normal_map, s_uv, uv_nm)",
+        "textureSample(t_roughness_map, s_uv, uv_mr)",
+        "textureSample(t_occlusion_map, s_uv, uv_ao)",
+        "textureSample(t_emissive_map, s_uv, uv_em)",
+    ] {
+        assert!(SHADER.contains(sampler), "贴图采样未用槽位 uv：{sampler}");
     }
 }
 

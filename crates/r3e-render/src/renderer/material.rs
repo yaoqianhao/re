@@ -465,6 +465,9 @@ impl MaterialCache {
         // G4-P3：材质反射掩码写入 uv_transform.w 保留位（bit 模式按 f32 位携带）。
         // 非场景材质（Default / Asset / Surface）mask=0 → 不参与名过滤。
         let mut uniform = uniform;
+        // KHR_texture_transform：逐贴图槽位的 offset/scale/rotation。
+        // 全恒等时 `with_slot_uv` 写回挂载标志 0，着色器直通、旧资产逐位一致。
+        uniform = uniform.with_slot_uv(&data.slot_uv);
         uniform.uv_transform[3] = scene_material.map(|m| m.reflect_mask()).unwrap_or(0) as f32;
         // 双面标志写 alpha.w 保留位（0 = 单面，1 = 双面）：shader 据此翻转背面法线。
         uniform.alpha[3] = if data.double_sided { 1.0 } else { 0.0 };

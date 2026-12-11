@@ -259,25 +259,25 @@ fn neutralize_sampling_for_key(src: &str, key: VariantKey) -> String {
     if !key.has(VariantKey::NORMAL_MAP) {
         s = s.replace("textureSample(t_normal_map, s_uv, uv_tiled).a", "0.5");
         s = s.replace(
-            "textureSample(t_normal_map, s_uv, uv_parallax).xyz * 2.0 - 1.0",
+            "textureSample(t_normal_map, s_uv, uv_nm).xyz * 2.0 - 1.0",
             "vec3<f32>(0.0, 0.0, 1.0)",
         );
     }
     // roughness：packed 采样（vec4 → 中性 (1,1,1,1)，乘后不变）。
     if !key.has(VariantKey::ROUGHNESS_MAP) {
         s = s.replace(
-            "textureSample(t_roughness_map, s_uv, uv_parallax)",
+            "textureSample(t_roughness_map, s_uv, uv_mr)",
             "vec4<f32>(1.0)",
         );
     }
     // occlusion：.r → 1.0（不衰减）。
     if !key.has(VariantKey::OCCLUSION_MAP) {
-        s = s.replace("textureSample(t_occlusion_map, s_uv, uv_parallax).r", "1.0");
+        s = s.replace("textureSample(t_occlusion_map, s_uv, uv_ao).r", "1.0");
     }
     // emissive：etex vec4 → 全 0（不发光）。
     if !key.has(VariantKey::EMISSIVE_MAP) {
         s = s.replace(
-            "textureSample(t_emissive_map, s_uv, uv_parallax)",
+            "textureSample(t_emissive_map, s_uv, uv_em)",
             "vec4<f32>(0.0)",
         );
     }
@@ -293,7 +293,7 @@ fn neutralize_sampling_for_key(src: &str, key: VariantKey) -> String {
     // transmission：既有采样 → 1.0（不调制）。
     if !key.has(VariantKey::TRANSMISSION) {
         s = s.replace(
-            "ext_tex_factor(u_material.ext_map_flags.x, t_ext_transmission, in.uv)",
+            "ext_tex_factor(u_material.ext_map_flags.x, t_ext_transmission, uv_trans)",
             "1.0",
         );
     }

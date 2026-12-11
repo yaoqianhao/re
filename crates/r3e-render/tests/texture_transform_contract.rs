@@ -1,0 +1,138 @@
+//! `KHR_texture_transform` → 逐槽位 UV 变换的契约。
+//!
+//! 锁三件事：
+//! 1. `MaterialUniform` 里 `tex_uv` 的字节布局（必须留在末尾，热写偏移不能动）；
+//! 2. 恒等槽位写成挂载标志 0（着色器直通 = 零迁移的锚点）；
+//! 3. WGSL 与 CPU 用**同一个**仿射公式（绕 UV 原点，不是绕 0.5 中心）。
+
+use r3e_core::{UvTransform, UV_SLOT_BASE_COLOR, UV_SLOT_COUNT, UV_SLOT_NORMAL};
+use r3e_render::MaterialUniform;
+
+const SHADER: &str = include_str!("../src/shader.wgsl");
+
+#[test]
+fn uniform_layout_keeps_hot_write_offsets() {
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 736);
+    assert_eq!(
+        std::mem::offset_of!(MaterialUniform, channels),
+        112,
+        "channels 按 offset 112 热写（material.rs::ensure）"
+    );
+    assert_eq!(
+        std::mem::offset_of!(MaterialUniform, triggers),
+        304,
+        "triggers 按 offset 304 热写"
+    );
+    // uv 旋转动画写的是 uv_transform.z，即 352 + 8 = 360。
+    assert_eq!(std::mem::offset_of!(MaterialUniform, uv_transform), 352);
+    assert_eq!(
+        std::mem::offset_of!(MaterialUniform, tex_uv),
+        480,
+        "tex_uv 必须留在末尾，往中间插字段会让上面三处热写错位"
+    );
+}
+
+#[test]
+fn identity_slots_are_not_flagged() {
+    let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false)
+        .with_slot_uv(&[UvTransform::IDENTITY; UV_SLOT_COUNT]);
+    for slot in 0..UV_SLOT_COUNT {
+        // w = 挂载标志 → 0 表示该槽位没有变换，着色器直通返回原 uv。
+        assert_eq!(uniform.tex_uv[2 * slot][3], 0.0, "槽位 {slot} 标志应为 0");
+        // scale 保留真实值 1，便于读 uniform 时自解释。
+        assert_eq!(uniform.tex_uv[2 * slot + 1][0], 1.0);
+        assert_eq!(uniform.tex_uv[2 * slot + 1][1], 1.0);
+    }
+}
+
+#[test]
+fn transform_is_packed_per_slot() {
+    let mut slots = [UvTransform::IDENTITY; UV_SLOT_COUNT];
+    slots[UV_SLOT_BASE_COLOR] = UvTransform {
+        offset: [0.5, 0.0],
+        scale: [1.0, 1.0],
+        rotation: 0.0,
+    };
+    slots[UV_SLOT_NORMAL] = UvTransform {
+        offset: [-0.2, -0.1],
+        scale: [1.5, 1.5],
+        rotation: 0.3,
+    };
+    let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false).with_slot_uv(&slots);
+
+    let head = uniform.tex_uv[2 * UV_SLOT_BASE_COLOR];
+    assert_eq!(head, [0.5, 0.0, 0.0, 1.0]);
+    let scl = uniform.tex_uv[2 * UV_SLOT_BASE_COLOR + 1];
+    assert_eq!([scl[0], scl[1]], [1.0, 1.0]);
+
+    let head = uniform.tex_uv[2 * UV_SLOT_NORMAL];
+    assert!((head[0] + 0.2).abs() < 1e-6 && (head[1] + 0.1).abs() < 1e-6);
+    assert!((head[2] - 0.3).abs() < 1e-6 && head[3] == 1.0);
+    let scl = uniform.tex_uv[2 * UV_SLOT_NORMAL + 1];
+    assert_eq!([scl[0], scl[1]], [1.5, 1.5]);
+
+    // 未设置的槽位仍必须是直通，否则会给不相干的贴图带来偏移。
+    let untouched = uniform.tex_uv[2 * (UV_SLOT_COUNT - 1)];
+    assert_eq!(untouched[3], 0.0);
+}
+
+#[test]
+fn shader_and_cpu_share_the_affine_formula() {
+    // 槽位常量两边必须一一对应（core 有单元测试锁序号，这里锁 shader 侧）。
+    for (name, value) in [
+        ("UV_SLOT_BASE_COLOR", 0),
+        ("UV_SLOT_NORMAL", 1),
+        ("UV_SLOT_METALLIC_ROUGHNESS", 2),
+        ("UV_SLOT_OCCLUSION", 3),
+        ("UV_SLOT_EMISSIVE", 4),
+        ("UV_SLOT_TRANSMISSION", 5),
+    ] {
+        assert!(
+            SHADER.contains(&format!("const {name}: u32 = {value}u;")),
+            "shader.wgsl 缺少 `{name} = {value}`"
+        );
+    }
+    // 结构体字段存在且长度与 UV_SLOT_COUNT 对齐（2 个 vec4 / 槽位）。
+    assert!(SHADER.contains("tex_uv: array<vec4<f32>, 16>"));
+    assert_eq!(2 * UV_SLOT_COUNT, 16);
+
+    // 仿射公式：绕原点旋转 + 缩放 + 平移，与 UvTransform::apply 逐项同形。
+    let body = SHADER
+        .split("fn slot_uv(")
+        .nth(1)
+        .expect("找不到 slot_uv 函数");
+    let body = &body[..body.find("\n}").expect("slot_uv 没有闭合")];
+    assert!(body.contains("if head.w < 0.5 {"), "恒等必须直通");
+    assert!(body.contains("return uv;"), "直通分支必须原样返回");
+    assert!(
+        body.contains("let scaled = uv * u_material.tex_uv[slot * 2u + 1u].xy;"),
+        "缩放必须先于旋转"
+    );
+    assert!(
+        body.contains("scaled.x * c - scaled.y * s")
+            && body.contains("scaled.x * s + scaled.y * c"),
+        "旋转矩阵必须是 [-s, c] / [c, s] 那一组（绕原点）"
+    );
+    assert!(body.contains("+ head.xy"), "平移取自 [2s].xy");
+}
+
+#[test]
+fn sampling_sites_use_slot_uv() {
+    // 每个采样点必须取自己槽位的 uv；漏一处就会让那张贴图不跟随变换。
+    for pattern in [
+        "textureSample(t_base_color, s_uv, uv_bc)",
+        "textureSample(t_normal_map, s_uv, uv_nm)",
+        "textureSample(t_roughness_map, s_uv, uv_mr)",
+        "textureSample(t_occlusion_map, s_uv, uv_ao)",
+        "textureSample(t_emissive_map, s_uv, uv_em)",
+        "ext_tex_factor(u_material.ext_map_flags.x, t_ext_transmission, uv_trans)",
+    ] {
+        assert!(SHADER.contains(pattern), "采样点未使用槽位 UV：{pattern}");
+    }
+    // 五个槽位 uv 必须在视差块之后统一求出，否则某张图会漏掉视差偏移。
+    let parallax = SHADER
+        .find("var uv_parallax = uv_tiled;")
+        .expect("找不到视差块");
+    let first_slot = SHADER.find("let uv_bc = slot_uv(").expect("找不到 uv_bc");
+    assert!(first_slot > parallax, "槽位 UV 必须由 uv_parallax 派生");
+}

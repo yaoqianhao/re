@@ -27,11 +27,12 @@ fn mapped_asset() -> MaterialData {
 ///
 /// S4-A 追加第五个 vec4（`uv_scale`），alphaTest 追加第六个（`alpha`）。
 /// WGSL 侧的 `struct Material` 必须同步，否则末位字段会被读到错误的偏移，
-/// 阶段 B 追加 pbr_extras5/6（specular / iridescence）两个 vec4 → 448 + 32 = 480 字节。
+/// 阶段 B 追加 pbr_extras5/6（specular / iridescence）两个 vec4 → 480；
+/// KHR_texture_transform 再追加 16 个 vec4（逐槽位 offset/scale/rotation）→ 736。
 /// 平铺倍率或裁剪阈值会静默变成 0。
 #[test]
 fn uniform_layout_matches_shader() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 480);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 736);
     assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
     let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false);
     let base = &uniform as *const MaterialUniform as usize;

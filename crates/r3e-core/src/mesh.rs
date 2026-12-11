@@ -325,7 +325,16 @@ pub struct MaterialData {
     /// 缺省 [0;3] 保证旧资产零迁移。
     pub emissive_factor: [f32; 3],
     /// glTF KHR_texture_transform rotation（弧度）。缺省 0 零迁移。
+    ///
+    /// 这是**材质级**的单值（历史字段，供 UV 旋转动画覆盖用）；
+    /// 逐贴图槽位的完整变换见 [`MaterialData::slot_uv`]。
     pub uv_rotation: f32,
+    /// 逐贴图槽位的 UV 变换（glTF `KHR_texture_transform` 的 offset/scale/rotation）。
+    ///
+    /// 下标见 [`crate::uv_transform`] 的 `UV_SLOT_*`，必须与着色器
+    /// `UV_SLOT_*` 常量一一对应。全部缺省恒等 → 着色器走直通分支，
+    /// 旧资产采样坐标逐位不变（零迁移）。
+    pub slot_uv: [crate::uv_transform::UvTransform; crate::uv_transform::UV_SLOT_COUNT],
     pub metallic: f32,
     pub roughness: f32,
     /// base color 贴图：`(资产, 该资产贴图表下标)`。
@@ -394,6 +403,8 @@ impl Default for MaterialData {
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,
+            slot_uv: [crate::uv_transform::UvTransform::IDENTITY;
+                crate::uv_transform::UV_SLOT_COUNT],
             metallic: 0.0,
             roughness: 0.6,
             base_color_texture: None,

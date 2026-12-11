@@ -43,6 +43,68 @@
 
 ---
 
+## P1 进度
+
+### P1-A：`KHR_texture_transform` 静态部分（2026-12-11 完成）
+
+原来只读**材质级** `uv_rotation`（且 glTF 路径其实恒为 0，等于完全没读）。现在：
+
+| 层 | 改动 |
+|---|---|
+| `r3e-core` | 新增 `uv_transform` 模块：`UvTransform { offset, scale, rotation }` + 8 个 `UV_SLOT_*` 常量 + `apply()` CPU 参考实现；`MaterialData.slot_uv` 携带逐槽位变换 |
+| `r3e-asset` | `MaterialInfo.slot_uv`；glTF 逐槽位读 `KHR_texture_transform`（baseColor / metallicRoughness / emissive / transmission / thickness 走 typed API，normal / occlusion / clearcoat 走槽位级 JSON——gltf crate 的 `NormalTexture`/`OcclusionTexture` 包装器没有 typed 方法） |
+| `r3e-render` | `MaterialUniform.tex_uv: [[f32;4]; 16]`（480 → **736** 字节，**追加在末尾**）；`with_slot_uv()` 写入；shader 新增 `slot_uv(uv, slot)` |
+| `shader.wgsl` | 五个槽位 uv（`uv_bc` / `uv_nm` / `uv_mr` / `uv_ao` / `uv_em`）+ 透射槽 `uv_trans`，各自采样 |
+
+**语义按规范逐字**：`uv' = offset + R(rotation)·(scale·uv)`，旋转绕 **UV 原点**而不是
+0.5 中心（与材质级 `mdex_uv_transform` 的中心化旋转不是一回事，不能互相替代）。
+
+**零迁移**：恒等槽位写入挂载标志 0，`slot_uv` 直通返回入参。
+DiffuseTransmissionPlant / DamagedHelmet / AlphaBlendModeTest 改动前后逐像素对比：
+前两个 0.0%，第三个 0.0027%（26 个像素、最大差 18/255，且同一位置连跑两次也有 2 像素抖动，
+属该处细几何的浮点噪声）。
+
+**验证**：
+- `TextureTransformTest`（官方 9 材质逐轴样例）：改动前三个平面全是同一块黄色（变换全被忽略），
+  改动后分别落到 atlas 的绿(U)／蓝(V)／青(UV) 区，与官方截图一致；
+- 端到端旋转方向用自建探针锁定：双面四边形 + 右指箭头贴图 + `rotation=π/2`，
+  渲染后箭头由「向右」变为「向上」、蓝角由左上转到左下 —— 与 `uv'=R(θ)·uv` 的预期逐项吻合；
+- 契约测试 `texture_transform_contract.rs`（5 条，含字节偏移与 WGSL 公式断言）、
+  `gltf_texture_transform.rs`（2 条，含六个槽位互不污染）。
+
+**仍未接**：`texCoord` 覆盖（要用 UV1，见 `TEXCOORD_1`）；`KHR_animation_pointer` 的
+逐贴图 offset/scale/rotation 动画（静态值已生效，动画仍只到材质级 rotation）。
+
+---
+
+## 待确认：glTF 单面网格的正面被剔除（绕序约定不一致）
+
+调查 P1-A 时撞到的一个**先于本次改动存在**的问题，单独记在这里：
+
+自建两个只有索引顺序不同的四边形（位置/UV/材质完全相同，均单面）：
+
+| 索引 | 从 +Z 看的绕序 | 相机在 +Z | 相机在 −Z |
+|---|---|---|---|
+| `[0,2,1, 0,3,2]` | CW | **可见** | 被剔除 |
+| `[0,1,2, 0,2,3]` | CCW（glTF 规定为正面） | **被剔除** | 可见 |
+
+即引擎把 **CW（Y 向上视角）当成正面**，而 glTF 规范规定 **CCW 为正面**。
+后果：凡 `doubleSided: false` 的 glTF 网格都从「背面」方向被看见 ——
+闭合模型看到的是远侧内壁（形状对了、贴图左右镜像、光照方向偏），
+平面/薄片类资产则从正面完全消失。`R1全资产截图` 里那句
+「平面模型正面被剔除」的备注、以及之前 PotOfCoals 锅身文字看着像镜像，都指向同一个原因。
+
+修复方向有两条，代价差别很大，需先确认再动：
+
+1. **导入期翻索引**（`gltf_primitive.rs` 里把三角形索引按三字节倒序）：只影响 glTF 资产，
+   `.air` / 程序化几何不受影响；但**所有 glTF 截图的可见面会整体翻面**，R1 基线需全部重抓。
+2. **管线改 `FrontFace::Cw`**：一行，但会波及引擎自有几何（地形/文字/UI），不可取。
+
+另需注意：若采用第 1 条，`0d5d15d`（去掉 glTF UV 的 `1.0-u`）需要**重新验证**——
+那次结论是在「从背面看」的画面下得出的，翻正后 atlas 的取样区域可能又不一样。
+
+---
+
 ## A. 完全缺失（无任何代码痕迹）
 
 | 扩展 | 模型数 | Required | 影响 | 证据 |
@@ -93,7 +155,7 @@
 
 | 项 | 模型数 | 状态 | 说明 |
 |---|---|---|---|
-| `KHR_texture_transform` | 30（15 required） | ◐ | **只读 `rotation`**（`asset_types.rs:44` 仅 `uv_rotation`）；`offset` / `scale` 未读；且是**材质级单值**，不区分贴图槽，多贴图各自变换无法表达 |
+| `KHR_texture_transform` | 30（15 required） | ✅ 静态 / ◐ 动画 | **P1-A 已完成静态部分**：8 个采样槽位各自的 offset / scale / rotation 逐槽位进 `MaterialUniform.tex_uv`（480→736 字节），着色器按槽位算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
 | `TEXCOORD_1` | 127 | ❌ | `Vertex` 只有一套 `uv`；`gltf_import.rs:689` 只取 `TEXCOORD_0`，缺则填 0 |
 | `COLOR_0` 顶点色 | 50 | ❌ | `Vertex` 无 color 字段；实测 `BoxVertexColors` 导入成功但材质数 0，顶点色被丢弃 |
 | `TANGENT` | — | ❌ | 只在 morph 增量路径出现；基础网格切线不读，TBN 由屏幕导数构造 |
@@ -138,7 +200,7 @@
 | ~~P0~~ | `KHR_materials_unlit` | **已完成** |
 | ~~P0~~ | `alphaMode: BLEND` | **已完成** |
 | P1 | 扩展贴图第二槽位（clearcoat / thickness / specular / sheen / iridescence / anisotropy） | 137 模型受影响；需要把 `binding(14)` 单槽扩成多槽 + 变体 key 扩位 |
-| P1 | `KHR_texture_transform` 的 offset/scale + per-texture | 30 模型、15 required；`AnimationPointerUVs` 也依赖它 |
+| ~~P1~~ | `KHR_texture_transform` 的 offset/scale + per-texture | **已完成静态部分（P1-A）** |
 | P1 | `KHR_lights_punctual` | 30 模型、14 required，且影响所有场景布光 |
 | P2 | `KHR_materials_diffuse_transmission` / `scatter` | 植物、蜡、皮肤观感，PotOfCoals/DiffuseTransmissionPlant 类资产直接受益 |
 | P2 | `COLOR_0` 顶点色 + `TEXCOORD_1` | 50 / 127 模型；要改 `Vertex` 布局，属结构性改动 |

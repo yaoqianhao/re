@@ -433,6 +433,10 @@ impl SceneMaterialDecl {
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: self.uv_rotation,
+            // 场景材质表的 uv 变换是材质级（`uv_scale` / `uv_offset` / `uv_rotation`），
+            // 不表达逐贴图的 `KHR_texture_transform`，槽位表保持恒等。
+            slot_uv: [crate::uv_transform::UvTransform::IDENTITY;
+                crate::uv_transform::UV_SLOT_COUNT],
             metallic: self.metallic,
             roughness: self.roughness,
             base_color_texture: slot_handle(ids[0]),

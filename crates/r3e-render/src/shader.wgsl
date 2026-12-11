@@ -103,6 +103,12 @@ struct Material {
     pbr_extras6: vec4<f32>,
     // 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat（0/1）。
     ext_map_flags: vec4<f32>,
+    // KHR_texture_transform：逐贴图槽位 UV 仿射变换，每槽位 2 个 vec4：
+    //   [2s]   = (offset.x, offset.y, rotation, 挂载标志)
+    //   [2s+1] = (scale.x,  scale.y,  0,        0)
+    // 槽位下标见下方 UV_SLOT_* 常量，必须与 r3e_core::uv_transform 一致。
+    // 挂载标志 < 0.5 时 slot_uv 直通返回原 uv（旧资产采样坐标逐位不变）。
+    tex_uv: array<vec4<f32>, 16>,
 };
 
 @group(1) @binding(0)
@@ -198,6 +204,34 @@ struct MorphDelta {
 /// 每顶点在形变表里占用的 f32 个数 —— 必须与 `r3e_core::morph::MORPH_VERTEX_FLOATS` 一致。
 /// 布局：+0..3 = Δ位置，+3..6 = Δ法线，+6..9 = Δ切线（三个通道恒占槽位，缺的补 0）。
 const MORPH_VERTEX_FLOATS: u32 = 9u;
+
+// KHR_texture_transform 的槽位下标 —— 必须与 `r3e_core::uv_transform` 的
+// `UV_SLOT_*` 逐一对应（那边有单元测试锁序号）。
+const UV_SLOT_BASE_COLOR: u32 = 0u;
+const UV_SLOT_NORMAL: u32 = 1u;
+const UV_SLOT_METALLIC_ROUGHNESS: u32 = 2u;
+const UV_SLOT_OCCLUSION: u32 = 3u;
+const UV_SLOT_EMISSIVE: u32 = 4u;
+const UV_SLOT_TRANSMISSION: u32 = 5u;
+
+/// 单张贴图的 UV 仿射变换（glTF `KHR_texture_transform`）。
+///
+/// 语义逐字按规范：`uv' = offset + R(rotation) · (scale · uv)`，
+/// 旋转绕 **UV 原点**（不是 0.5 中心）—— 这与材质级 `mdex_uv_transform`
+/// 的中心化旋转不同，两者不能互相替代：图集类资产靠原点旋转把
+/// 子图转进 atlas 的另一块区域，中心化会让它偏出目标区。
+///
+/// 挂载标志为 0 时直接返回入参，因此全恒等的旧资产采样坐标逐位不变。
+fn slot_uv(uv: vec2<f32>, slot: u32) -> vec2<f32> {
+    let head = u_material.tex_uv[slot * 2u];
+    if head.w < 0.5 {
+        return uv;
+    }
+    let scaled = uv * u_material.tex_uv[slot * 2u + 1u].xy;
+    let c = cos(head.z);
+    let s = sin(head.z);
+    return vec2<f32>(scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c) + head.xy;
+}
 
 /// 单实例可同时生效的形状**槽**数 —— 必须与 `r3e_core::MORPH_SLOT_CAPACITY` 一致（12）。
 ///
@@ -1435,6 +1469,15 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         uv_parallax = uv_tiled - view_ts.xy / max(abs(view_ts.z), 0.5) * depth;
     }
 
+    // KHR_texture_transform：逐贴图槽位的 UV。四个槽位分开算一次，
+    // 后面所有采样各取自己那份 —— 同一材质里法线图平铺、底色图不动是常见需求。
+    // 恒等槽位（含全部旧资产）由 slot_uv 直通返回 uv_parallax，逐位一致。
+    let uv_bc = slot_uv(uv_parallax, UV_SLOT_BASE_COLOR);
+    let uv_nm = slot_uv(uv_parallax, UV_SLOT_NORMAL);
+    let uv_mr = slot_uv(uv_parallax, UV_SLOT_METALLIC_ROUGHNESS);
+    let uv_ao = slot_uv(uv_parallax, UV_SLOT_OCCLUSION);
+    let uv_em = slot_uv(uv_parallax, UV_SLOT_EMISSIVE);
+
     // base color：贴图（若存在）乘以材质染色因子，再乘物件颜色。
     // 贴图是 sRGB 纹理，采样后已是线性值；材质因子按线性因子直接相乘。
     var albedo = mdex_hue_rotate(in.color.rgb * u_material.base_color.rgb, dyn_tint_hue);
@@ -1464,7 +1507,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     }
     let alpha_cutoff = dyn_alpha;
     if u_material.params.z > 0.5 {
-        let sampled = textureSample(t_base_color, s_uv, uv_parallax);
+        let sampled = textureSample(t_base_color, s_uv, uv_bc);
         albedo = albedo * sampled.rgb;
         if alpha_cutoff > 0.0 {
             surface_alpha = surface_alpha * sampled.a;
@@ -1492,7 +1535,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let tbn = tangent_basis(geometric_n, in.world_tangent, in.tangent_handedness);
         // 线性纹理：采样值直接是 [-1,1] 的法线分量，正好用 *2-1 还原。
         // 视差开启时这里用偏移后的 uv；关闭时 uv_parallax == uv_tiled，逐像素一致。
-        let sampled = textureSample(t_normal_map, s_uv, uv_parallax).xyz * 2.0 - 1.0;
+        let sampled = textureSample(t_normal_map, s_uv, uv_nm).xyz * 2.0 - 1.0;
         // Z 分量至少留一点正值，防止贴图误差把法线翻到表面背面
         let tangent_normal = vec3<f32>(sampled.xy, max(sampled.z, 0.05));
         n = normalize(tbn * tangent_normal);
@@ -1509,7 +1552,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let ao_is_packed = u_material.uv_scale.z > 0.5;
     var ao = 1.0;
     if has_roughness_map || has_metallic_map {
-        let packed = textureSample(t_roughness_map, s_uv, uv_parallax);
+        let packed = textureSample(t_roughness_map, s_uv, uv_mr);
         if has_metallic_map {
             metallic_scalar = clamp(metallic_scalar * packed.b, 0.0, 1.0);
         }
@@ -1527,7 +1570,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // 否则 AO 与阴影会重复压暗、接触处出现脏黑边。
     // 独立 AO 图才采样 b5；合并图已在上面从 packed.r 取到，这里一次都不碰 b5。
     if u_material.params2.z > 0.5 && !ao_is_packed {
-        ao = clamp(textureSample(t_occlusion_map, s_uv, uv_parallax).r, 0.0, 1.0);
+        ao = clamp(textureSample(t_occlusion_map, s_uv, uv_ao).r, 0.0, 1.0);
     }
 
     let ndl = clamp(dot(n, l), 0.0, 1.0);
@@ -1657,8 +1700,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         // PBR-7 原始环境近似版在 dispersion=0 且无 snapshot 时仍保留（零迁移）。
         if u_material.pbr_extras.w > 0.0 {
             let ior = clamp(u_material.pbr_extras2.x, 1.0, 2.5);
+            // KHR_texture_transform 同样作用于透射贴图（槽位 UV_SLOT_TRANSMISSION）。
+            let uv_trans = slot_uv(in.uv, UV_SLOT_TRANSMISSION);
             let strength = clamp(u_material.pbr_extras.w
-                * ext_tex_factor(u_material.ext_map_flags.x, t_ext_transmission, in.uv), 0.0, 1.0);
+                * ext_tex_factor(u_material.ext_map_flags.x, t_ext_transmission, uv_trans), 0.0, 1.0);
             let material_thickness = clamp(u_material.pbr_extras3.x, 0.0, 1e4);
             let atten_color = clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
             let atten_dist = u_material.pbr_extras4.x;
@@ -1737,7 +1782,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // 只在挂了贴图（params2.w > 0.5）时才采样，未挂路径一次都不碰这张图。
     var emissive_map_term = vec3<f32>(1.0);
     if u_material.params2.w > 0.5 {
-        let etex = textureSample(t_emissive_map, s_uv, uv_parallax);
+        let etex = textureSample(t_emissive_map, s_uv, uv_em);
         let mask = select(1.0, etex.a, u_material.emissive.a > 0.5);
         emissive_map_term = etex.rgb * mask;
     }

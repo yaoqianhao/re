@@ -61,6 +61,7 @@ pub mod texture_slot;
 pub mod transform;
 pub mod ui;
 pub mod ui_text;
+pub mod uv_transform;
 pub mod volumetric_fog;
 
 pub use aabb::Aabb;
@@ -241,6 +242,11 @@ pub use ui::{
     find, find_mut, hit_test, hit_test_key, merge_same_key, remove, resolve_rect, sorted_for_draw,
     upsert, upsert_styled, Anchor, UiElement, UiEvent, UiEventKind, UiInteraction, UiKind, UiRect,
     UiUnit, UiUpsert, UiValue, DEFAULT_BORDER_WIDTH, MAX_UI_ELEMENTS, MAX_UI_EVENTS_PER_FRAME,
+};
+pub use uv_transform::{
+    UvTransform, UV_SLOT_BASE_COLOR, UV_SLOT_CLEARCOAT, UV_SLOT_COUNT, UV_SLOT_EMISSIVE,
+    UV_SLOT_METALLIC_ROUGHNESS, UV_SLOT_NORMAL, UV_SLOT_OCCLUSION, UV_SLOT_THICKNESS,
+    UV_SLOT_TRANSMISSION,
 };
 
 /// 单元测试的落盘暂存目录：GNU 链接的测试可执行文件在本机可能被拒绝创建

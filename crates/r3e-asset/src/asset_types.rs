@@ -41,7 +41,13 @@ pub struct MaterialInfo {
     /// 自发光贴图在 `AssetEntry::textures` 中的下标（glTF emissiveTexture）。
     pub emissive_texture: Option<u32>,
     /// glTF KHR_texture_transform rotation（弧度）。零迁移：旧资产 0。
+    ///
+    /// 材质级单值（历史字段，供 UV 旋转动画覆盖用）；逐槽位完整变换见 `slot_uv`。
     pub uv_rotation: f32,
+    /// 逐贴图槽位的 UV 变换（glTF `KHR_texture_transform` 的 offset/scale/rotation）。
+    ///
+    /// 下标见 `r3e_core::uv_transform` 的 `UV_SLOT_*`；全部缺省恒等 → 零迁移。
+    pub slot_uv: [r3e_core::UvTransform; r3e_core::UV_SLOT_COUNT],
     pub metallic: f32,
     pub roughness: f32,
     pub textures: Vec<TextureInfo>,

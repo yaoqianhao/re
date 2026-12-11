@@ -16,6 +16,7 @@ pub mod mesh;
 pub mod occlusion;
 pub mod particle;
 pub mod pbr;
+pub mod pbr_pack;
 pub mod postfx;
 pub mod renderer;
 pub mod shader_variants;

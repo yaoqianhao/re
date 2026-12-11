@@ -141,9 +141,11 @@ fn shader_reuses_packed_sample_for_ao() {
         SHADER.contains("if u_material.params2.z > 0.5 && !ao_is_packed"),
         "独立 AO 图才采样 b5"
     );
-    // normal A 视差起，独立 AO 也走偏移后的 uv_parallax（强度 0 时等价于 uv_tiled）。
+    // normal A 视差起，独立 AO 也走偏移后的 uv（强度 0 时等价于 uv_tiled）；
+    // P1-A 后这里再叠一层 `KHR_texture_transform` 的 AO 槽位变换，
+    // 变量名因此是 `uv_ao`，恒等变换时与 `uv_parallax` 逐位相同。
     assert!(
-        SHADER.contains("textureSample(t_occlusion_map, s_uv, uv_parallax).r"),
+        SHADER.contains("textureSample(t_occlusion_map, s_uv, uv_ao).r"),
         "独立路径仍须保留 b5 采样"
     );
 }

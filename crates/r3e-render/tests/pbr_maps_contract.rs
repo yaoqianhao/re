@@ -27,7 +27,7 @@ fn parsed() -> naga::Module {
 /// 第六个（`alpha`）到 96。既有字段偏移保持不变，旧语义没有被追加破坏。
 #[test]
 fn material_uniform_keeps_its_layout() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 480);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 736);
     assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
     let uniform = MaterialUniform::default();
     let base = &uniform as *const MaterialUniform as usize;
@@ -175,11 +175,13 @@ fn shader_builds_tbn_for_normal_map() {
 #[test]
 fn shader_samples_expected_channels() {
     // S4-A 起采样走平铺 uv 与 Repeat 采样器（`s_uv`），通道语义不变。
-    // normal A 视差起，实际采样 uv 是偏移后的 `uv_parallax`；强度为 0 时它等于 uv_tiled。
+    // normal A 视差起，实际采样 uv 由偏移后的 `uv_parallax` 派生；
+    // P1-A 之后每类贴图再叠自己的 `KHR_texture_transform`（此处为 `uv_mr`），
+    // 恒等变换时与 uv_parallax 逐位相同。
     // G1 把合并图采样提取成 `packed`，一次采样同时供 G/B 两路使用。
     assert!(
-        SHADER.contains("textureSample(t_roughness_map, s_uv, uv_parallax)"),
-        "粗糙度 / 金属度图应走视差偏移后的 uv 采样"
+        SHADER.contains("textureSample(t_roughness_map, s_uv, uv_mr)"),
+        "粗糙度 / 金属度图应走视差偏移 + 槽位变换后的 uv 采样"
     );
     assert!(SHADER.contains("packed.g"), "粗糙度贴图应取 G 通道");
     assert!(
@@ -191,7 +193,7 @@ fn shader_samples_expected_channels() {
         "合并图 metallic 标志应读 uv_scale.w"
     );
     assert!(
-        SHADER.contains("textureSample(t_occlusion_map, s_uv, uv_parallax).r"),
+        SHADER.contains("textureSample(t_occlusion_map, s_uv, uv_ao).r"),
         "AO 贴图应取 R 通道"
     );
 }

@@ -2,6 +2,57 @@
 
 use super::*;
 
+/// 从 `texture::Info` 读 `KHR_texture_transform`（typed API）。
+///
+/// 只覆盖 gltf crate 提供 typed 访问的槽位（baseColor / metallicRoughness /
+/// emissive / transmission / thickness）；法线与 AO 的包装器没有 typed 方法，
+/// 走 [`uv_transform_of_json`]。
+fn uv_transform_of(info: Option<gltf::texture::Info<'_>>) -> r3e_core::UvTransform {
+    let Some(transform) = info.and_then(|i| i.texture_transform()) else {
+        return r3e_core::UvTransform::IDENTITY;
+    };
+    r3e_core::UvTransform {
+        offset: transform.offset(),
+        scale: transform.scale(),
+        rotation: transform.rotation(),
+    }
+    .sanitized()
+}
+
+/// 从扩展 JSON 读 `KHR_texture_transform`（法线 / AO / clearcoat / anisotropy 等）。
+///
+/// `value` 是**贴图槽位级**的扩展表（`normalTexture.extensions`），不是材质级。
+fn uv_transform_of_json(value: Option<&serde_json::Value>) -> r3e_core::UvTransform {
+    let Some(json) = value else {
+        return r3e_core::UvTransform::IDENTITY;
+    };
+    let read2 = |key: &str, default: [f32; 2]| -> [f32; 2] {
+        match json.get(key).and_then(|v| v.as_array()) {
+            Some(arr) if arr.len() >= 2 => [
+                arr[0].as_f64().unwrap_or(default[0] as f64) as f32,
+                arr[1].as_f64().unwrap_or(default[1] as f64) as f32,
+            ],
+            _ => default,
+        }
+    };
+    r3e_core::UvTransform {
+        offset: read2("offset", [0.0, 0.0]),
+        scale: read2("scale", [1.0, 1.0]),
+        rotation: json.get("rotation").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+    }
+    .sanitized()
+}
+
+/// 取某个 JSON 扩展里 `key` 贴图槽位的 `extensions.KHR_texture_transform`。
+fn slot_transform_of_json(value: Option<&serde_json::Value>, key: &str) -> r3e_core::UvTransform {
+    uv_transform_of_json(
+        value
+            .and_then(|v| v.get(key))
+            .and_then(|v| v.get("extensions"))
+            .and_then(|v| v.get("KHR_texture_transform")),
+    )
+}
+
 fn ext_texture_by_json(
     document: &gltf::Document,
     value: Option<&serde_json::Value>,
@@ -38,6 +89,7 @@ pub(super) fn import_materials(
             emissive_factor: [0.0, 0.0, 0.0],
             emissive_texture: None,
             uv_rotation: 0.0,
+            slot_uv: [r3e_core::UvTransform::IDENTITY; r3e_core::UV_SLOT_COUNT],
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
             double_sided: material.double_sided(),
@@ -63,6 +115,27 @@ pub(super) fn import_materials(
         // glTF 的贴图槽位是显式字段（不像 FBX 靠槽名猜），逐个登记即可。
         // 注意：同一张 image 被多个槽位引用时只解码一次，靠 `decoded` 去重。
         // 法线与 AO 挂在 `material` 上（不在 pbr 子结构里），槽位名按 glTF 规范取。
+        //
+        // KHR_texture_transform 是**逐贴图槽位**的：同一份材质里法线图可以平铺 3×3
+        // 而底色图不动，所以变换必须按槽位存，不能像场景材质那样一份材质一个。
+        info.slot_uv[r3e_core::UV_SLOT_BASE_COLOR] = uv_transform_of(pbr.base_color_texture());
+        info.slot_uv[r3e_core::UV_SLOT_METALLIC_ROUGHNESS] =
+            uv_transform_of(pbr.metallic_roughness_texture());
+        // 法线 / AO 的包装器（`NormalTexture` / `OcclusionTexture`）在 gltf crate 里
+        // 没有 typed 的 `texture_transform()`，只能读自己那层 `extensions`。
+        // 包装器是临时值，`extension_value` 的返回值借用它，必须先落到局部变量。
+        let normal_slot = material.normal_texture();
+        let occlusion_slot = material.occlusion_texture();
+        info.slot_uv[r3e_core::UV_SLOT_NORMAL] = uv_transform_of_json(
+            normal_slot
+                .as_ref()
+                .and_then(|n| n.extension_value("KHR_texture_transform")),
+        );
+        info.slot_uv[r3e_core::UV_SLOT_OCCLUSION] = uv_transform_of_json(
+            occlusion_slot
+                .as_ref()
+                .and_then(|o| o.extension_value("KHR_texture_transform")),
+        );
         let slots: [(&str, Option<u32>); 4] = [
             (
                 "BaseColor",
@@ -137,6 +210,7 @@ pub(super) fn import_materials(
                 info.textures.push(tex.clone());
             }
         }
+        info.slot_uv[r3e_core::UV_SLOT_EMISSIVE] = uv_transform_of(material.emissive_texture());
 
         // 扩展贴图：优先用 gltf typed API（transmission/volume），
         // 其余走 extension_value 手动取 texture index。
@@ -203,6 +277,19 @@ pub(super) fn import_materials(
             &mut decoded,
             buffers,
             base_dir,
+        );
+        // 扩展贴图槽位的逐贴图变换。transmission / thickness 走 typed API，
+        // clearcoat 只有 JSON（gltf crate 不认该扩展的 typed 结构）。
+        info.slot_uv[r3e_core::UV_SLOT_TRANSMISSION] = uv_transform_of(
+            material
+                .transmission()
+                .and_then(|t| t.transmission_texture()),
+        );
+        info.slot_uv[r3e_core::UV_SLOT_THICKNESS] =
+            uv_transform_of(material.volume().and_then(|v| v.thickness_texture()));
+        info.slot_uv[r3e_core::UV_SLOT_CLEARCOAT] = slot_transform_of_json(
+            material.extension_value("KHR_materials_clearcoat"),
+            "clearcoatTexture",
         );
 
         // AO 合并：register_texture 按 image_index 去重，ORM 合并图被两个槽位引用时
