@@ -185,7 +185,12 @@ fn scene_json(
     // 阶段 A4：用场景 assets 段整体归一化 + spawn 全部网格。
     // 相机基于归一化后的 AABB（最大边=1），避免极小/极大尺度模型被裁剪。
     let asset_abs = std::fs::canonicalize(asset_rel)
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .map(|p| {
+            // Windows canonicalize 返回 \\?\ 长路径前缀；r3e 的资产路径解析不认它，
+            // 会导致 mesh provider 用不同 asset id、材质查找回退默认（emissive 全丢）。
+            let s = p.to_string_lossy().replace('\\', "/");
+            s.strip_prefix("//?/").unwrap_or(&s).to_string()
+        })
         .unwrap_or_else(|_| asset_rel.to_string());
     // GIF 抓帧用 anim.time 直接跳相位并冻结（play=false）：
     // 每帧独立场景、固定 capture-after 3，避免长动画逐帧推进导致的巨量渲染。
