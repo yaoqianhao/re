@@ -239,6 +239,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         let mut asset = import_mesh(
             path,
             &display,
+            &document,
             &mesh,
             node.index(),
             world,
@@ -508,6 +509,7 @@ fn assemble_morph(
 fn import_mesh<'a>(
     path: &Path,
     display: &str,
+    document: &gltf::Document,
     mesh: &gltf::Mesh<'a>,
     node_index: usize,
     world: Mat4,
@@ -526,36 +528,66 @@ fn import_mesh<'a>(
     for (prim_index, primitive) in mesh.primitives().enumerate() {
         let reader =
             primitive.reader(|buffer| buffers.get(buffer.index()).map(|bytes| bytes.as_slice()));
-        let Some(positions) = reader.read_positions().map(|p| p.collect::<Vec<_>>()) else {
-            log::warn!(
-                "glTF: 网格 `{}` 第 {prim_index} 个 primitive 没有 POSITION，已跳过",
-                mesh.name().unwrap_or("<unnamed>")
-            );
-            continue;
+        // 阶段 D3：Draco 把顶点搬进独立 bufferView 并清空 accessor 的 bufferView，
+        // reader 读不到任何字节。先在自有解码器里解出来，成功则整段跳过 reader 路径。
+        let draco = if crate::gltf_draco::is_draco(&primitive) {
+            let label = format!("{}#{prim_index}", mesh.name().unwrap_or("<unnamed>"));
+            match crate::gltf_draco::decode(document, &primitive, buffers, &label) {
+                Ok(decoded) => Some(decoded),
+                Err(err) => {
+                    log::warn!(
+                        "glTF: 网格 `{}` 第 {prim_index} 个 primitive 的 Draco 解码失败：{err}",
+                        mesh.name().unwrap_or("<unnamed>")
+                    );
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        let (positions, normals, uvs, joints, weights, indices): crate::gltf_primitive::DecodedPrim = match draco {
+            Some(d) => (
+                d.positions,
+                d.normals,
+                d.uvs,
+                d.joints,
+                d.weights,
+                d.indices,
+            ),
+            None => {
+                let Some(positions) = reader.read_positions().map(|p| p.collect::<Vec<_>>()) else {
+                    log::warn!(
+                        "glTF: 网格 `{}` 第 {prim_index} 个 primitive 没有 POSITION，已跳过",
+                        mesh.name().unwrap_or("<unnamed>")
+                    );
+                    continue;
+                };
+                // 阶段 D1：量化 NORMAL 走自定义解码（gltf crate 只接受 F32 会崩）。
+                let normals = crate::gltf_quantization::read_normals(
+                    &primitive,
+                    buffers,
+                    mesh.name().unwrap_or("<unnamed>"),
+                    prim_index,
+                );
+                let uvs = reader
+                    .read_tex_coords(0)
+                    .map(|t| t.into_f32().collect::<Vec<_>>());
+                let joints = reader
+                    .read_joints(0)
+                    .map(|j| j.into_u16().collect::<Vec<_>>());
+                let weights = reader
+                    .read_weights(0)
+                    .map(|w| w.into_f32().collect::<Vec<_>>());
+                let indices: Vec<u32> = match reader.read_indices() {
+                    Some(i) => i.into_u32().collect(),
+                    None => (0..positions.len() as u32).collect(),
+                };
+                (positions, normals, uvs, joints, weights, indices)
+            }
         };
         if positions.is_empty() {
             continue;
         }
-        // 阶段 D1：量化 NORMAL 走自定义解码（gltf crate 只接受 F32 会崩）。
-        let normals = crate::gltf_quantization::read_normals(
-            &primitive,
-            buffers,
-            mesh.name().unwrap_or("<unnamed>"),
-            prim_index,
-        );
-        let uvs = reader
-            .read_tex_coords(0)
-            .map(|t| t.into_f32().collect::<Vec<_>>());
-        let joints = reader
-            .read_joints(0)
-            .map(|j| j.into_u16().collect::<Vec<_>>());
-        let weights = reader
-            .read_weights(0)
-            .map(|w| w.into_f32().collect::<Vec<_>>());
-        let indices: Vec<u32> = match reader.read_indices() {
-            Some(i) => i.into_u32().collect(),
-            None => (0..positions.len() as u32).collect(),
-        };
         let mode_byte = crate::gltf_primitive::mode_byte(primitive.mode());
         // 一个 mesh 理论上可含不同 mode 的 primitive；渲染层按 mesh 选一条
         // pipeline，所以取首个 primitive 的 mode，其余不同 mode 给出警告。

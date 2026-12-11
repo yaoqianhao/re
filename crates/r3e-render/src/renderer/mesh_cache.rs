@@ -252,6 +252,32 @@ impl MeshCache {
         scene.is_some_and(|m| m.has_transmission()) || self.mesh_transmission(mesh)
     }
 
+    /// 单个网格的资产材质里是否声明了 `alphaMode = BLEND`。
+    ///
+    /// 为什么必须显式判：BLEND 的透明度多数来自 baseColor 贴图的 A 通道，
+    /// `baseColorFactor.a` 仍是 1。只按因子分流会让它留在不透明段 ——
+    /// 写深度、不混合、贴图 alpha 完全不参与，表现为「硬边 + 看不到背后」。
+    pub(crate) fn mesh_declares_blend(&self, mesh: MeshRef) -> bool {
+        self.provider
+            .mesh_parts(mesh)
+            .iter()
+            .filter_map(|part| part.material)
+            .filter_map(|(a, i)| self.provider.material(a, i))
+            .any(|m| m.alpha_blend)
+    }
+
+    /// 该网格是否必须进半透明段：透射材质（玻璃/水体）或 `alphaMode = BLEND`。
+    ///
+    /// 两者都是「材质自己声明的半透明」，与节点颜色 / `baseColorFactor.a`
+    /// 无关，所以必须在这里查，不能靠 `material_alpha` 的因子近似。
+    pub(crate) fn mesh_needs_transparent_segment(
+        &self,
+        mesh: MeshRef,
+        scene: Option<crate::pbr::SceneMaterialKey>,
+    ) -> bool {
+        self.mesh_is_transmissive(mesh, scene) || self.mesh_declares_blend(mesh)
+    }
+
     /// 已上传网格的资产材质中是否有透射材质。
     pub(crate) fn has_asset_transmission(&self) -> bool {
         self.meshes.keys().any(|mesh| {

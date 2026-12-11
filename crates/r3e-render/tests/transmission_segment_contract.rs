@@ -42,7 +42,7 @@ fn transmissive_decision_covers_asset_and_scene_material() {
 #[test]
 fn transmission_meshes_enter_transparent_bucket() {
     assert!(
-        INSTANCING.contains("let material_transmission = self.mesh_cache.mesh_is_transmissive"),
+        INSTANCING.contains("mesh_needs_transparent_segment(key.0, item.key.2)"),
         "透明段归属必须走合并判定"
     );
     // 判出来的标志必须真的并入 transparent，否则判了也是白判

@@ -170,3 +170,42 @@ fn double_sided_absent_defaults_false() {
         "glTF 缺省 doubleSided=false（零迁移）"
     );
 }
+
+#[test]
+fn blend_mode_sets_alpha_blend_flag() {
+    let path = write_glb(
+        &fixture_dir("blend_mode_sets_alpha_blend"),
+        r#", "alphaMode": "BLEND""#,
+    );
+    let entry = import_glb(&path).expect("导入 glb 失败");
+    assert!(
+        entry.materials[0].alpha_blend,
+        "alphaMode=BLEND 必须记进 MaterialInfo.alpha_blend：它的透明度常来自贴图 alpha，\n\
+         染色因子恒 1，只看 base_color.a 会把它误判成不透明件"
+    );
+    assert!(!entry.materials[0].unlit, "BLEND 与 unlit 无关");
+}
+
+#[test]
+fn opaque_mode_keeps_alpha_blend_off() {
+    let path = write_glb(&fixture_dir("opaque_mode_keeps_blend_off"), "");
+    let entry = import_glb(&path).expect("导入 glb 失败");
+    assert!(
+        !entry.materials[0].alpha_blend,
+        "缺省 OPAQUE 不得置位 alpha_blend（零迁移）"
+    );
+}
+
+#[test]
+fn unlit_extension_sets_flag() {
+    let path = write_glb(
+        &fixture_dir("unlit_extension_sets_flag"),
+        r#", "extensions": { "KHR_materials_unlit": {} }"#,
+    );
+    let entry = import_glb(&path).expect("导入 glb 失败");
+    assert!(
+        entry.materials[0].unlit,
+        "KHR_materials_unlit 必须贯通到 MaterialInfo.unlit"
+    );
+    assert!(!entry.materials[0].alpha_blend, "unlit 不改 alphaMode 语义");
+}

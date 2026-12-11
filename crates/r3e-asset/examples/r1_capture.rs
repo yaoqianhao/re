@@ -301,7 +301,10 @@ fn find_asset_in(dir: &Path) -> Option<PathBuf> {
 fn failure_reason(dump: Option<&str>, err: &str) -> String {
     let text = format!("{}\n{}", dump.unwrap_or(""), err);
     let known = [
-        ("KHR_draco_mesh_compression", "Draco 压缩未支持（阶段 D3）"),
+        (
+            "KHR_draco_mesh_compression",
+            "Draco 解码失败（阶段 D3 已接入，见 gltf_draco.rs）",
+        ),
         ("data:application", "data URI 内嵌缓冲未支持"),
         ("没有可用的顶点或索引", "内嵌缓冲为空导致顶点缺失"),
         ("Unsupported extension", "扩展不支持"),

@@ -63,6 +63,14 @@ pub struct MaterialInfo {
     pub alpha_cutoff: f32,
     /// glTF `doubleSided` / FBX `double sided`：双面材质不剔除背面。缺省 false 零迁移。
     pub double_sided: bool,
+    /// glTF `alphaMode = BLEND`：材质自身声明要走混合，**不管 `base_color.a` 是多少**。
+    ///
+    /// 判定为什么不能只看 `base_color.a`：大量 BLEND 材质的透明度来自贴图 alpha，
+    /// 染色因子恒为 1。只按因子分流会让它们留在不透明段（写深度、不混合），
+    /// 表现为「硬边、看不到背后」。缺省 false 保证旧资产逐像素一致。
+    pub alpha_blend: bool,
+    /// glTF `KHR_materials_unlit`：跳过全部光照，直接输出 albedo。
+    pub unlit: bool,
     /// glTF `KHR_materials_*` 扩展解析出的 PBR 参数（缺省中性，旧资产零迁移）。
     pub pbr_extras: r3e_core::scene_material::PbrExtras,
     /// 扩展贴图槽：transmission / thickness / anisotropy / clearcoat（各一个）。

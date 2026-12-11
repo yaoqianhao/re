@@ -41,6 +41,10 @@ pub(super) fn import_materials(
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
             double_sided: material.double_sided(),
+            // BLEND 必须显式记下：它的透明度常来自贴图 alpha，染色因子恒 1，
+            // 只看 `base_color.a` 会漏判成不透明件。
+            alpha_blend: matches!(material.alpha_mode(), gltf::material::AlphaMode::Blend),
+            unlit: material.unlit(),
             textures: Vec::new(),
             base_color_texture: None,
             normal_texture: None,
@@ -208,7 +212,8 @@ pub(super) fn import_materials(
             _ => false,
         };
         // alphaTest：glTF 规范只有 MASK 模式吃 alphaCutoff（缺省 0.5）；
-        // OPAQUE / BLEND 一律 0——BLEND 需要混合管线，属于后续能力，不能误开裁剪。
+        // OPAQUE / 一律 0。BLEND 也不能开裁剪：它要的是混合而不是硬切，
+        // 混合语义由 `alpha_blend` 标志送进半透明段，与 cutoff 互不相干。
         if matches!(material.alpha_mode(), gltf::material::AlphaMode::Mask) {
             info.alpha_cutoff = material.alpha_cutoff().unwrap_or(0.5).clamp(0.0, 1.0);
         }

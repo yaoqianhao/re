@@ -33,3 +33,14 @@ pub(crate) fn indices_for_mode(mode: gltf::mesh::Mode, indices: Vec<u32>) -> Vec
         _ => indices,
     }
 }
+
+/// 一个 primitive 解出的原始数组：位置 / 法线 / UV / 关节 / 权重 / 索引。
+/// 两个来源（Draco 自解码、`gltf` reader）产出同一组类型，便于统一往下走。
+pub(crate) type DecodedPrim = (
+    Vec<[f32; 3]>,
+    Option<Vec<[f32; 3]>>,
+    Option<Vec<[f32; 2]>>,
+    Option<Vec<[u16; 4]>>,
+    Option<Vec<[f32; 4]>>,
+    Vec<u32>,
+);

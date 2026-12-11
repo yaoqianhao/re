@@ -743,6 +743,8 @@ impl SceneMaterialKey {
             uv_scale: [f32::from_bits(self.uv[0]), f32::from_bits(self.uv[1])],
             parallax_strength: f32::from_bits(self.parallax_bits),
             alpha_cutoff: f32::from_bits(self.alpha_cutoff_bits),
+            alpha_blend: false,
+            unlit: false,
             double_sided: false,
         }
     }

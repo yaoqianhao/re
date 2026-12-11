@@ -4,6 +4,7 @@ const SHADER: &str = include_str!("../src/shader.wgsl");
 const FRAME: &str = include_str!("../src/renderer/frame.rs");
 const CORE: &str = include_str!("../../r3e-core/src/scene_material.rs");
 const PBR: &str = include_str!("../src/pbr.rs");
+const MESH_CACHE: &str = include_str!("../src/renderer/mesh_cache.rs");
 const INST: &str = include_str!("../src/renderer/instancing.rs");
 
 #[test]
@@ -70,7 +71,9 @@ fn g6_b_two_pass_and_transparent_routing() {
     assert!(!FRAME.contains("let mut enc = self.device.create_command_encoder"));
     // 透射材质强制归入 transparent 段，避免自己写入 snapshot。
     assert!(INST.contains("material_transmission"));
-    assert!(INST.contains("m.has_transmission()"));
+    // 场景材质键的 transmission 判定已下沉到 MeshCache::mesh_is_transmissive
+    // （instancing 侧收敛成一次调用，见 transmission_segment_contract）。
+    assert!(MESH_CACHE.contains("m.has_transmission()"));
     assert!(INST.contains("|| material_transmission"));
     // viewport 尺寸走 frame_time.yz 保留位。
     let inst_compact: String = INST.chars().filter(|c| !c.is_whitespace()).collect();

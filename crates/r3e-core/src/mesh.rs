@@ -373,6 +373,13 @@ pub struct MaterialData {
     pub alpha_cutoff: f32,
     /// 双面材质：关闭背面剔除，背面法线在着色器翻转。缺省 false 零迁移。
     pub double_sided: bool,
+    /// glTF `alphaMode = BLEND`：材质声明走混合，与 `base_color.a` 无关。
+    ///
+    /// 半透明**分段**要看它：BLEND 材质的透明度常常只来自贴图 alpha，
+    /// 因子恒为 1，只按因子判会把它留在不透明段（写深度且不混合）。
+    pub alpha_blend: bool,
+    /// glTF `KHR_materials_unlit`：跳过光照直接输出 albedo。缺省 false 零迁移。
+    pub unlit: bool,
 }
 
 impl Default for MaterialData {
@@ -401,6 +408,8 @@ impl Default for MaterialData {
             parallax_strength: 0.0,
             alpha_cutoff: 0.0,
             double_sided: false,
+            alpha_blend: false,
+            unlit: false,
         }
     }
 }

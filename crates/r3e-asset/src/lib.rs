@@ -31,6 +31,7 @@ pub mod air_import;
 pub(crate) mod gltf_axes;
 pub(crate) mod gltf_color_anim;
 pub(crate) mod gltf_data_uri;
+pub(crate) mod gltf_draco;
 pub mod gltf_import;
 pub(crate) mod gltf_instancing;
 pub(crate) mod gltf_material_extras;

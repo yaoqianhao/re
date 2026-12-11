@@ -217,6 +217,8 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         // alphaTest 阈值由 glTF alphaMode=MASK 提供，其余格式恒 0。
         alpha_cutoff: info.alpha_cutoff,
         double_sided: info.double_sided,
+        alpha_blend: info.alpha_blend,
+        unlit: info.unlit,
     }
 }
 

@@ -454,6 +454,9 @@ impl SceneMaterialDecl {
             parallax_strength: self.parallax_strength,
             alpha_cutoff: self.alpha_cutoff,
             double_sided: false,
+            // 场景材质表没有 alphaMode / unlit 概念，保持旧路径。
+            alpha_blend: false,
+            unlit: false,
         }
     }
 

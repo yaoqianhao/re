@@ -99,6 +99,7 @@ struct Material {
     // KHR_materials_specular：x=factor, y/z/w=colorFactor。
     pbr_extras5: vec4<f32>,
     // KHR_materials_iridescence：x=factor, y=ior, z=thickness(nm)。
+    // w（保留位）：KHR_materials_unlit 开关（0 = 正常走光照，1 = 直接输出 albedo）。
     pbr_extras6: vec4<f32>,
     // 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat（0/1）。
     ext_map_flags: vec4<f32>,
@@ -1475,6 +1476,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     }
     // 反照率为负会把光"减掉"，与 CPU 侧一样按 0 处理
     albedo = max(albedo, vec3<f32>(0.0));
+
+    // KHR_materials_unlit（pbr_extras6.w = 1）：跳过全部光照，直接输出 base color。
+    // 规范要求 unlit 材质忽略 occlusion / normal / emissive / 环境与阴影，
+    // 所以这里放在法线贴图之前返回，保证它一次光照计算都不做。
+    // alpha 仍走 surface_alpha，BLEND 的混合照旧。
+    if u_material.pbr_extras6.w > 0.5 {
+        return vec4<f32>(albedo + burn_glow, surface_alpha);
+    }
 
     // 扩展二十一：切线空间法线贴图 → 世界空间法线。
     // 未挂贴图（params2.x = 0）时直接沿用几何法线，与扩展十一完全一致。

@@ -13,8 +13,14 @@ gltf = { version = "1.4", default-features = false, features = [
     # glTF-Sample-Assets 对接：让带 PBR 扩展的样例能导入并读取参数。
     "KHR_texture_transform", "KHR_materials_ior", "KHR_materials_transmission",
     "KHR_materials_volume", "KHR_materials_specular",
+    # 阶段 P0：无光照材质（unlit）需要 `Material::unlit()`。
+    "KHR_materials_unlit",
 ] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "bmp", "dds", "gif", "webp"] }
+# 阶段 D3：KHR_draco_mesh_compression 的纯 Rust 解码（不使用 C++ 绑定）。
+# 只依赖 decoder + core，不引入 encoder，编译时间与二进制体积都可控。
+draco-oxide-decoder = "0.1.0-alpha.12"
+draco-oxide-core = "0.1.0-alpha.12"
 log.workspace = true
 thiserror.workspace = true
 # AIR 落盘格式（插件 air.rs / air_bin.rs 定义）的读取：

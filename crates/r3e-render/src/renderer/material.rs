@@ -493,6 +493,9 @@ impl MaterialCache {
         uniform.pbr_extras4 = extras.3;
         uniform.pbr_extras5 = extras.4;
         uniform.pbr_extras6 = extras.5;
+        // 阶段 P0：KHR_materials_unlit。占用 `pbr_extras6.w`（该 vec4 原来只用到
+        // x/y/z 三个分量，w 是保留位）。shader 据此跳过全部光照直接吐 albedo。
+        uniform.pbr_extras6[3] = if data.unlit { 1.0 } else { extras.5[3] };
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-material-ubo"),
             size: std::mem::size_of::<MaterialUniform>() as u64,

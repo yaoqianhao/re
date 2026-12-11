@@ -111,6 +111,9 @@ pub(super) fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path
         emissive_texture: None,
         uv_rotation: 0.0,
         double_sided: false,
+        // FBX 侧暂无 alphaMode / unlit 语义，恒 false（零迁移）。
+        alpha_blend: false,
+        unlit: false,
         metallic: map_scalar(&pbr.metalness).clamp(0.0, 1.0),
         roughness: map_scalar(&pbr.roughness).clamp(0.0, 1.0),
         textures: extract_textures(mat, base_dir),

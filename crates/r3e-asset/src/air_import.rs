@@ -782,6 +782,9 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             emissive_texture: None,
             uv_rotation: 0.0,
             double_sided: material.double_sided,
+            // AIR 不携带 alphaMode / KHR_materials_unlit，两项恒 false（零迁移）。
+            alpha_blend: false,
+            unlit: false,
             metallic: material.metallic,
             roughness: material.roughness,
             textures: Vec::new(),
