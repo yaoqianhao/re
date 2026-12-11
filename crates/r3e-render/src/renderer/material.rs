@@ -424,13 +424,30 @@ impl MaterialCache {
             TextureColorSpace::Linear,
             self.white.clone(),
         );
-        // 扩展贴图挂载标志：10 个槽位按 VariantKey 的 bit 序排列
+        // clearcoat 的两张附加贴图：粗糙度是线性数据图（G 通道），法线是法线图。
+        let (ext_cc_r_view, ext_cc_r_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_clearcoat_roughness_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
+        let (ext_cc_n_view, ext_cc_n_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_clearcoat_normal_texture,
+            library,
+            TextureColorSpace::Normal,
+            self.flat_normal.clone(),
+        );
+        // 扩展贴图挂载标志：12 个槽位按 VariantKey 的 bit 序排列
         // （0..3 = transmission/thickness/anisotropy/clearcoat，
         //  4..7 = specular/specularColor/sheenColor/sheenRoughness，
-        //  8..9 = iridescence/iridescenceThickness）。
+        //  8..11 = iridescence/iridescenceThickness/clearcoatRoughness/clearcoatNormal）。
         // 着色器只认它来决定是否采样，所以「没图」必须写 0（否则会去采样我们垫的白图）。
         let f = |b: bool| if b { 1.0_f32 } else { 0.0 };
-        let ext_flags: [f32; 10] = [
+        let ext_flags: [f32; 12] = [
             f(ext_trans_flag),
             f(ext_thick_flag),
             f(ext_aniso_flag),
@@ -441,10 +458,12 @@ impl MaterialCache {
             f(ext_sheen_r_flag),
             f(ext_irid_flag),
             f(ext_iridt_flag),
+            f(ext_cc_r_flag),
+            f(ext_cc_n_flag),
         ];
         let ext_map_flags = [ext_flags[0], ext_flags[1], ext_flags[2], ext_flags[3]];
         let ext_map_flags2 = [ext_flags[4], ext_flags[5], ext_flags[6], ext_flags[7]];
-        let ext_map_flags3 = [ext_flags[8], ext_flags[9], 0.0, 0.0];
+        let ext_map_flags3 = [ext_flags[8], ext_flags[9], ext_flags[10], ext_flags[11]];
         // 变体 key：只有扩展贴图真的挂上才建变体；无扩展走主 layout（零迁移）。
         let variant_key = crate::shader_variants::VariantKey::new(
             ext_flags,
@@ -544,25 +563,19 @@ impl MaterialCache {
         // 否则回退到资产导入得到的 MaterialData.pbr_extras（glTF KHR_materials_*）。
         // 两条路径都缺省中性，旧资产逐字节一致。
         let extras = if let Some(m) = scene_material {
-            let (a, b, c, d, e, f) = m.pbr_extras();
-            (a, b, c, d, e, f)
+            m.pbr_extras()
         } else {
-            let e = &data.pbr_extras;
-            (
-                e.pack().0,
-                e.pack().1,
-                e.pack().2,
-                e.pack().3,
-                e.pack().4,
-                e.pack().5,
-            )
+            data.pbr_extras.pack()
         };
+
         uniform.pbr_extras = extras.0;
         uniform.pbr_extras2 = extras.1;
         uniform.pbr_extras3 = extras.2;
         uniform.pbr_extras4 = extras.3;
         uniform.pbr_extras5 = extras.4;
         uniform.pbr_extras6 = extras.5;
+        // 薄膜厚度下界（mix 的第一端）。缺省 100nm，只有厚度图存在时才参与。
+        uniform.pbr_extras7 = extras.6;
         // 阶段 P0：KHR_materials_unlit。占用 `pbr_extras6.w`（该 vec4 原来只用到
         // x/y/z 三个分量，w 是保留位）。shader 据此跳过全部光照直接吐 albedo。
         uniform.pbr_extras6[3] = if data.unlit { 1.0 } else { extras.5[3] };
@@ -582,7 +595,7 @@ impl MaterialCache {
                 ));
                 device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some(&format!(
-                        "r3e-variant-material-bgl-{:09b}",
+                        "r3e-variant-material-bgl-{:017b}",
                         variant_key.bits()
                     )),
                     entries: &entries,
@@ -697,6 +710,15 @@ impl MaterialCache {
             wgpu::BindGroupEntry {
                 binding: 23,
                 resource: wgpu::BindingResource::TextureView(&ext_iridt_view),
+            },
+            // clearcoat 的两张附加贴图（粗糙度 / 清漆层法线）。
+            wgpu::BindGroupEntry {
+                binding: 24,
+                resource: wgpu::BindingResource::TextureView(&ext_cc_r_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 25,
+                resource: wgpu::BindingResource::TextureView(&ext_cc_n_view),
             },
         ];
         // 只保留该变体 layout 声明的 binding（无扩展时 active_bindings=0..=14，

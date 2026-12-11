@@ -1812,7 +1812,13 @@
         },
         "iridescenceThickness": {
           "default": 400.0,
-          "description": "KHR_materials_iridescence：薄膜厚度（nm，缺省 400）。",
+          "description": "KHR_materials_iridescence：薄膜**最大**厚度（nm，缺省 400）。\n无厚度贴图时它就是实际厚度；有贴图时按 `mix(最小, 最大, tex.g)` 插值。",
+          "format": "float",
+          "type": "number"
+        },
+        "iridescenceThicknessMin": {
+          "default": 100.0,
+          "description": "KHR_materials_iridescence：薄膜**最小**厚度（nm，缺省 100）。\n只在挂了 `iridescenceThicknessTexture` 时有意义。",
           "format": "float",
           "type": "number"
         },

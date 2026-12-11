@@ -20,7 +20,7 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 pub use crate::pbr_pack::{pack_channels, pack_channels_with_base};
 
 /// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关 + uv 缩放 + alpha 裁剪
-/// + 换边 + 12 通道动态表 + 12 槽触发时刻 + 逐槽位 UV 变换。992 字节，16 字节对齐。
+/// + 换边 + 12 通道动态表 + 12 槽触发时刻 + 逐槽位 UV 变换。1072 字节，16 字节对齐。
 ///
 /// 布局必须与 `shader.wgsl` 的 `Material` 结构逐字段一致：
 ///
@@ -36,13 +36,13 @@ pub use crate::pbr_pack::{pack_channels, pack_channels_with_base};
 ///     channels:   array<vec4<f32>, 12>, // offset 112  MDEX 动态通道，不进 key
 ///     triggers:   array<vec4<f32>, 3>,  // offset 304  D5 一次性触发时刻（12 f32）
 ///     uv_transform: vec4<f32>,         // offset 352  G2 uv 变换（offset.xy + rotation）
-///     // … pbr_extras ~ pbr_extras6 / ext_map_flags 在 368..480
-///     // ext_map_flags2 480、ext_map_flags3 496
-///     tex_uv:     array<vec4<f32>, 30>, // offset 512  KHR_texture_transform 逐槽位变换
+///     // … pbr_extras ~ pbr_extras7 / ext_map_flags 在 368..496
+///     // ext_map_flags2 496、ext_map_flags3 512
+///     tex_uv:     array<vec4<f32>, 34>, // offset 528  KHR_texture_transform 逐槽位变换
 /// };
 /// ```
 ///
-/// 总长 512 + 480 = 992 字节。`tex_uv` **必须留在末尾**：
+/// 总长 528 + 544 = 1072 字节。`tex_uv` **必须留在末尾**：
 /// `renderer/material.rs::ensure` 有三处按固定字节偏移热写
 /// （channels 112 起、triggers 304 起、uv 旋转 360），往中间插字段会让它们写错位，
 /// 而 `tex_uv` 的长度会随 `UV_SLOT_COUNT` 增长。
@@ -95,6 +95,13 @@ pub struct MaterialUniform {
     pub pbr_extras5: [f32; 4],
     /// KHR_materials_iridescence：x=factor, y=ior, z=thickness(nm)。
     pub pbr_extras6: [f32; 4],
+    /// KHR_materials_iridescence 薄膜厚度下界：x = `iridescenceThicknessMinimum`(nm)，
+    /// y/z/w 保留。
+    ///
+    /// 有厚度贴图时规范式是 `mix(最小, 最大, tex.g)`，两端都要带；
+    /// `pbr_extras6.z` 存的是**最大**厚度。只带一个标量时贴图最薄处
+    /// 会停在最大厚度上，干涉色少走一大段。
+    pub pbr_extras7: [f32; 4],
     /// 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat。
     pub ext_map_flags: [f32; 4],
     /// 扩展贴图挂载标志（第二组）：xyzw = specular / specularColor /
@@ -103,8 +110,8 @@ pub struct MaterialUniform {
     /// 与 [`Self::ext_map_flags`] 同口径：0 表示该槽位没挂图，着色器不采样、
     /// 也不把该贴图声明进变体 layout。旧资产两组全 0，逐像素一致。
     pub ext_map_flags2: [f32; 4],
-    /// 扩展贴图挂载标志（第三组）：xy = iridescence / iridescenceThickness，
-    /// zw 保留（必须留 0，将来启用前先确认语义）。
+    /// 扩展贴图挂载标志（第三组）：xyzw = iridescence / iridescenceThickness /
+    /// clearcoatRoughness / clearcoatNormal。
     pub ext_map_flags3: [f32; 4],
     /// KHR_texture_transform：逐贴图槽位的 UV 仿射变换，每槽位 2 个 vec4。
     ///
@@ -381,6 +388,7 @@ impl MaterialUniform {
             pbr_extras4: [0.0, 0.0, 1.0, 0.0],   // z=emissiveStrength 缺省 1，避免乘 0 破坏零迁移
             pbr_extras5: [1.0, 1.0, 1.0, 1.0],   // specularFactor=1, color=white
             pbr_extras6: [0.0, 1.3, 400.0, 0.0], // iridescence factor=0(关闭), ior=1.3, thickness=400nm
+            pbr_extras7: [100.0, 0.0, 0.0, 0.0], // 薄膜最小厚度 100nm（规范缺省）
             ext_map_flags: [0.0; 4],
             // P1-B：specular / sheen 与 iridescence 的挂载标志，缺省全 0（不采样）。
             ext_map_flags2: [0.0; 4],
@@ -544,7 +552,8 @@ pub struct SceneMaterialKey {
     edge_softness_bits: u32,
     edge_speed_bits: u32,
     /// PBR-5~8 扩展参数（按位存，进身份：不同扩展的材质必须分 bind group）。
-    pbr_extras_bits: [[u32; 4]; 6],
+    /// 第 7 组是 `pbr_extras7`（薄膜厚度下界），同样进身份。
+    pbr_extras_bits: [[u32; 4]; 7],
     /// 材质名的 FNV-1a 哈希（D4 补齐 B）。参与身份：动态材质时代，
     /// 名字就是通道状态的身份——两份静态相同但名字不同的材质必须分到
     /// 不同 bind group，否则 runtime 覆盖会写进同一份 buffer 互相覆盖。
@@ -635,7 +644,7 @@ impl SceneMaterialKey {
             edge_softness_bits: decl.edge_softness.to_bits(),
             edge_speed_bits: decl.edge_speed.to_bits(),
             pbr_extras_bits: {
-                let (a, b, c, d, e, f) = decl.extras.pack();
+                let (a, b, c, d, e, f, g) = decl.extras.pack();
                 [
                     a.map(f32::to_bits),
                     b.map(f32::to_bits),
@@ -643,6 +652,7 @@ impl SceneMaterialKey {
                     d.map(f32::to_bits),
                     e.map(f32::to_bits),
                     f.map(f32::to_bits),
+                    g.map(f32::to_bits),
                 ]
             },
             name_hash: fnv1a_64(decl.name.as_bytes()),
@@ -702,6 +712,8 @@ impl SceneMaterialKey {
             ext_sheen_roughness_texture: None,
             ext_iridescence_texture: None,
             ext_iridescence_thickness_texture: None,
+            ext_clearcoat_roughness_texture: None,
+            ext_clearcoat_normal_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,
@@ -746,6 +758,7 @@ impl SceneMaterialKey {
             self.pbr_extras_bits[3].map(f32::from_bits),
             self.pbr_extras_bits[4].map(f32::from_bits),
             self.pbr_extras_bits[5].map(f32::from_bits),
+            self.pbr_extras_bits[6].map(f32::from_bits),
         )
     }
 

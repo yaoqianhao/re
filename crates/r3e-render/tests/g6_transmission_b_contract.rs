@@ -33,7 +33,7 @@ fn g6_b_data_model() {
         CORE.contains("-> PbrExtrasPacked"),
         "阶段 B 把 pack 返回值抽成类型别名"
     );
-    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 6]"));
+    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 7]"));
     assert!(PBR.contains("pub fn has_transmission"));
     const PBR_TESTS: &str = include_str!("../src/pbr_tests.rs");
     assert!(

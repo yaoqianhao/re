@@ -332,6 +332,10 @@ pub struct MaterialData {
     pub ext_iridescence_texture: Option<(AssetId, u32)>,
     /// `KHR_materials_iridescence.iridescenceThicknessTexture`：G 通道乘最大厚度。
     pub ext_iridescence_thickness_texture: Option<(AssetId, u32)>,
+    /// `KHR_materials_clearcoat.clearcoatRoughnessTexture`：G 通道乘清漆粗糙度。
+    pub ext_clearcoat_roughness_texture: Option<(AssetId, u32)>,
+    /// `KHR_materials_clearcoat.clearcoatNormalTexture`：切线空间法线，只扰动清漆层。
+    pub ext_clearcoat_normal_texture: Option<(AssetId, u32)>,
     /// 线性 base color（与贴图相乘的染色因子）。
     pub base_color: [f32; 4],
     /// 线性自发光强度（glTF emissiveFactor）；与 emissive_texture 相乘。
@@ -419,6 +423,8 @@ impl Default for MaterialData {
             ext_sheen_roughness_texture: None,
             ext_iridescence_texture: None,
             ext_iridescence_thickness_texture: None,
+            ext_clearcoat_roughness_texture: None,
+            ext_clearcoat_normal_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,

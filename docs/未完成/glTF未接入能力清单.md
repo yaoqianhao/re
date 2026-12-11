@@ -19,9 +19,10 @@
 
 关键结构事实（决定了 B 类缺口为何成片）：
 
-- 材质 uniform 的扩展贴图槽**只有一个** `@group(1) @binding(14) t_ext_transmission`
-  （`shader.wgsl:163`）。其余扩展贴图（clearcoat / thickness / anisotropy /
-  specular / sheen / iridescence / diffuseTransmission）**连绑定槽都不存在**。
+- **P1-B 之前**，材质 uniform 的扩展贴图槽只有一个 `@group(1) @binding(14) t_ext_transmission`；
+  其余扩展贴图（clearcoat / thickness / anisotropy / specular / sheen / iridescence /
+  diffuseTransmission）连绑定槽都不存在 —— 这正是 B 类缺口成片的结构原因。
+  **P1-B 起已扩到 12 个独立槽位 `binding 14..25`**（见 §P1-B、§P1-B-2）。
 - `Vertex` 结构只有 position / normal / uv / joints / weights / tangent
   （`r3e-core/src/mesh.rs:28-38`）——**没有 color 字段**，也没有第二套 UV。
 
@@ -75,7 +76,8 @@ DiffuseTransmissionPlant / DamagedHelmet / AlphaBlendModeTest 改动前后逐像
 **仍未接**：`texCoord` 覆盖（要用 UV1，见 `TEXCOORD_1`）；`KHR_animation_pointer` 的
 逐贴图 offset/scale/rotation 动画（静态值已生效，动画仍只到材质级 rotation）。
 
-> 槽位数此后随 P1-B 从 8 扩到 **15**、`MaterialUniform` 从 736 扩到 **992** 字节，见下节。
+> 槽位数此后随 P1-B 从 8 扩到 **15**、再随 P1-B-2 扩到 **17**；
+> `MaterialUniform` 从 736 依次扩到 992 / **1072** 字节。见下两节。
 
 ### P1-B：扩展材质贴图的独立槽位（2026-12-11 完成）
 
@@ -99,25 +101,32 @@ DiffuseTransmissionPlant / DamagedHelmet / AlphaBlendModeTest 改动前后逐像
 在 9 个材质里是两张不同图片（仅 1 个相同），sheen 同样 9:1，iridescence 是 6:6。
 故每张图必须独占一个 binding，不能按通道打包。
 
-| 层 | 改动 |
+下表是**第一轮**（10 个槽位 / 15 位 key）的状态，第二轮追加 clearcoat 两图与各向异性方向，
+见 §P1-B-2；两轮合并后的最终数字以 §P1-B-2 的「最终状态」为准。
+
+| 层 | 改动（第一轮） |
 |---|---|
 | `r3e-core` | `uv_transform` 槽位表 8 → **15**（新增 specular / specularColor / sheenColor / sheenRoughness / iridescence / iridescenceThickness / **anisotropy**）；`MaterialData` 增 6 个 `Option<(AssetId, u32)>` 贴图槽 |
-| `r3e-asset` | `MaterialInfo` 增同名 6 槽（`AssetEntry::textures` 下标）；glTF 逐扩展读取，`specular` 走 typed API、其余走 `extension_value` 的 JSON 路径；15 个槽位各自读 `KHR_texture_transform` |
+| `r3e-asset` | `MaterialInfo` 增同名 6 槽（`AssetEntry::textures` 下标）；glTF 逐扩展读取，`specular` 走 typed API、其余走 `extension_value` 的 JSON 路径；逐槽位读 `KHR_texture_transform` |
 | `r3e-render` | `MaterialUniform` 736 → **992** 字节：`ext_map_flags` / `ext_map_flags2` / `ext_map_flags3` 三组共 **10 个挂载标志**（偏移 464 / 480 / 496），`tex_uv` 移到 512 并涨到 `array<vec4<f32>, 30>`；bind group 条目扩到 **18..23**；`MAX_MATERIAL_BINDING = 23` |
 | `shader_variants` | 变体 key 9 → **15 位**（扩展位 0..9 = `1<<0`..`1<<9`，`EXT_MASK = 0x03ff`，基础图 10..13，planar `1<<14`）；`EXT_SLOTS` 表成为 layout／bind group／WGSL 声明注入的单一真源；`inject_ext_sampling` 按规范通道逐项注入 |
 
-**通道语义照 Khronos `material_info.glsl`**：specular `.a`×`specularFactor`、
+**通道语义照 Khronos `material_info.glsl`**（最终态）：specular `.a`×`specularFactor`、
 specularColor `.rgb`×`specularColorFactor`、sheenColor `.rgb`、sheenRoughness `.a`、
-iridescence `.r`×`iridescenceFactor`、iridescenceThickness `.g`×最大厚度、
-clearcoat `.r`、thickness `.g`、anisotropy `.z`。
+iridescence `.r`×`iridescenceFactor`、
+iridescenceThickness `.g` 作 `mix(min, max, .g)` 的插值参数、
+clearcoat `.r`、clearcoatRoughness `.g`、**clearcoatNormal 为切线空间法线**、
+thickness `.g`、anisotropy **`.rg` 方向（×2−1）+ `.b` 强度**。
 
 **预算超限有确定的降级顺序**，不是静默丢：`new()` 里按
-planar → iridescenceThickness → sheenRoughness → specularColor → iridescence →
-sheenColor → specular → anisotropy → clearcoat → occlusion → emissive 依次摘掉并 `warn!`，
+planar → iridescenceThickness → clearcoatNormal → sheenRoughness → specularColor →
+iridescence → sheenColor → clearcoatRoughness → specular → anisotropy → clearcoat →
+occlusion → emissive 依次摘掉并 `warn!`，
 收敛到 `SAMPLED_TEXTURE_BUDGET = 12`（group3 固定占 4 张，group1 上限 12）。
+清漆的两张附加图排在**靠前**的降级位：它们只影响清漆层高光叶，丢掉比丢底材高光/法线更划算。
 `transmission` 单独一张时**仍走主管线**（`needs_variant()` 排除该位），存量行为不变。
 
-**零迁移靠结构而非巧合**：`mask == 0` 仍用主管线主 layout；10 个标志默认 0；
+**零迁移靠结构而非巧合**：`mask == 0` 仍用主管线主 layout；12 个标志默认 0；
 `slot_uv` 恒等时直通返回入参。实证：把 P1-B 改动 `git stash` 掉、
 在 HEAD(`a83a0bd`) 上重编重渲，L1 三个场景对新基线全部 `bad_ratio=0`（详见
 `assets/regression/l1/README.md`）。
@@ -138,20 +147,85 @@ sheenColor → specular → anisotropy → clearcoat → occlusion → emissive 
 | `SheenCloth` | 1.07% | 237 | 掠射角绒边 |
 | `IridescenceLamp` | 1.19% | 238 | 灯罩彩虹色随厚度图变化 |
 
-**验证**：`ext_material_slots_contract.rs`（7 条：字节偏移链、默认标志全 0、
-shader 三组标志 + 30 槽、bind group 14..23、layout 覆盖、`EXT_SLOTS` 连续、
-标志位序与 uniform 分组一致）、`gltf_ext_material_textures.rs`（5 条：
+**验证（两轮累计）**：`ext_material_slots_contract.rs`（9 条：字节偏移链、默认标志全 0、
+shader 三组标志 + 34 槽、bind group 14..25、layout 覆盖、`EXT_SLOTS` 连续、
+标志位序与 uniform 分组一致、17 位 key）、`gltf_ext_material_textures.rs`（8 条：
 `SpecularTest` 两槽互不污染、成对贴图同图同槽、`SheenChair` 只有标量时两槽皆空、
-`IridescenceLamp` 厚度槽有而强度槽无且标量为 Maximum/IOR 1.8、`Box` 十槽全空）、
+`IridescenceLamp` 厚度槽有而强度槽无且标量 min/max 双读、
+`ClearCoatTest` 三个子材质各落一个 clearcoat 槽且 `CoatNorm_Coated` 与
+`SharedNorm_Coated` 的法线图不同、`Box` 十二槽全空）、
 `shader_variants` 11 条（含 naga 逐个代表 key 解析 + 校验、通道断言、`slot_uv` 断言、
-声明数与 layout 数一致）。
+声明数与 layout 数一致）、`gltf_texture_transform.rs` 8 个槽位互不污染。
 
-**仍未接**：`clearcoatRoughnessTexture`（3 个模型）与 `clearcoatNormalTexture`（5 个模型）
-—— 这两个槽位 P1-B 没开，clearcoat 目前只吃 `clearcoatTexture` 的 `.r`；
-anisotropy 的 `.xy`（切线/副切线方向）没有采样，只用了 `.z` 强度；
-iridescence 厚度把规范里的 `mix(min, max, tex.g)` 近似成 `max · tex.g`（引擎只带一个
-标量），实际样例 min/max = 100/400，偏差只在最薄一端；
-`texCoord` 覆盖（UV1）与逐贴图 UV 动画仍见 P1-A 的缺口。
+---
+
+### P1-B-2：补齐上一轮留下的三个近似（2026-12-11 完成）
+
+上一轮结尾列的三个「仍未接」已全部落地，**没有新增 binding 之外的结构改动**：
+
+**1. clearcoat 的两张附加贴图**（`clearcoatRoughnessTexture` 3 个模型 /
+`clearcoatNormalTexture` 5 个模型）。规范里清漆是**独立的一层**：它有自己的粗糙度和
+自己的法线，只调制清漆高光叶，不该碰底材法线。所以 `shader.wgsl` 的清漆块被拆成
+「几何法线 `n` → 清漆法线 `cc_n`」，变体注入只替换 `let cc_n = n;` 这一行，
+`tangent_basis(geometric_n, …)` 重新构造切线基，`cc_s.z` 夹到 `0.05` 以上防退化。
+粗糙度走 `.g` 直接乘 `clearcoatRoughnessFactor`（`cc_r` 仍夹 `[0.07, 1.0]`）。
+
+**2. anisotropy 的 `.xy` 方向**。规范：`.rg × 2 − 1` 给出切线空间方向，
+按 `anisotropyRotation` 旋转后与 `bitangent` 组合；`.b` 是强度乘子。
+原来的实现只把 `.z` 当强度、方向恒为「旋转角指向的切向」，等于放弃了贴图里
+逐像素的方向信息（拉丝金属的纹路方向全被抹平）。现在：
+
+```wgsl
+let aniso_raw = aniso_tex.rg * 2.0 - vec2<f32>(1.0, 1.0);
+let aniso_d = select(aniso_raw, vec2<f32>(1.0, 0.0), length(aniso_raw) < 1e-4);
+let aniso_dir = vec2<f32>(cos(ang) * aniso_d.x - sin(ang) * aniso_d.y,
+                          sin(ang) * aniso_d.x + cos(ang) * aniso_d.y);
+```
+
+`select` 那行是必需的：贴图里 `(0.5, 0.5)` 解出来是零向量，`normalize` 会出 NaN
+（NaN 会顺着高光项污染整个像素）。无贴图路径**逐字符不变**，仍是 `(cos ang, sin ang)`。
+
+**3. iridescence 厚度的 `mix`**。规范是 `mix(min, max, tex.g)`，原来只带 `max`、
+写成 `max · tex.g`，等于把最薄一端锁死在 0 而不是 `min`。新增
+`PbrExtras::iridescence_thickness_min`（缺省 100nm）→ uniform 第 7 组
+`pbr_extras7.x`，注入时先排序再插值，防止场景/资产把 min/max 写反：
+
+```wgsl
+let thick_lo = min(u_material.pbr_extras7.x, u_material.pbr_extras6.z);
+let thick_hi = max(u_material.pbr_extras7.x, u_material.pbr_extras6.z);
+let thick = clamp(mix(thick_lo, thick_hi, thick_tex.g), 0.0, 1e4);
+```
+
+导入侧新增 `iridescenceThicknessMinimum` 解析，并在 `min > max` 时按 `max` 收口。
+
+**两处槽位增加的连锁成本**：`uv_transform` 17 槽（`clearcoatRoughness`=15、
+`clearcoatNormal`=16）、`MaterialUniform` 992 → **1072** 字节
+（`pbr_extras7` 插在 `pbr_extras6` 之后，`tex_uv` 512 → **528**、
+`array<vec4<f32>, 30>` → **34**）、`ext_map_flags3` 由「4 选 3」变满 4 位、
+bind group 18..25、`MAX_MATERIAL_BINDING = 25`、变体 key 15 → **17 位**
+（`EXT_MASK = 0x0fff`、planar `1<<16`）。实测单材质最多 2 张扩展贴图，
+加满 12 槽仍在 12 的预算内，降级顺序只是兜底。
+
+**端到端 A/B（探针球 + 真实资产，双路取证）**：
+
+| 对象 | 做法 | 差异 | 最大差 |
+|---|---|---|---|
+| clearcoat normal 探针 | UV 球，挂/摘 `clearcoatNormalTexture` | **3.396%**（7824 px） | 233 |
+| clearcoat roughness 探针 | UV 球，挂/摘 `clearcoatRoughnessTexture` | **18.371%**（42327 px） | 169 |
+| anisotropy 方向 | 同几何，方向图 `(0,1)` vs `(1,0)` | **3.037%**（6997 px） | 150 |
+| `IridescenceLamp` | 保留/摘掉厚度图（真实资产） | **0.6962%**（1604 px） | 229 |
+| `IridescenceLamp` 对照 | `min := max`（退化为旧行为）vs 新实现 | 0.0434%（100 px） | 160 |
+
+各向异性这一行花了些功夫：8 位输出里高光早已饱和到 255，4 倍强度差也压成 0 差异，
+所以改用「临时把高光项替换成纯品红」的染色探针确认分支真的执行（9506 个品红像素），
+再用两个方向图互比才量出 3.037%。探针代码事后全部删除（`grep -c "DBG\|TEMP"` = 0）。
+
+**零迁移再证一次**：L1 三个模型（ClearCoatCarPaint / TransmissionTest / Avocado）
+对新基线全部 `bad_ratio=0`；`cargo xtask verify` 全绿。
+
+**仍未接**：`texCoord` 覆盖（UV1）；`KHR_animation_pointer` 的逐贴图 UV 动画；
+清漆法线仍只在 `clearcoatNormalTexture` 存在时扰动清漆层，几何法线不做二次细节 —— 与规范一致，
+但本仓没有「清漆层自带独立 UV 集」的路径（与 `TEXCOORD_1` 同源缺口）。
 
 ### P1-C：`KHR_lights_punctual`（2026-12-11 完成）
 
@@ -223,6 +297,10 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 另需注意：若采用第 1 条，`0d5d15d`（去掉 glTF UV 的 `1.0-u`）需要**重新验证**——
 那次结论是在「从背面看」的画面下得出的，翻正后 atlas 的取样区域可能又不一样。
 
+**这个 bug 已经在妨碍验证工作**：`AnisotropyDiscTest` 的圆盘是单面平面，正面完全不可见，
+所以 P1-B-2 的各向异性方向 A/B 只能用自建 UV 球探针取证，官方样例里那几片圆盘仍无法截图。
+修掉绕序后，`glTF-Sample-Assets/Models/AnisotropyDiscTest` 可以直接补回端到端证据。
+
 ---
 
 ## A. 完全缺失（无任何代码痕迹）
@@ -246,27 +324,28 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 
 ---
 
-## B. 材质扩展：贴图接入情况（P1-B 后）
+## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
 
 原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里
 `xyzw = transmission / thickness / anisotropy / clearcoat` 四个开关只有 `.x` 真被采样。
-**P1-B 已把槽位扩到 10 个独立 binding（14..23），10 个标志全部生效**，见 §P1-B。
+**现已扩到 12 个独立 binding（14..25），12 个标志全部生效**，见 §P1-B / §P1-B-2。
 
 | 扩展 | 模型数 | 已接 | 未接 |
 |---|---|---|---|
 | `KHR_materials_transmission` | 73 | factor + `transmissionTexture` | — |
 | `KHR_materials_volume` | 52 | `thicknessFactor` 标量、`attenuationColor/Distance`、`dispersion`、**`thicknessTexture`（.g）** | — |
-| `KHR_materials_clearcoat` | 25 | `clearcoatFactor` + `clearcoatRoughnessFactor`、**`clearcoatTexture`（.r）** | `clearcoatRoughnessTexture`（3 个模型）、`clearcoatNormalTexture`（5 个模型） |
+| `KHR_materials_clearcoat` | 25 | `clearcoatFactor` + `clearcoatRoughnessFactor`、**`clearcoatTexture`（.r）、`clearcoatRoughnessTexture`（.g）、`clearcoatNormalTexture`（切线空间法线，只扰动清漆叶）** | — |
 | `KHR_materials_specular` | 20 | `specularFactor` + `specularColorFactor`、**`specularTexture`（.a）、`specularColorTexture`（.rgb）** | — |
 | `KHR_materials_sheen` | 19 | `sheenColorFactor` + `sheenRoughnessFactor`、**`sheenColorTexture`（.rgb）、`sheenRoughnessTexture`（.a）** | — |
-| `KHR_materials_iridescence` | 19 | `iridescenceFactor` + `iridescenceIor` + 厚度标量、**`iridescenceTexture`（.r）、`iridescenceThicknessTexture`（.g，`max·tex.g` 近似 `mix(min,max,tex.g)`）** | 厚度图的 min 端不参与（引擎只带一个标量） |
-| `KHR_materials_anisotropy` | 14 | `anisotropyStrength` + `anisotropyRotation`、**`anisotropyTexture` 的 `.z` 强度** | `.xy` 方向未采样；且切线由屏幕导数 `dpdx` 推（`shader.wgsl:1551`），非 mesh TANGENT → 方向随视角漂 |
+| `KHR_materials_iridescence` | 19 | `iridescenceFactor` + `iridescenceIor` + 厚度上下界、**`iridescenceTexture`（.r）、`iridescenceThicknessTexture`（.g 作 `mix(min,max,.g)` 的插值参数）** | — |
+| `KHR_materials_anisotropy` | 14 | `anisotropyStrength` + `anisotropyRotation`、**`anisotropyTexture` 的 `.rg` 方向 + `.b` 强度** | 切线基仍由屏幕导数 `dpdx` 推（`shader.wgsl:1622`）而非 mesh `TANGENT` → 轴向随视角漂；贴图给的方向是**在**这套基里的二维旋转，不是绝对世界方向 |
 | `KHR_materials_emissive_strength` | 12 | ✅ 完整（`gltf_material_extras.rs:18` → `pbr_extras4.z`） | — |
 | `KHR_materials_ior` | 32 | ✅ 完整（`gltf_import.rs:97`） | — |
 | `KHR_materials_dispersion` | 8 | ✅ 标量（`gltf_import.rs:152`） | — |
 
 > 旧路线图把 `emissive_strength` / `iridescence` / `specular` 标成 ❌，已过时，此处更正。
-> 加粗项为 P1-B 新增；`clearcoat` 的两个附加贴图与 `anisotropy` 的 `.xy` 方向仍是缺口。
+> 加粗项为 P1-B / P1-B-2 新增。`clearcoat` 与 `iridescence` 的贴图项已无缺口；
+> `anisotropy` 剩下的不是「贴图没接」而是 **顶点 `TANGENT` 整条链路没接**（见 §C）。
 
 ---
 
@@ -274,7 +353,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 
 | 项 | 模型数 | 状态 | 说明 |
 |---|---|---|---|
-| `KHR_texture_transform` | 30（15 required） | ✅ 静态 / ◐ 动画 | **P1-A 已完成静态部分、P1-B 扩到 15 槽**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（`array<vec4<f32>, 30>`，总长 992 字节），着色器按槽位算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
+| `KHR_texture_transform` | 30（15 required） | ✅ 静态 / ◐ 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（`array<vec4<f32>, 34>`，偏移 528，总长 **1072** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
 | `TEXCOORD_1` | 127 | ❌ | `Vertex` 只有一套 `uv`；`gltf_import.rs:689` 只取 `TEXCOORD_0`，缺则填 0 |
 | `COLOR_0` 顶点色 | 50 | ❌ | `Vertex` 无 color 字段；实测 `BoxVertexColors` 导入成功但材质数 0，顶点色被丢弃 |
 | `TANGENT` | — | ❌ | 只在 morph 增量路径出现；基础网格切线不读，TBN 由屏幕导数构造 |
@@ -318,7 +397,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~P0~~ | `KHR_draco_mesh_compression` | **已完成** |
 | ~~P0~~ | `KHR_materials_unlit` | **已完成** |
 | ~~P0~~ | `alphaMode: BLEND` | **已完成** |
-| ~~P1~~ | 扩展贴图第二槽位（clearcoat / thickness / specular / sheen / iridescence / anisotropy） | **已完成（P1-B）**：10 个独立 binding（14..23）、变体 key 扩到 15 位、预算超限按序降级；实测单材质最多只用到 2 张扩展贴图。残留 `clearcoatRoughnessTexture` / `clearcoatNormalTexture` 未开槽 |
+| ~~P1~~ | 扩展贴图第二槽位（clearcoat / thickness / specular / sheen / iridescence / anisotropy） | **已完成（P1-B + P1-B-2）**：12 个独立 binding（14..25）、17 位变体 key、预算超限按序降级；实测单材质最多只用到 2 张扩展贴图。clearcoat 的三张图与 anisotropy 的 `.rg/.b`、iridescence 的 `mix(min,max,.g)` 均已落地 |
 | ~~P1~~ | `KHR_texture_transform` 的 offset/scale + per-texture | **已完成静态部分（P1-A）** |
 | ~~P1~~ | `KHR_lights_punctual` | **已完成（P1-C）** |
 | P2 | `KHR_materials_diffuse_transmission` / `scatter` | 植物、蜡、皮肤观感，PotOfCoals/DiffuseTransmissionPlant 类资产直接受益 |
@@ -334,7 +413,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 |---|---|
 | `glTF-Sample-Renderer能力差距与路线图.md` | **已被本文取代**；其中 6 项状态过时（emissive_strength / iridescence / specular / mesh_quantization / webp / animation_pointer / EXT_mesh_gpu_instancing） |
 | `PotOfCoals_官方截图与Viewer渲染对比分析.md`、`锅口遮挡渲染核心_问题诊断与方案.md` | 已闭环（煤炭不可见已修，提交 `0e62d3d`），可移入 `docs/已完成` |
-| `扩展贴图接齐_实施设计.md`、`扩展贴图接齐_架构对照与方案.md` | 主体已实施；剩余缺口即本文 B 类「贴图未接」，建议合并进本文后归档 |
+| `扩展贴图接齐_实施设计.md`、`扩展贴图接齐_架构对照与方案.md` | **已全部实施**（B 类「贴图未接」缺口在 P1-B-2 后清零），结论已并入本文，可归档 |
 | `RiggedFigure_*`（3 份）、`asset3d与当前项目_glTF加载渲染核心区别.md` | 调查已完结，结论并入本文 D 类 |
 | `AnimatedColorsCube_GIF差异调查.md`、`GIF动画修复_方案C备选归档.md` | 待确认是否已修；若已修则归档 |
 | `M2_PLAN.md`、`M2_F_PLAN.md`、`M2_PROPOSAL_CAPABILITY_SLOTS.md` | 计划类，保留 |

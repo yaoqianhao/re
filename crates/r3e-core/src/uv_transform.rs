@@ -101,7 +101,7 @@ pub const UV_SCALE_LIMIT: f32 = 256.0;
 
 /// 参与逐槽位 UV 变换的贴图槽位数。必须与 `shader.wgsl` 的
 /// `UV_SLOT_*` 常量、`MaterialUniform::tex_uv` 的长度（2 倍）一致。
-pub const UV_SLOT_COUNT: usize = 15;
+pub const UV_SLOT_COUNT: usize = 17;
 
 /// 底色贴图（`baseColorTexture`）。
 pub const UV_SLOT_BASE_COLOR: usize = 0;
@@ -133,6 +133,10 @@ pub const UV_SLOT_IRIDESCENCE: usize = 12;
 pub const UV_SLOT_IRIDESCENCE_THICKNESS: usize = 13;
 /// 各向异性贴图（`KHR_materials_anisotropy.anisotropyTexture`，RG=方向、B=强度）。
 pub const UV_SLOT_ANISOTROPY: usize = 14;
+/// 清漆粗糙度贴图（`clearcoatRoughnessTexture`，取 G 通道乘 `clearcoatRoughnessFactor`）。
+pub const UV_SLOT_CLEARCOAT_ROUGHNESS: usize = 15;
+/// 清漆法线贴图（`clearcoatNormalTexture`，切线空间法线，只扰动清漆层）。
+pub const UV_SLOT_CLEARCOAT_NORMAL: usize = 16;
 
 #[cfg(test)]
 mod tests {
@@ -215,7 +219,7 @@ mod tests {
         // 槽位下标必须与 `shader.wgsl` 的 `UV_SLOT_*` 一一对应。
         let slots = [UvTransform::IDENTITY; UV_SLOT_COUNT];
         assert!(slots.iter().all(UvTransform::is_identity));
-        assert_eq!(UV_SLOT_COUNT, 15);
+        assert_eq!(UV_SLOT_COUNT, 17);
         // 槽位下标两两不同（防止改常量时手滑写重）
         let idx = [
             UV_SLOT_BASE_COLOR,
@@ -233,6 +237,8 @@ mod tests {
             UV_SLOT_IRIDESCENCE,
             UV_SLOT_IRIDESCENCE_THICKNESS,
             UV_SLOT_ANISOTROPY,
+            UV_SLOT_CLEARCOAT_ROUGHNESS,
+            UV_SLOT_CLEARCOAT_NORMAL,
         ];
         for (i, a) in idx.iter().enumerate() {
             assert_eq!(*a, i);

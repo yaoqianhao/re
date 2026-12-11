@@ -39,12 +39,20 @@ fn material<'a>(entry: &'a AssetEntry, name: &str) -> &'a MaterialInfo {
         .unwrap_or_else(|| panic!("找不到材质 `{name}`"))
 }
 
-/// 除这三类扩展外，其余扩展贴图槽必须保持 None —— 防止解析串槽。
+/// 除被测扩展外，其余扩展贴图槽必须保持 None —— 防止解析串槽。
 fn assert_other_ext_slots_empty(mat: &MaterialInfo) {
     assert_eq!(mat.ext_transmission_texture, None, "transmission 不该被填");
     assert_eq!(mat.ext_thickness_texture, None, "thickness 不该被填");
     assert_eq!(mat.ext_anisotropy_texture, None, "anisotropy 不该被填");
     assert_eq!(mat.ext_clearcoat_texture, None, "clearcoat 不该被填");
+    assert_eq!(
+        mat.ext_clearcoat_roughness_texture, None,
+        "clearcoatRoughness 不该被填"
+    );
+    assert_eq!(
+        mat.ext_clearcoat_normal_texture, None,
+        "clearcoatNormal 不该被填"
+    );
 }
 
 #[test]
@@ -177,7 +185,7 @@ fn iridescence_thickness_map_uses_maximum_not_minimum() {
 
 #[test]
 fn materials_without_extensions_keep_all_slots_empty() {
-    // 零迁移锚点：不带这些扩展的资产，十个扩展贴图槽全 None。
+    // 零迁移锚点：不带这些扩展的资产，十二个扩展贴图槽全 None。
     let Some(entry) = load("Box") else {
         eprintln!("跳过：样例 Box 不存在");
         return;
@@ -189,5 +197,120 @@ fn materials_without_extensions_keep_all_slots_empty() {
         assert_eq!(mat.ext_sheen_roughness_texture, None, "{}", mat.name);
         assert_eq!(mat.ext_iridescence_texture, None, "{}", mat.name);
         assert_eq!(mat.ext_iridescence_thickness_texture, None, "{}", mat.name);
+        assert_eq!(mat.ext_clearcoat_roughness_texture, None, "{}", mat.name);
+        assert_eq!(mat.ext_clearcoat_normal_texture, None, "{}", mat.name);
+    }
+}
+
+/// `clearcoatRoughnessTexture` 与 `clearcoatNormalTexture` 各自独占槽位。
+///
+/// `ClearCoatTest` 是把 clearcoat 的三张附图拆开写的官方样例：每个材质只挂其中一张，
+/// 所以「串槽」在这份资产上会立刻暴露成「两个槽同时被填」。
+#[test]
+fn clearcoat_three_maps_land_in_their_own_slots() {
+    let Some(entry) = load("ClearCoatTest") else {
+        eprintln!("跳过：样例 ClearCoatTest 不存在");
+        return;
+    };
+    let slots = |name: &str| {
+        let m = material(&entry, name);
+        (
+            m.ext_clearcoat_texture,
+            m.ext_clearcoat_roughness_texture,
+            m.ext_clearcoat_normal_texture,
+        )
+    };
+
+    // 三个「只挂一张」的材质：只有对应槽有值，另两个必须留空。
+    let (c, r, n) = slots("Partial_Coated");
+    assert!(c.is_some(), "clearcoatTexture 丢了");
+    assert_eq!((r, n), (None, None), "只有 clearcoatTexture 时另两槽应留空");
+
+    let (c, r, n) = slots("RoughVariations_Coated");
+    assert_eq!(c, None, "没声明 clearcoatTexture");
+    assert!(r.is_some(), "clearcoatRoughnessTexture 丢了");
+    assert_eq!(n, None);
+
+    let (c, r, n) = slots("CoatNorm_Coated");
+    assert_eq!((c, r), (None, None));
+    assert!(n.is_some(), "clearcoatNormalTexture 丢了");
+
+    // 纯标量材质：三槽全空。
+    for name in ["Simple_Coated", "BaseNorm_Coated"] {
+        let (c, r, n) = slots(name);
+        assert_eq!((c, r, n), (None, None, None), "{name} 不该有清漆贴图");
+    }
+
+    // CoatNorm 与 SharedNorm 用的是**两张不同的法线图**（index 3 / 2），
+    // 槽位下标必须不同 —— 若解析时把 clearcoatNormalTexture 错认成底材法线图，
+    // 两者会退化成同一个 image 而相等。
+    let coat_n = slots("CoatNorm_Coated").2;
+    let shared_n = slots("SharedNorm_Coated").2;
+    assert!(coat_n.is_some() && shared_n.is_some());
+    assert_ne!(coat_n, shared_n, "两张不同的清漆法线图不能落到同一槽位");
+}
+
+/// `anisotropyTexture` 的导入槽（此前只接了旋转角，图整块丢掉）。
+#[test]
+fn anisotropy_texture_lands_in_its_slot() {
+    let Some(entry) = load("AnisotropyBarnLamp") else {
+        eprintln!("跳过：样例 AnisotropyBarnLamp 不存在");
+        return;
+    };
+    let mat = material(&entry, "Lamp Metal");
+    assert!(
+        mat.ext_anisotropy_texture.is_some(),
+        "anisotropyTexture 必须进 anisotropy 槽"
+    );
+    // 强度是标量，与贴图各自独立。
+    assert!(
+        (mat.pbr_extras.anisotropy - 1.0).abs() < 1e-6,
+        "anisotropyStrength 应为 1，实际 {}",
+        mat.pbr_extras.anisotropy
+    );
+    // anisotropy 槽已占用；这份材质同时挂了 clearcoat（含清漆法线图），其余槽仍须为空。
+    assert_eq!(mat.ext_transmission_texture, None);
+    assert_eq!(mat.ext_thickness_texture, None);
+    assert_eq!(mat.ext_clearcoat_texture, None);
+    assert_eq!(mat.ext_clearcoat_roughness_texture, None);
+    assert!(
+        mat.ext_clearcoat_normal_texture.is_some(),
+        "Lamp Metal 声明了 clearcoatNormalTexture"
+    );
+    assert_eq!(mat.ext_iridescence_texture, None);
+    assert_eq!(
+        mat.ext_iridescence_thickness_texture, None,
+        "Lamp Metal 没有虹彩扩展"
+    );
+}
+#[test]
+fn iridescence_thickness_minimum_and_maximum_are_both_imported() {
+    let Some(entry) = load("IridescenceLamp") else {
+        eprintln!("跳过：样例 IridescenceLamp 不存在");
+        return;
+    };
+    // 这份材质声明 Maximum=515 / Minimum=485，且挂了一张厚度图。
+    let mat = material(&entry, "IridescenceLampIridescence");
+    assert!((mat.pbr_extras.iridescence_thickness - 515.0).abs() < 1e-3);
+    assert!(
+        (mat.pbr_extras.iridescence_thickness_min - 485.0).abs() < 1e-3,
+        "薄膜厚度下界应取 iridescenceThicknessMinimum=485，实际 {}",
+        mat.pbr_extras.iridescence_thickness_min
+    );
+    // 同一份文件里的另一份材质是 405 / 385，确认不是把全局缺省当成了 min。
+    let other = material(&entry, "IridescenceLampTransmissionIridescence");
+    assert!((other.pbr_extras.iridescence_thickness - 405.0).abs() < 1e-3);
+    assert!((other.pbr_extras.iridescence_thickness_min - 385.0).abs() < 1e-3);
+    // 没声明 iridescence 的材质必须停在规范缺省（100 / 400），不能借用别人的值。
+    for mat in &entry.materials {
+        if mat.name.contains("Iridescence") {
+            continue;
+        }
+        assert!(
+            (mat.pbr_extras.iridescence_thickness_min - 100.0).abs() < 1e-3
+                && (mat.pbr_extras.iridescence_thickness - 400.0).abs() < 1e-3,
+            "{} 不该继承别的材质的厚度",
+            mat.name
+        );
     }
 }

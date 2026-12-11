@@ -98,6 +98,10 @@ pub struct MaterialInfo {
     pub ext_iridescence_texture: Option<u32>,
     /// `KHR_materials_iridescence.iridescenceThicknessTexture`（G）。
     pub ext_iridescence_thickness_texture: Option<u32>,
+    /// `KHR_materials_clearcoat.clearcoatRoughnessTexture`（G 通道）。
+    pub ext_clearcoat_roughness_texture: Option<u32>,
+    /// `KHR_materials_clearcoat.clearcoatNormalTexture`。
+    pub ext_clearcoat_normal_texture: Option<u32>,
 }
 
 /// 网格内的一个材质分区（连续三角形段）。

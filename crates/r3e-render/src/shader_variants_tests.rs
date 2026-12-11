@@ -1,0 +1,317 @@
+//! `shader_variants` 的单元测试（拆出主文件以守住 800 行门禁）。
+//!
+//! 与主文件同模块树：`use super::*` 才能摸到 `pub(crate)` 的 `VariantKey`/`EXT_SLOTS`。
+
+use super::*;
+
+/// 全开扩展的 flags（12 个槽都挂图）。
+const ALL_EXT: [f32; 12] = [1.0; 12];
+const ALL_BASE: BaseMapFlags = BaseMapFlags {
+    normal: true,
+    roughness: true,
+    occlusion: true,
+    emissive: true,
+};
+
+#[test]
+fn base_shader_text_untouched() {
+    // 主 shader 仍含完整声明，保护 30 个契约测试。
+    assert!(BASE_SHADER.contains("var t_ext_transmission:"));
+}
+
+// ---- VariantKey（17-bit 完整变体）----
+
+#[test]
+fn variant_key_bit_layout_is_seventeen_bits() {
+    assert_eq!(VariantKey::NORMAL_MAP, 1 << 12);
+    assert_eq!(VariantKey::PLANAR, 1 << 16);
+    assert_eq!(VariantKey::EXT_MASK, 0x0fff, "扩展十二位必须连续");
+    assert_eq!(VariantKey::ALL_BITS, 0x1ffff, "十七位刚好占满");
+    // 十二个扩展位与 EXT_SLOTS 一一对应，且 binding 号连续 14..25。
+    for (i, (bit, binding, _)) in EXT_SLOTS.iter().enumerate() {
+        assert_eq!(*bit, 1 << i, "第 {i} 个扩展位的 bit 号错了");
+        assert_eq!(*binding, 14 + i as u32, "第 {i} 个扩展槽的 binding 号错了");
+    }
+}
+
+#[test]
+fn variant_key_encodes_all_ext_bits() {
+    // 十二个扩展位全挂、无基础贴图：3 常驻 + 12 扩展 = 15 > 12，必须收敛。
+    let key = VariantKey::new(ALL_EXT, BaseMapFlags::default(), false);
+    assert!(
+        sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
+        "收敛后仍超预算: {key:?}"
+    );
+    // 收敛按 DEGRADE_ORDER 从「最不重要」开始丢，厚度图最先走。
+    assert!(!key.has(VariantKey::IRIDESCENCE_THICKNESS));
+    assert!(key.has(VariantKey::TRANSMISSION), "transmission 不应被丢");
+
+    // 全关 → 0。
+    assert_eq!(
+        VariantKey::new([0.0; 12], BaseMapFlags::default(), false).bits(),
+        0
+    );
+    // 只开 transmission：key 有该位但不需要变体（主 layout 已含 binding 14）。
+    let one = |i: usize| {
+        let mut f = [0.0; 12];
+        f[i] = 1.0;
+        f
+    };
+    let t = VariantKey::new(one(0), BaseMapFlags::default(), false);
+    assert!(t.has(VariantKey::TRANSMISSION));
+    assert!(!t.needs_variant(), "transmission 单独不应触发变体");
+    // 只开 specular：要变体。
+    let sp = VariantKey::new(one(4), BaseMapFlags::default(), false);
+    assert!(sp.needs_variant());
+    assert_eq!(material_bindings(sp), vec![0, 1, 2, 6, 8, 9, 18]);
+    // 只开 clearcoatNormal：binding 25，也是变体。
+    let cn = VariantKey::new(one(11), BaseMapFlags::default(), false);
+    assert!(cn.needs_variant());
+    assert_eq!(material_bindings(cn), vec![0, 1, 2, 6, 8, 9, 25]);
+}
+
+/// 取一组有代表性的 key：单一位、两两组合、以及几组真实材质会出现的组合。
+/// 17 位共 131072 种，全量跑 naga 校验太慢；这里覆盖「所有生成器会分支的
+/// 组合模式」——注入是逐位的字符串替换，逐位独立，单点 + 两两已能锁死。
+fn representative_keys() -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    out.push(0);
+    // 单一位全扫
+    for i in 0..17 {
+        out.push(1 << i);
+    }
+    // 扩展位两两组合（12*11/2 = 66）
+    for a in 0..12 {
+        for b in (a + 1)..12 {
+            out.push((1 << a) | (1 << b));
+        }
+    }
+    // 扩展位 + 基础贴图全开（0xF000）的组合，每类扩展单独来一次
+    for a in 0..12 {
+        out.push((1 << a) | 0xf000);
+    }
+    // 全开
+    out.push(VariantKey::ALL_BITS);
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+#[test]
+fn variant_all_representative_keys_parse_and_validate() {
+    for bits in representative_keys() {
+        let key = VariantKey(bits);
+        let src = generate_variant(key);
+        let module = naga::front::wgsl::parse_str(&src)
+            .unwrap_or_else(|e| panic!("变体 {bits:017b} 解析失败: {}", e.emit_to_string(&src)));
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("变体 {bits:017b} 校验失败: {:?}", e));
+    }
+}
+
+#[test]
+fn variant_cropped_textures_have_no_declaration_or_sampling() {
+    // 全关：所有可裁剪纹理的声明与采样都应消失。
+    let src = generate_variant(VariantKey(0));
+    for (_, _, name) in EXT_SLOTS {
+        assert!(
+            !src.contains(&format!("var {name}:")),
+            "全关变体不应声明 {name}"
+        );
+    }
+    for name in [
+        "t_normal_map",
+        "t_roughness_map",
+        "t_occlusion_map",
+        "t_emissive_map",
+        "t_planar_0",
+        "t_planar_1",
+        "t_planar_2",
+        "t_planar_3",
+    ] {
+        assert!(
+            !src.contains(&format!("var {name}:")),
+            "全关变体不应声明 {name}"
+        );
+    }
+    // 基础贴图采样应中性化。
+    assert!(
+        !src.contains("textureSample(t_normal_map"),
+        "不应残留 normal 采样"
+    );
+    assert!(
+        !src.contains("textureSampleLevel(t_planar_"),
+        "不应残留 planar 采样"
+    );
+    // 扩展贴图的采样也必须一处都不剩（否则会引用未声明的变量）。
+    for (_, _, name) in EXT_SLOTS {
+        assert!(
+            !src.contains(&format!("textureSample({name}")),
+            "全关变体不应残留 {name} 的采样"
+        );
+    }
+}
+
+#[test]
+fn variant_ext_sampling_channels_match_khronos() {
+    // 通道语义逐条钉住（来源：glTF-Sample-Renderer 的 material_info.glsl）。
+    let key = VariantKey(VariantKey::EXT_MASK); // 十二个扩展位全开（绕过收敛直接构 key）
+    let src = generate_variant(key);
+    let cases = [
+        (VariantKey::TRANSMISSION, ".r"),
+        (VariantKey::THICKNESS, ".g"),
+        (VariantKey::CLEARCOAT, ".r"),
+        // 各向异性现在整张采样：RG 给方向、B 给强度。
+        (VariantKey::ANISOTROPY, ".rg"),
+        (VariantKey::SPECULAR, ".a"),
+        (VariantKey::SPECULAR_COLOR, ".rgb"),
+        (VariantKey::SHEEN_COLOR, ".rgb"),
+        (VariantKey::SHEEN_ROUGHNESS, ".a"),
+        (VariantKey::IRIDESCENCE, ".r"),
+        (VariantKey::IRIDESCENCE_THICKNESS, ".g"),
+        (VariantKey::CLEARCOAT_ROUGHNESS, ".g"),
+        (VariantKey::CLEARCOAT_NORMAL, ".xyz"),
+    ];
+    for (bit, channel) in cases {
+        let (_, _, name) = EXT_SLOTS.iter().find(|(b, _, _)| *b == bit).unwrap();
+        if bit == VariantKey::TRANSMISSION {
+            // 主文件里的既有写法走 ext_tex_factor，不在注入段。
+            assert!(
+                src.contains("t_ext_transmission"),
+                "transmission 声明应在主文件"
+            );
+            continue;
+        }
+        assert!(src.contains(&format!("var {name}:")), "{name} 应被声明");
+        let needle = format!("t_ext_{0}, s_base_color", &name[6..]);
+        let idx = src
+            .find(&needle)
+            .unwrap_or_else(|| panic!("{name} 没有采样"));
+        let tail = &src[idx..(idx + 260).min(src.len())];
+        assert!(
+            tail.contains(channel),
+            "{name} 应取 {channel} 通道，实际：{tail}"
+        );
+    }
+}
+
+#[test]
+fn variant_ext_sampling_uses_slot_uv() {
+    // KHR_texture_transform 必须对扩展贴图生效（IridescenceMetallicSpheres
+    // 的虹彩图带 scale=2），所以采样坐标不能写死 in.uv。
+    let key = VariantKey(VariantKey::EXT_MASK);
+    let src = generate_variant(key);
+    for (bit, _, name) in EXT_SLOTS {
+        if *bit == VariantKey::TRANSMISSION {
+            continue;
+        }
+        let idx = src
+            .find(&format!("textureSample({name}"))
+            .unwrap_or_else(|| panic!("{name} 没有采样"));
+        // 按字符取窗口：源码含中文注释，按字节切会切在多字节字符中间。
+        let tail: String = src[idx..].chars().take(200).collect();
+        assert!(
+            tail.contains("slot_uv(in.uv,"),
+            "{name} 的采样坐标应走 slot_uv，实际：{tail}"
+        );
+    }
+}
+
+#[test]
+fn material_bindings_match_shader_declarations() {
+    // 扩展全开 + 基础贴图全开（无 planar）：binding 集合必须与生成的声明一致。
+    let key = VariantKey::new(ALL_EXT, ALL_BASE, false);
+    let bindings = material_bindings(key);
+    // 12 扩展 + 4 基础 + 常驻 6 个条目 = 22；收敛后只少掉被降级的扩展位。
+    assert!(bindings.contains(&0) && bindings.contains(&2) && bindings.contains(&8));
+    let src = generate_variant(key);
+    for binding in &bindings {
+        if *binding == 0 || *binding == 2 || *binding == 8 {
+            continue; // uniform / sampler 不按纹理算
+        }
+        assert!(
+            src.contains(&format!("@binding({binding})")),
+            "layout 里有 binding {binding}，但 shader 没有声明"
+        );
+    }
+    // 单独验证 planar 位映射 10-13。
+    let pb = material_bindings(VariantKey(VariantKey::PLANAR));
+    assert!(
+        pb.contains(&10) && pb.contains(&13),
+        "planar 位应映射 10-13"
+    );
+}
+
+#[test]
+fn raw_keys_can_exceed_budget_but_construction_converges() {
+    // 17 位原始 key 里确实存在超预算的组合（12 扩展 + 4 基础 + planar
+    // 最多 23 张纹理），这正是 `VariantKey::new` 必须收敛的原因。
+    // 这条测试存在的意义是：证明下面那条「构造出来的都合法」不是空断言。
+    let raw_over = (0u32..0x20000)
+        .filter(|b| sampled_texture_count(VariantKey(*b)) > SAMPLED_TEXTURE_BUDGET)
+        .count();
+    assert!(
+        raw_over > 0,
+        "原始 key 一个超预算的都没有，收敛逻辑成了死代码"
+    );
+    // 而任何经 `new()` 收敛的 key 都必须合法。
+    for bits in 0u32..0x20000 {
+        let flags: [f32; 12] =
+            std::array::from_fn(|i| if bits & (1 << i) != 0 { 1.0 } else { 0.0 });
+        let base = BaseMapFlags {
+            normal: bits & VariantKey::NORMAL_MAP != 0,
+            roughness: bits & VariantKey::ROUGHNESS_MAP != 0,
+            occlusion: bits & VariantKey::OCCLUSION_MAP != 0,
+            emissive: bits & VariantKey::EMISSIVE_MAP != 0,
+        };
+        let key = VariantKey::new(flags, base, bits & VariantKey::PLANAR != 0);
+        assert!(
+            sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
+            "{bits:017b} 收敛后仍超预算: {key:?}"
+        );
+    }
+}
+
+#[test]
+fn variant_constructed_keys_always_fit_budget() {
+    // 真正会被构造的 key 都经 `VariantKey::new` 收敛，必须全部合法。
+    for bits in 0u32..0x20000 {
+        let flags: [f32; 12] =
+            std::array::from_fn(|i| if bits & (1 << i) != 0 { 1.0 } else { 0.0 });
+        let base = BaseMapFlags {
+            normal: bits & VariantKey::NORMAL_MAP != 0,
+            roughness: bits & VariantKey::ROUGHNESS_MAP != 0,
+            occlusion: bits & VariantKey::OCCLUSION_MAP != 0,
+            emissive: bits & VariantKey::EMISSIVE_MAP != 0,
+        };
+        let key = VariantKey::new(flags, base, bits & VariantKey::PLANAR != 0);
+        assert!(
+            sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
+            "{bits:017b} 收敛后仍超预算: {key:?}"
+        );
+    }
+}
+
+#[test]
+fn variant_shader_declaration_count_matches_layout() {
+    // 生成的 shader 里 group1 的纹理声明数必须等于 layout 的纹理数：
+    // 少一个 → bind group 有多余 entry（wgpu 报错）；多一个 → 采样未声明变量。
+    for bits in representative_keys() {
+        let key = VariantKey(bits);
+        let src = generate_variant(key);
+        let declared = src
+            .lines()
+            .filter(|l| l.starts_with("var t_") && l.contains("texture_"))
+            .count();
+        assert_eq!(
+            declared,
+            sampled_texture_count(key),
+            "{bits:017b} 的声明数 {declared} 与 layout 纹理数不符"
+        );
+    }
+}

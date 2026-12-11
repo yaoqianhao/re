@@ -12,7 +12,7 @@ const SHADER: &str = include_str!("../src/shader.wgsl");
 
 #[test]
 fn uniform_layout_keeps_hot_write_offsets() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 992);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1072);
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, channels),
         112,
@@ -27,7 +27,7 @@ fn uniform_layout_keeps_hot_write_offsets() {
     assert_eq!(std::mem::offset_of!(MaterialUniform, uv_transform), 352);
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, tex_uv),
-        512,
+        528,
         "tex_uv 必须留在末尾，往中间插字段会让上面三处热写错位"
     );
 }
@@ -95,6 +95,8 @@ fn shader_and_cpu_share_the_affine_formula() {
         ("UV_SLOT_IRIDESCENCE", 12),
         ("UV_SLOT_IRIDESCENCE_THICKNESS", 13),
         ("UV_SLOT_ANISOTROPY", 14),
+        ("UV_SLOT_CLEARCOAT_ROUGHNESS", 15),
+        ("UV_SLOT_CLEARCOAT_NORMAL", 16),
     ] {
         assert!(
             SHADER.contains(&format!("const {name}: u32 = {value}u;")),

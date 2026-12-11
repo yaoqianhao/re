@@ -14,25 +14,27 @@
 //!
 //! # 掩码位
 //!
-//! `VariantKey` 的 15 bit = 扩展 10 + 基础贴图 4 + planar 1；
-//! 扩展 10 位与 `MaterialUniform::ext_map_flags{,2,3}` 的 10 个分量一一对应。
+//! `VariantKey` 的 17 bit = 扩展 12 + 基础贴图 4 + planar 1；
+//! 扩展 12 位与 `MaterialUniform::ext_map_flags{,2,3}` 的 12 个分量一一对应。
 //!
 //! # 通道语义（与 Khronos 官方 `material_info.glsl` 逐字对齐）
 //!
 //! - transmission：`.r` 乘 transmission strength（既有实现）
 //! - thickness：`.g` 乘 thickness factor
-//! - clearcoat：`.r` 乘 clearcoat factor
-//! - anisotropy：`.z` 乘 anisotropy strength（xy 方向暂不接，保持零迁移）
+//! - clearcoat：`.r` 乘 clearcoat factor；clearcoatRoughness：`.g` 乘清漆粗糙度
+//! - clearcoatNormal：切线空间法线，只扰动清漆层（不碰底材法线）
+//! - anisotropy：`.xy` 给方向（×2−1 后经 anisotropyRotation 旋转），`.z` 乘强度
 //! - specular：`.a` 乘 specularFactor；specularColor：`.rgb` 乘 specularColorFactor
 //! - sheenColor：`.rgb`；sheenRoughness：`.a`
-//! - iridescence：`.r` 乘 iridescenceFactor；iridescenceThickness：`.g` 乘厚度
+//! - iridescence：`.r` 乘 iridescenceFactor；iridescenceThickness：`.g` 作
+//!   `mix(最小, 最大, g)` 的插值参数
 //!
 //! # 当前状态
 //!
 //! 扩展贴图的声明裁剪与采样注入已经覆盖 transmission / thickness / anisotropy /
-//! clearcoat / specular / sheen / iridescence 共七类扩展的 10 个贴图槽。
+//! clearcoat（三张图）/ specular / sheen / iridescence 共七类扩展的 12 个贴图槽。
 //! 采样器预算：group1 的 texture binding 必须 ≤12（group3 固定占 4，总上限 16）。
-//! 常驻 3（base_color / env_cube / cube_array）+ 基础贴图 ≤4 + planar ≤4 + 扩展 ≤10
+//! 常驻 3（base_color / env_cube / cube_array）+ 基础贴图 ≤4 + planar ≤4 + 扩展 ≤12
 //! 理论上会超，由 [`VariantKey::new`] 按优先级收敛。
 
 // 分步实施中间态：见模块文档末尾说明，接入生产代码后移除。
@@ -40,52 +42,59 @@ use std::fmt;
 
 /// 一个变体的完整 key：决定哪些纹理 binding 出现在该变体的 shader + layout 中。
 ///
-/// 位布局（15 bit）：
-/// - bit 0..9：扩展贴图，顺序与 `MaterialUniform::ext_map_flags{,2,3}` 一致
+/// 位布局（17 bit）：
+/// - bit 0..11：扩展贴图，顺序与 `MaterialUniform::ext_map_flags{,2,3}` 一致
 ///   （transmission / thickness / anisotropy / clearcoat / specular /
-///   specularColor / sheenColor / sheenRoughness / iridescence / iridescenceThickness）
-/// - bit 10..13：基础贴图 normal / roughness / occlusion / emissive
-/// - bit 14：planar 反射（4 张 RTT 作为一个整体开关）
+///   specularColor / sheenColor / sheenRoughness / iridescence / iridescenceThickness /
+///   clearcoatRoughness / clearcoatNormal）
+/// - bit 12..15：基础贴图 normal / roughness / occlusion / emissive
+/// - bit 16：planar 反射（4 张 RTT 作为一个整体开关）
 ///
 /// 为什么基础贴图也进 key：wgpu 的 `max_sampled_textures_per_shader_stage=16`
 /// 按 bind group layout 的 texture binding 数计（`wgpu-core binding_model.rs`），
 /// 不是 shader 实际采样数。挂满扩展时若基础贴图常驻会超限，
 /// 必须按材质实际挂载裁剪 layout。
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct VariantKey(u16);
+pub(crate) struct VariantKey(u32);
 
 impl VariantKey {
-    // 扩展贴图位（bit 0..9），与 `MaterialUniform::ext_map_flags{,2,3}` 逐位对应。
-    pub(crate) const TRANSMISSION: u16 = 1 << 0;
-    pub(crate) const THICKNESS: u16 = 1 << 1;
-    pub(crate) const ANISOTROPY: u16 = 1 << 2;
-    pub(crate) const CLEARCOAT: u16 = 1 << 3;
-    pub(crate) const SPECULAR: u16 = 1 << 4;
-    pub(crate) const SPECULAR_COLOR: u16 = 1 << 5;
-    pub(crate) const SHEEN_COLOR: u16 = 1 << 6;
-    pub(crate) const SHEEN_ROUGHNESS: u16 = 1 << 7;
-    pub(crate) const IRIDESCENCE: u16 = 1 << 8;
-    pub(crate) const IRIDESCENCE_THICKNESS: u16 = 1 << 9;
+    // 扩展贴图位（bit 0..11），与 `MaterialUniform::ext_map_flags{,2,3}` 逐位对应。
+    pub(crate) const TRANSMISSION: u32 = 1 << 0;
+    pub(crate) const THICKNESS: u32 = 1 << 1;
+    pub(crate) const ANISOTROPY: u32 = 1 << 2;
+    pub(crate) const CLEARCOAT: u32 = 1 << 3;
+    pub(crate) const SPECULAR: u32 = 1 << 4;
+    pub(crate) const SPECULAR_COLOR: u32 = 1 << 5;
+    pub(crate) const SHEEN_COLOR: u32 = 1 << 6;
+    pub(crate) const SHEEN_ROUGHNESS: u32 = 1 << 7;
+    pub(crate) const IRIDESCENCE: u32 = 1 << 8;
+    pub(crate) const IRIDESCENCE_THICKNESS: u32 = 1 << 9;
+    pub(crate) const CLEARCOAT_ROUGHNESS: u32 = 1 << 10;
+    pub(crate) const CLEARCOAT_NORMAL: u32 = 1 << 11;
 
-    /// 扩展贴图位的掩码（bit 0..9）。
-    pub(crate) const EXT_MASK: u16 = 0x03ff;
+    /// 扩展贴图位的掩码（bit 0..11）。
+    pub(crate) const EXT_MASK: u32 = 0x0fff;
 
-    // 基础贴图位（bit 10..13）
-    pub(crate) const NORMAL_MAP: u16 = 1 << 10;
-    pub(crate) const ROUGHNESS_MAP: u16 = 1 << 11;
-    pub(crate) const OCCLUSION_MAP: u16 = 1 << 12;
-    pub(crate) const EMISSIVE_MAP: u16 = 1 << 13;
+    // 基础贴图位（bit 12..15）
+    pub(crate) const NORMAL_MAP: u32 = 1 << 12;
+    pub(crate) const ROUGHNESS_MAP: u32 = 1 << 13;
+    pub(crate) const OCCLUSION_MAP: u32 = 1 << 14;
+    pub(crate) const EMISSIVE_MAP: u32 = 1 << 15;
 
-    // planar 反射（bit 14，4 张 RTT 整体）
-    pub(crate) const PLANAR: u16 = 1 << 14;
+    // planar 反射（bit 16，4 张 RTT 整体）
+    pub(crate) const PLANAR: u32 = 1 << 16;
+
+    /// 全部位的掩码（17 bit）。只在测试里用来构造「全开」key，生产路径不需要。
+    #[cfg(test)]
+    pub(crate) const ALL_BITS: u32 = 0x1ffff;
 
     // 注：t_env_cube / t_env_cube_array 在 shader 里由 probe_meta.x 互斥选择，
     // 但两者都常驻声明。理论上可各裁一份腾 1 槽，但裁剪需同步改 probe_specular
     // 的分支条件（易引入微妙 bug），暂不纳入变体 key。
 
-    /// 从材质的扩展 flags（10 分量）+ 基础贴图 flags + planar 开关构造。
-    pub(crate) fn new(ext_flags: [f32; 10], base_maps: BaseMapFlags, planar: bool) -> Self {
-        let mut bits = 0u16;
+    /// 从材质的扩展 flags（12 分量）+ 基础贴图 flags + planar 开关构造。
+    pub(crate) fn new(ext_flags: [f32; 12], base_maps: BaseMapFlags, planar: bool) -> Self {
+        let mut bits = 0u32;
         for (i, flag) in ext_flags.iter().enumerate() {
             if *flag > 0.5 {
                 bits |= 1 << i;
@@ -136,13 +145,15 @@ impl VariantKey {
     }
 
     /// 超预算时的降级顺序（越靠前越先被放弃）。
-    const DEGRADE_ORDER: [u16; 11] = [
+    const DEGRADE_ORDER: [u32; 13] = [
         Self::PLANAR,
         Self::IRIDESCENCE_THICKNESS,
+        Self::CLEARCOAT_NORMAL,
         Self::SHEEN_ROUGHNESS,
         Self::SPECULAR_COLOR,
         Self::IRIDESCENCE,
         Self::SHEEN_COLOR,
+        Self::CLEARCOAT_ROUGHNESS,
         Self::SPECULAR,
         Self::ANISOTROPY,
         Self::CLEARCOAT,
@@ -150,10 +161,10 @@ impl VariantKey {
         Self::EMISSIVE_MAP,
     ];
 
-    pub(crate) fn bits(self) -> u16 {
+    pub(crate) fn bits(self) -> u32 {
         self.0
     }
-    pub(crate) fn has(self, bit: u16) -> bool {
+    pub(crate) fn has(self, bit: u32) -> bool {
         self.0 & bit != 0
     }
 
@@ -162,7 +173,7 @@ impl VariantKey {
     /// transmission（bit 0）是既有功能，已在基线 16 配额内、走主 pipeline，
     /// 不触发变体——否则 depth-prepass/shadow 等通道的主 layout 会与变体
     /// bind group 的 binding 集合冲突（实测 L1 失败）。
-    /// 其余扩展贴图（bit 1..9）才走变体。
+    /// 其余扩展贴图（bit 1..11）才走变体。
     pub(crate) fn needs_variant(self) -> bool {
         self.0 & (Self::EXT_MASK & !Self::TRANSMISSION) != 0
     }
@@ -170,7 +181,7 @@ impl VariantKey {
 
 impl fmt::Debug for VariantKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "VariantKey({:09b})", self.0)
+        write!(f, "VariantKey({:017b})", self.0)
     }
 }
 
@@ -216,7 +227,7 @@ pub(crate) const SAMPLED_TEXTURE_BUDGET: usize = 12;
 ///
 /// 这是 layout、bind group 过滤与声明注入的**单一真源**。
 /// 顺序必须与 `MaterialUniform::ext_map_flags{,2,3}` 的 10 个分量一致。
-const EXT_SLOTS: &[(u16, u32, &str)] = &[
+const EXT_SLOTS: &[(u32, u32, &str)] = &[
     (VariantKey::TRANSMISSION, 14, "t_ext_transmission"),
     (VariantKey::THICKNESS, 15, "t_ext_thickness"),
     (VariantKey::ANISOTROPY, 16, "t_ext_anisotropy"),
@@ -231,13 +242,19 @@ const EXT_SLOTS: &[(u16, u32, &str)] = &[
         23,
         "t_ext_iridescence_thickness",
     ),
+    (
+        VariantKey::CLEARCOAT_ROUGHNESS,
+        24,
+        "t_ext_clearcoat_roughness",
+    ),
+    (VariantKey::CLEARCOAT_NORMAL, 25, "t_ext_clearcoat_normal"),
 ];
 
 /// 变体应保留的 material group1 binding 号（升序）。
 ///
 /// 始终保留：0(uniform), 1(base_color), 2(sampler), 6(env_cube), 8(uv sampler), 9(cube_array)。
 /// 按需保留：3(normal), 4(roughness), 5(occlusion), 7(emissive),
-///           10-13(planar 整体), 14-23(扩展贴图，见 [`EXT_SLOTS`])。
+///           10-13(planar 整体), 14-25(扩展贴图，见 [`EXT_SLOTS`])。
 ///
 /// 这是 layout 与 bind group 构造的**单一真源**：两者都按此列表过滤，保证一致。
 pub(crate) fn material_bindings(key: VariantKey) -> Vec<u32> {
@@ -275,7 +292,7 @@ pub(crate) fn sampled_texture_count(key: VariantKey) -> usize {
 }
 
 /// 纹理声明 → 控制它的 VariantKey 位。
-const TEXTURE_DECLS: &[(&str, u16)] = &[
+const TEXTURE_DECLS: &[(&str, u32)] = &[
     ("t_normal_map", VariantKey::NORMAL_MAP),
     ("t_roughness_map", VariantKey::ROUGHNESS_MAP),
     ("t_occlusion_map", VariantKey::OCCLUSION_MAP),
@@ -293,6 +310,8 @@ const TEXTURE_DECLS: &[(&str, u16)] = &[
         "t_ext_iridescence_thickness",
         VariantKey::IRIDESCENCE_THICKNESS,
     ),
+    ("t_ext_clearcoat_roughness", VariantKey::CLEARCOAT_ROUGHNESS),
+    ("t_ext_clearcoat_normal", VariantKey::CLEARCOAT_NORMAL),
 ];
 
 fn remove_declarations_for_key(src: &str, key: VariantKey) -> String {
@@ -407,13 +426,26 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
              specular = specular + vec3<f32>(cc * u_material.pbr_extras.x * cc_tex);",
         );
     }
-    // anisotropy：`.z` 乘 anisotropy strength。
+    // anisotropy：`.xy` 给方向、`.z` 给强度。
+    //
+    // 规范（KHR_materials_anisotropy）：贴图的 RG 是切线空间里的方向向量
+    // （×2−1 还原到 [-1,1]），再被 `anisotropyRotation` 旋转；B 通道乘强度。
+    // 方向退化为零向量时回退到「纯旋转」那一支，避免 normalize(0) 出 NaN。
     if key.has(VariantKey::ANISOTROPY) {
+        let dir = concat!(
+            "let aniso_tex = textureSample(t_ext_anisotropy, s_base_color, ",
+            "slot_uv(in.uv, UV_SLOT_ANISOTROPY));\n        ",
+            "let aniso_raw = aniso_tex.rg * 2.0 - vec2<f32>(1.0, 1.0);\n        ",
+            "let aniso_d = select(aniso_raw, vec2<f32>(1.0, 0.0), ",
+            "length(aniso_raw) < 1e-4);\n        ",
+            "let aniso_dir = vec2<f32>(",
+            "cos(ang) * aniso_d.x - sin(ang) * aniso_d.y, ",
+            "sin(ang) * aniso_d.x + cos(ang) * aniso_d.y);"
+        );
+        s = s.replace("let aniso_dir = vec2<f32>(cos(ang), sin(ang));", dir);
         s = s.replace(
             "let aniso = clamp(u_material.pbr_extras.z, 0.0, 1.0);",
-            "let aniso_tex = textureSample(t_ext_anisotropy, s_base_color, \
-             slot_uv(in.uv, UV_SLOT_ANISOTROPY)).z;\n        \
-             let aniso = clamp(u_material.pbr_extras.z * aniso_tex, 0.0, 1.0);",
+            "let aniso = clamp(u_material.pbr_extras.z * aniso_tex.b, 0.0, 1.0);",
         );
     }
     // thickness：`.g` 乘 thickness factor。
@@ -461,11 +493,11 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
              let sheen_r = clamp(u_material.pbr_extras2.z * sheen_r_tex, 0.0, 1.0);",
         );
     }
-    // iridescence：`.r` 乘 iridescenceFactor；厚度图 `.g` 乘最大厚度。
+    // iridescence：`.r` 乘 iridescenceFactor；厚度图 `.g` 作 mix 的插值参数。
     //
-    // 规范里厚度是 `mix(min, max, tex.g)`，引擎只带一个标量厚度（`pbr_extras6.z`
-    // 存 maximum），这里退化为 `max * tex.g`。真实样例里 min/max 是 100/400，
-    // 偏差只体现在最薄的那一端，比「完全不读厚度图」更接近官方观感。
+    // 规范式是 `mix(最小, 最大, tex.g)`。最小/最大分别走 `pbr_extras7.x` 与
+    // `pbr_extras6.z`（缺省 100 / 400）。两端显式排序一次，防止场景材质把
+    // 两者写反倒之后 mix 外插出负厚度。
     if key.has(VariantKey::IRIDESCENCE) {
         s = s.replace(
             "let irid = clamp(u_material.pbr_extras6.x, 0.0, 1.0);",
@@ -479,320 +511,39 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
             "let thick = clamp(u_material.pbr_extras6.z, 0.0, 1e4);",
             "let thick_tex = textureSample(t_ext_iridescence_thickness, s_base_color, \
              slot_uv(in.uv, UV_SLOT_IRIDESCENCE_THICKNESS)).g;\n        \
-             let thick = clamp(u_material.pbr_extras6.z * thick_tex, 0.0, 1e4);",
+             let thick_lo = min(u_material.pbr_extras7.x, u_material.pbr_extras6.z);\n        \
+             let thick_hi = max(u_material.pbr_extras7.x, u_material.pbr_extras6.z);\n        \
+             let thick = clamp(mix(thick_lo, thick_hi, thick_tex), 0.0, 1e4);",
+        );
+    }
+    // clearcoat 的两张附加贴图。
+    //
+    // 粗糙度：`.g` 乘 clearcoatRoughnessFactor（规范 material_info.glsl 用 G 通道）。
+    // 法线：切线空间法线，只扰动清漆层 —— 底材的 n 不动，单独算一份 cc_n
+    // 供清漆高光叶使用。与底材法线一样，`clearcoatNormalTexture.scale` 暂不参与
+    // （主法线贴图的 scale 也一直没接，两者保持同一口径）。
+    if key.has(VariantKey::CLEARCOAT_ROUGHNESS) {
+        s = s.replace(
+            "let cc_r = clamp(u_material.pbr_extras.y, 0.07, 1.0);",
+            "let cc_r_tex = textureSample(t_ext_clearcoat_roughness, s_base_color, \
+             slot_uv(in.uv, UV_SLOT_CLEARCOAT_ROUGHNESS)).g;\n        \
+             let cc_r = clamp(u_material.pbr_extras.y * cc_r_tex, 0.07, 1.0);",
+        );
+    }
+    if key.has(VariantKey::CLEARCOAT_NORMAL) {
+        s = s.replace(
+            "let cc_n = n;",
+            "let cc_s = textureSample(t_ext_clearcoat_normal, s_base_color, \
+             slot_uv(in.uv, UV_SLOT_CLEARCOAT_NORMAL)).xyz * 2.0 - 1.0;\n        \
+             let cc_tbn = tangent_basis(geometric_n, in.world_tangent, \
+             in.tangent_handedness);\n        \
+             let cc_n = normalize(cc_tbn * \
+             vec3<f32>(cc_s.xy, max(cc_s.z, 0.05)));",
         );
     }
     s
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 全开扩展的 flags（10 个槽都挂图）。
-    const ALL_EXT: [f32; 10] = [1.0; 10];
-    const ALL_BASE: BaseMapFlags = BaseMapFlags {
-        normal: true,
-        roughness: true,
-        occlusion: true,
-        emissive: true,
-    };
-
-    #[test]
-    fn base_shader_text_untouched() {
-        // 主 shader 仍含完整声明，保护 30 个契约测试。
-        assert!(BASE_SHADER.contains("var t_ext_transmission:"));
-    }
-
-    // ---- VariantKey（15-bit 完整变体）----
-
-    #[test]
-    fn variant_key_bit_layout_is_fifteen_bits() {
-        assert_eq!(VariantKey::NORMAL_MAP, 1 << 10);
-        assert_eq!(VariantKey::PLANAR, 1 << 14);
-        assert_eq!(VariantKey::EXT_MASK, 0x03ff, "扩展十位必须连续");
-        // 十个扩展位与 EXT_SLOTS 一一对应，且 binding 号连续 14..23。
-        for (i, (bit, binding, _)) in EXT_SLOTS.iter().enumerate() {
-            assert_eq!(*bit, 1 << i, "第 {i} 个扩展位的 bit 号错了");
-            assert_eq!(*binding, 14 + i as u32, "第 {i} 个扩展槽的 binding 号错了");
-        }
-    }
-
-    #[test]
-    fn variant_key_encodes_all_ext_bits() {
-        // 十个扩展位全挂、无基础贴图：3 常驻 + 10 扩展 = 13 > 12，必须收敛。
-        let key = VariantKey::new(ALL_EXT, BaseMapFlags::default(), false);
-        assert!(
-            sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
-            "收敛后仍超预算: {key:?}"
-        );
-        // 收敛按 DEGRADE_ORDER 从「最不重要」开始丢，厚度图最先走。
-        assert!(!key.has(VariantKey::IRIDESCENCE_THICKNESS));
-        assert!(key.has(VariantKey::TRANSMISSION), "transmission 不应被丢");
-
-        // 全关 → 0。
-        assert_eq!(
-            VariantKey::new([0.0; 10], BaseMapFlags::default(), false).bits(),
-            0
-        );
-        // 只开 transmission：key 有该位但不需要变体（主 layout 已含 binding 14）。
-        let t = VariantKey::new(
-            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            BaseMapFlags::default(),
-            false,
-        );
-        assert!(t.has(VariantKey::TRANSMISSION));
-        assert!(!t.needs_variant(), "transmission 单独不应触发变体");
-        // 只开 specular：要变体。
-        let sp = VariantKey::new(
-            [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            BaseMapFlags::default(),
-            false,
-        );
-        assert!(sp.needs_variant());
-        assert_eq!(material_bindings(sp), vec![0, 1, 2, 6, 8, 9, 18]);
-    }
-
-    /// 取一组有代表性的 key：单一位、两两组合、以及几组真实材质会出现的组合。
-    /// 15 位共 32768 种，全量跑 naga 校验太慢；这里覆盖「所有生成器会分支的
-    /// 组合模式」——注入是逐位的字符串替换，逐位独立，单点 + 两两已能锁死。
-    fn representative_keys() -> Vec<u16> {
-        let mut out: Vec<u16> = Vec::new();
-        out.push(0);
-        // 单一位全扫
-        for i in 0..15 {
-            out.push(1 << i);
-        }
-        // 扩展位两两组合（10*9/2 = 45）
-        for a in 0..10 {
-            for b in (a + 1)..10 {
-                out.push((1 << a) | (1 << b));
-            }
-        }
-        // 扩展位 + 基础贴图全开的组合（每类扩展单独来一次）
-        for a in 0..10 {
-            out.push((1 << a) | 0x3c00);
-        }
-        // 全开
-        out.push(0x7fff);
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-
-    #[test]
-    fn variant_all_representative_keys_parse_and_validate() {
-        for bits in representative_keys() {
-            let key = VariantKey(bits);
-            let src = generate_variant(key);
-            let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| {
-                panic!("变体 {bits:015b} 解析失败: {}", e.emit_to_string(&src))
-            });
-            let mut validator = naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::all(),
-            );
-            validator
-                .validate(&module)
-                .unwrap_or_else(|e| panic!("变体 {bits:015b} 校验失败: {:?}", e));
-        }
-    }
-
-    #[test]
-    fn variant_cropped_textures_have_no_declaration_or_sampling() {
-        // 全关：所有可裁剪纹理的声明与采样都应消失。
-        let src = generate_variant(VariantKey(0));
-        for (_, _, name) in EXT_SLOTS {
-            assert!(
-                !src.contains(&format!("var {name}:")),
-                "全关变体不应声明 {name}"
-            );
-        }
-        for name in [
-            "t_normal_map",
-            "t_roughness_map",
-            "t_occlusion_map",
-            "t_emissive_map",
-            "t_planar_0",
-            "t_planar_1",
-            "t_planar_2",
-            "t_planar_3",
-        ] {
-            assert!(
-                !src.contains(&format!("var {name}:")),
-                "全关变体不应声明 {name}"
-            );
-        }
-        // 基础贴图采样应中性化。
-        assert!(
-            !src.contains("textureSample(t_normal_map"),
-            "不应残留 normal 采样"
-        );
-        assert!(
-            !src.contains("textureSampleLevel(t_planar_"),
-            "不应残留 planar 采样"
-        );
-        // 扩展贴图的采样也必须一处都不剩（否则会引用未声明的变量）。
-        for (_, _, name) in EXT_SLOTS {
-            assert!(
-                !src.contains(&format!("textureSample({name}")),
-                "全关变体不应残留 {name} 的采样"
-            );
-        }
-    }
-
-    #[test]
-    fn variant_ext_sampling_channels_match_khronos() {
-        // 通道语义逐条钉住（来源：glTF-Sample-Renderer 的 material_info.glsl）。
-        let key = VariantKey(0x03ff); // 十个扩展位全开（这里绕过收敛，直接构 key）
-        let src = generate_variant(key);
-        let cases = [
-            (VariantKey::TRANSMISSION, ".r"),
-            (VariantKey::THICKNESS, ".g"),
-            (VariantKey::CLEARCOAT, ".r"),
-            (VariantKey::ANISOTROPY, ".z"),
-            (VariantKey::SPECULAR, ".a"),
-            (VariantKey::SPECULAR_COLOR, ".rgb"),
-            (VariantKey::SHEEN_COLOR, ".rgb"),
-            (VariantKey::SHEEN_ROUGHNESS, ".a"),
-            (VariantKey::IRIDESCENCE, ".r"),
-            (VariantKey::IRIDESCENCE_THICKNESS, ".g"),
-        ];
-        for (bit, channel) in cases {
-            let (_, _, name) = EXT_SLOTS.iter().find(|(b, _, _)| *b == bit).unwrap();
-            if bit == VariantKey::TRANSMISSION {
-                // 主文件里的既有写法走 ext_tex_factor，不在注入段。
-                assert!(
-                    src.contains("t_ext_transmission"),
-                    "transmission 声明应在主文件"
-                );
-                continue;
-            }
-            assert!(src.contains(&format!("var {name}:")), "{name} 应被声明");
-            let needle = format!("t_ext_{0}, s_base_color", &name[6..]);
-            let idx = src
-                .find(&needle)
-                .unwrap_or_else(|| panic!("{name} 没有采样"));
-            let tail = &src[idx..(idx + 260).min(src.len())];
-            assert!(
-                tail.contains(channel),
-                "{name} 应取 {channel} 通道，实际：{tail}"
-            );
-        }
-    }
-
-    #[test]
-    fn variant_ext_sampling_uses_slot_uv() {
-        // KHR_texture_transform 必须对扩展贴图生效（IridescenceMetallicSpheres
-        // 的虹彩图带 scale=2），所以采样坐标不能写死 in.uv。
-        let key = VariantKey(0x03ff);
-        let src = generate_variant(key);
-        for (bit, _, name) in EXT_SLOTS {
-            if *bit == VariantKey::TRANSMISSION {
-                continue;
-            }
-            let idx = src
-                .find(&format!("textureSample({name}"))
-                .unwrap_or_else(|| panic!("{name} 没有采样"));
-            let tail = &src[idx..(idx + 200).min(src.len())];
-            assert!(
-                tail.contains("slot_uv(in.uv,"),
-                "{name} 的采样坐标应走 slot_uv，实际：{tail}"
-            );
-        }
-    }
-
-    #[test]
-    fn material_bindings_match_shader_declarations() {
-        // 扩展全开 + 基础贴图全开（无 planar）：binding 集合必须与生成的声明一致。
-        let key = VariantKey::new(ALL_EXT, ALL_BASE, false);
-        let bindings = material_bindings(key);
-        // 10 扩展 + 4 基础 + 常驻 6 个条目 = 20；收敛后只少掉被降级的扩展位。
-        assert!(bindings.contains(&0) && bindings.contains(&2) && bindings.contains(&8));
-        let src = generate_variant(key);
-        for binding in &bindings {
-            if *binding == 0 || *binding == 2 || *binding == 8 {
-                continue; // uniform / sampler 不按纹理算
-            }
-            assert!(
-                src.contains(&format!("@binding({binding})")),
-                "layout 里有 binding {binding}，但 shader 没有声明"
-            );
-        }
-        // 单独验证 planar 位映射 10-13。
-        let pb = material_bindings(VariantKey(VariantKey::PLANAR));
-        assert!(
-            pb.contains(&10) && pb.contains(&13),
-            "planar 位应映射 10-13"
-        );
-    }
-
-    #[test]
-    fn raw_keys_can_exceed_budget_but_construction_converges() {
-        // 15 位原始 key 里确实存在超预算的组合（10 扩展 + 4 基础 + planar
-        // 最多 21 张纹理），这正是 `VariantKey::new` 必须收敛的原因。
-        // 这条测试存在的意义是：证明下面那条「构造出来的都合法」不是空断言。
-        let raw_over = (0u16..0x8000)
-            .filter(|b| sampled_texture_count(VariantKey(*b)) > SAMPLED_TEXTURE_BUDGET)
-            .count();
-        assert!(
-            raw_over > 0,
-            "原始 key 一个超预算的都没有，收敛逻辑成了死代码"
-        );
-        // 而任何经 `new()` 收敛的 key 都必须合法。
-        for bits in 0u16..0x8000 {
-            let flags: [f32; 10] =
-                std::array::from_fn(|i| if bits & (1 << i) != 0 { 1.0 } else { 0.0 });
-            let base = BaseMapFlags {
-                normal: bits & VariantKey::NORMAL_MAP != 0,
-                roughness: bits & VariantKey::ROUGHNESS_MAP != 0,
-                occlusion: bits & VariantKey::OCCLUSION_MAP != 0,
-                emissive: bits & VariantKey::EMISSIVE_MAP != 0,
-            };
-            let key = VariantKey::new(flags, base, bits & VariantKey::PLANAR != 0);
-            assert!(
-                sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
-                "{bits:015b} 收敛后仍超预算: {key:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn variant_constructed_keys_always_fit_budget() {
-        // 真正会被构造的 key 都经 `VariantKey::new` 收敛，必须全部合法。
-        for bits in 0u16..0x8000 {
-            let flags: [f32; 10] =
-                std::array::from_fn(|i| if bits & (1 << i) != 0 { 1.0 } else { 0.0 });
-            let base = BaseMapFlags {
-                normal: bits & VariantKey::NORMAL_MAP != 0,
-                roughness: bits & VariantKey::ROUGHNESS_MAP != 0,
-                occlusion: bits & VariantKey::OCCLUSION_MAP != 0,
-                emissive: bits & VariantKey::EMISSIVE_MAP != 0,
-            };
-            let key = VariantKey::new(flags, base, bits & VariantKey::PLANAR != 0);
-            assert!(
-                sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
-                "{bits:015b} 收敛后仍超预算: {key:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn variant_shader_declaration_count_matches_layout() {
-        // 生成的 shader 里 group1 的纹理声明数必须等于 layout 的纹理数：
-        // 少一个 → bind group 有多余 entry（wgpu 报错）；多一个 → 采样未声明变量。
-        for bits in representative_keys() {
-            let key = VariantKey(bits);
-            let src = generate_variant(key);
-            let declared = src
-                .lines()
-                .filter(|l| l.starts_with("var t_") && l.contains("texture_"))
-                .count();
-            assert_eq!(
-                declared,
-                sampled_texture_count(key),
-                "{bits:015b} 的声明数 {declared} 与 layout 纹理数不符"
-            );
-        }
-    }
-}
+#[path = "shader_variants_tests.rs"]
+mod tests;

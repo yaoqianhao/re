@@ -13,8 +13,9 @@ use std::path::PathBuf;
 
 use r3e_asset::{import_gltf, MaterialInfo};
 use r3e_core::{
-    UvTransform, UV_SLOT_BASE_COLOR, UV_SLOT_CLEARCOAT, UV_SLOT_EMISSIVE,
-    UV_SLOT_METALLIC_ROUGHNESS, UV_SLOT_NORMAL, UV_SLOT_OCCLUSION,
+    UvTransform, UV_SLOT_BASE_COLOR, UV_SLOT_CLEARCOAT, UV_SLOT_CLEARCOAT_NORMAL,
+    UV_SLOT_CLEARCOAT_ROUGHNESS, UV_SLOT_EMISSIVE, UV_SLOT_METALLIC_ROUGHNESS, UV_SLOT_NORMAL,
+    UV_SLOT_OCCLUSION,
 };
 
 fn sample(model: &str) -> Option<PathBuf> {
@@ -104,15 +105,17 @@ fn every_texture_slot_keeps_its_own_transform() {
     let entry = import_gltf(&path).expect("TextureTransformMultiTest 必须能导入");
     let m = &entry.materials;
 
-    // 六个槽位挂着同一份变换（offset 0.705/0.285、rot 90°、scale 0.35），
+    // 八个槽位挂着同一份变换（offset 0.705/0.285、rot 90°、scale 0.35），
     // 断言它们**分别**落进自己的槽位，而不是被材质级单值覆盖。
-    let cases: [(&str, usize); 6] = [
+    let cases: [(&str, usize); 8] = [
         ("BaseColorTest0Mat", UV_SLOT_BASE_COLOR),
         ("EmissionTest0Mat", UV_SLOT_EMISSIVE),
         ("NormalTest0Mat", UV_SLOT_NORMAL),
         ("MetalRoughTest0Mat", UV_SLOT_METALLIC_ROUGHNESS),
         ("OcclusionTest0Mat", UV_SLOT_OCCLUSION),
         ("ClearcoatTest0Mat", UV_SLOT_CLEARCOAT),
+        ("ClearcoatRoughTest0Mat", UV_SLOT_CLEARCOAT_ROUGHNESS),
+        ("ClearcoatNormalTest0Mat", UV_SLOT_CLEARCOAT_NORMAL),
     ];
     let half_pi = std::f32::consts::FRAC_PI_2;
     for (name, slot) in cases {

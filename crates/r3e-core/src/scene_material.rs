@@ -78,7 +78,15 @@ fn default_uv_scale() -> [f32; 2] {
 ///
 /// 标量口径与 [`SurfaceMaterial`] 严格一致（同一个 `sanitized` 实现），这样「内联材质」
 /// PBR 扩展 uniform 的 6 个 vec4 打包结果。
-pub type PbrExtrasPacked = ([f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4]);
+pub type PbrExtrasPacked = (
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+);
 
 /// 与「引用材质」在数值语义上不会漂移：改一个地方，两条路径同时生效。
 /// PBR 第二阶段：材质扩展参数（clearcoat / anisotropy / transmission / sheen）。
@@ -122,8 +130,12 @@ pub struct PbrExtras {
     pub iridescence: f32,
     /// KHR_materials_iridescence：iridescenceIOR（1..2.5，缺省 1.3）。
     pub iridescence_ior: f32,
-    /// KHR_materials_iridescence：薄膜厚度（nm，缺省 400）。
+    /// KHR_materials_iridescence：薄膜**最大**厚度（nm，缺省 400）。
+    /// 无厚度贴图时它就是实际厚度；有贴图时按 `mix(最小, 最大, tex.g)` 插值。
     pub iridescence_thickness: f32,
+    /// KHR_materials_iridescence：薄膜**最小**厚度（nm，缺省 100）。
+    /// 只在挂了 `iridescenceThicknessTexture` 时有意义。
+    pub iridescence_thickness_min: f32,
 }
 impl Default for PbrExtras {
     fn default() -> Self {
@@ -147,6 +159,7 @@ impl Default for PbrExtras {
             iridescence: 0.0,
             iridescence_ior: 1.3,
             iridescence_thickness: 400.0,
+            iridescence_thickness_min: 100.0,
         }
     }
 }
@@ -205,6 +218,7 @@ impl PbrExtras {
                 c(self.iridescence_thickness, 0., 1e4),
                 0.0,
             ],
+            [c(self.iridescence_thickness_min, 0., 1e4), 0.0, 0.0, 0.0],
         )
     }
 }
@@ -430,6 +444,8 @@ impl SceneMaterialDecl {
             ext_thickness_texture: None,
             ext_anisotropy_texture: None,
             ext_clearcoat_texture: None,
+            ext_clearcoat_roughness_texture: None,
+            ext_clearcoat_normal_texture: None,
             ext_specular_texture: None,
             ext_specular_color_texture: None,
             ext_sheen_color_texture: None,

@@ -110,6 +110,8 @@ pub(super) fn import_materials(
             ext_thickness_texture: None,
             ext_anisotropy_texture: None,
             ext_clearcoat_texture: None,
+            ext_clearcoat_roughness_texture: None,
+            ext_clearcoat_normal_texture: None,
             ext_specular_texture: None,
             ext_specular_color_texture: None,
             ext_sheen_color_texture: None,
@@ -284,6 +286,24 @@ pub(super) fn import_materials(
             buffers,
             base_dir,
         );
+        info.ext_clearcoat_roughness_texture = ext_texture_by_json(
+            document,
+            material.extension_value("KHR_materials_clearcoat"),
+            "clearcoatRoughnessTexture",
+            &mut textures,
+            &mut decoded,
+            buffers,
+            base_dir,
+        );
+        info.ext_clearcoat_normal_texture = ext_texture_by_json(
+            document,
+            material.extension_value("KHR_materials_clearcoat"),
+            "clearcoatNormalTexture",
+            &mut textures,
+            &mut decoded,
+            buffers,
+            base_dir,
+        );
         // 扩展贴图槽位的逐贴图变换。transmission / thickness 走 typed API，
         // clearcoat 只有 JSON（gltf crate 不认该扩展的 typed 结构）。
         info.slot_uv[r3e_core::UV_SLOT_TRANSMISSION] = uv_transform_of(
@@ -296,6 +316,14 @@ pub(super) fn import_materials(
         info.slot_uv[r3e_core::UV_SLOT_CLEARCOAT] = slot_transform_of_json(
             material.extension_value("KHR_materials_clearcoat"),
             "clearcoatTexture",
+        );
+        info.slot_uv[r3e_core::UV_SLOT_CLEARCOAT_ROUGHNESS] = slot_transform_of_json(
+            material.extension_value("KHR_materials_clearcoat"),
+            "clearcoatRoughnessTexture",
+        );
+        info.slot_uv[r3e_core::UV_SLOT_CLEARCOAT_NORMAL] = slot_transform_of_json(
+            material.extension_value("KHR_materials_clearcoat"),
+            "clearcoatNormalTexture",
         );
 
         // ---- P1-B 剩余三类：specular / sheen / iridescence 的贴图 ----

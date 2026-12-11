@@ -57,11 +57,19 @@ pub(crate) fn apply_phase_b_extras(material: &gltf::Material<'_>, e: &mut PbrExt
         // 无厚度贴图时，规范规定薄膜厚度就是 `iridescenceThicknessMaximum`
         // （缺省 400nm），不是 Minimum。取 Minimum 会让干涉色整体偏到蓝紫端
         // ——`PbrExtras` 的缺省值本来就是 400，两边必须一致。
-        //
-        // 有厚度贴图时，规范的完整式是 `mix(min, max, tex.g)`；引擎只带一个
-        // 标量厚度（`pbr_extras6.z`），用 `max * tex.g` 近似（见 shader 变体注入）。
         if let Some(v) = num(Some(ir), "iridescenceThicknessMaximum") {
             e.iridescence_thickness = v.max(0.0);
+        }
+        // 有厚度贴图时规范式是 `mix(min, max, tex.g)`，两端都要带出来
+        // （缺省 100 / 400）。只带 max 会让贴图最薄处停在 max 上，
+        // 干涉色少走一大段，观感偏「没贴图」。
+        if let Some(v) = num(Some(ir), "iridescenceThicknessMinimum") {
+            e.iridescence_thickness_min = v.max(0.0);
+        }
+        // 两者写反（min > max）时按 max 收口：规范要求 min ≤ max，
+        // 不纠正的话 mix 会外插出负厚度。
+        if e.iridescence_thickness_min > e.iridescence_thickness {
+            e.iridescence_thickness_min = e.iridescence_thickness;
         }
     }
 }

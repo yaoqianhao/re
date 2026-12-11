@@ -29,11 +29,12 @@ fn mapped_asset() -> MaterialData {
 /// WGSL 侧的 `struct Material` 必须同步，否则末位字段会被读到错误的偏移，
 /// 阶段 B 追加 pbr_extras5/6（specular / iridescence）两个 vec4 → 480；
 /// KHR_texture_transform 追加逐槽位 offset/scale/rotation（每槽 2 个 vec4）；
-/// P1-B 把扩展贴图槽位补齐到 10 个（总量 15 槽 × 2 = 30 个 vec4）→ 992。
+/// P1-B 把扩展贴图槽位补齐到 10 个（总量 15 槽 × 2 = 30 个 vec4）→ 992；
+/// 后续再补 clearcoat 两张图与薄膜下界标量（总量 17 槽 × 2 = 34 个 vec4）→ 1072。
 /// 平铺倍率或裁剪阈值会静默变成 0。
 #[test]
 fn uniform_layout_matches_shader() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 992);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1072);
     assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
     let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false);
     let base = &uniform as *const MaterialUniform as usize;

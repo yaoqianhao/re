@@ -101,18 +101,22 @@ struct Material {
     // KHR_materials_iridescence：x=factor, y=ior, z=thickness(nm)。
     // w（保留位）：KHR_materials_unlit 开关（0 = 正常走光照，1 = 直接输出 albedo）。
     pbr_extras6: vec4<f32>,
+    // KHR_materials_iridescence 薄膜厚度下界：x = iridescenceThicknessMinimum(nm)。
+    // 有厚度贴图时厚度 = mix(x, pbr_extras6.z, tex.g)；无贴图时直接用 pbr_extras6.z。
+    pbr_extras7: vec4<f32>,
     // 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat（0/1）。
     ext_map_flags: vec4<f32>,
     // 扩展贴图挂载标志（第二组）：xyzw = specular / specularColor / sheenColor / sheenRoughness。
     ext_map_flags2: vec4<f32>,
-    // 扩展贴图挂载标志（第三组）：xy = iridescence / iridescenceThickness，zw 保留（恒 0）。
+    // 扩展贴图挂载标志（第三组）：xyzw = iridescence / iridescenceThickness /
+    // clearcoatRoughness / clearcoatNormal。
     ext_map_flags3: vec4<f32>,
     // KHR_texture_transform：逐贴图槽位 UV 仿射变换，每槽位 2 个 vec4：
     //   [2s]   = (offset.x, offset.y, rotation, 挂载标志)
     //   [2s+1] = (scale.x,  scale.y,  0,        0)
     // 槽位下标见下方 UV_SLOT_* 常量，必须与 r3e_core::uv_transform 一致。
     // 挂载标志 < 0.5 时 slot_uv 直通返回原 uv（旧资产采样坐标逐位不变）。
-    tex_uv: array<vec4<f32>, 30>,
+    tex_uv: array<vec4<f32>, 34>,
 };
 
 @group(1) @binding(0)
@@ -226,6 +230,8 @@ const UV_SLOT_SHEEN_ROUGHNESS: u32 = 11u;
 const UV_SLOT_IRIDESCENCE: u32 = 12u;
 const UV_SLOT_IRIDESCENCE_THICKNESS: u32 = 13u;
 const UV_SLOT_ANISOTROPY: u32 = 14u;
+const UV_SLOT_CLEARCOAT_ROUGHNESS: u32 = 15u;
+const UV_SLOT_CLEARCOAT_NORMAL: u32 = 16u;
 
 /// 单张贴图的 UV 仿射变换（glTF `KHR_texture_transform`）。
 ///
@@ -1617,7 +1623,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let bitan0 = normalize(cross(n, t0));
         // KHR_materials_anisotropy.anisotropyRotation：绕法线旋转切线基。
         let ang = u_material.pbr_extras4.w;
-        let t = normalize(t0 * cos(ang) + bitan0 * sin(ang));
+        // 方向单位向量：无贴图时由旋转角给出（等价于把 (1,0) 转过 ang）。
+        // 挂了 anisotropyTexture 时，变体注入把它换成贴图的 (rg*2-1) 再转 ang，
+        // 并按规范用贴图 B 通道调制强度。
+        let aniso_dir = vec2<f32>(cos(ang), sin(ang));
+        let t = normalize(t0 * aniso_dir.x + bitan0 * aniso_dir.y);
         let bitan = normalize(cross(n, t));
         let aniso = clamp(u_material.pbr_extras.z, 0.0, 1.0);
         let ax = max(roughness * roughness * (1.0 + aniso * 0.9), 1e-4);
@@ -1647,7 +1657,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // PBR-5 clearcoat：独立粗糙度的高光叶，乘菲涅尔后叠加。
     if u_material.pbr_extras.x > 0.0 && ndl > 0.0 {
         let cc_r = clamp(u_material.pbr_extras.y, 0.07, 1.0);
-        let cc = clearcoat_specular(cc_r, ndv, ndl, ndh, vdh);
+        // 清漆层法线：默认与几何法线一致。挂了 clearcoatNormalTexture 时变体
+        // 注入会用切线基扰动它 —— 只影响清漆高光叶，不碰底材法线。
+        let cc_n = n;
+        let cc_ndv = max(clamp(dot(cc_n, v), 0.0, 1.0), 1e-4);
+        let cc_ndl = clamp(dot(cc_n, l), 0.0, 1.0);
+        let cc_ndh = clamp(dot(cc_n, h), 0.0, 1.0);
+        let cc = clearcoat_specular(cc_r, cc_ndv, cc_ndl, cc_ndh, vdh);
         specular = specular + vec3<f32>(cc * u_material.pbr_extras.x);
     }
 
