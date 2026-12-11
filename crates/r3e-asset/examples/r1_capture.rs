@@ -58,6 +58,52 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// 截图「有内容」判定：拿四角当背景色，统计明显偏离背景的像素占比。
+///
+/// 早先用 PNG 字节数（>25KB）当空白判据，对内容少的模型会误判：`UnlitTest`
+/// 只有 24 个不发光小球，1280×720 的 PNG 压缩后 23KB，被判成「空白」，
+/// 于是明明抓帧成功却记为失败。改成直接看像素后，空白图命中率是 0，
+/// 稀疏内容只要占 0.15% 就不会被误杀。
+fn frame_has_content(png: &Path) -> bool {
+    let Ok(img) = image::open(png) else {
+        return false;
+    };
+    let img = img.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return false;
+    }
+    // 四角差异大 ⇒ 画面没有纯色背景（模型铺满视图），直接算有内容。
+    let c0 = img.get_pixel(0, 0);
+    let c1 = img.get_pixel(w - 1, h - 1);
+    let corner_delta: u32 = (0..3).map(|k| c0[k].abs_diff(c1[k]) as u32).sum();
+    if corner_delta > 36 {
+        return true;
+    }
+    let mut bg = [0u32; 3];
+    for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+        let p = img.get_pixel(x, y);
+        for k in 0..3 {
+            bg[k] += p[k] as u32;
+        }
+    }
+    let bg = bg.map(|v| v / 4);
+    let mut hit = 0usize;
+    let mut total = 0usize;
+    // 隔像素抽样：判「有没有内容」不需要全量，速度更关键。
+    for y in (0..h).step_by(2) {
+        for x in (0..w).step_by(2) {
+            let p = img.get_pixel(x, y);
+            let d: i32 = (0..3).map(|k| (p[k] as i32 - bg[k] as i32).abs()).sum();
+            if d > 24 {
+                hit += 1;
+            }
+            total += 1;
+        }
+    }
+    total > 0 && (hit as f32) / (total as f32) > 0.0015
+}
+
 fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, String> {
     // stdout/stderr 直接落临时文件，避免 pipe + try_wait + wait_with_output
     // 在 Windows 上的死锁（84 网格模型输出 1194 行时 pipe 缓冲区满必现）。
@@ -439,8 +485,7 @@ fn capture_variant(
         ],
         120,
     );
-    let png_ok =
-        |p: &Path| p.is_file() && fs::metadata(p).map(|m| m.len() > 25000).unwrap_or(false);
+    let png_ok = |p: &Path| p.is_file() && frame_has_content(p);
     let mut png_ok_flag = cap.is_ok() && png_ok(&png);
     let mut note = if png_ok_flag {
         None
@@ -551,12 +596,8 @@ fn capture_variant(
                 ],
                 120,
             );
-            // GIF 帧是 640x360（静态图 1280x720），体积约为 1/4；
-            // 阈值按该分辨率下调，避免把有效动画帧误判为空白。
-            let frame_ok = frame.is_file()
-                && fs::metadata(&frame)
-                    .map(|m| m.len() > 5000)
-                    .unwrap_or(false);
+            // GIF 帧是 640x360（静态图 1280x720），同样按像素判空白。
+            let frame_ok = frame.is_file() && frame_has_content(&frame);
             if r.is_err() || !frame_ok {
                 eprintln!(
                     "  GIF 帧 {i} 失败: run={:?} frame_ok={} size={:?}",
