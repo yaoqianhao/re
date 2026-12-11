@@ -1669,6 +1669,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 length(back_world - in.world_position),
                 back_ndc < 0.999 && id_match && material_thickness <= 0.0);
             let thickness = real_thickness;
+            // 折射射线用世界尺度的厚度：backface 深度差是世界单位，而 material_thickness
+            // 是 local 单位（未乘模型缩放），直接拿去走射线会太短、采样落到背景。
+            let refr_thickness = select(thickness, length(back_world - in.world_position),
+                back_ndc < 0.999 && id_match);
             // 体积折射射线投影（对齐 glTF-Sample-Renderer）。粗糙透射按 roughness 选 mip。
             let trans_lod = clamp(roughness, 0.0, 1.0) * 3.0; // mip 0..3
 
@@ -1676,16 +1680,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             if dispersion > 0.0 {
                 // B-4 色散：RGB 三个 IOR 分别走各自的折射射线。
                 let spread = dispersion * 0.025 * (ior - 1.0);
-                let r_uv = clamp(refraction_uv(in.world_position, normalize(n), v, thickness, ior - spread), vec2<f32>(0.001), vec2<f32>(0.999));
-                let g_uv = clamp(refraction_uv(in.world_position, normalize(n), v, thickness, ior), vec2<f32>(0.001), vec2<f32>(0.999));
-                let b_uv = clamp(refraction_uv(in.world_position, normalize(n), v, thickness, ior + spread), vec2<f32>(0.001), vec2<f32>(0.999));
+                let r_uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior - spread), vec2<f32>(0.001), vec2<f32>(0.999));
+                let g_uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior), vec2<f32>(0.001), vec2<f32>(0.999));
+                let b_uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior + spread), vec2<f32>(0.001), vec2<f32>(0.999));
                 transmitted = vec3<f32>(
                     textureSampleLevel(scene_color_tex, s_transmission, r_uv, trans_lod).r,
                     textureSampleLevel(scene_color_tex, s_transmission, g_uv, trans_lod).g,
                     textureSampleLevel(scene_color_tex, s_transmission, b_uv, trans_lod).b,
                 );
             } else {
-                let uv = clamp(refraction_uv(in.world_position, normalize(n), v, thickness, ior), vec2<f32>(0.001), vec2<f32>(0.999));
+                let uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior), vec2<f32>(0.001), vec2<f32>(0.999));
                 transmitted = textureSampleLevel(scene_color_tex, s_transmission, uv, trans_lod).rgb;
             }
 
