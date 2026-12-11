@@ -185,6 +185,13 @@ let aniso_dir = vec2<f32>(cos(ang) * aniso_d.x - sin(ang) * aniso_d.y,
 `select` 那行是必需的：贴图里 `(0.5, 0.5)` 解出来是零向量，`normalize` 会出 NaN
 （NaN 会顺着高光项污染整个像素）。无贴图路径**逐字符不变**，仍是 `(cos ang, sin ang)`。
 
+> 同一轮之后又补了一处**基来源**的修正：`t0` / `bitan0` 原本由屏幕导数
+> `dpdx(in.world_position)` 构造，现改为 `tangent_basis(geometric_n, in.world_tangent,
+> in.tangent_handedness)` —— 与法线贴图、视差、清漆法线共用同一套按 UV 补算的切线基。
+> 方向语义不变（仍是切线空间内的二维旋转），但不再随视角/像素位置漂移。
+> `CarbonFibre` 单帧 A/B：8~11 px（0.004%）变化、最大 106，差异集中在同一个高光斑
+> —— 位置不变、亮度分布改变，正是轴向换了的表征；幅度小是因为该资产的高光斑本身就小。
+
 **3. iridescence 厚度的 `mix`**。规范是 `mix(min, max, tex.g)`，原来只带 `max`、
 写成 `max · tex.g`，等于把最薄一端锁死在 0 而不是 `min`。新增
 `PbrExtras::iridescence_thickness_min`（缺省 100nm）→ uniform 第 7 组
@@ -312,9 +319,10 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 
 - `PotOfCoals` 锅身文字像镜像 —— 真因是 glTF UV 的 `1.0-u`（已由 `0d5d15d` 修掉），
   与绕序无关；
-- `DiffuseTransmissionPlant` 花盆正面消失 —— 仍**未定位**，但绕序/法线同侧已经排除。
-  下一步应当直接 dump 该网格每个三角形的叉积与法线方向，看是资产本身法线朝内，
-  还是节点矩阵在某处产出了负行列式。
+- `DiffuseTransmissionPlant` 花盆正面消失 —— **已定位并修复**：真因同样是导入期 UV 水平镜像
+  （`0c819ad` 的 `1.0 - uv[0]`），图集材质被搬到图集的另一块（黑环区）。`0d5d15d` 删掉该翻转后
+  花盆完整均匀。绕序这一支排除得对，但「dump 三角形叉积」那一步不必再做了 —— 几何、绕序、
+  法线从始至终都是对的，详见 §H。
 
 ---
 
@@ -329,7 +337,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | `KHR_materials_diffuse_transmission` | 9 | 0 | 叶片/纸/布料透光全无，植物类资产看着像塑料 | 全仓 0 命中 |
 | `KHR_materials_scatter` | 8 | 0 | 次表面散射（蜡、皮肤、大理石）无 | 全仓 0 命中 |
 | `KHR_node_visibility` | 6 | 4 | 节点级显隐不生效 | 全仓 0 命中 |
-| `KHR_materials_retroreflection` | 2 | 0 | 反光材料（路标、反光条）无 | 仅 `shader.wgsl:1052` 一句注释提到 Disney 漫反射的 retroreflection，与扩展无关 |
+| `KHR_materials_retroreflection` | 2 | 0 | 反光材料（路标、反光条）无 | 仅 `shader.wgsl:1106` 一句注释提到 Disney/Burley 漫反射的 retroreflection（`grep retroreflection` 可定位），与扩展无关 |
 | `KHR_materials_pbrSpecularGlossiness` | 2 | 2 | **2 个模型材质错**（已废弃扩展，但仍是 required） | 全仓 0 命中 |
 | `KHR_meshopt_compression` | 1 | 0 | 该模型加载失败 | 无 meshopt 依赖 |
 | `KHR_xmp_json_ld` / `KHR_xmp` | 4 / 2 | 0 | 元数据，仅影响资产信息展示 | 全仓 0 命中 |
@@ -353,14 +361,21 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | `KHR_materials_specular` | 20 | `specularFactor` + `specularColorFactor`、**`specularTexture`（.a）、`specularColorTexture`（.rgb）** | — |
 | `KHR_materials_sheen` | 19 | `sheenColorFactor` + `sheenRoughnessFactor`、**`sheenColorTexture`（.rgb）、`sheenRoughnessTexture`（.a）** | — |
 | `KHR_materials_iridescence` | 19 | `iridescenceFactor` + `iridescenceIor` + 厚度上下界、**`iridescenceTexture`（.r）、`iridescenceThicknessTexture`（.g 作 `mix(min,max,.g)` 的插值参数）** | — |
-| `KHR_materials_anisotropy` | 14 | `anisotropyStrength` + `anisotropyRotation`、**`anisotropyTexture` 的 `.rg` 方向 + `.b` 强度** | 切线基仍由屏幕导数 `dpdx` 推（`shader.wgsl:1622`）而非 mesh `TANGENT` → 轴向随视角漂；贴图给的方向是**在**这套基里的二维旋转，不是绝对世界方向 |
+| `KHR_materials_anisotropy` | 14 | `anisotropyStrength` + `anisotropyRotation`、**`anisotropyTexture` 的 `.rg` 方向 + `.b` 强度**、切线基取自导入期补算的 mesh `TANGENT` | — |
 | `KHR_materials_emissive_strength` | 12 | ✅ 完整（`gltf_material_extras.rs:18` → `pbr_extras4.z`） | — |
 | `KHR_materials_ior` | 32 | ✅ 完整（`gltf_import.rs:97`） | — |
 | `KHR_materials_dispersion` | 8 | ✅ 标量（`gltf_import.rs:152`） | — |
 
 > 旧路线图把 `emissive_strength` / `iridescence` / `specular` 标成 ❌，已过时，此处更正。
-> 加粗项为 P1-B / P1-B-2 新增。`clearcoat` 与 `iridescence` 的贴图项已无缺口；
-> `anisotropy` 剩下的不是「贴图没接」而是 **顶点 `TANGENT` 整条链路没接**（见 §C）。
+> 加粗项为 P1-B / P1-B-2 新增。**B 类「贴图未接」缺口已清零**：七类扩展、12 个贴图槽
+> 全部落位，清漆的三张图、各向异性的 `.rg`/`.b`、虹彩的 `mix(min,max,.g)` 均按规范通道读取。
+>
+> 两条**曾经误记为缺口**、实际不是的事：
+> - `anisotropy` 贴图 `.rg` 给的是**切线空间内的二维旋转**，不是绝对世界方向 —— 这是规范的
+>   正式定义（方向随 UV 参数化走）。此前引擎用屏幕导数 `dpdx` 造切线，导致轴向随视角漂移；
+>   现已改为与法线贴图同源的 `tangent_basis(mesh TANGENT)`，两者不再各用一套基。
+> - 顶点 `TANGENT` 不是「没接」：`Vertex.tangent[4]` 一直在，导入出口统一 `recompute_tangents()`
+>   按 UV 补算（glTF 的 `TANGENT` 属性是可选输入，引擎不读它、自己算，见 §C）。
 
 ---
 
@@ -369,9 +384,9 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | 项 | 模型数 | 状态 | 说明 |
 |---|---|---|---|
 | `KHR_texture_transform` | 30（15 required） | ✅ 静态 / ◐ 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（`array<vec4<f32>, 34>`，偏移 528，总长 **1072** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
-| `TEXCOORD_1` | 127 | ❌ | `Vertex` 只有一套 `uv`；`gltf_import.rs:689` 只取 `TEXCOORD_0`，缺则填 0 |
+| `TEXCOORD_1` | 127 | ❌ | `Vertex` 只有一套 `uv`；`gltf_import.rs:559` 只 `read_tex_coords(0)`，缺则填 0 |
 | `COLOR_0` 顶点色 | 50 | ❌ | `Vertex` 无 color 字段；实测 `BoxVertexColors` 导入成功但材质数 0，顶点色被丢弃 |
-| `TANGENT` | — | ❌ | 只在 morph 增量路径出现；基础网格切线不读，TBN 由屏幕导数构造 |
+| `TANGENT` | — | ✅ | `Vertex.tangent[4]`（`mesh.rs:37`）；导入出口 `to_mesh_data` 统一 `recompute_tangents()` 按 UV 补算（`asset_types.rs:204`），法线贴图 / 视差 / 清漆法线 / 各向异性共用同一套 `tangent_basis`。glTF 的 `TANGENT` 属性本身不读 —— 按 UV 重算结果等价且不依赖源文件是否带该属性；morph 形状的切线增量另走一条路径（`gltf_import.rs:611`） |
 | `KHR_mesh_quantization` | 1 | ◐ | 只解 `NORMAL`（`gltf_quantization.rs:14`）；POSITION / TEXCOORD / TANGENT 量化未处理 |
 
 ---
@@ -386,7 +401,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | 动画 `CUBICSPLINE` | 1 个模型（InterpolationTest） | ❌ | 全仓无 `CUBICSPLINE` 字样；按线性读取会让 3 倍长度输出错位 |
 | 动画 `STEP` | 3 个模型（含 CubeVisibility） | ❌ | glTF 路径不读 `sampler.interpolation`；`step` 仅在 AIR 导入路径存在（`air_import.rs:696`） |
 | `sparse` accessor | 1 个模型 | ⚠ | 实测 `SimpleSparseAccessor` 可导入（走 gltf crate reader）；但量化/JSON 回退等**自建 raw 读取路径不覆盖 sparse**，未做等价性验证 |
-| morph targets | 4 个模型 | ✅ | `gltf_import.rs:448` `assemble_morph` |
+| morph targets | 4 个模型 | ✅ | `gltf_import.rs:435` `assemble_morph`（调用点 683） |
 | skinning | — | ✅ | `shader.wgsl` `u_joints` |
 | `EXT_mesh_gpu_instancing` | 2 个模型 | ✅ | `gltf_instancing.rs`（阶段 C3），旧路线图标 ◐ 已过时 |
 | `EXT_texture_webp` | 3 个模型 | ✅ | `gltf_strict_repair.rs:117` 提升 source + `image` 开 webp |
@@ -400,7 +415,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | 扩展 | 本仓现状 | 后果 |
 |---|---|---|
 | ~~`KHR_lights_punctual`~~ | **已接（P1-C）**：导入层读扩展、运行时装配进自有方向光/点光系统 | 不再是错位项 |
-| ~~`KHR_texture_transform`~~ | **已接（P1-A）**：glTF 导入层逐贴图槽位读扩展，场景材质侧的 `uv_scale` / `uv_offset` / `uv_rotation`（`scene_material.rs:239-242`）仍只服务脚本 API | 不再是错位项 |
+| ~~`KHR_texture_transform`~~ | **已接（P1-A）**：glTF 导入层逐贴图槽位读扩展，场景材质侧的 `uv_scale` / `uv_offset` / `uv_rotation`（`scene_material.rs:252-259`）仍只服务脚本 API | 不再是错位项 |
 | `KHR_materials_variants` | 本仓 `variants` 指地形 / patch 变体 | 材质变体扩展完全没接 |
 
 ---
@@ -412,7 +427,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~P0~~ | `KHR_draco_mesh_compression` | **已完成** |
 | ~~P0~~ | `KHR_materials_unlit` | **已完成** |
 | ~~P0~~ | `alphaMode: BLEND` | **已完成** |
-| ~~P1~~ | 扩展贴图第二槽位（clearcoat / thickness / specular / sheen / iridescence / anisotropy） | **已完成（P1-B + P1-B-2）**：12 个独立 binding（14..25）、17 位变体 key、预算超限按序降级；实测单材质最多只用到 2 张扩展贴图。clearcoat 的三张图与 anisotropy 的 `.rg/.b`、iridescence 的 `mix(min,max,.g)` 均已落地 |
+| ~~P1~~ | 扩展贴图第二槽位（clearcoat / thickness / specular / sheen / iridescence / anisotropy） | **已完成（P1-B + P1-B-2）**：12 个独立 binding（14..25）、17 位变体 key、预算超限按序降级；实测单材质最多只用到 2 张扩展贴图。clearcoat 的三张图、anisotropy 的 `.rg/.b`、iridescence 的 `mix(min,max,.g)` 均已落地，各向异性切线基也统一到 mesh `TANGENT` |
 | ~~P1~~ | `KHR_texture_transform` 的 offset/scale + per-texture | **已完成静态部分（P1-A）** |
 | ~~P1~~ | `KHR_lights_punctual` | **已完成（P1-C）** |
 | P2 | `KHR_materials_diffuse_transmission` / `scatter` | 植物、蜡、皮肤观感，PotOfCoals/DiffuseTransmissionPlant 类资产直接受益 |
@@ -427,32 +442,33 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | 文档 | 建议 |
 |---|---|
 | `glTF-Sample-Renderer能力差距与路线图.md` | **已被本文取代**；其中 6 项状态过时（emissive_strength / iridescence / specular / mesh_quantization / webp / animation_pointer / EXT_mesh_gpu_instancing） |
-| `PotOfCoals_官方截图与Viewer渲染对比分析.md`、`锅口遮挡渲染核心_问题诊断与方案.md` | 已闭环（煤炭不可见已修，提交 `0e62d3d`），可移入 `docs/已完成` |
+| `PotOfCoals_官方截图与Viewer渲染对比分析.md`、`锅口遮挡渲染核心_问题诊断与方案.md` | **部分闭环，暂不归档**：煤炭不可见已修（`0e62d3d`，资产材质的 transmission 也进半透明段）；但锅口仍黑 —— 折射采样的 snapshot 里该处本就没有煤炭几何，是绘制顺序问题；单面铜锅内壁的暗边也还在。两文记录的「后续待对齐项」仍然有效 |
 | `扩展贴图接齐_实施设计.md`、`扩展贴图接齐_架构对照与方案.md` | **已全部实施**（B 类「贴图未接」缺口在 P1-B-2 后清零），结论已并入本文，可归档 |
 | `RiggedFigure_*`（3 份）、`asset3d与当前项目_glTF加载渲染核心区别.md` | 调查已完结，结论并入本文 D 类 |
 | `AnimatedColorsCube_GIF差异调查.md`、`GIF动画修复_方案C备选归档.md` | 待确认是否已修；若已修则归档 |
 | `M2_PLAN.md`、`M2_F_PLAN.md`、`M2_PROPOSAL_CAPABILITY_SLOTS.md` | 计划类，保留 |
 | `R1全资产截图抓取方案.md`、`AIR文件导入与截图验证报告.md`、`引擎能力建设方案.md`、`阶段A_严格校验解锁样例详解.md` | 保留（工具链 / 方案基线） |
-| `DiffuseTransmissionPlant` 被切开问题 | **本次调查中，尚未成文**，见下节 |
+| `DiffuseTransmissionPlant` 被切开问题 | **已闭环并成文**：`docs/已完成/DiffuseTransmissionPlant_双缺陷归因.md`，结论摘要见 §H |
 
 ---
 
-## H. 附：本轮 DiffuseTransmissionPlant「被切开」的归属
+## H. 附：DiffuseTransmissionPlant「被切开」——已闭环
 
-该现象**不是** `KHR_materials_diffuse_transmission` 缺失导致（那只影响透光），
-而是两个独立缺陷叠加：
+原记录的两个缺陷**都已修复并归档**，详见 `docs/已完成/DiffuseTransmissionPlant_双缺陷归因.md`。
+这里只留结论与指针，避免两处说法漂移：
 
-1. **花盆正面消失**：关掉背面剔除后花盆恢复完整 → 正面被当背面剔除。
-   原始顶点绕序与法线 100% 一致（CCW），导入后绕序探针同样 100% 一致，
-   当初判断翻转发生在**节点变换/矩阵分解**环节（该模型 `rotation = (0,0,0,-1)`，
-   负 w 四元数），未完成定位。
-   **注意**：绕序这一支已经排除（见上文「已排除」一节 —— 镜像会同时翻几何与法线，
-   `bake_transform` 在负行列式时把绕序翻回来，两者始终同侧）。所以「单面网格剔掉正面」
-   不可能是绕序造成的，只剩两种可能：资产本身的法线朝内，或者某个节点的世界矩阵
-   产出了意料之外的符号。下一步直接 dump 该网格每个三角形的叉积与对应法线方向，
-   比继续猜变换链条快。
-2. **土壤与叶片飘出盆口**：`leaves` / `dirt` 的顶点**已烘焙**节点平移
-   （+0.3053 / +0.3175，dump AABB 已含），却又被挂到带同样平移的父节点下
-   —— 变换被施加两次。`R3E_NO_ATTACH=1` 关闭挂载后土壤回到盆内，已实证。
+| 现象 | 真实根因 | 修复 |
+|---|---|---|
+| 花盆正面一片黑斑，看着像缺口 | **不是**剔除、不是法线、不是 AO、不是阴影：是 glTF UV 在导入时被水平镜像（`0c819ad` 引入的 `1.0 - uv[0]`），图集材质因此采样到图集另一块（黑环区） | `0d5d15d` 删掉该翻转；契约 `tests/gltf_uv_import.rs` 钉住不对称 UV 原样保留、源码级禁止再出现 `1.0 - uv[0]` |
+| 土壤与叶片飘在盆口左上方 | 顶点在导入期已烘焙节点平移，`attach_unskinned_meshes` 又把同一份 TRS 乘了一次（双变换） | 局部 TRS 取「关节世界⁻¹ × 挂载前网格世界」，静止时相消、动画时随关节走；落点 `r3e-runtime/src/asset_attach.rs`，契约 `tests/attach_compensation_contract.rs` |
 
-这两条不属于「glTF 扩展未接入」，但同为本轮未解决问题，单独立项。
+两点方法论教训（归档文档里有完整归因链，这里留摘要）：
+
+1. **「正面被剔除」这个判断从一开始就是错的**：关掉剔除 + 着色器染 `front_facing` 后，
+   盆身**没有**背面像素、全是正面。绕序/剔除这一支根本不成立 —— 见上文「已排除」一节。
+   真正的变量只剩「导入器改过 UV」。
+2. **判据要用官方参考图，不能用「看起来顺眼」**：当初那次 UV 翻转是为了让 `KHRONOS`
+   字样「看起来正向」，代价是图集材质整体错区。
+
+该现象与 `KHR_materials_diffuse_transmission` 缺失**无关**（那只影响透光观感，
+仍列在 §A 未接清单里）。

@@ -63,9 +63,14 @@ fn g5_pbr_phase2_four_brdfs() {
     // PBR-5 clearcoat
     assert!(SHADER.contains("fn clearcoat_specular"));
     assert!(SHADER.contains("vec3<f32>(cc * u_material.pbr_extras.x)"));
-    // PBR-6 anisotropy
+    // PBR-6 anisotropy：切线基取自导入期按 UV 补算的 mesh TANGENT，
+    // 与法线贴图同源；屏幕导数切线会随视角漂，不许回退到它。
     assert!(SHADER.contains("fn distribution_ggx_aniso"));
-    assert!(SHADER.contains("dpdx(in.world_position)"));
+    assert!(SHADER.contains("let t0 = tbn0[0];"));
+    assert!(
+        !SHADER.contains("dpdx(in.world_position)"),
+        "各向异性不得再用屏幕导数构造切线"
+    );
     // PBR-7 transmission
     assert!(SHADER.contains("fn fresnel_ior"));
     assert!(SHADER.contains("refract(-v, n, 1.0 / ior)"));

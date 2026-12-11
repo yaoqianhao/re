@@ -1617,10 +1617,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     var kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
     var diffuse = kd * albedo / PI;
 
-    // PBR-6 各向异性：用屏幕空间导数构造切线方向，拉伸 GGX 分布。
+    // PBR-6 各向异性：在切线上拉伸 GGX 分布。
     if u_material.pbr_extras.z > 0.0 && ndl > 0.0 {
-        let t0 = normalize(dpdx(in.world_position) + 1e-6);
-        let bitan0 = normalize(cross(n, t0));
+        // 切线基与法线贴图同源：用导入期按 UV 补算的 mesh TANGENT。
+        // 不用屏幕导数 —— `dpdx` 给的切线随视角/像素位置变化，各向异性轴向
+        // 会跟着漂，且与法线贴图用的那套基不一致。
+        let tbn0 = tangent_basis(geometric_n, in.world_tangent, in.tangent_handedness);
+        let t0 = tbn0[0];
+        let bitan0 = tbn0[1];
         // KHR_materials_anisotropy.anisotropyRotation：绕法线旋转切线基。
         let ang = u_material.pbr_extras4.w;
         // 方向单位向量：无贴图时由旋转角给出（等价于把 (1,0) 转过 ang）。

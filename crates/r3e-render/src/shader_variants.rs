@@ -9,7 +9,7 @@
 //!   2. 让 30 个契约测试的字符串断言大面积失配。
 //!
 //! 因此这里按 Khronos `shader_cache.js` 的思路做**变体**：以主文件为模板，
-//! 运行时按材质的 9-bit VariantKey 裁剪声明与采样片段，生成只声明实际
+//! 运行时按材质的 17-bit VariantKey 裁剪声明与采样片段，生成只声明实际
 //! 用到的贴图的 WGSL 源码。主文件文本完全不动，契约测试零失配。
 //!
 //! # 掩码位
@@ -226,7 +226,7 @@ pub(crate) const SAMPLED_TEXTURE_BUDGET: usize = 12;
 /// 扩展贴图位 → material group1 binding 号 → WGSL 变量名 → 采样通道说明。
 ///
 /// 这是 layout、bind group 过滤与声明注入的**单一真源**。
-/// 顺序必须与 `MaterialUniform::ext_map_flags{,2,3}` 的 10 个分量一致。
+/// 顺序必须与 `MaterialUniform::ext_map_flags{,2,3}` 的 12 个分量一致。
 const EXT_SLOTS: &[(u32, u32, &str)] = &[
     (VariantKey::TRANSMISSION, 14, "t_ext_transmission"),
     (VariantKey::THICKNESS, 15, "t_ext_thickness"),
@@ -390,7 +390,7 @@ fn neutralize_sampling_for_key(src: &str, key: VariantKey) -> String {
 
 /// 为扩展贴图注入声明与采样片段（在主文件对应 factor 计算处）。
 ///
-/// 主文件只声明了 `t_ext_transmission`（binding 14），其余九个槽位的声明
+/// 主文件只声明了 `t_ext_transmission`（binding 14），其余十一个槽位的声明
 /// 全部在这里按 key 追加，片段也只在变体源码里插入，不污染契约测试。
 ///
 /// 采样坐标一律走 `slot_uv(in.uv, UV_SLOT_*)`：`KHR_texture_transform` 对扩展贴图
