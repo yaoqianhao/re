@@ -98,3 +98,38 @@ Viewer 处理透射的关键步骤（与 R1 的本质差异）：
 - R1 折射 UV：`crates/r3e-render/src/shader.wgsl:1638-1672`
 - R1 snapshot copy：`crates/r3e-render/src/renderer/frame.rs:385-410`
 - R1 环境贴图：`crates/r3e-core/src/envmap.rs:365`
+
+
+---
+
+## 七、执行记录：折射 UV 算法已对齐（2026-12-11）
+
+按"一件一件对齐"完成第一项：**折射 UV 算法**。
+
+### 改动（crates/r3e-render/src/shader.wgsl）
+- 新增 `refraction_uv()`：按 Viewer 的 `getVolumeTransmissionRay +
+  getIBLVolumeRefraction`，沿 `refract(-v,n,1/ior)` 方向走 thickness，
+  再用 `u_camera.view_proj` 投影回屏幕 UV（含 wgpu 的 Y 翻转）。
+- 主路径与色散三通道路径都改用该函数；色散 spread 也对齐 Viewer
+  （`dispersion * 0.025 * (ior-1)`，原为魔数 `0.02`）。
+- 移除了无物理依据的屏幕空间偏移 `refr_dir.xy * 0.06 * strength`。
+- 保留 g5/g6 契约钉住的字面串（`refract(-v, n, 1.0 / ior)`、
+  `id_match && material_thickness <= 0.0`）——曾因改动触发两条契约失败，
+  已回退那部分条件改动。
+
+### 验证结果
+- 全量测试 0 失败；lint-size ok。
+- 全量 R1：345 / 313成功 / 42 GIF / 32失败（不劣化）。
+- PotOfCoalsAnimationPointer 重抓：**锅口仍黑**。
+
+### 效果边界（如实记录）
+算法本身已正确对齐 Viewer，但**视觉上未改善锅口**。诊断证实：
+折射采样到的 snapshot 中，锅口那块像素本身就是黑的——
+煤炭几何未出现在该位置（被锅身遮挡 / 该处无几何）。
+也就是说：折射 UV 算法是"对的"，但采样源没有内容。
+
+### 后续待对齐项（按优先级）
+1. **snapshot 内容**：让透射纹理真正包含锅内煤炭（Viewer 靠独立 FBO +
+   特定绘制顺序实现）。这才是锅口黑的剩余根因。
+2. HDR 环境贴图 + KHR_PBR_NEUTRAL tonemap（提升铜锅质感）。
+3. doubleSided 导入（正确性补全）。

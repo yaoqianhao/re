@@ -1015,6 +1015,22 @@ fn world_at(uv: vec2<f32>, depth: f32) -> vec3<f32> {
     return p.xyz / p.w;
 }
 
+
+/// 体积折射的出射屏幕 UV —— 对齐 glTF-Sample-Renderer 的
+/// getVolumeTransmissionRay + getIBLVolumeRefraction：沿折射方向走 thickness，
+/// 再用 view_proj 投影回屏幕。比屏幕空间偏移更准（采样点真正落到折射后的几何）。
+fn refraction_uv(world_pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, thickness: f32, ior: f32) -> vec2<f32> {
+    let dir = refract(-v, n, 1.0 / ior);
+    let exit_pos = world_pos + normalize(dir) * thickness;
+    let clip = u_camera.view_proj * vec4<f32>(exit_pos, 1.0);
+    if abs(clip.w) < 1e-5 {
+        return vec2<f32>(0.5, 0.5);
+    }
+    let ndc = clip.xy / clip.w;
+    // wgpu NDC.y=+1 在顶部，而 framebuffer UV 的 (0,0) 在左上 → Y 翻转。
+    return vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
 /// KHR 扩展贴图采样：flag=0 时直接返回 1.0（不采样，旧资产零迁移）。
 fn ext_tex_factor(flag: f32, tex: texture_2d<f32>, uv: vec2<f32>) -> f32 {
     return textureSample(tex, s_base_color, uv).r;
@@ -1653,26 +1669,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 length(back_world - in.world_position),
                 back_ndc < 0.999 && id_match && material_thickness <= 0.0);
             let thickness = real_thickness;
-            // 入射折射方向（世界空间），投影到屏幕做偏移。
-            let refract_dir = refract(-v, n, 1.0 / ior);
-            let refr_offset = refract_dir.xy * (0.06 * strength / max(1.0 + thickness * 0.02, 1.0));
-            // 粗糙透射按 roughness 选 mip（B-5）。
+            // 体积折射射线投影（对齐 glTF-Sample-Renderer）。粗糙透射按 roughness 选 mip。
             let trans_lod = clamp(roughness, 0.0, 1.0) * 3.0; // mip 0..3
 
             var transmitted = vec3<f32>(0.0);
             if dispersion > 0.0 {
-                // B-4 色散：RGB 三个 IOR 分别采样。
-                let spread = dispersion * 0.02;
-                let r_uv = clamp(screen_uv + refr_offset * (1.0 + spread), vec2<f32>(0.001), vec2<f32>(0.999));
-                let g_uv = clamp(screen_uv + refr_offset, vec2<f32>(0.001), vec2<f32>(0.999));
-                let b_uv = clamp(screen_uv + refr_offset * (1.0 - spread), vec2<f32>(0.001), vec2<f32>(0.999));
+                // B-4 色散：RGB 三个 IOR 分别走各自的折射射线。
+                let spread = dispersion * 0.025 * (ior - 1.0);
+                let r_uv = clamp(refraction_uv(in.world_position, normalize(n), v, thickness, ior - spread), vec2<f32>(0.001), vec2<f32>(0.999));
+                let g_uv = clamp(refraction_uv(in.world_position, normalize(n), v, thickness, ior), vec2<f32>(0.001), vec2<f32>(0.999));
+                let b_uv = clamp(refraction_uv(in.world_position, normalize(n), v, thickness, ior + spread), vec2<f32>(0.001), vec2<f32>(0.999));
                 transmitted = vec3<f32>(
                     textureSampleLevel(scene_color_tex, s_transmission, r_uv, trans_lod).r,
                     textureSampleLevel(scene_color_tex, s_transmission, g_uv, trans_lod).g,
                     textureSampleLevel(scene_color_tex, s_transmission, b_uv, trans_lod).b,
                 );
             } else {
-                let uv = clamp(screen_uv + refr_offset, vec2<f32>(0.001), vec2<f32>(0.999));
+                let uv = clamp(refraction_uv(in.world_position, normalize(n), v, thickness, ior), vec2<f32>(0.001), vec2<f32>(0.999));
                 transmitted = textureSampleLevel(scene_color_tex, s_transmission, uv, trans_lod).rgb;
             }
 
