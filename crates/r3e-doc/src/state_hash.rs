@@ -352,7 +352,6 @@ fn mix_postfx(h: &mut u64, p: &PostFxSettings) {
             TonemapMode::None => 0,
             TonemapMode::Reinhard => 1,
             TonemapMode::Aces => 2,
-            TonemapMode::Neutral => 3,
         },
     );
     mix_bloom(h, &p.bloom);
