@@ -416,10 +416,15 @@ impl MaterialCache {
         let (edge_mode, edge_threshold, edge_softness, edge_speed) = scene_material
             .map(|m| m.edge())
             .unwrap_or((0, 0.0, 0.05, 0.0));
-        // MDEX 通道（D2）：随 scene key 携带但不参与身份；无场景材质时全零。
-        let channels = scene_material
+        // MDEX 通道（D2）：随 scene key 携带但不参与身份。
+        let mut channels = scene_material
             .map(|m| m.channels())
             .unwrap_or([[0.0; 4]; 12]);
+        // emissive 通道是 mul 语义（base=1）：资产材质没有 scene key，若留全零
+        // 则 shader 的 dyn_emissive=0，把整个 emissive 乘没（D2 引入的回归）。
+        if channels[0] == [0.0; 4] {
+            channels[0][0] = 1.0;
+        }
         let triggers = scene_material
             .map(|m| m.triggers())
             .unwrap_or([f32::MIN; 12]);
