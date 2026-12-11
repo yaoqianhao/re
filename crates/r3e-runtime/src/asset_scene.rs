@@ -298,51 +298,6 @@ pub(crate) fn attach_morph_bindings_with(
     bound
 }
 
-/// B：无蒙皮资产把可见网格节点挂到对应骨架节点下，让节点动画真正驱动它。
-///
-/// 有蒙皮资产不走这里：网格顶点由 skin 变形，独立根 + 补偿矩阵链路保持逐位不变。
-/// 无蒙皮时顶点已烘焙资产世界空间（gltf_import bake_transform），网格 TRS 必须归单位，
-/// 否则"骨架局部 × 网格 spec"会双重施加摆放变换。
-fn attach_unskinned_meshes(
-    scene: &mut Scene,
-    entry: &r3e_asset::AssetEntry,
-    mesh_nodes: &[NodeId],
-    ids: &[Option<NodeId>],
-) {
-    if entry
-        .meshes
-        .iter()
-        .any(|m| m.skin.is_some() || !m.morph.is_empty())
-    {
-        // 有蒙皮走 skin 链路；带形变目标是独立的 morph 动画路径，
-        // 两者的网格节点都必须维持独立根（TRS 由资产/spec 直接给定）。
-        return;
-    }
-    let mut attached = 0usize;
-    for (mi, mesh) in entry.meshes.iter().enumerate() {
-        let Some(&mesh_node) = mesh_nodes.get(mi) else {
-            continue;
-        };
-        // 按 node_path 找到资产内节点下标（NodeAsset.mesh 是反向索引，这里用路径对齐）
-        let Some(na) = entry.nodes.iter().find(|n| n.path == mesh.node_path) else {
-            continue;
-        };
-        let Some(Some(joint)) = ids.get(na.index as usize) else {
-            continue;
-        };
-        if let Some(node) = scene.get_mut(mesh_node) {
-            node.parent = Some(*joint);
-            node.transform.position = glam::Vec3::ZERO;
-            node.transform.rotation = glam::Quat::IDENTITY;
-            node.transform.scale = glam::Vec3::ONE;
-            attached += 1;
-        }
-    }
-    if attached > 0 {
-        log::info!("无蒙皮节点动画：{attached} 个网格节点挂到骨架树，动画将直接驱动可见网格");
-    }
-}
-
 /// 一个资产实例建出来的骨架句柄：节点下标 → 场景节点，供蒙皮按 `node_index` 对齐。
 pub(crate) struct SkeletonSpawn {
     prefix: String,
@@ -593,10 +548,19 @@ pub(crate) fn spawn_asset_anim(
     }
     debug_assert!(!ids.is_empty() || entry.nodes.is_empty());
 
-    // B：无蒙皮资产把可见网格节点挂到对应骨架节点下。
-    // 顶点已烘焙资产世界空间，网格 TRS 归单位；动画驱动骨架节点后网格自动跟随。
-    // 有蒙皮资产维持独立根（skin 传导），逐位不变。
-    attach_unskinned_meshes(scene, entry, mesh_nodes, &ids);
+    // B：无蒙皮资产把可见网格节点挂到对应骨架节点下，让节点动画真正驱动它。
+    // 顶点已烘焙资产世界空间（网格 TRS 是单位），所以局部变换必须把骨架节点那一段
+    // 除回去 —— 直接用单位 TRS 会把同一份变换施加两次（见 `asset_attach`）。
+    scene.update_world_transforms();
+    let plans = crate::asset_attach::plan_unskinned_attach(scene, entry, mesh_nodes, &ids);
+    let attached = plans.len();
+    for plan in plans {
+        if let Some(node) = scene.get_mut(plan.mesh_node) {
+            node.parent = Some(plan.joint);
+            node.transform = plan.local;
+        }
+    }
+    crate::asset_attach::log_attached(attached);
 
     // `--show-bones`：每个骨架节点挂一个小方块，动画推进时方块跟着动。
     // P4 蒙皮上线前，这是唯一能用肉眼确认「节点 TRS 采样生效」的手段。
