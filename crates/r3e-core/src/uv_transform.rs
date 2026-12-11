@@ -101,7 +101,7 @@ pub const UV_SCALE_LIMIT: f32 = 256.0;
 
 /// 参与逐槽位 UV 变换的贴图槽位数。必须与 `shader.wgsl` 的
 /// `UV_SLOT_*` 常量、`MaterialUniform::tex_uv` 的长度（2 倍）一致。
-pub const UV_SLOT_COUNT: usize = 8;
+pub const UV_SLOT_COUNT: usize = 15;
 
 /// 底色贴图（`baseColorTexture`）。
 pub const UV_SLOT_BASE_COLOR: usize = 0;
@@ -119,6 +119,20 @@ pub const UV_SLOT_TRANSMISSION: usize = 5;
 pub const UV_SLOT_THICKNESS: usize = 6;
 /// 清漆贴图（`KHR_materials_clearcoat.clearcoatTexture`）。
 pub const UV_SLOT_CLEARCOAT: usize = 7;
+/// 高光强度贴图（`specularTexture`，取 A 通道乘 `specularFactor`）。
+pub const UV_SLOT_SPECULAR: usize = 8;
+/// 高光颜色贴图（`specularColorTexture`，取 RGB 乘 `specularColorFactor`）。
+pub const UV_SLOT_SPECULAR_COLOR: usize = 9;
+/// 绒毛颜色贴图（`sheenColorTexture`，取 RGB 乘 `sheenColorFactor`）。
+pub const UV_SLOT_SHEEN_COLOR: usize = 10;
+/// 绒毛粗糙度贴图（`sheenRoughnessTexture`，取 A 通道乘 `sheenRoughnessFactor`）。
+pub const UV_SLOT_SHEEN_ROUGHNESS: usize = 11;
+/// 虹彩贴图（`iridescenceTexture`，R=强度、G=厚度）。
+pub const UV_SLOT_IRIDESCENCE: usize = 12;
+/// 虹彩厚度贴图（`iridescenceThicknessTexture`，取 G 通道）。
+pub const UV_SLOT_IRIDESCENCE_THICKNESS: usize = 13;
+/// 各向异性贴图（`KHR_materials_anisotropy.anisotropyTexture`，RG=方向、B=强度）。
+pub const UV_SLOT_ANISOTROPY: usize = 14;
 
 #[cfg(test)]
 mod tests {
@@ -201,7 +215,7 @@ mod tests {
         // 槽位下标必须与 `shader.wgsl` 的 `UV_SLOT_*` 一一对应。
         let slots = [UvTransform::IDENTITY; UV_SLOT_COUNT];
         assert!(slots.iter().all(UvTransform::is_identity));
-        assert_eq!(UV_SLOT_COUNT, 8);
+        assert_eq!(UV_SLOT_COUNT, 15);
         // 槽位下标两两不同（防止改常量时手滑写重）
         let idx = [
             UV_SLOT_BASE_COLOR,
@@ -212,6 +226,13 @@ mod tests {
             UV_SLOT_TRANSMISSION,
             UV_SLOT_THICKNESS,
             UV_SLOT_CLEARCOAT,
+            UV_SLOT_SPECULAR,
+            UV_SLOT_SPECULAR_COLOR,
+            UV_SLOT_SHEEN_COLOR,
+            UV_SLOT_SHEEN_ROUGHNESS,
+            UV_SLOT_IRIDESCENCE,
+            UV_SLOT_IRIDESCENCE_THICKNESS,
+            UV_SLOT_ANISOTROPY,
         ];
         for (i, a) in idx.iter().enumerate() {
             assert_eq!(*a, i);

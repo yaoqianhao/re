@@ -196,6 +196,14 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         ext_thickness_texture: info.ext_thickness_texture.map(|i| (asset, i)),
         ext_anisotropy_texture: info.ext_anisotropy_texture.map(|i| (asset, i)),
         ext_clearcoat_texture: info.ext_clearcoat_texture.map(|i| (asset, i)),
+        ext_specular_texture: info.ext_specular_texture.map(|i| (asset, i)),
+        ext_specular_color_texture: info.ext_specular_color_texture.map(|i| (asset, i)),
+        ext_sheen_color_texture: info.ext_sheen_color_texture.map(|i| (asset, i)),
+        ext_sheen_roughness_texture: info.ext_sheen_roughness_texture.map(|i| (asset, i)),
+        ext_iridescence_texture: info.ext_iridescence_texture.map(|i| (asset, i)),
+        ext_iridescence_thickness_texture: info
+            .ext_iridescence_thickness_texture
+            .map(|i| (asset, i)),
         base_color: info.base_color,
         emissive_factor: info.emissive_factor,
         uv_rotation: info.uv_rotation,

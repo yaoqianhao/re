@@ -69,19 +69,25 @@ fn cube_binding_is_group1_binding6() {
 /// 绑定组的布局项必须与 wgsl 声明一致：立方体 + 可过滤浮点，否则创建管线时就校验失败。
 #[test]
 fn layout_entry_matches_shader_declaration() {
-    let idx = renderer_src()
-        .match_indices("binding: 6,")
-        .map(|(i, _)| i)
-        .find(|i| window(renderer_src(), *i, 500).contains("TextureViewDimension::Cube"))
-        .expect("renderer 缺少 binding 6（立方体）的布局项");
-    let body = window(renderer_src(), idx, 500);
+    // 布局项由 `material_layout.rs` 的 `texture_entry(binding, 维度)` 统一构造：
+    // 维度在调用点给出，采样类型在构造函数里（全部是 Float + filterable）。
+    let src = renderer_src();
     assert!(
-        body.contains("wgpu::TextureViewDimension::Cube"),
-        "binding 6 的视图维度必须是 Cube"
+        src.contains("all.push(texture_entry(6, Cube));"),
+        "renderer 缺少 binding 6（立方体）的布局项"
     );
+    let idx = src
+        .find("fn texture_entry(")
+        .expect("找不到 texture_entry 构造函数");
+    let body = window(src, idx, 500);
     assert!(
-        body.contains("wgpu::TextureSampleType::Float") && body.contains("filterable: true"),
+        body.contains("wgpu::TextureSampleType::Float { filterable: true }"),
         "Rgba16Float 探针必须声明为可过滤浮点采样类型"
+    );
+    let tex_cube = "use wgpu::TextureViewDimension::{Cube, CubeArray, D2};";
+    assert!(
+        src.contains(tex_cube),
+        "binding 6 / 9 的视图维度必须来自 Cube / CubeArray 别名"
     );
     // 采样器复用材质组里的 s_base_color（ClampToEdge + Linear），不额外加 binding
     assert!(

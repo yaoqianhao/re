@@ -48,10 +48,19 @@ pub(crate) fn apply_phase_b_extras(material: &gltf::Material<'_>, e: &mut PbrExt
         if let Some(v) = num(Some(ir), "iridescenceFactor") {
             e.iridescence = v.clamp(0.0, 1.0);
         }
-        if let Some(v) = num(Some(ir), "iridescenceIOR") {
+        // 规范属性名是 `iridescenceIor`（glTF 的 camelCase，不是全大写 IOR）。
+        // 写成 `iridescenceIOR` 会永远读不到，折射率静默停在缺省 1.3 ——
+        // IridescenceLamp 的两份材质分别声明了 2.0 / 1.8，全都丢掉了。
+        if let Some(v) = num(Some(ir), "iridescenceIor") {
             e.iridescence_ior = v.clamp(1.0, 2.5);
         }
-        if let Some(v) = num(Some(ir), "iridescenceThicknessMinimum") {
+        // 无厚度贴图时，规范规定薄膜厚度就是 `iridescenceThicknessMaximum`
+        // （缺省 400nm），不是 Minimum。取 Minimum 会让干涉色整体偏到蓝紫端
+        // ——`PbrExtras` 的缺省值本来就是 400，两边必须一致。
+        //
+        // 有厚度贴图时，规范的完整式是 `mix(min, max, tex.g)`；引擎只带一个
+        // 标量厚度（`pbr_extras6.z`），用 `max * tex.g` 近似（见 shader 变体注入）。
+        if let Some(v) = num(Some(ir), "iridescenceThicknessMaximum") {
             e.iridescence_thickness = v.max(0.0);
         }
     }

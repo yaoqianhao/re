@@ -374,15 +374,80 @@ impl MaterialCache {
             TextureColorSpace::Linear,
             self.white.clone(),
         );
-        let ext_map_flags = [
-            if ext_trans_flag { 1.0 } else { 0.0 },
-            if ext_thick_flag { 1.0 } else { 0.0 },
-            if ext_aniso_flag { 1.0 } else { 0.0 },
-            if ext_clear_flag { 1.0 } else { 0.0 },
+        // KHR_materials_specular / sheen / iridescence 的贴图（P1-B）。
+        // 颜色类（specularColor / sheenColor）是 sRGB 颜色图，强度/粗糙度/厚度类是线性数据图。
+        let (ext_spec_view, ext_spec_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_specular_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
+        let (ext_spec_col_view, ext_spec_col_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_specular_color_texture,
+            library,
+            TextureColorSpace::Srgb,
+            self.white.clone(),
+        );
+        let (ext_sheen_col_view, ext_sheen_col_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_sheen_color_texture,
+            library,
+            TextureColorSpace::Srgb,
+            self.white.clone(),
+        );
+        let (ext_sheen_r_view, ext_sheen_r_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_sheen_roughness_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
+        let (ext_irid_view, ext_irid_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_iridescence_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
+        let (ext_iridt_view, ext_iridt_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_iridescence_thickness_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
+        // 扩展贴图挂载标志：10 个槽位按 VariantKey 的 bit 序排列
+        // （0..3 = transmission/thickness/anisotropy/clearcoat，
+        //  4..7 = specular/specularColor/sheenColor/sheenRoughness，
+        //  8..9 = iridescence/iridescenceThickness）。
+        // 着色器只认它来决定是否采样，所以「没图」必须写 0（否则会去采样我们垫的白图）。
+        let f = |b: bool| if b { 1.0_f32 } else { 0.0 };
+        let ext_flags: [f32; 10] = [
+            f(ext_trans_flag),
+            f(ext_thick_flag),
+            f(ext_aniso_flag),
+            f(ext_clear_flag),
+            f(ext_spec_flag),
+            f(ext_spec_col_flag),
+            f(ext_sheen_col_flag),
+            f(ext_sheen_r_flag),
+            f(ext_irid_flag),
+            f(ext_iridt_flag),
         ];
+        let ext_map_flags = [ext_flags[0], ext_flags[1], ext_flags[2], ext_flags[3]];
+        let ext_map_flags2 = [ext_flags[4], ext_flags[5], ext_flags[6], ext_flags[7]];
+        let ext_map_flags3 = [ext_flags[8], ext_flags[9], 0.0, 0.0];
         // 变体 key：只有扩展贴图真的挂上才建变体；无扩展走主 layout（零迁移）。
         let variant_key = crate::shader_variants::VariantKey::new(
-            ext_map_flags,
+            ext_flags,
             crate::shader_variants::BaseMapFlags {
                 normal: normal_map,
                 roughness: roughness_map,
@@ -473,6 +538,8 @@ impl MaterialCache {
         uniform.alpha[3] = if data.double_sided { 1.0 } else { 0.0 };
         // 扩展贴图挂载标志：资产材质从 MaterialData 解析，场景材质暂无扩展贴图 → 全 0。
         uniform.ext_map_flags = ext_map_flags;
+        uniform.ext_map_flags2 = ext_map_flags2;
+        uniform.ext_map_flags3 = ext_map_flags3;
         // PBR-5~8：扩展参数优先取场景材质 key（场景 JSON 的 materials[].extras），
         // 否则回退到资产导入得到的 MaterialData.pbr_extras（glTF KHR_materials_*）。
         // 两条路径都缺省中性，旧资产逐字节一致。
@@ -604,6 +671,32 @@ impl MaterialCache {
             wgpu::BindGroupEntry {
                 binding: 17,
                 resource: wgpu::BindingResource::TextureView(&ext_clear_view),
+            },
+            // P1-B：specular / sheen / iridescence 六张图（成对贴图在真实资产里
+            // 常常指向不同 image，所以每张各占一个 binding）。
+            wgpu::BindGroupEntry {
+                binding: 18,
+                resource: wgpu::BindingResource::TextureView(&ext_spec_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 19,
+                resource: wgpu::BindingResource::TextureView(&ext_spec_col_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 20,
+                resource: wgpu::BindingResource::TextureView(&ext_sheen_col_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 21,
+                resource: wgpu::BindingResource::TextureView(&ext_sheen_r_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 22,
+                resource: wgpu::BindingResource::TextureView(&ext_irid_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 23,
+                resource: wgpu::BindingResource::TextureView(&ext_iridt_view),
             },
         ];
         // 只保留该变体 layout 声明的 binding（无扩展时 active_bindings=0..=14，

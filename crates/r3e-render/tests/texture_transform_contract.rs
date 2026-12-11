@@ -12,7 +12,7 @@ const SHADER: &str = include_str!("../src/shader.wgsl");
 
 #[test]
 fn uniform_layout_keeps_hot_write_offsets() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 736);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 992);
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, channels),
         112,
@@ -27,7 +27,7 @@ fn uniform_layout_keeps_hot_write_offsets() {
     assert_eq!(std::mem::offset_of!(MaterialUniform, uv_transform), 352);
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, tex_uv),
-        480,
+        512,
         "tex_uv 必须留在末尾，往中间插字段会让上面三处热写错位"
     );
 }
@@ -86,6 +86,15 @@ fn shader_and_cpu_share_the_affine_formula() {
         ("UV_SLOT_OCCLUSION", 3),
         ("UV_SLOT_EMISSIVE", 4),
         ("UV_SLOT_TRANSMISSION", 5),
+        ("UV_SLOT_THICKNESS", 6),
+        ("UV_SLOT_CLEARCOAT", 7),
+        ("UV_SLOT_SPECULAR", 8),
+        ("UV_SLOT_SPECULAR_COLOR", 9),
+        ("UV_SLOT_SHEEN_COLOR", 10),
+        ("UV_SLOT_SHEEN_ROUGHNESS", 11),
+        ("UV_SLOT_IRIDESCENCE", 12),
+        ("UV_SLOT_IRIDESCENCE_THICKNESS", 13),
+        ("UV_SLOT_ANISOTROPY", 14),
     ] {
         assert!(
             SHADER.contains(&format!("const {name}: u32 = {value}u;")),
@@ -93,8 +102,12 @@ fn shader_and_cpu_share_the_affine_formula() {
         );
     }
     // 结构体字段存在且长度与 UV_SLOT_COUNT 对齐（2 个 vec4 / 槽位）。
-    assert!(SHADER.contains("tex_uv: array<vec4<f32>, 16>"));
-    assert_eq!(2 * UV_SLOT_COUNT, 16);
+    // 从常量推出期望值，扩槽位时不用再手改这里（改漏就会两边错位）。
+    let expected = format!("tex_uv: array<vec4<f32>, {}>", 2 * UV_SLOT_COUNT);
+    assert!(
+        SHADER.contains(&expected),
+        "shader.wgsl 的 tex_uv 长度应与 2 * UV_SLOT_COUNT 一致：{expected}"
+    );
 
     // 仿射公式：绕原点旋转 + 缩放 + 平移，与 UvTransform::apply 逐项同形。
     let body = SHADER

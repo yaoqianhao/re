@@ -20,7 +20,7 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 pub use crate::pbr_pack::{pack_channels, pack_channels_with_base};
 
 /// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关 + uv 缩放 + alpha 裁剪
-/// + 换边 + 12 通道动态表 + 12 槽触发时刻 + 逐槽位 UV 变换。736 字节，16 字节对齐。
+/// + 换边 + 12 通道动态表 + 12 槽触发时刻 + 逐槽位 UV 变换。992 字节，16 字节对齐。
 ///
 /// 布局必须与 `shader.wgsl` 的 `Material` 结构逐字段一致：
 ///
@@ -37,13 +37,15 @@ pub use crate::pbr_pack::{pack_channels, pack_channels_with_base};
 ///     triggers:   array<vec4<f32>, 3>,  // offset 304  D5 一次性触发时刻（12 f32）
 ///     uv_transform: vec4<f32>,         // offset 352  G2 uv 变换（offset.xy + rotation）
 ///     // … pbr_extras ~ pbr_extras6 / ext_map_flags 在 368..480
-///     tex_uv:     array<vec4<f32>, 16>, // offset 480  KHR_texture_transform 逐槽位变换
+///     // ext_map_flags2 480、ext_map_flags3 496
+///     tex_uv:     array<vec4<f32>, 30>, // offset 512  KHR_texture_transform 逐槽位变换
 /// };
 /// ```
 ///
-/// 总长 480 + 256 = 736 字节。`tex_uv` **必须留在末尾**：
+/// 总长 512 + 480 = 992 字节。`tex_uv` **必须留在末尾**：
 /// `renderer/material.rs::ensure` 有三处按固定字节偏移热写
-/// （channels 112 起、triggers 304 起、uv 旋转 360），往中间插字段会让它们写错位。
+/// （channels 112 起、triggers 304 起、uv 旋转 360），往中间插字段会让它们写错位，
+/// 而 `tex_uv` 的长度会随 `UV_SLOT_COUNT` 增长。
 ///
 /// 通道表不进 `SceneMaterialKey`：动态值变化不触发 bind group 重建。
 /// D1 阶段通道恒为全零（零迁移）；D2+ 才把 `MaterialAnimations` 打包进来。
@@ -95,6 +97,15 @@ pub struct MaterialUniform {
     pub pbr_extras6: [f32; 4],
     /// 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat。
     pub ext_map_flags: [f32; 4],
+    /// 扩展贴图挂载标志（第二组）：xyzw = specular / specularColor /
+    /// sheenColor / sheenRoughness。
+    ///
+    /// 与 [`Self::ext_map_flags`] 同口径：0 表示该槽位没挂图，着色器不采样、
+    /// 也不把该贴图声明进变体 layout。旧资产两组全 0，逐像素一致。
+    pub ext_map_flags2: [f32; 4],
+    /// 扩展贴图挂载标志（第三组）：xy = iridescence / iridescenceThickness，
+    /// zw 保留（必须留 0，将来启用前先确认语义）。
+    pub ext_map_flags3: [f32; 4],
     /// KHR_texture_transform：逐贴图槽位的 UV 仿射变换，每槽位 2 个 vec4。
     ///
     /// `[2s]   = (offset.x, offset.y, rotation, 挂载标志)`
@@ -104,8 +115,9 @@ pub struct MaterialUniform {
     /// `shader.wgsl` 的同名常量一致。挂载标志 < 0.5 时着色器直通返回原 uv，
     /// 因此全恒等（旧资产）时采样坐标与改造前逐位相同。
     ///
-    /// 必须放在结构体末尾：`material.rs` 里有两处按**固定字节偏移**热写
-    /// （channels 112 起、triggers 304、uv 旋转 360），追加字段不受影响。
+    /// **所有按固定字节偏移热写的字段都排在它之前**（channels 112 起、
+    /// triggers 304、uv 旋转 360），因此这个数组必须留在结构体末尾：
+    /// 它长度随槽位数增长，扩展槽位不该牵动前面的偏移。
     pub tex_uv: [[f32; 4]; 2 * r3e_core::UV_SLOT_COUNT],
 }
 
@@ -370,6 +382,9 @@ impl MaterialUniform {
             pbr_extras5: [1.0, 1.0, 1.0, 1.0],   // specularFactor=1, color=white
             pbr_extras6: [0.0, 1.3, 400.0, 0.0], // iridescence factor=0(关闭), ior=1.3, thickness=400nm
             ext_map_flags: [0.0; 4],
+            // P1-B：specular / sheen 与 iridescence 的挂载标志，缺省全 0（不采样）。
+            ext_map_flags2: [0.0; 4],
+            ext_map_flags3: [0.0; 4],
             // KHR_texture_transform：缺省全恒等（挂载标志 0），采样坐标直通。
             // 资产材质由 `with_slot_uv` 在 build_full 之后覆盖。
             tex_uv: Self::identity_slot_uv(),
@@ -681,6 +696,12 @@ impl SceneMaterialKey {
             ext_thickness_texture: None,
             ext_anisotropy_texture: None,
             ext_clearcoat_texture: None,
+            ext_specular_texture: None,
+            ext_specular_color_texture: None,
+            ext_sheen_color_texture: None,
+            ext_sheen_roughness_texture: None,
+            ext_iridescence_texture: None,
+            ext_iridescence_thickness_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,

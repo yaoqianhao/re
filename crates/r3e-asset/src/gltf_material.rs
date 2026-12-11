@@ -110,6 +110,12 @@ pub(super) fn import_materials(
             ext_thickness_texture: None,
             ext_anisotropy_texture: None,
             ext_clearcoat_texture: None,
+            ext_specular_texture: None,
+            ext_specular_color_texture: None,
+            ext_sheen_color_texture: None,
+            ext_sheen_roughness_texture: None,
+            ext_iridescence_texture: None,
+            ext_iridescence_thickness_texture: None,
         };
 
         // glTF 的贴图槽位是显式字段（不像 FBX 靠槽名猜），逐个登记即可。
@@ -292,6 +298,114 @@ pub(super) fn import_materials(
             "clearcoatTexture",
         );
 
+        // ---- P1-B 剩余三类：specular / sheen / iridescence 的贴图 ----
+        // specular 是 glTF crate 唯一给了 typed 结构的（feature 已开），走 typed；
+        // sheen / iridescence 没有 typed 结构，读原始 JSON。
+        //
+        // 三者的「成对贴图」在真实资产里常常指向不同 image（SpecularTest 的
+        // specularTexture / specularColorTexture 就是两张），所以每张各占一个槽，
+        // 不能用「一张图两通道」的写法合并。
+        let specular = material.specular();
+        info.ext_specular_texture = specular
+            .as_ref()
+            .and_then(|s| s.specular_texture())
+            .and_then(|ti| {
+                register_texture(
+                    &mut textures,
+                    &mut decoded,
+                    Some(ti.texture()),
+                    buffers,
+                    base_dir,
+                )
+            })
+            .or_else(|| {
+                ext_texture_by_json(
+                    document,
+                    material.extension_value("KHR_materials_specular"),
+                    "specularTexture",
+                    &mut textures,
+                    &mut decoded,
+                    buffers,
+                    base_dir,
+                )
+            });
+        info.ext_specular_color_texture = specular
+            .as_ref()
+            .and_then(|s| s.specular_color_texture())
+            .and_then(|ti| {
+                register_texture(
+                    &mut textures,
+                    &mut decoded,
+                    Some(ti.texture()),
+                    buffers,
+                    base_dir,
+                )
+            })
+            .or_else(|| {
+                ext_texture_by_json(
+                    document,
+                    material.extension_value("KHR_materials_specular"),
+                    "specularColorTexture",
+                    &mut textures,
+                    &mut decoded,
+                    buffers,
+                    base_dir,
+                )
+            });
+        let sheen = material.extension_value("KHR_materials_sheen");
+        info.ext_sheen_color_texture = ext_texture_by_json(
+            document,
+            sheen,
+            "sheenColorTexture",
+            &mut textures,
+            &mut decoded,
+            buffers,
+            base_dir,
+        );
+        info.ext_sheen_roughness_texture = ext_texture_by_json(
+            document,
+            sheen,
+            "sheenRoughnessTexture",
+            &mut textures,
+            &mut decoded,
+            buffers,
+            base_dir,
+        );
+        let iridescence = material.extension_value("KHR_materials_iridescence");
+        info.ext_iridescence_texture = ext_texture_by_json(
+            document,
+            iridescence,
+            "iridescenceTexture",
+            &mut textures,
+            &mut decoded,
+            buffers,
+            base_dir,
+        );
+        info.ext_iridescence_thickness_texture = ext_texture_by_json(
+            document,
+            iridescence,
+            "iridescenceThicknessTexture",
+            &mut textures,
+            &mut decoded,
+            buffers,
+            base_dir,
+        );
+        info.slot_uv[r3e_core::UV_SLOT_ANISOTROPY] = slot_transform_of_json(
+            material.extension_value("KHR_materials_anisotropy"),
+            "anisotropyTexture",
+        );
+        info.slot_uv[r3e_core::UV_SLOT_SPECULAR] =
+            uv_transform_of(specular.as_ref().and_then(|s| s.specular_texture()));
+        info.slot_uv[r3e_core::UV_SLOT_SPECULAR_COLOR] =
+            uv_transform_of(specular.as_ref().and_then(|s| s.specular_color_texture()));
+        info.slot_uv[r3e_core::UV_SLOT_SHEEN_COLOR] =
+            slot_transform_of_json(sheen, "sheenColorTexture");
+        info.slot_uv[r3e_core::UV_SLOT_SHEEN_ROUGHNESS] =
+            slot_transform_of_json(sheen, "sheenRoughnessTexture");
+        info.slot_uv[r3e_core::UV_SLOT_IRIDESCENCE] =
+            slot_transform_of_json(iridescence, "iridescenceTexture");
+        info.slot_uv[r3e_core::UV_SLOT_IRIDESCENCE_THICKNESS] =
+            slot_transform_of_json(iridescence, "iridescenceThicknessTexture");
         // AO 合并：register_texture 按 image_index 去重，ORM 合并图被两个槽位引用时
         // roughness 与 occlusion 会得到相同下标 → shader 可复用那次采样读 R 通道。
         info.ao_is_packed = match (info.roughness_texture, info.occlusion_texture) {

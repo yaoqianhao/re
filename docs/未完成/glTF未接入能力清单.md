@@ -75,6 +75,84 @@ DiffuseTransmissionPlant / DamagedHelmet / AlphaBlendModeTest 改动前后逐像
 **仍未接**：`texCoord` 覆盖（要用 UV1，见 `TEXCOORD_1`）；`KHR_animation_pointer` 的
 逐贴图 offset/scale/rotation 动画（静态值已生效，动画仍只到材质级 rotation）。
 
+> 槽位数此后随 P1-B 从 8 扩到 **15**、`MaterialUniform` 从 736 扩到 **992** 字节，见下节。
+
+### P1-B：扩展材质贴图的独立槽位（2026-12-11 完成）
+
+| 扩展贴图 | 模型数 |
+|---|---|
+| clearcoat | 9 |
+| thickness（`KHR_materials_volume`） | 12 |
+| iridescence（含厚度图） | 7 |
+| anisotropy | 6 |
+| specular | 3 |
+| sheen | 2 |
+| transmission | 7（早已接） |
+
+**先量后改，把这项工作从「结构改造」降级为「加槽位」。** 设计文档按 137 个受影响模型
+推断要把 `binding(14)` 单槽拆成多槽、采样器推到 16 上限、变体 key 扩到 9 位以上。
+实测全 `glTF-Sample-Assets`：带扩展贴图的材质 126 个，
+**单个材质同时用到的扩展贴图最多 2 张** —— 采样器预算从未真正告急。
+真正卡住的是「一张扩展贴图都没有自己的 binding」，所以只需按需加槽位。
+
+**成对贴图不能塞进同一张图的通道**：`specularTexture` 与 `specularColorTexture`
+在 9 个材质里是两张不同图片（仅 1 个相同），sheen 同样 9:1，iridescence 是 6:6。
+故每张图必须独占一个 binding，不能按通道打包。
+
+| 层 | 改动 |
+|---|---|
+| `r3e-core` | `uv_transform` 槽位表 8 → **15**（新增 specular / specularColor / sheenColor / sheenRoughness / iridescence / iridescenceThickness / **anisotropy**）；`MaterialData` 增 6 个 `Option<(AssetId, u32)>` 贴图槽 |
+| `r3e-asset` | `MaterialInfo` 增同名 6 槽（`AssetEntry::textures` 下标）；glTF 逐扩展读取，`specular` 走 typed API、其余走 `extension_value` 的 JSON 路径；15 个槽位各自读 `KHR_texture_transform` |
+| `r3e-render` | `MaterialUniform` 736 → **992** 字节：`ext_map_flags` / `ext_map_flags2` / `ext_map_flags3` 三组共 **10 个挂载标志**（偏移 464 / 480 / 496），`tex_uv` 移到 512 并涨到 `array<vec4<f32>, 30>`；bind group 条目扩到 **18..23**；`MAX_MATERIAL_BINDING = 23` |
+| `shader_variants` | 变体 key 9 → **15 位**（扩展位 0..9 = `1<<0`..`1<<9`，`EXT_MASK = 0x03ff`，基础图 10..13，planar `1<<14`）；`EXT_SLOTS` 表成为 layout／bind group／WGSL 声明注入的单一真源；`inject_ext_sampling` 按规范通道逐项注入 |
+
+**通道语义照 Khronos `material_info.glsl`**：specular `.a`×`specularFactor`、
+specularColor `.rgb`×`specularColorFactor`、sheenColor `.rgb`、sheenRoughness `.a`、
+iridescence `.r`×`iridescenceFactor`、iridescenceThickness `.g`×最大厚度、
+clearcoat `.r`、thickness `.g`、anisotropy `.z`。
+
+**预算超限有确定的降级顺序**，不是静默丢：`new()` 里按
+planar → iridescenceThickness → sheenRoughness → specularColor → iridescence →
+sheenColor → specular → anisotropy → clearcoat → occlusion → emissive 依次摘掉并 `warn!`，
+收敛到 `SAMPLED_TEXTURE_BUDGET = 12`（group3 固定占 4 张，group1 上限 12）。
+`transmission` 单独一张时**仍走主管线**（`needs_variant()` 排除该位），存量行为不变。
+
+**零迁移靠结构而非巧合**：`mask == 0` 仍用主管线主 layout；10 个标志默认 0；
+`slot_uv` 恒等时直通返回入参。实证：把 P1-B 改动 `git stash` 掉、
+在 HEAD(`a83a0bd`) 上重编重渲，L1 三个场景对新基线全部 `bad_ratio=0`（详见
+`assets/regression/l1/README.md`）。
+
+**顺手修掉两个上游 bug**（写测试时反查出来的）：
+
+1. 属性名读错：代码找的是 `iridescenceIOR`，规范是 **`iridescenceIor`** ——
+   `IridescenceLamp` 声明 2.0 / 1.8，引擎此前一律报 1.3（默认值）。
+2. 无厚度图时厚度取错：规范规定此时薄膜厚度就是 **`iridescenceThicknessMaximum`**，
+   代码取的是 `Minimum` —— 同一模型报 405，应为 515。
+
+**端到端 A/B（不靠肉眼）**：改前/改后各渲一帧，逐像素比对，并造「只摘掉贴图引用、
+保留标量因子」的对照，证明差异确实来自贴图而非因子：
+
+| 模型 | 差异 | 最大差 | 观察 |
+|---|---|---|---|
+| `SpecularTest` | 16.32% | 49 | 只有带贴图的那几排球体变化，纯因子行逐像素相同 |
+| `SheenCloth` | 1.07% | 237 | 掠射角绒边 |
+| `IridescenceLamp` | 1.19% | 238 | 灯罩彩虹色随厚度图变化 |
+
+**验证**：`ext_material_slots_contract.rs`（7 条：字节偏移链、默认标志全 0、
+shader 三组标志 + 30 槽、bind group 14..23、layout 覆盖、`EXT_SLOTS` 连续、
+标志位序与 uniform 分组一致）、`gltf_ext_material_textures.rs`（5 条：
+`SpecularTest` 两槽互不污染、成对贴图同图同槽、`SheenChair` 只有标量时两槽皆空、
+`IridescenceLamp` 厚度槽有而强度槽无且标量为 Maximum/IOR 1.8、`Box` 十槽全空）、
+`shader_variants` 11 条（含 naga 逐个代表 key 解析 + 校验、通道断言、`slot_uv` 断言、
+声明数与 layout 数一致）。
+
+**仍未接**：`clearcoatRoughnessTexture`（3 个模型）与 `clearcoatNormalTexture`（5 个模型）
+—— 这两个槽位 P1-B 没开，clearcoat 目前只吃 `clearcoatTexture` 的 `.r`；
+anisotropy 的 `.xy`（切线/副切线方向）没有采样，只用了 `.z` 强度；
+iridescence 厚度把规范里的 `mix(min, max, tex.g)` 近似成 `max · tex.g`（引擎只带一个
+标量），实际样例 min/max = 100/400，偏差只在最薄一端；
+`texCoord` 覆盖（UV1）与逐贴图 UV 动画仍见 P1-A 的缺口。
+
 ### P1-C：`KHR_lights_punctual`（2026-12-11 完成）
 
 引擎本来就有完整的方向光 + 16 盏局部光源（含点光立方体阴影、聚光锥），缺的只是
@@ -168,28 +246,27 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 
 ---
 
-## B. 材质扩展：只接了标量，贴图未接（◐）
+## B. 材质扩展：贴图接入情况（P1-B 后）
 
-共性根因：扩展贴图槽只有 `t_ext_transmission` 一个。
-`ext_map_flags`（`shader.wgsl:104`）声明了
-`xyzw = transmission / thickness / anisotropy / clearcoat` 四个开关，
-但**只有 `.x`（transmission）真的被采样**（`shader.wgsl:1652`），
-其余三个标志位是死字段。
+原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里
+`xyzw = transmission / thickness / anisotropy / clearcoat` 四个开关只有 `.x` 真被采样。
+**P1-B 已把槽位扩到 10 个独立 binding（14..23），10 个标志全部生效**，见 §P1-B。
 
 | 扩展 | 模型数 | 已接 | 未接 |
 |---|---|---|---|
-| `KHR_materials_transmission` | 73 | factor + `transmissionTexture` | — （唯一完整的一项） |
-| `KHR_materials_volume` | 52 | `thicknessFactor` 标量、`attenuationColor/Distance`、`dispersion` | `thicknessTexture`（.g 通道世界厚度图） |
-| `KHR_materials_clearcoat` | 25 | `clearcoatFactor` + `clearcoatRoughnessFactor` | `clearcoatTexture`、`clearcoatRoughnessTexture`、`clearcoatNormalTexture` |
-| `KHR_materials_specular` | 20 | `specularFactor` + `specularColorFactor` | `specularTexture`、`specularColorTexture` |
-| `KHR_materials_sheen` | 19 | `sheenColorFactor` + `sheenRoughnessFactor` | `sheenColorTexture`、`sheenRoughnessTexture` |
-| `KHR_materials_iridescence` | 19 | `iridescenceFactor` + `IOR` + `thickness` 标量 | `iridescenceTexture`、`iridescenceThicknessTexture` |
-| `KHR_materials_anisotropy` | 14 | `anisotropyStrength` + `anisotropyRotation` | `anisotropyTexture`；且切线由屏幕导数 `dpdx` 推（`shader.wgsl:1551`），非 mesh TANGENT → 方向随视角漂 |
+| `KHR_materials_transmission` | 73 | factor + `transmissionTexture` | — |
+| `KHR_materials_volume` | 52 | `thicknessFactor` 标量、`attenuationColor/Distance`、`dispersion`、**`thicknessTexture`（.g）** | — |
+| `KHR_materials_clearcoat` | 25 | `clearcoatFactor` + `clearcoatRoughnessFactor`、**`clearcoatTexture`（.r）** | `clearcoatRoughnessTexture`（3 个模型）、`clearcoatNormalTexture`（5 个模型） |
+| `KHR_materials_specular` | 20 | `specularFactor` + `specularColorFactor`、**`specularTexture`（.a）、`specularColorTexture`（.rgb）** | — |
+| `KHR_materials_sheen` | 19 | `sheenColorFactor` + `sheenRoughnessFactor`、**`sheenColorTexture`（.rgb）、`sheenRoughnessTexture`（.a）** | — |
+| `KHR_materials_iridescence` | 19 | `iridescenceFactor` + `iridescenceIor` + 厚度标量、**`iridescenceTexture`（.r）、`iridescenceThicknessTexture`（.g，`max·tex.g` 近似 `mix(min,max,tex.g)`）** | 厚度图的 min 端不参与（引擎只带一个标量） |
+| `KHR_materials_anisotropy` | 14 | `anisotropyStrength` + `anisotropyRotation`、**`anisotropyTexture` 的 `.z` 强度** | `.xy` 方向未采样；且切线由屏幕导数 `dpdx` 推（`shader.wgsl:1551`），非 mesh TANGENT → 方向随视角漂 |
 | `KHR_materials_emissive_strength` | 12 | ✅ 完整（`gltf_material_extras.rs:18` → `pbr_extras4.z`） | — |
 | `KHR_materials_ior` | 32 | ✅ 完整（`gltf_import.rs:97`） | — |
 | `KHR_materials_dispersion` | 8 | ✅ 标量（`gltf_import.rs:152`） | — |
 
 > 旧路线图把 `emissive_strength` / `iridescence` / `specular` 标成 ❌，已过时，此处更正。
+> 加粗项为 P1-B 新增；`clearcoat` 的两个附加贴图与 `anisotropy` 的 `.xy` 方向仍是缺口。
 
 ---
 
@@ -197,7 +274,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 
 | 项 | 模型数 | 状态 | 说明 |
 |---|---|---|---|
-| `KHR_texture_transform` | 30（15 required） | ✅ 静态 / ◐ 动画 | **P1-A 已完成静态部分**：8 个采样槽位各自的 offset / scale / rotation 逐槽位进 `MaterialUniform.tex_uv`（480→736 字节），着色器按槽位算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
+| `KHR_texture_transform` | 30（15 required） | ✅ 静态 / ◐ 动画 | **P1-A 已完成静态部分、P1-B 扩到 15 槽**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（`array<vec4<f32>, 30>`，总长 992 字节），着色器按槽位算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
 | `TEXCOORD_1` | 127 | ❌ | `Vertex` 只有一套 `uv`；`gltf_import.rs:689` 只取 `TEXCOORD_0`，缺则填 0 |
 | `COLOR_0` 顶点色 | 50 | ❌ | `Vertex` 无 color 字段；实测 `BoxVertexColors` 导入成功但材质数 0，顶点色被丢弃 |
 | `TANGENT` | — | ❌ | 只在 morph 增量路径出现；基础网格切线不读，TBN 由屏幕导数构造 |
@@ -229,7 +306,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | 扩展 | 本仓现状 | 后果 |
 |---|---|---|
 | ~~`KHR_lights_punctual`~~ | **已接（P1-C）**：导入层读扩展、运行时装配进自有方向光/点光系统 | 不再是错位项 |
-| `KHR_texture_transform` | 场景材质侧有 `uv_scale` / `uv_offset` / `uv_rotation`（`scene_material.rs:239-242`） | 那是脚本 API，glTF 资产不经过它 |
+| ~~`KHR_texture_transform`~~ | **已接（P1-A）**：glTF 导入层逐贴图槽位读扩展，场景材质侧的 `uv_scale` / `uv_offset` / `uv_rotation`（`scene_material.rs:239-242`）仍只服务脚本 API | 不再是错位项 |
 | `KHR_materials_variants` | 本仓 `variants` 指地形 / patch 变体 | 材质变体扩展完全没接 |
 
 ---
@@ -241,7 +318,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~P0~~ | `KHR_draco_mesh_compression` | **已完成** |
 | ~~P0~~ | `KHR_materials_unlit` | **已完成** |
 | ~~P0~~ | `alphaMode: BLEND` | **已完成** |
-| P1 | 扩展贴图第二槽位（clearcoat / thickness / specular / sheen / iridescence / anisotropy） | 137 模型受影响；需要把 `binding(14)` 单槽扩成多槽 + 变体 key 扩位 |
+| ~~P1~~ | 扩展贴图第二槽位（clearcoat / thickness / specular / sheen / iridescence / anisotropy） | **已完成（P1-B）**：10 个独立 binding（14..23）、变体 key 扩到 15 位、预算超限按序降级；实测单材质最多只用到 2 张扩展贴图。残留 `clearcoatRoughnessTexture` / `clearcoatNormalTexture` 未开槽 |
 | ~~P1~~ | `KHR_texture_transform` 的 offset/scale + per-texture | **已完成静态部分（P1-A）** |
 | ~~P1~~ | `KHR_lights_punctual` | **已完成（P1-C）** |
 | P2 | `KHR_materials_diffuse_transmission` / `scatter` | 植物、蜡、皮肤观感，PotOfCoals/DiffuseTransmissionPlant 类资产直接受益 |

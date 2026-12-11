@@ -11,7 +11,7 @@ use r3e_render::pbr::{pack_channels, MaterialUniform, SceneMaterialKey};
 #[test]
 fn uniform_layout_is_368_bytes_with_channels_at_offset_112() {
     // 7 vec4(112B) + 12 vec4(192B) + 3 vec4(48B) = 368B，16 字节对齐。
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 736);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 992);
     assert_eq!(std::mem::size_of::<MaterialUniform>() % 16, 0);
     let u = MaterialUniform::default();
     let base = &u as *const MaterialUniform as usize;
@@ -318,7 +318,7 @@ fn static_scene_is_bitwise_identical() {
         bytes_legacy, bytes_explicit,
         "零迁移失败：显式全零通道与缺省animations 的 uniform 必须逐字节相同"
     );
-    assert_eq!(bytes_legacy.len(), 736);
+    assert_eq!(bytes_legacy.len(), 992);
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn d5_uniform_carries_trigger_times_at_offset_304() {
     let base = &u as *const MaterialUniform as usize;
     let triggers = &u.triggers as *const [[f32; 4]; 3] as usize;
     assert_eq!(triggers - base, 304);
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 736);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 992);
 }
 
 #[test]
@@ -404,5 +404,5 @@ fn g2_uv_transform_identity_is_noop_and_key_distinguishes_changes() {
     let b = &u as *const MaterialUniform as usize;
     let t = &u.uv_transform as *const [f32; 4] as usize;
     assert_eq!(t - b, 352);
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 736);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 992);
 }

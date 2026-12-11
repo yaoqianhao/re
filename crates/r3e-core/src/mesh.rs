@@ -313,12 +313,25 @@ pub struct MaterialData {
     pub name: String,
     /// glTF `KHR_materials_*` 扩展参数（缺省中性，旧资产零迁移）。
     pub pbr_extras: crate::scene_material::PbrExtras,
-    /// 扩展贴图槽（transmission / thickness / anisotropy / clearcoat）。
+    /// 扩展贴图槽（transmission / thickness / anisotropy / clearcoat /
+    /// specular / sheen / iridescence）。
     /// `(AssetId, textureIndex)`，缺省 None 保持旧资产逐像素一致。
     pub ext_transmission_texture: Option<(AssetId, u32)>,
     pub ext_thickness_texture: Option<(AssetId, u32)>,
     pub ext_anisotropy_texture: Option<(AssetId, u32)>,
     pub ext_clearcoat_texture: Option<(AssetId, u32)>,
+    /// `KHR_materials_specular.specularTexture`：A 通道乘 `specularFactor`。
+    pub ext_specular_texture: Option<(AssetId, u32)>,
+    /// `KHR_materials_specular.specularColorTexture`：RGB 乘 `specularColorFactor`。
+    pub ext_specular_color_texture: Option<(AssetId, u32)>,
+    /// `KHR_materials_sheen.sheenColorTexture`：RGB 乘 `sheenColorFactor`。
+    pub ext_sheen_color_texture: Option<(AssetId, u32)>,
+    /// `KHR_materials_sheen.sheenRoughnessTexture`：A 通道乘 `sheenRoughnessFactor`。
+    pub ext_sheen_roughness_texture: Option<(AssetId, u32)>,
+    /// `KHR_materials_iridescence.iridescenceTexture`：R=强度、G=厚度。
+    pub ext_iridescence_texture: Option<(AssetId, u32)>,
+    /// `KHR_materials_iridescence.iridescenceThicknessTexture`：G 通道乘最大厚度。
+    pub ext_iridescence_thickness_texture: Option<(AssetId, u32)>,
     /// 线性 base color（与贴图相乘的染色因子）。
     pub base_color: [f32; 4],
     /// 线性自发光强度（glTF emissiveFactor）；与 emissive_texture 相乘。
@@ -400,6 +413,12 @@ impl Default for MaterialData {
             ext_thickness_texture: None,
             ext_anisotropy_texture: None,
             ext_clearcoat_texture: None,
+            ext_specular_texture: None,
+            ext_specular_color_texture: None,
+            ext_sheen_color_texture: None,
+            ext_sheen_roughness_texture: None,
+            ext_iridescence_texture: None,
+            ext_iridescence_thickness_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,

@@ -103,12 +103,16 @@ struct Material {
     pbr_extras6: vec4<f32>,
     // 扩展贴图挂载标志：xyzw = transmission / thickness / anisotropy / clearcoat（0/1）。
     ext_map_flags: vec4<f32>,
+    // 扩展贴图挂载标志（第二组）：xyzw = specular / specularColor / sheenColor / sheenRoughness。
+    ext_map_flags2: vec4<f32>,
+    // 扩展贴图挂载标志（第三组）：xy = iridescence / iridescenceThickness，zw 保留（恒 0）。
+    ext_map_flags3: vec4<f32>,
     // KHR_texture_transform：逐贴图槽位 UV 仿射变换，每槽位 2 个 vec4：
     //   [2s]   = (offset.x, offset.y, rotation, 挂载标志)
     //   [2s+1] = (scale.x,  scale.y,  0,        0)
     // 槽位下标见下方 UV_SLOT_* 常量，必须与 r3e_core::uv_transform 一致。
     // 挂载标志 < 0.5 时 slot_uv 直通返回原 uv（旧资产采样坐标逐位不变）。
-    tex_uv: array<vec4<f32>, 16>,
+    tex_uv: array<vec4<f32>, 30>,
 };
 
 @group(1) @binding(0)
@@ -213,6 +217,15 @@ const UV_SLOT_METALLIC_ROUGHNESS: u32 = 2u;
 const UV_SLOT_OCCLUSION: u32 = 3u;
 const UV_SLOT_EMISSIVE: u32 = 4u;
 const UV_SLOT_TRANSMISSION: u32 = 5u;
+const UV_SLOT_THICKNESS: u32 = 6u;
+const UV_SLOT_CLEARCOAT: u32 = 7u;
+const UV_SLOT_SPECULAR: u32 = 8u;
+const UV_SLOT_SPECULAR_COLOR: u32 = 9u;
+const UV_SLOT_SHEEN_COLOR: u32 = 10u;
+const UV_SLOT_SHEEN_ROUGHNESS: u32 = 11u;
+const UV_SLOT_IRIDESCENCE: u32 = 12u;
+const UV_SLOT_IRIDESCENCE_THICKNESS: u32 = 13u;
+const UV_SLOT_ANISOTROPY: u32 = 14u;
 
 /// 单张贴图的 UV 仿射变换（glTF `KHR_texture_transform`）。
 ///
