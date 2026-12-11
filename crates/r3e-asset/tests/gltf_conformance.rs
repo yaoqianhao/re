@@ -163,6 +163,50 @@ fn import_mirrors_z_and_flips_winding() {
     assert_eq!(entry.animations.len(), 1);
 }
 
+/// 绕序必须与法线**同侧** —— 这才是「正面」真正的含义。
+///
+/// 上面那条用例钉的是索引数组的具体值（`[2,1,0]`），只说明「翻了」，
+/// 没说明「翻对了」。镜像会同时翻转几何与法线，漏翻任何一侧都会得到
+/// 「从法线那一侧看被剔除」的画面 —— 而 `[2,1,0]` 照样成立。
+///
+/// 所以这里不争论 CCW/CW 的叫法（那取决于光栅化器的判定约定），
+/// 只钉住与约定无关的不变量：**三角形叉积方向 · 顶点法线 > 0**。
+#[test]
+fn imported_winding_agrees_with_normals() {
+    let dir = fixture_dir("imported_winding_agrees_with_normals");
+    let path = write_fixture(&dir);
+    let entry = import_glb(&path).expect("导入 glb 失败");
+    let mesh = entry.meshes.first().expect("应有 1 个网格");
+
+    for tri in mesh.indices.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        let p = |i: usize| mesh.positions[i];
+        let a = [
+            p(i1)[0] - p(i0)[0],
+            p(i1)[1] - p(i0)[1],
+            p(i1)[2] - p(i0)[2],
+        ];
+        let b = [
+            p(i2)[0] - p(i0)[0],
+            p(i2)[1] - p(i0)[1],
+            p(i2)[2] - p(i0)[2],
+        ];
+        // 叉积 a × b：镜像只改 z，叉积的 x/y 分量不受影响，z 分量跟着翻。
+        let cross = [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ];
+        let n = mesh.normals[i0];
+        let dot = cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2];
+        assert!(
+            dot > 0.0,
+            "三角形 {tri:?} 的几何绕序与法线 {n:?} 反侧（dot = {dot}）—— \
+             镜像后只翻了法线或只翻了索引"
+        );
+    }
+}
+
 #[test]
 fn import_is_deterministic_and_audited() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));

@@ -34,10 +34,14 @@ pub(crate) fn is_axis_convention(m: Mat4) -> bool {
 // 所以导入时统一做一次 `diag(1, 1, -1, 1)` 镜像：顶点、法线、切线、灯的位置与朝向
 // 全部走这一份矩阵，才不会出现「模型翻转了但灯没翻」这种半套变换。
 //
-// 注意这是一次**反射**（行列式 -1）：它会翻转三角形环绕序。导入层目前不重排索引，
-// 于是 glTF 的正面在引擎空间里变成 CW，与主通道 `FrontFace::Ccw` 相反。
-// 这是一个既有的、待单独决策的偏差（见 `docs/未完成/glTF未接入能力清单.md`
-// 的「待确认：glTF 单面网格的正面被剔除」），不在此处顺手「修」。
+// 注意这是一次**反射**（行列式 -1）：它会同时翻转三角形环绕序与法线。
+// 环绕序不需要在这里单独处理 —— 顶点数据统一过 `normalize::bake_transform`，
+// 它在 `determinant() < 0` 时会调 `flip_winding`（见 `air::normalize`），
+// 于是几何与法线一起翻，重新回到同侧；`gltf_conformance.rs` 的
+// `imported_winding_agrees_with_normals` 钉住这条不变量。
+//
+// 只翻法线、不翻索引（或反之）才会出现「从法线那一侧看被剔除」——
+// 单面平面从正面消失正是这个症状。目前不存在这种半套变换。
 
 /// glTF TRS → 引擎（镜像 Z + 反向转）。
 pub(crate) fn mirror_translation(t: [f32; 3]) -> [f32; 3] {
