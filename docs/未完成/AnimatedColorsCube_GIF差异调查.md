@@ -289,3 +289,29 @@ GIF 12 帧中 30949/230400 像素有变化（之前 0）→ **动画真正可见
 
 **剩余视觉差异**：煤炭红色仍偏暗（官方更红热）。可能来自 emissive 强度
 与视角（R1 用背面相机，logo 镜像），属于进一步的调色/取景优化，非功能缺陷。
+
+
+---
+
+## 14. 引擎正确性专项：UV 镜像 + emissive 全灭（2026-12-11）
+
+用户选"3"（两个引擎 bug 一起修）。
+
+### 修复 1：glTF UV 水平镜像（0c819ad）
+所有 glTF 资产文字反读（KHRONOS/glTF logo 镜像）。诊断：顶点 UV 的 U 方向
+与采样器约定相反——贴图水平翻转后 logo 立即正向；mirror_matrix 不是根因。
+修复：导入时 `uv.x = 1 - uv.x`。全量 345/313/42/32 不变。
+
+### 修复 2：资产材质 emissive 被乘成 0（cf6f0a8）
+emissiveFactor/emissiveTexture/uniform 全部正确，但 shader 的
+`dyn_emissive = mdex_channel(channels[0])`——MDEX 槽 0 是 mul 语义、
+base=1（core::channel_bases 明确定义）；资产材质无 SceneMaterialKey，
+channels 缺省全 0 → dyn_emissive=0 → **所有 glTF 自发光被静默吃掉**。
+修复：无场景声明时 channels[0][0]=1（与 channel_bases 同源，不碰显式声明）。
+验证：emissiveFactor=10 可见红光；正常 factor 参与后 GIF 12/12 帧各不相同
+（之前仅 5/12）。
+
+### 剩余差异（未解决）
+- 锅口内部从高位俯视仍偏黑：引擎透射 snapshot 捕获限制（已定位但需渲染核心专项）
+- emissive 贴图本身偏暗（sRGB 平均 R=32）：官方鲜红需更强 emissive/色调映射
+- 高位相机覆盖试过又回退：黑区更大反而更暴露缺陷，默认视角更稳妥
