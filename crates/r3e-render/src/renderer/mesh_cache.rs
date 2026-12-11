@@ -221,6 +221,37 @@ impl Default for MeshCache {
 }
 
 impl MeshCache {
+    /// 单个网格的资产材质里是否有透射材质。
+    ///
+    /// 透明段归属必须按**网格自己的材质**判：`KHR_materials_transmission` 通常写在
+    /// 资产材质上（`MaterialData.pbr_extras.transmission`），而场景材质键（物件级覆盖）
+    /// 在绝大多数资产物件上是 `None`。只用场景键判定会让玻璃罩走进不透明段 ——
+    /// 它以 `alpha = baseColor.a = 1` 写深度并进入 scene_snapshot，把罩内的几何
+    /// （如锅里的煤）整片盖掉，且折射采样只能看到罩子自己。
+    pub(crate) fn mesh_transmission(&self, mesh: MeshRef) -> bool {
+        self.provider
+            .mesh_parts(mesh)
+            .iter()
+            .filter_map(|part| part.material)
+            .filter_map(|(a, i)| self.provider.material(a, i))
+            .any(|m| m.pbr_extras.transmission > 0.0)
+    }
+
+    /// 该网格是否该进半透明段：资产材质的 transmission **或**物件级场景材质覆盖。
+    ///
+    /// 两条来源缺一不可。`KHR_materials_transmission` 的常驻写法在资产材质上
+    /// （`MaterialData.pbr_extras.transmission`），物件级场景键通常为 `None`；
+    /// 只看后者会让玻璃罩走进不透明段 —— 它以 `alpha = baseColor.a = 1` 写深度
+    /// 并进入 `scene_snapshot`，把罩内几何（如锅里的煤）整片盖掉，折射采样也
+    /// 只能看到罩子自己。
+    pub(crate) fn mesh_is_transmissive(
+        &self,
+        mesh: MeshRef,
+        scene: Option<crate::pbr::SceneMaterialKey>,
+    ) -> bool {
+        scene.is_some_and(|m| m.has_transmission()) || self.mesh_transmission(mesh)
+    }
+
     /// 已上传网格的资产材质中是否有透射材质。
     pub(crate) fn has_asset_transmission(&self) -> bool {
         self.meshes.keys().any(|mesh| {

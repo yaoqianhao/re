@@ -477,9 +477,9 @@ impl Renderer {
             let mesh_alpha = *mesh_alphas
                 .entry(key.0)
                 .or_insert_with(|| self.mesh_material_alpha(key.0));
-            // B 级：有 transmission 的材质强制归入透明段——保证它不写进 scene_snapshot，
+            // B 级：有 transmission 的材质强制归入透明段——不写进 scene_snapshot，
             // 折射采样才能看到背后的真实几何而不是自己的白球。
-            let material_transmission = item.key.2.map(|m| m.has_transmission()).unwrap_or(false);
+            let material_transmission = self.mesh_cache.mesh_is_transmissive(key.0, item.key.2);
             let transparent =
                 transparency::is_transparent(item.color.w * mesh_alpha) || material_transmission;
             // 键顺序与旧实现同构：不透明键一段、半透明键一段，各段内按首次出现
