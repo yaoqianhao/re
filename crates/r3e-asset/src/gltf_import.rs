@@ -618,6 +618,7 @@ fn import_mesh<'a>(
                 .as_ref()
                 .and_then(|u| u.get(i).copied())
                 .unwrap_or([0.0, 0.0]);
+            let uv = [1.0 - uv[0], uv[1]]; // glTF UV 与引擎采样 U 方向对齐
             let mut vertex = Vertex::new(*pos, normal, uv);
             if let (Some(j), Some(w)) = (&joints, &weights) {
                 if let (Some(j), Some(w)) = (j.get(i), w.get(i)) {
