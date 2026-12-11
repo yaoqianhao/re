@@ -101,11 +101,17 @@ pub(crate) fn camera_for_model(aabb: [f32; 6], back: bool) -> [f32; 7] {
     let sign = if back { -1.0 } else { 1.0 };
     let mut pos = [cx, cy, cz];
     if near_cubic || disc_like {
-        // 立方体或盘状：经典 3/4 视角（与官方 snapshot 一致）。
-        // 盘状（锅）若沿最短轴看会正对盘面俯视，丢侧面轮廓。
-        pos[0] += d * 0.55 * sign;
-        pos[1] += d * 0.35;
-        pos[2] += d * 0.85 * sign;
+        // 立方体或盘状：经典 3/4 视角。
+        // 盘状（锅 / 碗 / 开口容器）抬到约 46° 俯角，让开口内部大面积入画——
+        // 与官方 snapshot 的高位俯视一致（旧值 0.35 只有 19°，锅口只露一条缝）。
+        // 抬高俯角时按原方向长度（≈1.07d）等比收缩水平分量，保持相机距离
+        // 与模型构图大小不变，只改变观察方向。
+        let elev = 46.0_f32.to_radians();
+        let dir_len = (0.55_f32 * 0.55 + 0.35 * 0.35 + 0.85 * 0.85).sqrt();
+        let horiz_ratio = 0.55_f32.hypot(0.85);
+        pos[0] += d * dir_len * elev.cos() * (0.55 / horiz_ratio) * sign;
+        pos[1] += d * dir_len * elev.sin();
+        pos[2] += d * dir_len * elev.cos() * (0.85 / horiz_ratio) * sign;
     } else {
         // 扁平/细长模型：沿最短轴看，投影面积最大。
         pos[axis] += d * sign;
@@ -133,7 +139,10 @@ pub(crate) fn camera_up(cam: [f32; 7], _skinned: bool) -> String {
     // glTF 导入已把 Z-up 资产统一到 Y-up（见 gltf_import::is_axis_convention），
     // 角色视线沿 z（厚度轴）、up=+Y 即正视。仅当视线沿 y 时 up=+Y 退化，
     // 才改用 -z 避免 lookAt 退化导致画面旋转。
-    if dy > dx && dy > dz {
+    let horiz = dx.hypot(dz);
+    // 只有真正接近正上方俯视（视线几乎沿 Y，up=+Y 会退化）才换 -Z。
+    // 46° 俯角的 dy≈horiz，仍用 +Y，否则画面旋转、logo 倒置。
+    if dy > horiz * 3.0 {
         "[0.0, 0.0, -1.0]".to_string()
     } else {
         "[0.0, 1.0, 0.0]".to_string()
