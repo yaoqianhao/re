@@ -82,6 +82,8 @@ pub enum TonemapMode {
     Reinhard,
     /// ACES（Narkowicz 拟合）：对比更强，保留更多高光细节，缺省推荐给 HDR 场景。
     Aces,
+    /// Khronos PBR Neutral（对标 glTF-Sample-Viewer 默认）：保真度优先，高光不泛灰。
+    Neutral,
 }
 
 impl TonemapMode {
@@ -91,6 +93,7 @@ impl TonemapMode {
             "none" | "off" | "clamp" => Some(Self::None),
             "reinhard" => Some(Self::Reinhard),
             "aces" | "aces_fitted" | "filmic" => Some(Self::Aces),
+            "neutral" | "khronos" | "khronos_pbr_neutral" | "pbr_neutral" => Some(Self::Neutral),
             _ => None,
         }
     }
@@ -101,15 +104,17 @@ impl TonemapMode {
             Self::None => "none",
             Self::Reinhard => "reinhard",
             Self::Aces => "aces",
+            Self::Neutral => "neutral",
         }
     }
 
-    /// 传进 GPU uniform 的编码（0 = none / 1 = reinhard / 2 = aces）。
+    /// 传进 GPU uniform 的编码（0 = none / 1 = reinhard / 2 = aces / 3 = neutral）。
     pub fn code(self) -> u32 {
         match self {
             Self::None => 0,
             Self::Reinhard => 1,
             Self::Aces => 2,
+            Self::Neutral => 3,
         }
     }
 }
@@ -335,6 +340,27 @@ pub fn tonemap_aces(color: Vec3) -> Vec3 {
     Vec3::new(curve(c.x), curve(c.y), curve(c.z))
 }
 
+/// Khronos PBR Neutral：与 glTF-Sample-Viewer `tonemapping.glsl` 同源的标量实现。
+pub fn tonemap_neutral(color: Vec3) -> Vec3 {
+    let mut c = color;
+    let x = c.x.min(c.y).min(c.z);
+    let offset = if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
+    c -= Vec3::splat(offset);
+    let start_compression = 0.8 - 0.04;
+    let peak = c.x.max(c.y).max(c.z);
+    if peak < start_compression {
+        return c.max(Vec3::ZERO).min(Vec3::ONE);
+    }
+    let d = 1.0 - start_compression;
+    let new_peak = 1.0 - d * d / (peak + d - start_compression);
+    c *= new_peak / peak;
+    let desaturation = 0.15;
+    let g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
+    c.lerp(Vec3::splat(new_peak), g)
+        .max(Vec3::ZERO)
+        .min(Vec3::ONE)
+}
+
 /// 按模式做色调映射。`None` 分支是 clamp 而不是恒等——composite 写的是
 /// 8 位 sRGB 目标，超过 1.0 的部分在 GPU 侧同样会被切平，CPU 参考实现必须一致。
 pub fn tonemap(color: Vec3, mode: TonemapMode) -> Vec3 {
@@ -342,6 +368,7 @@ pub fn tonemap(color: Vec3, mode: TonemapMode) -> Vec3 {
         TonemapMode::None => color.max(Vec3::ZERO).min(Vec3::ONE),
         TonemapMode::Reinhard => tonemap_reinhard(color),
         TonemapMode::Aces => tonemap_aces(color),
+        TonemapMode::Neutral => tonemap_neutral(color),
     }
 }
 

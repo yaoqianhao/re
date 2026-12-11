@@ -99,7 +99,7 @@ fn bright_pass(color: vec3<f32>, threshold: f32, knee: f32) -> vec3<f32> {
 }
 
 /// 曝光 + 色调映射，与 `core::postfx::tonemap(expose(..), mode)` 等价。
-/// `tonemap`: 0 = clamp / 1 = Reinhard / 2 = ACES。
+/// `tonemap`: 0 = clamp / 1 = Reinhard / 2 = ACES / 3 = Khronos PBR Neutral。
 fn tonemap_color(color: vec3<f32>, exposure_scale: f32, mode: u32) -> vec3<f32> {
     let c = max(color, vec3<f32>(0.0)) * exposure_scale;
     if (mode == 1u) {
@@ -109,6 +109,23 @@ fn tonemap_color(color: vec3<f32>, exposure_scale: f32, mode: u32) -> vec3<f32> 
         let num = c * (vec3<f32>(ACES_A) * c + vec3<f32>(ACES_B));
         let den = c * (vec3<f32>(ACES_C) * c + vec3<f32>(ACES_D)) + vec3<f32>(ACES_E);
         return clamp(num / den, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if (mode == 3u) {
+        // Khronos PBR Neutral：与 core::postfx::tonemap_neutral 同源。
+        let start_compression = 0.8 - 0.04;
+        let x = min(c.r, min(c.g, c.b));
+        let offset = select(0.04, x - 6.25 * x * x, x < 0.08);
+        var col = c - vec3<f32>(offset);
+        let peak = max(col.r, max(col.g, col.b));
+        if (peak < start_compression) {
+            return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        let d = 1.0 - start_compression;
+        let new_peak = 1.0 - d * d / (peak + d - start_compression);
+        col = col * (new_peak / peak);
+        let desaturation = 0.15;
+        let g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
+        return clamp(mix(col, vec3<f32>(new_peak), g), vec3<f32>(0.0), vec3<f32>(1.0));
     }
     // clamp：8 位 sRGB 目标上超过 1.0 的部分本来就会被切平，参考实现保持一致
     return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));

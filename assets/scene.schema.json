@@ -2952,6 +2952,11 @@
           "const": "aces",
           "description": "ACES（Narkowicz 拟合）：对比更强，保留更多高光细节，缺省推荐给 HDR 场景。",
           "type": "string"
+        },
+        {
+          "const": "neutral",
+          "description": "Khronos PBR Neutral（对标 glTF-Sample-Viewer 默认）：保真度优先，高光不泛灰。",
+          "type": "string"
         }
       ]
     },
