@@ -102,7 +102,9 @@ pub struct MeshAsset {
     /// 顶点位置，**已应用 `geometry_to_world`**。
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
-    /// UV，已做 `v' = 1 - v` 翻转（引擎 UV 原点在左上）。
+    /// UV，已按源格式换算到引擎坐标系（原点左上、u 向右、v 向下）。
+    ///
+    /// glTF 本身即此约定，原样保留；FBX 的 UV 原点在左下，导入时做 `v' = 1 - v`。
     pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
     /// glTF primitive mode（见 MeshData::primitive_mode）；非 glTF 来源恒为 4。

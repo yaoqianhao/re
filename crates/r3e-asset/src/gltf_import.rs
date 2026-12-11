@@ -650,7 +650,13 @@ fn import_mesh<'a>(
                 .as_ref()
                 .and_then(|u| u.get(i).copied())
                 .unwrap_or([0.0, 0.0]);
-            let uv = [1.0 - uv[0], uv[1]]; // glTF UV 与引擎采样 U 方向对齐
+            // glTF 的纹理坐标原点与引擎一致（u=0 是图像左边缘、v=0 是上边缘），
+            // 这里**不做任何翻转**。曾经为了"让 logo 正向"加过 `1 - u`，那是个误判：
+            // 它把每个资产的 UV 在 atlas 上做了水平镜像 —— 贴图是整张环绕的独立图
+            // 时看不出问题，但 atlas 材质（如 DiffuseTransmissionPlant 的 pot/dirt 共用
+            // 一张图集）会把盆身采到图集里的另一块区域（实测采到黑色颗粒区，视觉上
+            // 花盆像被切掉一半）。以 Khronos 官方参考图为判据的 BoxTextured 对照也
+            // 证实：翻转后 Cesium logo 镜像、白点跑到右侧，不翻才与官方一致。
             let mut vertex = Vertex::new(*pos, normal, uv);
             if let (Some(j), Some(w)) = (&joints, &weights) {
                 if let (Some(j), Some(w)) = (j.get(i), w.get(i)) {
