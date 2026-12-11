@@ -617,6 +617,7 @@ pub fn to_asset_entry(
         materials,
         textures,
         nodes,
+        lights: Vec::new(),
         animations,
         morph_animations,
         color_animations: Vec::new(),

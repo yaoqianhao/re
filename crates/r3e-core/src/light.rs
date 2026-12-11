@@ -445,8 +445,8 @@ pub const MAX_LOCAL_LIGHTS: usize = 16;
 pub const MIN_LIGHT_RANGE: f32 = 0.05;
 /// 衰减距离上限：远超常规场景尺度，防止脚本传 1e9 把整个场景照成白纸。
 pub const MAX_LIGHT_RANGE: f32 = 500.0;
-/// 单盏灯强度上限（线性 HDR 乘数）。
-pub const MAX_LIGHT_INTENSITY: f32 = 200.0;
+/// 单盏灯强度上限（线性 HDR 乘数）。1e5 = 让 glTF 的 candela 原值通过（见清单 P1-C）。
+pub const MAX_LIGHT_INTENSITY: f32 = 1.0e5;
 /// 颜色单通道上限，避免 HDR 颜色把后处理的泛光阈值顶穿。
 pub const MAX_LIGHT_COLOR: f32 = 16.0;
 /// 平滑窗衰减分母里的软化常数：`1 / (d² + ε)` 让 d→0 时有限。

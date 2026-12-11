@@ -75,6 +75,48 @@ DiffuseTransmissionPlant / DamagedHelmet / AlphaBlendModeTest 改动前后逐像
 **仍未接**：`texCoord` 覆盖（要用 UV1，见 `TEXCOORD_1`）；`KHR_animation_pointer` 的
 逐贴图 offset/scale/rotation 动画（静态值已生效，动画仍只到材质级 rotation）。
 
+### P1-C：`KHR_lights_punctual`（2026-12-11 完成）
+
+引擎本来就有完整的方向光 + 16 盏局部光源（含点光立方体阴影、聚光锥），缺的只是
+「glTF 的灯进不来」这一段。所以这次不动渲染，只补导入与装配：
+
+| 层 | 改动 |
+|---|---|
+| `r3e-asset` | 打开 gltf crate 的 `KHR_lights_punctual` 特性；新增 `gltf_lights.rs`：按**节点**展开灯（一个灯定义可被多个节点引用），位置/朝向走 `mirror_matrix() * 节点世界矩阵`，强度/颜色/range/内外角原值带出；`AssetEntry.lights: Vec<LightAsset>` |
+| `r3e-runtime` | 新增 `asset_lights.rs`：点光/聚光 → `scene.upsert_local_light`（共用 16 盏上限与 `sanitized()`），方向光 → `scene.light`；随 `AssetSpec` 的平移/旋转走，key 带实例平移以免多实例互相覆盖 |
+| `r3e-core` | `MAX_LIGHT_INTENSITY` 200 → **1e5** |
+
+**单位是 1:1，不乘标定系数**。glTF 规定方向光 intensity 是 lux、点光/聚光是 candela；
+引擎的方向光是「辐照度乘数」、局部光是「沿 1/d² 衰减的发光强度」，两者在同一个渲染式下
+与 lux / candela 同值（漫反射都带 `/π`，局部衰减都是 `1/d²`）。所以映射就是「照抄」，
+多乘任何系数都会破坏物理关系。随之必须把强度上限从 200 抬到 1e5：`PlaysetLightTest`
+的 LED 是 1500 candela、方向光是 512.25 lux，夹到 200 等于把灯偷偷调暗两个数量级。
+（存量场景里最大的 intensity 是 26，远低于旧上限，所以这次抬高对老场景零影响。）
+
+**`range` 缺省不编假距离**：glTF 的「无截断」在引擎里用 `MAX_LIGHT_RANGE = 500` 兜底，
+窗函数 `(1-(d/r)^4)²` 在 10m 内几乎是 1，退化为纯 `1/d²`。
+
+**方向光只保留第一盏**：引擎只有一盏主方向光。多个方向光时第一盏生效，其余显式
+`warn!` 报出来——静默丢弃会让人以为「灯导进来了但没亮」。资产灯**默认不投影**：
+glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭空多出 6 次深度 pass。
+
+**验证**：
+- 契约测试 `gltf_lights.rs`（6 条，跑五个官方样例）：`DirectionalLight` 钉住朝向约定与
+  lux 原值；`PointLightIntensityTest` 钉住 candela / range / **父链位置**（8 盏灯的平移全在
+  父节点上，只取节点局部变换会全落到同一点）；`LightVisibility` 钉住「一盏灯 = 一个节点」
+  （3 个定义、5 个节点 ⇒ 5 盏）与弧度→度；`LightsPunctualLamp` 钉住「不乘系数」；
+  `PlaysetLightTest` 钉住「真实 candela 必须超过旧上限」。
+- 装配测试 `asset_lights_tests.rs`（6 条）：点光/聚光/方向光分流、实例旋转平移、
+  16 盏上限只拦新增不拦覆盖、无灯资产不碰场景、1500 candela 原值落地。
+- 端到端取图（场景主光强度设为 0、环境光 0.02，排除干扰）：
+  - `PlaysetLightTest`：默认曝光下整块地板过曝纯白（512 lux + 1500 cd 的物理结果），
+    加 `postfx.exposure = -8` + `tonemap = neutral` 后正常显示地图地板与灯下亮斑；
+  - `LightsPunctualLamp`：5 盏点光（15/1.5/80/80/180 cd）分别照出台座的暖橙与灯罩的青绿，
+    底部最亮、灯杆渐暗，`1/d²` 衰减可见。
+
+**仍未接**：`KHR_node_visibility`（`LightVisibility` 样例里被隐藏的灯节点仍会被导入，
+属 P2）；灯的 `KHR_animation_pointer` 动画；`extras` 里的自定义强度标定。
+
 ---
 
 ## 待确认：glTF 单面网格的正面被剔除（绕序约定不一致）
@@ -109,7 +151,7 @@ DiffuseTransmissionPlant / DamagedHelmet / AlphaBlendModeTest 改动前后逐像
 
 | 扩展 | 模型数 | Required | 影响 | 证据 |
 |---|---|---|---|---|
-| `KHR_lights_punctual` | 30 | 14 | 场景灯全丢，只剩引擎自有环境光 | 全仓 0 命中 |
+| ~~`KHR_lights_punctual`~~ | 30 | 14 | **已完成（P1-C）**：点光/聚光进场景局部光源表、方向光进主光，见 §P1-C | `gltf_lights.rs` + `asset_lights.rs` |
 | ~~`KHR_draco_mesh_compression`~~ | 16 | 16 | **已完成（P0）**：16/16 导入通过，见 §P0 | `gltf_draco.rs` + `draco-oxide-decoder`（纯 Rust） |
 | `KHR_materials_variants` | 13 | 0 | 材质变体切换不可用，只显示默认变体 | 全仓 0 命中（本仓 `variants` 指地形 patch，非此扩展） |
 | ~~`KHR_materials_unlit`~~ | 12 | 6 | **已完成（P0）**：走 `pbr_extras6.w` 短路光照，见 §P0 | `gltf_material.rs` → `shader.wgsl` |
@@ -186,7 +228,7 @@ DiffuseTransmissionPlant / DamagedHelmet / AlphaBlendModeTest 改动前后逐像
 
 | 扩展 | 本仓现状 | 后果 |
 |---|---|---|
-| `KHR_lights_punctual` | 有自有方向光/点光系统（`u_camera.light_color`） | glTF 场景灯被忽略，只能吃默认光 |
+| ~~`KHR_lights_punctual`~~ | **已接（P1-C）**：导入层读扩展、运行时装配进自有方向光/点光系统 | 不再是错位项 |
 | `KHR_texture_transform` | 场景材质侧有 `uv_scale` / `uv_offset` / `uv_rotation`（`scene_material.rs:239-242`） | 那是脚本 API，glTF 资产不经过它 |
 | `KHR_materials_variants` | 本仓 `variants` 指地形 / patch 变体 | 材质变体扩展完全没接 |
 
@@ -201,7 +243,7 @@ DiffuseTransmissionPlant / DamagedHelmet / AlphaBlendModeTest 改动前后逐像
 | ~~P0~~ | `alphaMode: BLEND` | **已完成** |
 | P1 | 扩展贴图第二槽位（clearcoat / thickness / specular / sheen / iridescence / anisotropy） | 137 模型受影响；需要把 `binding(14)` 单槽扩成多槽 + 变体 key 扩位 |
 | ~~P1~~ | `KHR_texture_transform` 的 offset/scale + per-texture | **已完成静态部分（P1-A）** |
-| P1 | `KHR_lights_punctual` | 30 模型、14 required，且影响所有场景布光 |
+| ~~P1~~ | `KHR_lights_punctual` | **已完成（P1-C）** |
 | P2 | `KHR_materials_diffuse_transmission` / `scatter` | 植物、蜡、皮肤观感，PotOfCoals/DiffuseTransmissionPlant 类资产直接受益 |
 | P2 | `COLOR_0` 顶点色 + `TEXCOORD_1` | 50 / 127 模型；要改 `Vertex` 布局，属结构性改动 |
 | P2 | `KHR_node_visibility` | 6 模型、4 required；`CubeVisibility` 同时需要 STEP 插值 |

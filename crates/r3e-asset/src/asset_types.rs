@@ -239,6 +239,65 @@ pub struct NodeAsset {
     pub mesh: Option<u32>,
 }
 
+/// 资产内的一盏灯（P1-C：`KHR_lights_punctual`）。
+///
+/// **一盏灯 = 一个挂了灯的节点**，不是扩展根部的 `lights[]` 条目：同一个灯定义可以被
+/// 多个节点引用（`LightVisibility` 就是把一盏灯挂到三个节点上），按节点展开才是场景里
+/// 真正存在的灯数。
+///
+/// 位置与朝向**已经过世界变换**（含 glTF → 引擎的 `diag(1,1,-1)` 镜像），与顶点数据
+/// 走同一套变换，因此「灯照着哪个面」与网格完全对得上。`direction` 是**光的传播方向**
+/// （glTF 规定沿节点本地 -Z 射出），与 `LocalLight::dir` 同义。
+#[derive(Debug, Clone)]
+pub struct LightAsset {
+    /// 节点名（缺少时退回灯名，再缺少时 `light{下标}`），用于场景里的灯 key。
+    pub name: String,
+    pub kind: LightAssetKind,
+    /// 线性 RGB 颜色（glTF `color`，缺省白）。
+    pub color: [f32; 3],
+    /// 光强原值，**单位随类型**：方向光是 lux，点光/聚光是 candela。
+    ///
+    /// 不做任何换算就带出来：引擎侧的方向光是「辐照度乘数」、局部光是「沿 1/d² 衰减的
+    /// 发光强度」，两者与 lux / candela 在同一个式子下同值（见 `docs/未完成/glTF未接入
+    /// 能力清单.md` 的 P1-C 段），所以 1:1 就是物理正确的映射。
+    pub intensity: f32,
+    /// 距离截断。`None` = glTF 的「无截断」，运行时按引擎的最大 range 兜底。
+    /// 方向光恒为 `None`（glTF 规定方向光不受距离衰减）。
+    pub range: Option<f32>,
+    /// 聚光内角（度）。方向光 / 点光为 0。
+    pub inner_deg: f32,
+    /// 聚光外角（度）。方向光 / 点光为 0。
+    pub outer_deg: f32,
+    /// 世界坐标下的光源位置（方向光也有，虽然不参与着色——便于调试与可视化）。
+    pub position: [f32; 3],
+    /// 世界坐标下的传播方向（单位向量）。
+    pub direction: [f32; 3],
+    /// 灯所在节点在 `AssetEntry::nodes` 里的下标。
+    pub node_index: u32,
+}
+
+/// `KHR_lights_punctual` 的三种灯型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LightAssetKind {
+    /// 方向光：无限远、不衰减（lux）。
+    Directional,
+    /// 点光：全向、按 1/d² 衰减（candela）。
+    Point,
+    /// 聚光：点光 + 方向锥（candela）。
+    Spot,
+}
+
+impl LightAssetKind {
+    /// 规范名（日志 / 测试用的小写串）。
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Directional => "directional",
+            Self::Point => "point",
+            Self::Spot => "spot",
+        }
+    }
+}
+
 /// AIR v2：发束 / 裙摆 / 衣摆软链。
 #[derive(Debug, Clone, Default)]
 pub struct SoftChain {
@@ -291,6 +350,8 @@ pub struct AssetEntry {
     pub textures: Vec<TextureInfo>,
     /// 节点树（P3 起）：层级、绑定姿态与网格挂载点。
     pub nodes: Vec<NodeAsset>,
+    /// 场景灯（P1-C：`KHR_lights_punctual`）。空表示资产没有灯，装配时不会碰场景光照。
+    pub lights: Vec<LightAsset>,
     /// 烘焙后的动画片段（P3 起）；为空表示该资产没有可播放的节点动画。
     pub animations: Vec<AnimClip>,
     /// KHR_animation_pointer 材质颜色轨道（baseColorFactor 关键帧）。

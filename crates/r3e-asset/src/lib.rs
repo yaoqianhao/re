@@ -34,6 +34,7 @@ pub(crate) mod gltf_data_uri;
 pub(crate) mod gltf_draco;
 pub mod gltf_import;
 pub(crate) mod gltf_instancing;
+pub(crate) mod gltf_lights;
 pub(crate) mod gltf_material_extras;
 pub(crate) mod gltf_primitive;
 pub(crate) mod gltf_quantization;
@@ -132,6 +133,8 @@ mod asset_types;
 pub use asset_types::AssetEntry;
 pub use asset_types::AssetMeta;
 pub use asset_types::GarmentGroup;
+pub use asset_types::LightAsset;
+pub use asset_types::LightAssetKind;
 pub use asset_types::MaterialInfo;
 pub use asset_types::MaterialPart;
 pub use asset_types::MeshAsset;
@@ -490,6 +493,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         materials,
         textures,
         nodes,
+        lights: Vec::new(),
         animations,
         morph_animations: Vec::new(),
         color_animations: Vec::new(),

@@ -1,6 +1,7 @@
 //! glTF 动画导入（从 gltf_import.rs 拆出）。
 
 use super::*;
+use crate::gltf_axes::{mirror_rotation, mirror_translation};
 
 /// 动画：把 glTF 通道按节点合并成统一时间轴的 `AnimKey`。
 pub(super) fn import_animations(

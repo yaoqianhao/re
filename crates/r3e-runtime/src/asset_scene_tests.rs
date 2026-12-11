@@ -71,6 +71,7 @@ fn synthetic_quadruped(path: &str) -> AssetEntry {
             bone(1, "Spine_base", Some(0)),
             bone(2, "neck", Some(1)),
         ],
+        lights: Vec::new(),
         animations: vec![
             single_track_clip("Arm_Dog|Walk_F_IP", 1.0),
             single_track_clip("Arm_Dog|Trot_F_IP", 0.83),

@@ -11,6 +11,7 @@ use r3e_core::morph::{MorphSet, MorphTarget, MAX_MORPH_TARGETS};
 use r3e_core::skin::{SkinData, SkinJoint};
 use r3e_core::{AssetId, Mat4, Quat, Vec3};
 
+use crate::gltf_axes::{mirror_matrix, mirror_rotation, mirror_translation};
 use crate::importer::AssetImporter;
 use crate::{
     AssetEntry, AssetError, MaterialInfo, MaterialPart, MeshAsset, NodeAsset, TextureInfo,
@@ -221,6 +222,10 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         path_of.insert(node.index, node.path.clone());
     }
 
+    // ---- 场景灯（P1-C）----
+    // 放在节点世界矩阵之后：灯的位置/朝向就是节点世界变换作用于「本地 -Z」的结果。
+    let lights = crate::gltf_lights::import_lights(&document, &worlds, &path_of);
+
     // ---- 材质与贴图 ----
     let (materials, textures) = import_materials(&document, &buffers, base_dir);
 
@@ -274,6 +279,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         materials,
         textures,
         nodes,
+        lights,
         animations,
         morph_animations,
         color_animations,
@@ -319,16 +325,6 @@ fn world_matrices(document: &gltf::Document, parents: &[Option<usize>]) -> Vec<M
         .into_iter()
         .map(|w| w.unwrap_or(Mat4::IDENTITY))
         .collect()
-}
-
-/// glTF TRS → 引擎（镜像 Z + 反向转）。
-fn mirror_translation(t: [f32; 3]) -> [f32; 3] {
-    [t[0], t[1], -t[2]]
-}
-
-fn mirror_rotation(r: [f32; 4]) -> [f32; 4] {
-    // 绕 +Z 的镜像：轴分量 x、y 取反，角度取反 ⇒ (x,y,z,w) → (-x,-y,z,w)。
-    [-r[0], -r[1], r[2], r[3]]
 }
 
 fn build_nodes(document: &gltf::Document, parents: &[Option<usize>]) -> Vec<NodeAsset> {
@@ -415,16 +411,6 @@ fn import_skins(
         });
     }
     skins
-}
-
-/// 镜像 Z 的 4x4 矩阵：`diag(1, 1, -1, 1)`。
-fn mirror_matrix() -> Mat4 {
-    Mat4::from_cols_array_2d(&[
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, -1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
 }
 
 /// 一个 primitive 贡献的形变增量（扩展三十六）。

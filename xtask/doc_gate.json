@@ -45,6 +45,12 @@
       "note": "RebuildHook：场景热重载后的补挂回调，受控泄漏"
     },
     {
+      "path": "crates/r3e-runtime/src/asset_lights.rs",
+      "needle": "pub(crate) fn spawn_asset_lights(",
+      "count": 1,
+      "note": "资产场景灯装配：与 spawn_asset_nodes 同一条 write 路径，P1-C 拆成独立模块以守住 800 行门禁"
+    },
+    {
       "path": "crates/r3e-runtime/src/asset_scene.rs",
       "needle": "pub(crate) fn spawn_asset_nodes(",
       "count": 1,

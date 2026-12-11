@@ -111,6 +111,7 @@ pub fn import_texture(
         materials: Vec::new(),
         textures: vec![info],
         nodes: Vec::new(),
+        lights: Vec::new(),
         animations: Vec::new(),
         morph_animations: Vec::new(),
         color_animations: Vec::new(),

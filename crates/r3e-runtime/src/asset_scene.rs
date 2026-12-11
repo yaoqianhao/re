@@ -191,6 +191,13 @@ pub(crate) fn spawn_asset_nodes(
             }
         }
 
+        // P1-C：资产的场景灯。没有灯的资产一行都不写，`scene.light` / `scene.lights`
+        // 保持原样（零迁移）。
+        let lit = crate::asset_lights::spawn_asset_lights(scene, entry, spec, &path_str);
+        if lit > 0 {
+            log::info!("资产 `{path_str}` 装配了 {lit} 盏灯");
+        }
+
         // 有节点树时建骨架（动画片段顺带登记）；纯静态资产不额外造节点
         if !entry.nodes.is_empty() && (!entry.animations.is_empty() || !entry.skins.is_empty()) {
             let skel = spawn_asset_anim(scene, entry, spec, &path_str, show_bones, &mesh_nodes);

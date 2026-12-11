@@ -283,6 +283,7 @@ mod tests {
             materials: Vec::new(),
             textures: Vec::new(),
             nodes: Vec::new(),
+            lights: Vec::new(),
             animations: Vec::new(),
             morph_animations: Vec::new(),
             color_animations: Vec::new(),

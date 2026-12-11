@@ -1,0 +1,143 @@
+//! 资产灯的装配（P1-C：`KHR_lights_punctual` → 场景光照）。
+//!
+//! 导入层已经把灯搬成「世界空间 + 物理单位」的 [`LightAsset`]，这一层只做三件事：
+//!
+//! 1. **点光 / 聚光 → `scene.lights`**，走 `upsert_local_light`，因此和脚本建的灯共用
+//!    同一张表、同一个 [`MAX_LOCAL_LIGHTS`] 上限，也会被同一套 `sanitized()` 收一遍。
+//! 2. **方向光 → `scene.light`**（引擎只有一盏主方向光）。多个方向光时第一个生效、
+//!    其余显式告警——静默丢弃会让人以为「灯导进来了但没亮」。
+//! 3. **key 带实例变换**：同一资产按不同变换装两次是两套灯，key 必须跟着变换走，
+//!    否则第二次 `upsert` 会把第一次的灯原地覆盖掉。
+//!
+//! 零迁移：资产没有灯时本模块一行都不写场景，`scene.light` 与 `scene.lights` 保持原样。
+
+use glam::{Mat3, Vec3};
+
+use r3e_asset::{AssetEntry, LightAsset, LightAssetKind};
+use r3e_core::{LocalLight, LocalLightKind, Scene, MAX_LIGHT_RANGE};
+
+use crate::app::AssetSpec;
+
+/// 把一份资产的灯装进场景，返回真正落地的灯数。
+pub(crate) fn spawn_asset_lights(
+    scene: &mut Scene,
+    entry: &AssetEntry,
+    spec: &AssetSpec,
+    path_str: &str,
+) -> usize {
+    if entry.lights.is_empty() {
+        return 0;
+    }
+    // 实例旋转：资产的灯和网格必须吃同一份变换，否则灯会从侧面/背面照。
+    let rot = spec_rotation(spec);
+    let offset = Vec3::from_array(spec.position.unwrap_or([0.0; 3]));
+    let tag = instance_tag(spec);
+    let mut applied = 0usize;
+    let mut directional_taken = false;
+    let mut overflow = 0usize;
+
+    for light in &entry.lights {
+        match light.kind {
+            LightAssetKind::Directional => {
+                if directional_taken {
+                    // 引擎只有一盏主光；多的方向光报出来，由作者决定要不要拆场景。
+                    log::warn!(
+                        "资产 `{path_str}` 的方向光 `{}` 被忽略：主光已被同资产的第一盏方向光占据",
+                        light.name
+                    );
+                    continue;
+                }
+                apply_directional(scene, light, rot);
+                directional_taken = true;
+                applied += 1;
+            }
+            LightAssetKind::Point | LightAssetKind::Spot => {
+                let local = to_local_light(light, rot, offset, &tag, path_str);
+                if scene.upsert_local_light(local) {
+                    applied += 1;
+                } else {
+                    overflow += 1;
+                }
+            }
+        }
+    }
+
+    if overflow > 0 {
+        log::warn!(
+            "资产 `{path_str}` 有 {overflow} 盏灯因局部光源表已满（上限 {}) 未能装配\
+             ——场景里已有 {} 盏灯（含脚本建的）；需要更多请先腾位置或把这类灯烘进资产",
+            r3e_core::MAX_LOCAL_LIGHTS,
+            scene.lights.len()
+        );
+    }
+    applied
+}
+
+/// 灯 → 引擎主方向光。方向随实例旋转走，颜色与强度按 glTF 原值。
+fn apply_directional(scene: &mut Scene, light: &LightAsset, rot: Mat3) {
+    let dir = rot * Vec3::from_array(light.direction);
+    scene.light.direction = if dir.length_squared() > 1e-12 {
+        dir.normalize()
+    } else {
+        Vec3::from_array(light.direction)
+    };
+    scene.light.color = Vec3::from_array(light.color);
+    scene.light.intensity = light.intensity;
+}
+
+/// 灯 → 引擎局部光源。
+///
+/// `range` 缺省时用 [`MAX_LIGHT_RANGE`] 近似 glTF 的「无截断」：窗函数
+/// `(1-(d/r)^4)²` 在 r = 500 时对 10m 内的距离几乎是 1，退化回纯 1/d²。
+fn to_local_light(
+    light: &LightAsset,
+    rot: Mat3,
+    offset: Vec3,
+    tag: &str,
+    path_str: &str,
+) -> LocalLight {
+    let dir = rot * Vec3::from_array(light.direction);
+    LocalLight {
+        key: format!("{path_str}@{tag}#{}", light.name),
+        kind: match light.kind {
+            LightAssetKind::Spot => LocalLightKind::Spot,
+            _ => LocalLightKind::Point,
+        },
+        pos: (rot * Vec3::from_array(light.position) + offset).to_array(),
+        color: light.color,
+        intensity: light.intensity,
+        range: light.range.unwrap_or(MAX_LIGHT_RANGE),
+        dir: if dir.length_squared() > 1e-12 {
+            dir.normalize().to_array()
+        } else {
+            light.direction
+        },
+        inner_deg: light.inner_deg,
+        outer_deg: light.outer_deg,
+        // 资产灯默认不投影：glTF 里没有「这盏灯要不要投影」的信息，替作者打开
+        // 只会在老场景上凭空多出 6 次深度 pass。
+        cast_shadow: false,
+        shadow_bias: LocalLight::default().shadow_bias,
+    }
+    .sanitized()
+}
+
+/// 实例旋转矩阵（`AssetSpec::rotation` 是 XYZ 欧拉角，与网格节点同一套约定）。
+fn spec_rotation(spec: &AssetSpec) -> Mat3 {
+    let e = spec.rotation.unwrap_or([0.0; 3]);
+    Mat3::from_quat(glam::Quat::from_euler(
+        glam::EulerRot::XYZ,
+        e[0],
+        e[1],
+        e[2],
+    ))
+}
+
+/// 实例标签 = 平移三元组，保留 3 位小数。
+///
+/// 3 位（毫米级）足够区分「同一资产摆在不同位置」，又能在热重载重复装配时得到**同一个**
+/// key —— 这正是 `upsert` 语义要的「同 key 覆盖，不累积」。
+fn instance_tag(spec: &AssetSpec) -> String {
+    let p = spec.position.unwrap_or([0.0; 3]);
+    format!("{:.3},{:.3},{:.3}", p[0], p[1], p[2])
+}

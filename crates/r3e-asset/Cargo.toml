@@ -15,6 +15,8 @@ gltf = { version = "1.4", default-features = false, features = [
     "KHR_materials_volume", "KHR_materials_specular",
     # 阶段 P0：无光照材质（unlit）需要 `Material::unlit()`。
     "KHR_materials_unlit",
+    # P1-C：场景灯需要 `Node::light()` 与 `khr_lights_punctual::Light`。
+    "KHR_lights_punctual",
 ] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "bmp", "dds", "gif", "webp"] }
 # 阶段 D3：KHR_draco_mesh_compression 的纯 Rust 解码（不使用 C++ 绑定）。

@@ -10,6 +10,9 @@
 pub mod app;
 mod asset_attach;
 mod asset_color_anim;
+mod asset_lights;
+#[cfg(test)]
+mod asset_lights_tests;
 mod asset_material_anims;
 mod asset_rotation_anim;
 mod asset_scene;
