@@ -111,12 +111,22 @@ struct Material {
     // 扩展贴图挂载标志（第三组）：xyzw = iridescence / iridescenceThickness /
     // clearcoatRoughness / clearcoatNormal。
     ext_map_flags3: vec4<f32>,
+    // KHR_materials_diffuse_transmission：x = 强度因子（0..1，0 = 关闭），
+    // yzw = 线性颜色因子（缺省白）。
+    //
+    // 「正面漫反射换到背面辐照」的全部参数就这一组：
+    //   IBL     diffuse = mix(irr(n)·albedo, irr(-n)·color, factor)
+    //   直接光  l_diffuse ×= (1 - factor)，背面补 BtDF(factor·color)
+    diffuse_transmission: vec4<f32>,
+    // 扩展贴图挂载标志（第四组）：xy = diffuseTransmission / diffuseTransmissionColor，
+    // zw 保留（0/1）。
+    ext_map_flags4: vec4<f32>,
     // KHR_texture_transform：逐贴图槽位 UV 仿射变换，每槽位 2 个 vec4：
     //   [2s]   = (offset.x, offset.y, rotation, 挂载标志)
     //   [2s+1] = (scale.x,  scale.y,  0,        0)
     // 槽位下标见下方 UV_SLOT_* 常量，必须与 r3e_core::uv_transform 一致。
     // 挂载标志 < 0.5 时 slot_uv 直通返回原 uv（旧资产采样坐标逐位不变）。
-    tex_uv: array<vec4<f32>, 34>,
+    tex_uv: array<vec4<f32>, 38>,
 };
 
 @group(1) @binding(0)
@@ -232,6 +242,8 @@ const UV_SLOT_IRIDESCENCE_THICKNESS: u32 = 13u;
 const UV_SLOT_ANISOTROPY: u32 = 14u;
 const UV_SLOT_CLEARCOAT_ROUGHNESS: u32 = 15u;
 const UV_SLOT_CLEARCOAT_NORMAL: u32 = 16u;
+const UV_SLOT_DIFFUSE_TRANSMISSION: u32 = 17u;
+const UV_SLOT_DIFFUSE_TRANSMISSION_COLOR: u32 = 18u;
 
 /// 单张贴图的 UV 仿射变换（glTF `KHR_texture_transform`）。
 ///
@@ -1539,6 +1551,19 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // 反照率为负会把光"减掉"，与 CPU 侧一样按 0 处理
     albedo = max(albedo, vec3<f32>(0.0));
 
+    // KHR_materials_diffuse_transmission 的全部参数（对齐 `material_info.glsl:358-374`
+    // 的 `getDiffuseTransmissionInfo`）：强度因子 + 线性颜色因子。
+    // 贴图变体注入时把这两行替换成「× 贴图通道」的版本（强度取 A、颜色取 RGB）。
+    //
+    // 这两行是**变体注入的锚点**：主文件里它们没有任何读者，naga 会把它们
+    // 整段消掉，故不含该扩展的资产拿到的代码与本扩展接入前逐字节相同。
+    // `shader_variants::inject_diffuse_transmission` 在「因子 > 0」的变体里
+    // 才在三处注入算法（正面让位 / 背面辐照 / 背面 BtDF）。为什么不做成
+    // `if dt_factor > 0.0` 的常驻分支：fs 里多一段算术，驱动的指令重排就会
+    // 让**无关资产**也差 2 像素 1 LSB（实测），那是零迁移无法接受的。
+    let dt_factor = u_material.diffuse_transmission.x;
+    let dt_color = u_material.diffuse_transmission.yzw;
+
     // KHR_materials_unlit（pbr_extras6.w = 1）：跳过全部光照，直接输出 base color。
     // 规范要求 unlit 材质忽略 occlusion / normal / emissive / 环境与阴影，
     // 所以这里放在法线贴图之前返回，保证它一次光照计算都不做。
@@ -1676,6 +1701,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let shadow = shadow_factor(in.world_position, n);
     // 光色 / 强度语义不变：light_color.rgb 是线性颜色，.w 是强度乘数
     let radiance = u_camera.light_color.rgb * u_camera.light_color.w;
+    // 镜面透射的最终强度（含 transmissionTexture）。IBL 段里算了但只在那个块内可见，
+    // 漫透射要拿它做「镜面透射优先」的互斥，所以提到块外。
+    // 采样点不动：没有 IBL 或没开透射时它保持 0，与「未实现该扩展」等价。
+    var transmission_strength = 0.0;
 
     // 环境光：场景写了 environment 段就走 IBL，否则退回常数 ambient（老场景画面不变）
     var ambient_term = albedo * u_camera.ambient.rgb;
@@ -1737,6 +1766,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             let uv_trans = slot_uv(in.uv, UV_SLOT_TRANSMISSION);
             let strength = clamp(u_material.pbr_extras.w
                 * ext_tex_factor(u_material.ext_map_flags.x, t_ext_transmission, uv_trans), 0.0, 1.0);
+            transmission_strength = strength;
             let material_thickness = clamp(u_material.pbr_extras3.x, 0.0, 1e4);
             let atten_color = clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
             let atten_dist = u_material.pbr_extras4.x;

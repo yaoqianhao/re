@@ -9,7 +9,7 @@
 //!    （错位 = 采样一张 shader 没声明的纹理）。
 //!
 //! 覆盖的扩展：clearcoat（三张图）/ thickness / anisotropy / specular / sheen /
-//! iridescence（含厚度图）/ transmission，共 12 个贴图槽。
+//! iridescence（含厚度图）/ transmission / diffuseTransmission（两张图），共 14 个贴图槽。
 
 use r3e_render::MaterialUniform;
 
@@ -18,9 +18,9 @@ const MATERIAL_RS: &str = include_str!("../src/renderer/material.rs");
 const LAYOUT_RS: &str = include_str!("../src/renderer/material_layout.rs");
 const VARIANTS_RS: &str = include_str!("../src/shader_variants.rs");
 
-/// 扩展贴图槽数（= 三组挂载标志的分量数 = `EXT_SLOTS` 长度）。
-const EXT_SLOTS: u32 = 12;
-/// 扩展贴图槽的 binding 起始号（14..=25）。
+/// 扩展贴图槽数（= 四组挂载标志的前 14 个分量 = `EXT_SLOTS` 长度）。
+const EXT_SLOTS: u32 = 14;
+/// 扩展贴图槽的 binding 起始号（14..=27）。
 const FIRST_EXT_BINDING: u32 = 14;
 
 #[test]
@@ -39,13 +39,19 @@ fn uniform_layout_appends_ext_flags_before_tex_uv() {
     assert_eq!(std::mem::offset_of!(MaterialUniform, ext_map_flags), 480);
     assert_eq!(std::mem::offset_of!(MaterialUniform, ext_map_flags2), 496);
     assert_eq!(std::mem::offset_of!(MaterialUniform, ext_map_flags3), 512);
+    // B1：漫透射参数与第四组挂载标志紧接三组 flags，仍在 tex_uv 之前。
+    assert_eq!(
+        std::mem::offset_of!(MaterialUniform, diffuse_transmission),
+        528
+    );
+    assert_eq!(std::mem::offset_of!(MaterialUniform, ext_map_flags4), 544);
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, tex_uv),
-        528,
+        560,
         "tex_uv 必须留在末尾"
     );
-    // 528 + 17 槽 × 2 × 16 字节 = 1072。
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1072);
+    // 560 + 19 槽 × 2 × 16 字节 = 1168。
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1168);
 }
 
 #[test]
@@ -55,18 +61,24 @@ fn default_uniform_has_no_ext_maps_flagged() {
     assert_eq!(uniform.ext_map_flags, [0.0; 4]);
     assert_eq!(uniform.ext_map_flags2, [0.0; 4]);
     assert_eq!(uniform.ext_map_flags3, [0.0; 4]);
+    assert_eq!(uniform.ext_map_flags4, [0.0; 4]);
+    // 漫透射缺省 factor=0（关闭）、颜色白 —— 见 `MaterialUniform::build_full` 的注释。
+    assert_eq!(uniform.diffuse_transmission[0], 0.0);
+    assert_eq!(&uniform.diffuse_transmission[1..], &[1.0, 1.0, 1.0]);
     // tex_uv 的挂载位也全 0（identity 直通）。
     assert!(uniform.tex_uv.iter().all(|v| v[3] == 0.0));
 }
 
 #[test]
-fn shader_struct_has_three_flag_groups_and_34_uv_slots() {
+fn shader_struct_has_four_flag_groups_and_38_uv_slots() {
     assert!(SHADER.contains("ext_map_flags: vec4<f32>,"));
     assert!(SHADER.contains("ext_map_flags2: vec4<f32>,"));
     assert!(SHADER.contains("ext_map_flags3: vec4<f32>,"));
+    assert!(SHADER.contains("ext_map_flags4: vec4<f32>,"));
+    assert!(SHADER.contains("diffuse_transmission: vec4<f32>,"));
     assert!(
-        SHADER.contains("tex_uv: array<vec4<f32>, 34>,"),
-        "17 个槽位 × 2 个 vec4"
+        SHADER.contains("tex_uv: array<vec4<f32>, 38>,"),
+        "19 个槽位 × 2 个 vec4"
     );
     // 薄膜厚度下界必须与 pbr_extras6 分开带（mix 的两端）。
     assert!(SHADER.contains("pbr_extras7: vec4<f32>,"));
@@ -77,9 +89,12 @@ fn bind_group_fills_all_ext_bindings() {
     // bind group 必须为 14..25 每个号都提供 entry —— 该变体的 layout 若声明了
     // 某个号而这里没填，create_bind_group 会直接报错（不是静默降级）。
     for binding in FIRST_EXT_BINDING..(FIRST_EXT_BINDING + EXT_SLOTS) {
-        let needle = format!("binding: {binding},");
+        // 两种写法都接受：展开式 `binding: N,` 与压缩式 `tex_entry(N, ...)`。
+        // 后者是为守住 800 行门禁加的（28 个槽位展开写要一百多行）。
+        let expanded = format!("binding: {binding},");
+        let compact = format!("tex_entry({binding}, ");
         assert!(
-            MATERIAL_RS.contains(&needle),
+            MATERIAL_RS.contains(&expanded) || MATERIAL_RS.contains(&compact),
             "material.rs 的 bind group 缺少 {binding} 号 entry"
         );
     }
@@ -98,7 +113,7 @@ fn layout_covers_every_ext_binding() {
 
 #[test]
 fn variant_ext_slots_are_contiguous_bindings() {
-    // 变体生成器的 (bit, binding, name) 表：binding 必须从 14 连续排到 25，
+    // 变体生成器的 (bit, binding, name) 表：binding 必须从 14 连续排到 27，
     // 且每个都出现在 bind group 与 layout 覆盖范围内。
     // rustfmt 会把长条目拆成多行，比较时把空白全去掉。
     let compact: String = VARIANTS_RS.split_whitespace().collect();
@@ -115,6 +130,8 @@ fn variant_ext_slots_are_contiguous_bindings() {
         "IRIDESCENCE_THICKNESS",
         "CLEARCOAT_ROUGHNESS",
         "CLEARCOAT_NORMAL",
+        "DIFFUSE_TRANSMISSION",
+        "DIFFUSE_TRANSMISSION_COLOR",
     ];
     assert_eq!(slots.len() as u32, EXT_SLOTS);
     for (i, bit_name) in slots.iter().enumerate() {
@@ -133,9 +150,10 @@ fn ext_flag_bit_order_matches_uniform_groups() {
     // flags.xyzw = 0..3、flags2.xyzw = 4..7、flags3.xyzw = 8..11。
     // 抓 material.rs 里组装 ext_flags 的那段，检查下标顺序。
     let idx = MATERIAL_RS
-        .find("let ext_flags: [f32; 12] = [")
+        .find("let ext_flags: [f32; 14] = [")
         .expect("找不到 ext_flags 组装");
-    let tail = &MATERIAL_RS[idx..(idx + 900).min(MATERIAL_RS.len())];
+    // 按字符取窗口：源码含中文注释，按字节切会切在多字节字符中间。
+    let tail: String = MATERIAL_RS[idx..].chars().take(1000).collect();
     let order = [
         "ext_trans_flag",
         "ext_thick_flag",
@@ -149,6 +167,8 @@ fn ext_flag_bit_order_matches_uniform_groups() {
         "ext_iridt_flag",
         "ext_cc_r_flag",
         "ext_cc_n_flag",
+        "ext_dt_flag",
+        "ext_dt_col_flag",
     ];
     assert_eq!(order.len() as u32, EXT_SLOTS);
     let mut cursor = 0;
@@ -162,20 +182,29 @@ fn ext_flag_bit_order_matches_uniform_groups() {
     let group3 = MATERIAL_RS
         .find("let ext_map_flags3 = ")
         .expect("找不到 flags3 组装");
-    let tail3 = &MATERIAL_RS[group3..(group3 + 200).min(MATERIAL_RS.len())];
+    let tail3: String = MATERIAL_RS[group3..].chars().take(200).collect();
     assert!(
         tail3.contains("ext_flags[10]") && tail3.contains("ext_flags[11]"),
         "flags3.zw 必须接 clearcoatRoughness / clearcoatNormal：{tail3}"
     );
+    // 第四组：xy 接漫透射的两张图，zw 保持 0（还没用到，留 0 才不会误采样）。
+    let group4 = MATERIAL_RS
+        .find("let ext_map_flags4 = ")
+        .expect("找不到 flags4 组装");
+    let tail4: String = MATERIAL_RS[group4..].chars().take(200).collect();
+    assert!(
+        tail4.contains("ext_flags[12]") && tail4.contains("ext_flags[13]"),
+        "flags4.xy 必须接 diffuseTransmission 两张图：{tail4}"
+    );
 }
 
 #[test]
-fn shader_variant_key_is_seventeen_bits() {
-    // 12 扩展 + 4 基础 + planar = 17 位，u32 才装得下；Debug 位宽也要对上。
+fn shader_variant_key_is_nineteen_bits() {
+    // 14 扩展 + 4 基础 + planar = 19 位，u32 才装得下；Debug 位宽也要对上。
     assert!(
-        VARIANTS_RS.contains("EXT_MASK: u32 = 0x0fff"),
-        "扩展十二位的掩码"
+        VARIANTS_RS.contains("EXT_MASK: u32 = 0x3fff"),
+        "扩展十四位的掩码"
     );
-    assert!(VARIANTS_RS.contains("PLANAR: u32 = 1 << 16"));
+    assert!(VARIANTS_RS.contains("PLANAR: u32 = 1 << 18"));
     assert!(VARIANTS_RS.contains("struct VariantKey(u32)"));
 }

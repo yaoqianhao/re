@@ -62,6 +62,8 @@ fn g5_pbr_phase1_order_and_interaction() {
     assert!(ms < grazing, "多散射必须在掠射增强之前，保持能量门控顺序");
     // 漫反射钳制在 IBL 计算之前。
     let clamp = SHADER.find("let bound = env_average() * 1.5").unwrap();
+    // 漫透射（B1）刻意保持 `let diffuse_ibl` 不动，另用 `dt_diffuse` 覆盖
+    // `ambient_term` —— 改成 `var` 会动到 factor=0 资产的优化路径，破坏零迁移。
     let diffuse_ibl = SHADER.find("let diffuse_ibl =").unwrap();
     assert!(clamp < diffuse_ibl, "漫反射钳制必须在 diffuse_ibl 之前");
     // 精确 BRDF 与旧 BRDF 是 mix 关系，不是替换后丢失旧路径。

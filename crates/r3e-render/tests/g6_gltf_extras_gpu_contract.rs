@@ -2,6 +2,8 @@
 
 const MESH: &str = include_str!("../../r3e-core/src/mesh.rs");
 const SM: &str = include_str!("../../r3e-core/src/scene_material.rs");
+// B1 起 `PbrExtras` 本体在独立文件里（scene_material.rs 只 re-export）。
+const PBR_EXTRAS: &str = include_str!("../../r3e-core/src/pbr_extras.rs");
 const TI: &str = include_str!("../../r3e-asset/src/texture_import.rs");
 const MAT: &str = include_str!("../src/renderer/material.rs");
 
@@ -25,14 +27,21 @@ fn gltf_extras_reach_gpu() {
         MAT.contains("uniform.pbr_extras7 = extras.6"),
         "薄膜厚度下界（第 7 组）也必须写入 uniform"
     );
+    assert!(
+        MAT.contains("uniform.diffuse_transmission = extras.7"),
+        "漫透射（第 8 组，B1）也必须写入 uniform"
+    );
 }
 
 #[test]
 fn gltf_extras_neutral_default() {
     // PbrExtras 缺省中性，旧资产零迁移。
-    assert!(SM.contains("clearcoat: 0.0"));
-    assert!(SM.contains("ior: 1.5"));
-    assert!(SM.contains("attenuation_color: [1.0, 1.0, 1.0]"));
+    assert!(PBR_EXTRAS.contains("clearcoat: 0.0"));
+    assert!(PBR_EXTRAS.contains("ior: 1.5"));
+    assert!(PBR_EXTRAS.contains("attenuation_color: [1.0, 1.0, 1.0]"));
+    // B1：漫透射缺省因子 0 + 颜色白（写成黑会让「因子为 0」也染黑）。
+    assert!(PBR_EXTRAS.contains("diffuse_transmission: 0.0"));
+    assert!(PBR_EXTRAS.contains("diffuse_transmission_color: [1.0, 1.0, 1.0]"));
     // MaterialData::default 也中性。
     assert!(MESH.contains("pbr_extras: crate::scene_material::PbrExtras::default()"));
 }

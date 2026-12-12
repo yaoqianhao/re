@@ -207,6 +207,10 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
             .map(|i| (asset, i)),
         ext_clearcoat_roughness_texture: info.ext_clearcoat_roughness_texture.map(|i| (asset, i)),
         ext_clearcoat_normal_texture: info.ext_clearcoat_normal_texture.map(|i| (asset, i)),
+        ext_diffuse_transmission_texture: info.ext_diffuse_transmission_texture.map(|i| (asset, i)),
+        ext_diffuse_transmission_color_texture: info
+            .ext_diffuse_transmission_color_texture
+            .map(|i| (asset, i)),
         base_color: info.base_color,
         emissive_factor: info.emissive_factor,
         uv_rotation: info.uv_rotation,

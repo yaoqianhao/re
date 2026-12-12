@@ -21,12 +21,33 @@ use crate::shader_variants::{generate_variant, VariantKey};
 
 use super::*;
 
+/// 变体 pipeline 的面剔除/深度写法组合。
+///
+/// 半透明通道关掉背面剔除且**不写深度**；双面不透明通道同样关剔除，但写深度 ——
+/// 两者不能合并，所以这里是三态而不是一个 bool。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cull {
+    /// 单面不透明（默认）。
+    Back,
+    /// 半透明：不剔除、不写深度。
+    None,
+    /// 双面不透明：不剔除、写深度。
+    NoneAndWriteDepth,
+}
+
 /// 一个变体的 GPU 资源集合。
 struct VariantEntry {
     /// 主通道 pipeline。
     pipeline: wgpu::RenderPipeline,
     /// 半透明通道 pipeline（depth_write_enabled=false）。
     transparent_pipeline: wgpu::RenderPipeline,
+    /// 双面不透明 pipeline（cull=None，其余同主通道）。
+    ///
+    /// B1 补：`doubleSided` 与「要不要变体」是两件独立的事。原实现把
+    /// `want.is_some()` 当作「不用双面管线」的条件，于是**双面 + 扩展贴图**
+    /// 的材质退回背面剔除 —— `DiffuseTransmissionTest` 的 20 块薄板全是
+    /// `doubleSided: true` 且背面朝向相机，因子 > 0 的那几列直接消失。
+    double_sided_pipeline: wgpu::RenderPipeline,
 }
 
 /// 变体 pipeline 缓存。
@@ -75,6 +96,14 @@ impl VariantPipelines {
         material_layout: &wgpu::BindGroupLayout,
     ) -> &wgpu::RenderPipeline {
         &self.get_or_create(device, key, material_layout).pipeline
+    }
+
+    /// 只读查已预热的双面变体 pipeline。
+    pub(crate) fn get_double_sided_pipeline(
+        &self,
+        key: VariantKey,
+    ) -> Option<&wgpu::RenderPipeline> {
+        self.entries.get(&key).map(|e| &e.double_sided_pipeline)
     }
 
     /// 取变体半透明 pipeline。
@@ -128,14 +157,28 @@ impl VariantPipelines {
             immediate_size: 0,
         });
 
-        // 4. 主 pipeline
-        let pipeline = self.make_pipeline(device, &module, &pipeline_layout, false);
-        let transparent_pipeline = self.make_pipeline(device, &module, &pipeline_layout, true);
+        // 4. 主 pipeline / 半透明 / 双面不透明
+        let pipeline = self.make_pipeline(device, &module, &pipeline_layout, Cull::Back);
+        let transparent_pipeline =
+            self.make_pipeline(device, &module, &pipeline_layout, Cull::None);
+        let double_sided_pipeline =
+            self.make_pipeline_double_sided(device, &module, &pipeline_layout);
 
         VariantEntry {
             pipeline,
             transparent_pipeline,
+            double_sided_pipeline,
         }
+    }
+
+    /// 双面不透明 pipeline：背面剔除关掉，其余与主通道一致（写深度）。
+    fn make_pipeline_double_sided(
+        &self,
+        device: &wgpu::Device,
+        module: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+    ) -> wgpu::RenderPipeline {
+        self.make_pipeline(device, module, layout, Cull::NoneAndWriteDepth)
     }
 
     fn make_pipeline(
@@ -143,15 +186,16 @@ impl VariantPipelines {
         device: &wgpu::Device,
         module: &wgpu::ShaderModule,
         layout: &wgpu::PipelineLayout,
-        transparent: bool,
+        cull: Cull,
     ) -> wgpu::RenderPipeline {
         let buffers: Vec<Option<wgpu::VertexBufferLayout<'static>>> =
             self.vertex_layouts.iter().cloned().map(Some).collect();
+        let transparent = matches!(cull, Cull::None);
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(if transparent {
-                "r3e-variant-transparent"
-            } else {
-                "r3e-variant-opaque"
+            label: Some(match cull {
+                Cull::Back => "r3e-variant-opaque",
+                Cull::None => "r3e-variant-transparent",
+                Cull::NoneAndWriteDepth => "r3e-variant-double-sided",
             }),
             layout: Some(layout),
             vertex: wgpu::VertexState {
@@ -163,10 +207,9 @@ impl VariantPipelines {
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 front_face: wgpu::FrontFace::Ccw,
-                cull_mode: if transparent {
-                    None
-                } else {
-                    Some(wgpu::Face::Back)
+                cull_mode: match cull {
+                    Cull::Back => Some(wgpu::Face::Back),
+                    Cull::None | Cull::NoneAndWriteDepth => None,
                 },
                 ..Default::default()
             },

@@ -102,6 +102,10 @@ pub struct MaterialInfo {
     pub ext_clearcoat_roughness_texture: Option<u32>,
     /// `KHR_materials_clearcoat.clearcoatNormalTexture`。
     pub ext_clearcoat_normal_texture: Option<u32>,
+    /// `KHR_materials_diffuse_transmission.diffuseTransmissionTexture`（**A 通道**）。
+    pub ext_diffuse_transmission_texture: Option<u32>,
+    /// `KHR_materials_diffuse_transmission.diffuseTransmissionColorTexture`（RGB）。
+    pub ext_diffuse_transmission_color_texture: Option<u32>,
 }
 
 /// 网格内的一个材质分区（连续三角形段）。

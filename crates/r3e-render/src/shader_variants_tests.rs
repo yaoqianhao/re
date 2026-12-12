@@ -4,8 +4,8 @@
 
 use super::*;
 
-/// 全开扩展的 flags（12 个槽都挂图）。
-const ALL_EXT: [f32; 12] = [1.0; 12];
+/// 全开扩展的 flags（14 个槽都挂图）。
+const ALL_EXT: [f32; 14] = [1.0; 14];
 const ALL_BASE: BaseMapFlags = BaseMapFlags {
     normal: true,
     roughness: true,
@@ -19,15 +19,22 @@ fn base_shader_text_untouched() {
     assert!(BASE_SHADER.contains("var t_ext_transmission:"));
 }
 
-// ---- VariantKey（17-bit 完整变体）----
+// ---- VariantKey（19-bit 完整变体）----
 
 #[test]
-fn variant_key_bit_layout_is_seventeen_bits() {
-    assert_eq!(VariantKey::NORMAL_MAP, 1 << 12);
-    assert_eq!(VariantKey::PLANAR, 1 << 16);
-    assert_eq!(VariantKey::EXT_MASK, 0x0fff, "扩展十二位必须连续");
-    assert_eq!(VariantKey::ALL_BITS, 0x1ffff, "十七位刚好占满");
-    // 十二个扩展位与 EXT_SLOTS 一一对应，且 binding 号连续 14..25。
+fn variant_key_bit_layout_is_twenty_bits() {
+    assert_eq!(VariantKey::NORMAL_MAP, 1 << 14);
+    assert_eq!(VariantKey::PLANAR, 1 << 18);
+    // B1：bit 19 是「漫透射 fs 算法」位，不占贴图槽，所以在 EXT_MASK 之外。
+    assert_eq!(VariantKey::DIFFUSE_TRANSMISSION_FS, 1 << 19);
+    assert_eq!(VariantKey::EXT_MASK, 0x3fff, "扩展贴图十四位必须连续");
+    assert_eq!(
+        VariantKey::EXT_MASK & VariantKey::DIFFUSE_TRANSMISSION_FS,
+        0,
+        "算法位不在扩展贴图掩码里（否则会被当成贴图槽）"
+    );
+    assert_eq!(VariantKey::ALL_BITS, 0xfffff, "二十位刚好占满");
+    // 十四个扩展位与 EXT_SLOTS 一一对应，且 binding 号连续 14..27。
     for (i, (bit, binding, _)) in EXT_SLOTS.iter().enumerate() {
         assert_eq!(*bit, 1 << i, "第 {i} 个扩展位的 bit 号错了");
         assert_eq!(*binding, 14 + i as u32, "第 {i} 个扩展槽的 binding 号错了");
@@ -36,7 +43,7 @@ fn variant_key_bit_layout_is_seventeen_bits() {
 
 #[test]
 fn variant_key_encodes_all_ext_bits() {
-    // 十二个扩展位全挂、无基础贴图：3 常驻 + 12 扩展 = 15 > 12，必须收敛。
+    // 十四个扩展位全挂、无基础贴图：3 常驻 + 14 扩展 = 17 > 12，必须收敛。
     let key = VariantKey::new(ALL_EXT, BaseMapFlags::default(), false);
     assert!(
         sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
@@ -48,12 +55,12 @@ fn variant_key_encodes_all_ext_bits() {
 
     // 全关 → 0。
     assert_eq!(
-        VariantKey::new([0.0; 12], BaseMapFlags::default(), false).bits(),
+        VariantKey::new([0.0; 14], BaseMapFlags::default(), false).bits(),
         0
     );
     // 只开 transmission：key 有该位但不需要变体（主 layout 已含 binding 14）。
     let one = |i: usize| {
-        let mut f = [0.0; 12];
+        let mut f = [0.0; 14];
         f[i] = 1.0;
         f
     };
@@ -71,24 +78,34 @@ fn variant_key_encodes_all_ext_bits() {
 }
 
 /// 取一组有代表性的 key：单一位、两两组合、以及几组真实材质会出现的组合。
-/// 17 位共 131072 种，全量跑 naga 校验太慢；这里覆盖「所有生成器会分支的
+/// 20 位共 1048576 种，全量跑 naga 校验太慢；这里覆盖「所有生成器会分支的
 /// 组合模式」——注入是逐位的字符串替换，逐位独立，单点 + 两两已能锁死。
 fn representative_keys() -> Vec<u32> {
     let mut out: Vec<u32> = Vec::new();
     out.push(0);
-    // 单一位全扫
-    for i in 0..17 {
+    // 单一位全扫（含 B1 的漫透射 fs 位）
+    for i in 0..20 {
         out.push(1 << i);
     }
-    // 扩展位两两组合（12*11/2 = 66）
-    for a in 0..12 {
-        for b in (a + 1)..12 {
+    // 扩展位两两组合（14*13/2 = 91）
+    for a in 0..14 {
+        for b in (a + 1)..14 {
             out.push((1 << a) | (1 << b));
         }
     }
-    // 扩展位 + 基础贴图全开（0xF000）的组合，每类扩展单独来一次
-    for a in 0..12 {
-        out.push((1 << a) | 0xf000);
+    // 扩展位 + 基础贴图全开（bit 14..17 = 0x3C000）的组合，每类扩展单独来一次
+    for a in 0..14 {
+        out.push((1 << a) | 0x3c000);
+    }
+    // B1：漫透射「有因子 + 有/无两张贴图」的四种真实组合
+    let dt_fs = VariantKey::DIFFUSE_TRANSMISSION_FS;
+    for tex in [
+        0,
+        VariantKey::DIFFUSE_TRANSMISSION,
+        VariantKey::DIFFUSE_TRANSMISSION_COLOR,
+    ] {
+        out.push(dt_fs | tex);
+        out.push(dt_fs | tex | 0x3c000);
     }
     // 全开
     out.push(VariantKey::ALL_BITS);
@@ -103,14 +120,14 @@ fn variant_all_representative_keys_parse_and_validate() {
         let key = VariantKey(bits);
         let src = generate_variant(key);
         let module = naga::front::wgsl::parse_str(&src)
-            .unwrap_or_else(|e| panic!("变体 {bits:017b} 解析失败: {}", e.emit_to_string(&src)));
+            .unwrap_or_else(|e| panic!("变体 {bits:019b} 解析失败: {}", e.emit_to_string(&src)));
         let mut validator = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         );
         validator
             .validate(&module)
-            .unwrap_or_else(|e| panic!("变体 {bits:017b} 校验失败: {:?}", e));
+            .unwrap_or_else(|e| panic!("变体 {bits:019b} 校验失败: {:?}", e));
     }
 }
 
@@ -176,6 +193,9 @@ fn variant_ext_sampling_channels_match_khronos() {
         (VariantKey::IRIDESCENCE_THICKNESS, ".g"),
         (VariantKey::CLEARCOAT_ROUGHNESS, ".g"),
         (VariantKey::CLEARCOAT_NORMAL, ".xyz"),
+        // B1：强度图取 A（不是 .r），颜色图取 RGB。参考 material_info.glsl:366/370。
+        (VariantKey::DIFFUSE_TRANSMISSION, ".a"),
+        (VariantKey::DIFFUSE_TRANSMISSION_COLOR, ".rgb"),
     ];
     for (bit, channel) in cases {
         let (_, _, name) = EXT_SLOTS.iter().find(|(b, _, _)| *b == bit).unwrap();
@@ -227,7 +247,7 @@ fn material_bindings_match_shader_declarations() {
     // 扩展全开 + 基础贴图全开（无 planar）：binding 集合必须与生成的声明一致。
     let key = VariantKey::new(ALL_EXT, ALL_BASE, false);
     let bindings = material_bindings(key);
-    // 12 扩展 + 4 基础 + 常驻 6 个条目 = 22；收敛后只少掉被降级的扩展位。
+    // 14 扩展 + 4 基础 + 常驻 6 个条目 = 24；收敛后只少掉被降级的扩展位。
     assert!(bindings.contains(&0) && bindings.contains(&2) && bindings.contains(&8));
     let src = generate_variant(key);
     for binding in &bindings {
@@ -249,10 +269,10 @@ fn material_bindings_match_shader_declarations() {
 
 #[test]
 fn raw_keys_can_exceed_budget_but_construction_converges() {
-    // 17 位原始 key 里确实存在超预算的组合（12 扩展 + 4 基础 + planar
-    // 最多 23 张纹理），这正是 `VariantKey::new` 必须收敛的原因。
+    // 19 位原始 key 里确实存在超预算的组合（14 扩展 + 4 基础 + planar
+    // 最多 25 张纹理），这正是 `VariantKey::new` 必须收敛的原因。
     // 这条测试存在的意义是：证明下面那条「构造出来的都合法」不是空断言。
-    let raw_over = (0u32..0x20000)
+    let raw_over = (0u32..0x80000)
         .filter(|b| sampled_texture_count(VariantKey(*b)) > SAMPLED_TEXTURE_BUDGET)
         .count();
     assert!(
@@ -260,8 +280,8 @@ fn raw_keys_can_exceed_budget_but_construction_converges() {
         "原始 key 一个超预算的都没有，收敛逻辑成了死代码"
     );
     // 而任何经 `new()` 收敛的 key 都必须合法。
-    for bits in 0u32..0x20000 {
-        let flags: [f32; 12] =
+    for bits in 0u32..0x80000 {
+        let flags: [f32; 14] =
             std::array::from_fn(|i| if bits & (1 << i) != 0 { 1.0 } else { 0.0 });
         let base = BaseMapFlags {
             normal: bits & VariantKey::NORMAL_MAP != 0,
@@ -272,7 +292,7 @@ fn raw_keys_can_exceed_budget_but_construction_converges() {
         let key = VariantKey::new(flags, base, bits & VariantKey::PLANAR != 0);
         assert!(
             sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
-            "{bits:017b} 收敛后仍超预算: {key:?}"
+            "{bits:019b} 收敛后仍超预算: {key:?}"
         );
     }
 }
@@ -280,8 +300,8 @@ fn raw_keys_can_exceed_budget_but_construction_converges() {
 #[test]
 fn variant_constructed_keys_always_fit_budget() {
     // 真正会被构造的 key 都经 `VariantKey::new` 收敛，必须全部合法。
-    for bits in 0u32..0x20000 {
-        let flags: [f32; 12] =
+    for bits in 0u32..0x80000 {
+        let flags: [f32; 14] =
             std::array::from_fn(|i| if bits & (1 << i) != 0 { 1.0 } else { 0.0 });
         let base = BaseMapFlags {
             normal: bits & VariantKey::NORMAL_MAP != 0,
@@ -292,9 +312,43 @@ fn variant_constructed_keys_always_fit_budget() {
         let key = VariantKey::new(flags, base, bits & VariantKey::PLANAR != 0);
         assert!(
             sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
-            "{bits:017b} 收敛后仍超预算: {key:?}"
+            "{bits:019b} 收敛后仍超预算: {key:?}"
         );
     }
+}
+
+#[test]
+fn diffuse_transmission_algorithms_live_only_in_the_variant() {
+    // 零迁移由**构造**保证：主文件里没有这三段算法，只有两条变体注入锚点。
+    for needle in [
+        "dt_btdf",
+        "env_irradiance(-n)",
+        "mix(front_ibl, dt_ibl",
+        "diffuse = diffuse * (1.0 - clamp(dt_factor",
+    ] {
+        assert!(
+            !BASE_SHADER.contains(needle),
+            "主 shader 里不该出现 {needle:?} —— 那会漂移无关资产"
+        );
+    }
+    // 只有「因子 > 0」的变体才注入三处。
+    let key = VariantKey::new([0.0; 14], BaseMapFlags::default(), false)
+        .with_diffuse_transmission_fs(true);
+    assert!(key.needs_variant(), "漫透射必须走变体路径");
+    let src = generate_variant(key);
+    // ① 正面让位
+    assert!(src.contains("diffuse = diffuse * (1.0 - clamp(dt_factor, 0.0, 1.0));"));
+    // ② IBL 取背面辐照再 mix
+    assert!(src.contains("let dt_ibl = dt_color * (1.0 - metallic) * env_irradiance(-n)"));
+    assert!(src.contains("let diffuse_ibl = mix(front_ibl, dt_ibl"));
+    // ③ 直接光的背面 BtDF，并入 lit
+    assert!(src.contains("let back_ndl = clamp(dot(-n, l), 0.0, 1.0);"));
+    assert!(src.contains("let lit = (diffuse + specular) * radiance * ndl * shadow + dt_btdf"));
+
+    // 位不置时一个字都不加。
+    let off = generate_variant(VariantKey(0));
+    assert!(!off.contains("dt_btdf"));
+    assert!(!off.contains("env_irradiance(-n)"));
 }
 
 #[test]
@@ -311,7 +365,7 @@ fn variant_shader_declaration_count_matches_layout() {
         assert_eq!(
             declared,
             sampled_texture_count(key),
-            "{bits:017b} 的声明数 {declared} 与 layout 纹理数不符"
+            "{bits:019b} 的声明数 {declared} 与 layout 纹理数不符"
         );
     }
 }

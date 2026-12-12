@@ -1,0 +1,178 @@
+//! 材质扩展参数（`PbrExtras`）与它的 GPU 打包形态（B1 起多一组漫透射）。
+//!
+//! 从 `scene_material.rs` 拆出：那边负责「场景材质表」的读写与校验，这里负责
+//! 「`KHR_materials_*` 的数值语义 + uniform 分组」。两者改动的原因不同 ——
+//! 混在一起时每加一个扩展都要动同一个文件，那个文件也一直顶着 800 行门禁。
+//!
+//! 分组顺序**就是** `MaterialUniform` 里 `pbr_extras{,2..7}` 与 `diffuse_transmission`
+//! 的字段顺序，改这里必须同步 `shader.wgsl` 的 `struct Material`。
+
+use serde::{Deserialize, Serialize};
+
+/// PBR 扩展 uniform 的若干 vec4 打包结果（顺序即 `MaterialUniform::pbr_extras*`）。
+pub type PbrExtrasPacked = (
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+    [f32; 4],
+);
+
+/// 与「引用材质」在数值语义上不会漂移：改一个地方，两条路径同时生效。
+/// PBR 第二阶段：材质扩展参数（clearcoat / anisotropy / transmission / sheen）。
+/// 全部缺省 0 = 关闭，老场景零迁移。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PbrExtras {
+    /// 清漆层强度 0..1。0 = 关闭。
+    pub clearcoat: f32,
+    /// 清漆层粗糙度 0..1。
+    pub clearcoat_roughness: f32,
+    /// 各向异性强度 0..1（0 = 各向同性 GGX）。
+    pub anisotropy: f32,
+    /// 透射强度 0..1（0 = 不透明）。
+    pub transmission: f32,
+    /// 折射率 IOR 1..2.5（缺省 1.5）。
+    pub ior: f32,
+    /// 布料绒感强度 0..1。
+    pub sheen: f32,
+    /// 绒感粗糙度 0..1。
+    pub sheen_roughness: f32,
+    /// 绒感色调强度 0..1。
+    pub sheen_tint: f32,
+    /// B 级：厚度（世界单位），用于双界面折射与 Beer-Lambert 吸收。0 = 自动（退化为 1）。
+    pub thickness: f32,
+    /// B 级：衰减颜色（线性 RGB），光在介质中每单位厚度的透射色。缺省白 = 不吸收。
+    pub attenuation_color: [f32; 3],
+    /// B 级：衰减距离（世界单位），0 = 无限（无吸收）。
+    pub attenuation_distance: f32,
+    /// B 级：色散强度 0..1，RGB 三通道 IOR 偏移量。
+    pub dispersion: f32,
+    /// 自发光强度倍率（KHR_materials_emissive_strength）。1 = 不变；缺省 0 表示未声明（按 1 处理）。
+    pub emissive_strength: f32,
+    /// 各向异性方向角（弧度，KHR_materials_anisotropy.anisotropyRotation）。0 = 原方向。
+    pub anisotropy_rotation: f32,
+    /// KHR_materials_specular：specularFactor（线性，缺省 1）。
+    pub specular_factor: f32,
+    /// KHR_materials_specular：specularColorFactor（线性 RGB，缺省白）。
+    pub specular_color: [f32; 3],
+    /// KHR_materials_iridescence：iridescenceFactor（0..1，缺省 0）。
+    pub iridescence: f32,
+    /// KHR_materials_iridescence：iridescenceIOR（1..2.5，缺省 1.3）。
+    pub iridescence_ior: f32,
+    /// KHR_materials_iridescence：薄膜**最大**厚度（nm，缺省 400）。
+    /// 无厚度贴图时它就是实际厚度；有贴图时按 `mix(最小, 最大, tex.g)` 插值。
+    pub iridescence_thickness: f32,
+    /// KHR_materials_iridescence：薄膜**最小**厚度（nm，缺省 100）。
+    /// 只在挂了 `iridescenceThicknessTexture` 时有意义。
+    pub iridescence_thickness_min: f32,
+    /// KHR_materials_diffuse_transmission：`diffuseTransmissionFactor`（0..1，缺省 0）。
+    ///
+    /// 语义是「把表面的漫反射贡献按这个比例换成**背光侧**的漫透射」：
+    /// 0 = 完全不透明（旧行为），1 = 漫反射全部走背面辐照。
+    /// 与 `KHR_materials_transmission`（镜面透射）互相独立，两者同时存在时
+    /// 规范让镜面透射优先（见着色器的 `dt_scale *= 1 - transmissionFactor`）。
+    pub diffuse_transmission: f32,
+    /// KHR_materials_diffuse_transmission：`diffuseTransmissionColorFactor`（线性 RGB，
+    /// 缺省白）。漫透射光被介质染成的颜色 —— 只调制透射项，不影响正面漫反射。
+    pub diffuse_transmission_color: [f32; 3],
+}
+impl Default for PbrExtras {
+    fn default() -> Self {
+        Self {
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.0,
+            anisotropy: 0.0,
+            transmission: 0.0,
+            ior: 1.5,
+            sheen: 0.0,
+            sheen_roughness: 0.0,
+            sheen_tint: 0.0,
+            thickness: 0.0,
+            attenuation_color: [1.0, 1.0, 1.0],
+            attenuation_distance: 0.0,
+            dispersion: 0.0,
+            emissive_strength: 1.0,
+            anisotropy_rotation: 0.0,
+            specular_factor: 1.0,
+            specular_color: [1.0, 1.0, 1.0],
+            iridescence: 0.0,
+            iridescence_ior: 1.3,
+            iridescence_thickness: 400.0,
+            iridescence_thickness_min: 100.0,
+            diffuse_transmission: 0.0,
+            diffuse_transmission_color: [1.0, 1.0, 1.0],
+        }
+    }
+}
+impl PbrExtras {
+    pub fn is_neutral(&self) -> bool {
+        self.clearcoat <= 0.0
+            && self.anisotropy <= 0.0
+            && self.transmission <= 0.0
+            && self.sheen <= 0.0
+            && self.dispersion <= 0.0
+            && self.emissive_strength <= 1.0
+            && self.anisotropy_rotation.abs() <= 1e-6
+            && self.specular_factor <= 1.0
+            && self.iridescence <= 0.0
+            && self.diffuse_transmission <= 0.0
+    }
+    pub fn pack(&self) -> PbrExtrasPacked {
+        let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
+        (
+            [
+                c(self.clearcoat, 0., 1.),
+                c(self.clearcoat_roughness, 0., 1.),
+                c(self.anisotropy, 0., 1.),
+                c(self.transmission, 0., 1.),
+            ],
+            [
+                c(self.ior, 1., 2.5),
+                c(self.sheen, 0., 1.),
+                c(self.sheen_roughness, 0., 1.),
+                c(self.sheen_tint, 0., 1.),
+            ],
+            [
+                c(self.thickness, 0., 1e4),
+                c(self.attenuation_color[0], 0., 1.),
+                c(self.attenuation_color[1], 0., 1.),
+                c(self.attenuation_color[2], 0., 1.),
+            ],
+            [
+                c(self.attenuation_distance, 0., 1e4),
+                c(self.dispersion, 0., 1.),
+                c(self.emissive_strength, 0., 100.),
+                c(
+                    self.anisotropy_rotation,
+                    -std::f32::consts::TAU,
+                    std::f32::consts::TAU,
+                ),
+            ],
+            [
+                c(self.specular_factor, 0., 1.),
+                c(self.specular_color[0], 0., 1.),
+                c(self.specular_color[1], 0., 1.),
+                c(self.specular_color[2], 0., 1.),
+            ],
+            [
+                c(self.iridescence, 0., 1.),
+                c(self.iridescence_ior, 1., 2.5),
+                c(self.iridescence_thickness, 0., 1e4),
+                0.0,
+            ],
+            [c(self.iridescence_thickness_min, 0., 1e4), 0.0, 0.0, 0.0],
+            [
+                // 漫透射：x = factor，yzw = 颜色因子。缺省 (0, 1, 1, 1)
+                // → 不参与混合，旧资产逐像素一致。
+                c(self.diffuse_transmission, 0., 1.),
+                c(self.diffuse_transmission_color[0], 0., 1.),
+                c(self.diffuse_transmission_color[1], 0., 1.),
+                c(self.diffuse_transmission_color[2], 0., 1.),
+            ],
+        )
+    }
+}

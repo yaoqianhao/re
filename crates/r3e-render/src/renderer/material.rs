@@ -441,13 +441,31 @@ impl MaterialCache {
             TextureColorSpace::Normal,
             self.flat_normal.clone(),
         );
+        // KHR_materials_diffuse_transmission 的两张图：强度图取 A 通道（线性数据图），
+        // 颜色图取 RGB（sRGB 颜色图，GPU 侧解码到线性）。
+        let (ext_dt_view, ext_dt_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_diffuse_transmission_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
+        let (ext_dt_col_view, ext_dt_col_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_diffuse_transmission_color_texture,
+            library,
+            TextureColorSpace::Srgb,
+            self.white.clone(),
+        );
         // 扩展贴图挂载标志：12 个槽位按 VariantKey 的 bit 序排列
         // （0..3 = transmission/thickness/anisotropy/clearcoat，
         //  4..7 = specular/specularColor/sheenColor/sheenRoughness，
         //  8..11 = iridescence/iridescenceThickness/clearcoatRoughness/clearcoatNormal）。
         // 着色器只认它来决定是否采样，所以「没图」必须写 0（否则会去采样我们垫的白图）。
         let f = |b: bool| if b { 1.0_f32 } else { 0.0 };
-        let ext_flags: [f32; 12] = [
+        let ext_flags: [f32; 14] = [
             f(ext_trans_flag),
             f(ext_thick_flag),
             f(ext_aniso_flag),
@@ -460,10 +478,13 @@ impl MaterialCache {
             f(ext_iridt_flag),
             f(ext_cc_r_flag),
             f(ext_cc_n_flag),
+            f(ext_dt_flag),
+            f(ext_dt_col_flag),
         ];
         let ext_map_flags = [ext_flags[0], ext_flags[1], ext_flags[2], ext_flags[3]];
         let ext_map_flags2 = [ext_flags[4], ext_flags[5], ext_flags[6], ext_flags[7]];
         let ext_map_flags3 = [ext_flags[8], ext_flags[9], ext_flags[10], ext_flags[11]];
+        let ext_map_flags4 = [ext_flags[12], ext_flags[13], 0.0, 0.0];
         // 变体 key：只有扩展贴图真的挂上才建变体；无扩展走主 layout（零迁移）。
         let variant_key = crate::shader_variants::VariantKey::new(
             ext_flags,
@@ -475,6 +496,14 @@ impl MaterialCache {
             },
             false, // planar 由场景级 RTT 决定，扩展贴图材质暂不与 planar 同时变体化
         );
+        // B1：漫透射的 fs 算法位。判据是**因子 > 0**，与贴图槽位无关 ——
+        // 因子可以一张图都不挂，那种材质同样要三段算法。
+        // 取「场景材质覆盖 > 资产导入」的同一优先级，与下面 `extras` 的口径一致。
+        let dt_fs = scene_material
+            .map(|m| m.pbr_extras().7[0])
+            .unwrap_or(data.pbr_extras.diffuse_transmission)
+            > 0.0;
+        let variant_key = variant_key.with_diffuse_transmission_fs(dt_fs);
         let is_variant = variant_key.needs_variant();
         let maps = PbrMapFlags {
             normal: normal_map,
@@ -559,6 +588,7 @@ impl MaterialCache {
         uniform.ext_map_flags = ext_map_flags;
         uniform.ext_map_flags2 = ext_map_flags2;
         uniform.ext_map_flags3 = ext_map_flags3;
+        uniform.ext_map_flags4 = ext_map_flags4;
         // PBR-5~8：扩展参数优先取场景材质 key（场景 JSON 的 materials[].extras），
         // 否则回退到资产导入得到的 MaterialData.pbr_extras（glTF KHR_materials_*）。
         // 两条路径都缺省中性，旧资产逐字节一致。
@@ -576,6 +606,8 @@ impl MaterialCache {
         uniform.pbr_extras6 = extras.5;
         // 薄膜厚度下界（mix 的第一端）。缺省 100nm，只有厚度图存在时才参与。
         uniform.pbr_extras7 = extras.6;
+        // 漫透射：x = factor，yzw = 颜色因子（第 8 组）。缺省 [0,1,1,1] 零迁移。
+        uniform.diffuse_transmission = extras.7;
         // 阶段 P0：KHR_materials_unlit。占用 `pbr_extras6.w`（该 vec4 原来只用到
         // x/y/z 三个分量，w 是保留位）。shader 据此跳过全部光照直接吐 albedo。
         uniform.pbr_extras6[3] = if data.unlit { 1.0 } else { extras.5[3] };
@@ -608,118 +640,41 @@ impl MaterialCache {
         } else {
             (&self.layout, (0..=14).collect())
         };
+        // 每个纹理一行：用 `tex_entry` / `sampler_binding` 而不是逐条展开
+        // `BindGroupEntry { .. }` —— 28 个槽位展开写要一百多行（本文件贴着 800 行门禁）。
+        // binding 号必须与 `MaterialUniform` 的字段顺序、`material_layout` 的上限一致。
         let all_entries = [
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: buffer.as_entire_binding(),
             },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::Sampler(&self.sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(&normal_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::TextureView(&roughness_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: wgpu::BindingResource::TextureView(&occlusion_view),
-            },
-            // 扩展二十三：探针立方体。没有探针时是兜底黑图，不影响画面。
-            wgpu::BindGroupEntry {
-                binding: 6,
-                resource: wgpu::BindingResource::TextureView(&self.env_cube),
-            },
-            // 扩展 S4-A：自发光贴图 + 平铺采样器
-            wgpu::BindGroupEntry {
-                binding: 7,
-                resource: wgpu::BindingResource::TextureView(&emissive_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 8,
-                resource: wgpu::BindingResource::Sampler(&self.repeat_sampler),
-            },
-            // G4-P1：局部探针 cube array。
-            wgpu::BindGroupEntry {
-                binding: 9,
-                resource: wgpu::BindingResource::TextureView(&self.env_cube_array),
-            },
-            // G4-P3：4 张平面反射 RTT。
-            wgpu::BindGroupEntry {
-                binding: 10,
-                resource: wgpu::BindingResource::TextureView(&self.planar_views[0]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 11,
-                resource: wgpu::BindingResource::TextureView(&self.planar_views[1]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 12,
-                resource: wgpu::BindingResource::TextureView(&self.planar_views[2]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 13,
-                resource: wgpu::BindingResource::TextureView(&self.planar_views[3]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 14,
-                resource: wgpu::BindingResource::TextureView(&ext_trans_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 15,
-                resource: wgpu::BindingResource::TextureView(&ext_thick_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 16,
-                resource: wgpu::BindingResource::TextureView(&ext_aniso_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 17,
-                resource: wgpu::BindingResource::TextureView(&ext_clear_view),
-            },
-            // P1-B：specular / sheen / iridescence 六张图（成对贴图在真实资产里
-            // 常常指向不同 image，所以每张各占一个 binding）。
-            wgpu::BindGroupEntry {
-                binding: 18,
-                resource: wgpu::BindingResource::TextureView(&ext_spec_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 19,
-                resource: wgpu::BindingResource::TextureView(&ext_spec_col_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 20,
-                resource: wgpu::BindingResource::TextureView(&ext_sheen_col_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 21,
-                resource: wgpu::BindingResource::TextureView(&ext_sheen_r_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 22,
-                resource: wgpu::BindingResource::TextureView(&ext_irid_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 23,
-                resource: wgpu::BindingResource::TextureView(&ext_iridt_view),
-            },
-            // clearcoat 的两张附加贴图（粗糙度 / 清漆层法线）。
-            wgpu::BindGroupEntry {
-                binding: 24,
-                resource: wgpu::BindingResource::TextureView(&ext_cc_r_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 25,
-                resource: wgpu::BindingResource::TextureView(&ext_cc_n_view),
-            },
+            tex_entry(1, &view),
+            sampler_binding(2, &self.sampler),
+            tex_entry(3, &normal_view),
+            tex_entry(4, &roughness_view),
+            tex_entry(5, &occlusion_view),
+            tex_entry(6, &self.env_cube),
+            tex_entry(7, &emissive_view),
+            sampler_binding(8, &self.repeat_sampler),
+            tex_entry(9, &self.env_cube_array),
+            tex_entry(10, &self.planar_views[0]),
+            tex_entry(11, &self.planar_views[1]),
+            tex_entry(12, &self.planar_views[2]),
+            tex_entry(13, &self.planar_views[3]),
+            tex_entry(14, &ext_trans_view),
+            tex_entry(15, &ext_thick_view),
+            tex_entry(16, &ext_aniso_view),
+            tex_entry(17, &ext_clear_view),
+            tex_entry(18, &ext_spec_view),
+            tex_entry(19, &ext_spec_col_view),
+            tex_entry(20, &ext_sheen_col_view),
+            tex_entry(21, &ext_sheen_r_view),
+            tex_entry(22, &ext_irid_view),
+            tex_entry(23, &ext_iridt_view),
+            tex_entry(24, &ext_cc_r_view),
+            tex_entry(25, &ext_cc_n_view),
+            tex_entry(26, &ext_dt_view),
+            tex_entry(27, &ext_dt_col_view),
         ];
         // 只保留该变体 layout 声明的 binding（无扩展时 active_bindings=0..=14，
         // 15/16/17 被过滤掉，行为与改造前完全一致）。
@@ -793,5 +748,21 @@ impl MaterialCache {
             Some(view) => (view, true),
             None => (placeholder, false),
         }
+    }
+}
+
+/// 一条纹理 binding。仅为了把 bind group 的构造压成一行一条。
+fn tex_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    }
+}
+
+/// 一条 sampler binding。
+fn sampler_binding(binding: u32, sampler: &wgpu::Sampler) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::Sampler(sampler),
     }
 }

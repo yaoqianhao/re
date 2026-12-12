@@ -118,6 +118,8 @@ pub(super) fn import_materials(
             ext_sheen_roughness_texture: None,
             ext_iridescence_texture: None,
             ext_iridescence_thickness_texture: None,
+            ext_diffuse_transmission_texture: None,
+            ext_diffuse_transmission_color_texture: None,
         };
 
         // glTF 的贴图槽位是显式字段（不像 FBX 靠槽名猜），逐个登记即可。
@@ -434,6 +436,32 @@ pub(super) fn import_materials(
             slot_transform_of_json(iridescence, "iridescenceTexture");
         info.slot_uv[r3e_core::UV_SLOT_IRIDESCENCE_THICKNESS] =
             slot_transform_of_json(iridescence, "iridescenceThicknessTexture");
+        // KHR_materials_diffuse_transmission：两张贴图各自可挂，语义不同 ——
+        // 强度图取 **A 通道**（不是 .r），颜色图取 RGB。gltf 1.4 没有这两项的
+        // typed API，只能读扩展原始 JSON。
+        let dt = material.extension_value("KHR_materials_diffuse_transmission");
+        info.ext_diffuse_transmission_texture = ext_texture_by_json(
+            document,
+            dt,
+            "diffuseTransmissionTexture",
+            &mut textures,
+            &mut decoded,
+            buffers,
+            base_dir,
+        );
+        info.ext_diffuse_transmission_color_texture = ext_texture_by_json(
+            document,
+            dt,
+            "diffuseTransmissionColorTexture",
+            &mut textures,
+            &mut decoded,
+            buffers,
+            base_dir,
+        );
+        info.slot_uv[r3e_core::UV_SLOT_DIFFUSE_TRANSMISSION] =
+            slot_transform_of_json(dt, "diffuseTransmissionTexture");
+        info.slot_uv[r3e_core::UV_SLOT_DIFFUSE_TRANSMISSION_COLOR] =
+            slot_transform_of_json(dt, "diffuseTransmissionColorTexture");
         // AO 合并：register_texture 按 image_index 去重，ORM 合并图被两个槽位引用时
         // roughness 与 occlusion 会得到相同下标 → shader 可复用那次采样读 R 通道。
         info.ao_is_packed = match (info.roughness_texture, info.occlusion_texture) {

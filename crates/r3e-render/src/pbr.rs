@@ -20,7 +20,7 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 pub use crate::pbr_pack::{pack_channels, pack_channels_with_base};
 
 /// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关 + uv 缩放 + alpha 裁剪
-/// + 换边 + 12 通道动态表 + 12 槽触发时刻 + 逐槽位 UV 变换。1072 字节，16 字节对齐。
+/// + 换边 + 12 通道动态表 + 12 槽触发时刻 + 逐槽位 UV 变换。1168 字节，16 字节对齐。
 ///
 /// 布局必须与 `shader.wgsl` 的 `Material` 结构逐字段一致：
 ///
@@ -37,18 +37,17 @@ pub use crate::pbr_pack::{pack_channels, pack_channels_with_base};
 ///     triggers:   array<vec4<f32>, 3>,  // offset 304  D5 一次性触发时刻（12 f32）
 ///     uv_transform: vec4<f32>,         // offset 352  G2 uv 变换（offset.xy + rotation）
 ///     // … pbr_extras ~ pbr_extras7 / ext_map_flags 在 368..496
-///     // ext_map_flags2 496、ext_map_flags3 512
-///     tex_uv:     array<vec4<f32>, 34>, // offset 528  KHR_texture_transform 逐槽位变换
+///     // ext_map_flags2 496、ext_map_flags3 512、diffuse_transmission 528、flags4 544
+///     tex_uv:     array<vec4<f32>, 38>, // offset 560  KHR_texture_transform 逐槽位变换
 /// };
 /// ```
 ///
-/// 总长 528 + 544 = 1072 字节。`tex_uv` **必须留在末尾**：
+/// 总长 560 + 608 = 1168 字节。`tex_uv` **必须留在末尾**：
 /// `renderer/material.rs::ensure` 有三处按固定字节偏移热写
 /// （channels 112 起、triggers 304 起、uv 旋转 360），往中间插字段会让它们写错位，
 /// 而 `tex_uv` 的长度会随 `UV_SLOT_COUNT` 增长。
 ///
-/// 通道表不进 `SceneMaterialKey`：动态值变化不触发 bind group 重建。
-/// D1 阶段通道恒为全零（零迁移）；D2+ 才把 `MaterialAnimations` 打包进来。
+/// 通道表不进 `SceneMaterialKey`（动态值变化不重建 bind group）：D1 恒全零。
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable, PartialEq)]
 pub struct MaterialUniform {
@@ -113,6 +112,10 @@ pub struct MaterialUniform {
     /// 扩展贴图挂载标志（第三组）：xyzw = iridescence / iridescenceThickness /
     /// clearcoatRoughness / clearcoatNormal。
     pub ext_map_flags3: [f32; 4],
+    /// `KHR_materials_diffuse_transmission`：x = 强度因子（0 = 关闭），yzw = 颜色因子。
+    pub diffuse_transmission: [f32; 4],
+    /// 扩展贴图挂载标志（第四组）：xy = diffuseTransmission / diffuseTransmissionColor。
+    pub ext_map_flags4: [f32; 4],
     /// KHR_texture_transform：逐贴图槽位的 UV 仿射变换，每槽位 2 个 vec4。
     ///
     /// `[2s]   = (offset.x, offset.y, rotation, 挂载标志)`
@@ -393,6 +396,8 @@ impl MaterialUniform {
             // P1-B：specular / sheen 与 iridescence 的挂载标志，缺省全 0（不采样）。
             ext_map_flags2: [0.0; 4],
             ext_map_flags3: [0.0; 4],
+            diffuse_transmission: [0.0, 1.0, 1.0, 1.0], // factor 关、颜色白
+            ext_map_flags4: [0.0; 4],
             // KHR_texture_transform：缺省全恒等（挂载标志 0），采样坐标直通。
             // 资产材质由 `with_slot_uv` 在 build_full 之后覆盖。
             tex_uv: Self::identity_slot_uv(),
@@ -553,7 +558,7 @@ pub struct SceneMaterialKey {
     edge_speed_bits: u32,
     /// PBR-5~8 扩展参数（按位存，进身份：不同扩展的材质必须分 bind group）。
     /// 第 7 组是 `pbr_extras7`（薄膜厚度下界），同样进身份。
-    pbr_extras_bits: [[u32; 4]; 7],
+    pbr_extras_bits: [[u32; 4]; 8],
     /// 材质名的 FNV-1a 哈希（D4 补齐 B）。参与身份：动态材质时代，
     /// 名字就是通道状态的身份——两份静态相同但名字不同的材质必须分到
     /// 不同 bind group，否则 runtime 覆盖会写进同一份 buffer 互相覆盖。
@@ -644,7 +649,7 @@ impl SceneMaterialKey {
             edge_softness_bits: decl.edge_softness.to_bits(),
             edge_speed_bits: decl.edge_speed.to_bits(),
             pbr_extras_bits: {
-                let (a, b, c, d, e, f, g) = decl.extras.pack();
+                let (a, b, c, d, e, f, g, h) = decl.extras.pack();
                 [
                     a.map(f32::to_bits),
                     b.map(f32::to_bits),
@@ -653,6 +658,7 @@ impl SceneMaterialKey {
                     e.map(f32::to_bits),
                     f.map(f32::to_bits),
                     g.map(f32::to_bits),
+                    h.map(f32::to_bits),
                 ]
             },
             name_hash: fnv1a_64(decl.name.as_bytes()),
@@ -714,6 +720,8 @@ impl SceneMaterialKey {
             ext_iridescence_thickness_texture: None,
             ext_clearcoat_roughness_texture: None,
             ext_clearcoat_normal_texture: None,
+            ext_diffuse_transmission_texture: None,
+            ext_diffuse_transmission_color_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,
@@ -759,6 +767,7 @@ impl SceneMaterialKey {
             self.pbr_extras_bits[4].map(f32::from_bits),
             self.pbr_extras_bits[5].map(f32::from_bits),
             self.pbr_extras_bits[6].map(f32::from_bits),
+            self.pbr_extras_bits[7].map(f32::from_bits),
         )
     }
 

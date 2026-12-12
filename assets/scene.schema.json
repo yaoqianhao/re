@@ -1780,6 +1780,27 @@
           "format": "float",
           "type": "number"
         },
+        "diffuseTransmission": {
+          "default": 0.0,
+          "description": "KHR_materials_diffuse_transmission：`diffuseTransmissionFactor`（0..1，缺省 0）。\n\n语义是「把表面的漫反射贡献按这个比例换成**背光侧**的漫透射」：\n0 = 完全不透明（旧行为），1 = 漫反射全部走背面辐照。\n与 `KHR_materials_transmission`（镜面透射）互相独立，两者同时存在时\n规范让镜面透射优先（见着色器的 `dt_scale *= 1 - transmissionFactor`）。",
+          "format": "float",
+          "type": "number"
+        },
+        "diffuseTransmissionColor": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "KHR_materials_diffuse_transmission：`diffuseTransmissionColorFactor`（线性 RGB，\n缺省白）。漫透射光被介质染成的颜色 —— 只调制透射项，不影响正面漫反射。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
         "dispersion": {
           "default": 0.0,
           "description": "B 级：色散强度 0..1，RGB 三通道 IOR 偏移量。",

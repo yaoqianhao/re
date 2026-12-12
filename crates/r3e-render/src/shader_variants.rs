@@ -42,13 +42,14 @@ use std::fmt;
 
 /// 一个变体的完整 key：决定哪些纹理 binding 出现在该变体的 shader + layout 中。
 ///
-/// 位布局（17 bit）：
-/// - bit 0..11：扩展贴图，顺序与 `MaterialUniform::ext_map_flags{,2,3}` 一致
+/// 位布局（19 bit）：
+/// - bit 0..13：扩展贴图，顺序与 `MaterialUniform::ext_map_flags{,2,3,4}` 一致
 ///   （transmission / thickness / anisotropy / clearcoat / specular /
 ///   specularColor / sheenColor / sheenRoughness / iridescence / iridescenceThickness /
-///   clearcoatRoughness / clearcoatNormal）
-/// - bit 12..15：基础贴图 normal / roughness / occlusion / emissive
-/// - bit 16：planar 反射（4 张 RTT 作为一个整体开关）
+///   clearcoatRoughness / clearcoatNormal / diffuseTransmission /
+///   diffuseTransmissionColor）
+/// - bit 14..17：基础贴图 normal / roughness / occlusion / emissive
+/// - bit 18：planar 反射（4 张 RTT 作为一个整体开关）
 ///
 /// 为什么基础贴图也进 key：wgpu 的 `max_sampled_textures_per_shader_stage=16`
 /// 按 bind group layout 的 texture binding 数计（`wgpu-core binding_model.rs`），
@@ -71,29 +72,44 @@ impl VariantKey {
     pub(crate) const IRIDESCENCE_THICKNESS: u32 = 1 << 9;
     pub(crate) const CLEARCOAT_ROUGHNESS: u32 = 1 << 10;
     pub(crate) const CLEARCOAT_NORMAL: u32 = 1 << 11;
+    /// B1：`diffuseTransmissionTexture`（`.a` 乘因子）。
+    pub(crate) const DIFFUSE_TRANSMISSION: u32 = 1 << 12;
+    /// B1：`diffuseTransmissionColorTexture`（`.rgb` 乘颜色因子）。
+    pub(crate) const DIFFUSE_TRANSMISSION_COLOR: u32 = 1 << 13;
 
-    /// 扩展贴图位的掩码（bit 0..11）。
-    pub(crate) const EXT_MASK: u32 = 0x0fff;
+    /// B1：**漫透射的 fs 算法位**，与上面两位的「贴图槽」语义不同。
+    ///
+    /// 上两位回答「有没有挂这张图」，这一位回答「这个变体要不要漫透射算法」，
+    /// 由材质的 `diffuseTransmissionFactor > 0` 决定 —— 因子可以不带任何贴图，
+    /// 那时也必须注入三段算法，否则扩展形同未接入。
+    ///
+    /// 它**不占 sampler 预算**、不进 [`EXT_SLOTS`]、也不进 `DEGRADE_ORDER`：
+    /// 没有可降级的槽位，降级它等于悄悄关掉功能。放在 `EXT_MASK` 之外
+    /// （bit 19），因此 `material_bindings` / 声明裁剪都不受影响。
+    pub(crate) const DIFFUSE_TRANSMISSION_FS: u32 = 1 << 19;
 
-    // 基础贴图位（bit 12..15）
-    pub(crate) const NORMAL_MAP: u32 = 1 << 12;
-    pub(crate) const ROUGHNESS_MAP: u32 = 1 << 13;
-    pub(crate) const OCCLUSION_MAP: u32 = 1 << 14;
-    pub(crate) const EMISSIVE_MAP: u32 = 1 << 15;
+    /// 扩展贴图位的掩码（bit 0..13）。
+    pub(crate) const EXT_MASK: u32 = 0x3fff;
 
-    // planar 反射（bit 16，4 张 RTT 整体）
-    pub(crate) const PLANAR: u32 = 1 << 16;
+    // 基础贴图位（bit 14..17）
+    pub(crate) const NORMAL_MAP: u32 = 1 << 14;
+    pub(crate) const ROUGHNESS_MAP: u32 = 1 << 15;
+    pub(crate) const OCCLUSION_MAP: u32 = 1 << 16;
+    pub(crate) const EMISSIVE_MAP: u32 = 1 << 17;
 
-    /// 全部位的掩码（17 bit）。只在测试里用来构造「全开」key，生产路径不需要。
+    // planar 反射（bit 18，4 张 RTT 整体）
+    pub(crate) const PLANAR: u32 = 1 << 18;
+
+    /// 全部位的掩码（19 bit）。只在测试里用来构造「全开」key，生产路径不需要。
     #[cfg(test)]
-    pub(crate) const ALL_BITS: u32 = 0x1ffff;
+    pub(crate) const ALL_BITS: u32 = 0xfffff;
 
     // 注：t_env_cube / t_env_cube_array 在 shader 里由 probe_meta.x 互斥选择，
     // 但两者都常驻声明。理论上可各裁一份腾 1 槽，但裁剪需同步改 probe_specular
     // 的分支条件（易引入微妙 bug），暂不纳入变体 key。
 
     /// 从材质的扩展 flags（12 分量）+ 基础贴图 flags + planar 开关构造。
-    pub(crate) fn new(ext_flags: [f32; 12], base_maps: BaseMapFlags, planar: bool) -> Self {
+    pub(crate) fn new(ext_flags: [f32; 14], base_maps: BaseMapFlags, planar: bool) -> Self {
         let mut bits = 0u32;
         for (i, flag) in ext_flags.iter().enumerate() {
             if *flag > 0.5 {
@@ -145,7 +161,7 @@ impl VariantKey {
     }
 
     /// 超预算时的降级顺序（越靠前越先被放弃）。
-    const DEGRADE_ORDER: [u32; 13] = [
+    const DEGRADE_ORDER: [u32; 15] = [
         Self::PLANAR,
         Self::IRIDESCENCE_THICKNESS,
         Self::CLEARCOAT_NORMAL,
@@ -157,9 +173,40 @@ impl VariantKey {
         Self::SPECULAR,
         Self::ANISOTROPY,
         Self::CLEARCOAT,
+        // 漫透射的两张图：先丢颜色（退化为白色透射，形状还在），
+        // 再丢强度图（因子退回标量）。两者都晚于 clearcoat 才丢 ——
+        // 它们是「材质类别级」的观感（半透的窗帘/灯罩），不是锦上添花。
+        Self::DIFFUSE_TRANSMISSION_COLOR,
+        Self::DIFFUSE_TRANSMISSION,
         Self::OCCLUSION_MAP,
         Self::EMISSIVE_MAP,
     ];
+
+    /// 追加「要漫透射算法」这一位。
+    ///
+    /// 放在 [`VariantKey::new`] **之后**加，而不是塞进它的参数表：这一位不参与
+    /// 采样器预算收敛（没有 binding），先收敛再加与「先加再收敛」等价，
+    /// 而后者会改动 `new` 的签名与全部既有调用点。
+    pub(crate) fn with_diffuse_transmission_fs(self, on: bool) -> Self {
+        if on {
+            Self(self.0 | Self::DIFFUSE_TRANSMISSION_FS)
+        } else {
+            self
+        }
+    }
+
+    /// 该变体是否**涉及**漫透射：算法位、或两张贴图任意一位。
+    ///
+    /// `pipeline` 侧用它决定「双面材质要不要保留双面」。三位置位与否都要算进来：
+    /// 样本里存在 `factor = 0` 但挂了强度图的材质（`DiffuseTransmissionTest`
+    /// 的 0.0 列），它们没有算法位、却仍然是该扩展的材质。
+    pub(crate) fn has_diffuse_transmission(self) -> bool {
+        self.0
+            & (Self::DIFFUSE_TRANSMISSION_FS
+                | Self::DIFFUSE_TRANSMISSION
+                | Self::DIFFUSE_TRANSMISSION_COLOR)
+            != 0
+    }
 
     pub(crate) fn bits(self) -> u32 {
         self.0
@@ -176,12 +223,13 @@ impl VariantKey {
     /// 其余扩展贴图（bit 1..11）才走变体。
     pub(crate) fn needs_variant(self) -> bool {
         self.0 & (Self::EXT_MASK & !Self::TRANSMISSION) != 0
+            || self.has(Self::DIFFUSE_TRANSMISSION_FS)
     }
 }
 
 impl fmt::Debug for VariantKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "VariantKey({:017b})", self.0)
+        write!(f, "VariantKey({:020b})", self.0)
     }
 }
 
@@ -214,7 +262,68 @@ pub(crate) fn generate_variant(key: VariantKey) -> String {
     // 3. 为三类新扩展贴图注入采样（transmission 已存在于主文件）。
     src = inject_ext_sampling(&src, key);
 
+    // 4. 漫透射的三段算法：整段只在「因子 > 0」的变体里出现，
+    //    主文件一行都没有（零迁移的**唯一**可靠做法，见 §模块文档）。
+    src = inject_diffuse_transmission(&src, key);
+
     src
+}
+
+/// 把 `KHR_materials_diffuse_transmission` 的三段算法注入变体源码。
+///
+/// 三处落点与 `glTF-Sample-Renderer` 一一对应：
+///
+/// 1. `pbr.frag:522-535` 正面让位 —— `l_diffuse ×= (1 - factor)`；
+/// 2. `pbr.frag:369-377` IBL —— `mix(irr(n)·albedo, irr(-n)·colorFactor, factor)`；
+/// 3. `pbr.frag:522-535` 直接光的背面 BtDF，再按 `pbr.frag:637-644` 与
+///    镜面透射互斥（同挂时镜面优先，漫透射乘 `1 - transmissionFactor`）。
+///
+/// 为什么不在主文件里写成 `if dt_factor > 0.0`：fs 里多出一段算术，驱动的
+/// 指令重排会让**不含该扩展**的资产也出现 1 LSB 差（实测 2/921600 像素），
+/// 破坏「默认像素零迁移」。变体路径下主文件逐字节不动，这个保证由构造成立。
+fn inject_diffuse_transmission(src: &str, key: VariantKey) -> String {
+    if !key.has(VariantKey::DIFFUSE_TRANSMISSION_FS) {
+        return src.to_string();
+    }
+    let mut s = src.to_string();
+    // 1) 正面漫反射让位。放在 sheen 累加之前 —— sheen 是独立的叶，不该被透射吃掉。
+    s = s.replace(
+        "    var diffuse = kd * albedo / PI;\n",
+        "    var diffuse = kd * albedo / PI;\n    \
+         // 正面漫反射按 (1 - factor) 让出一部分能量给背面（`pbr.frag:523`）。\n    \
+         diffuse = diffuse * (1.0 - clamp(dt_factor, 0.0, 1.0));\n",
+    );
+    // 2) IBL：正面辐照换成背面辐照，再按 factor 混合。
+    //    背面辐照是解析 SH（`env_irradiance`），没有额外采样。
+    s = s.replace(
+        "        let diffuse_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;\n",
+        "        // 参考实现取 `getDiffuseLight(-n) * colorFactor`，本仓的漫反射项比它\n        \
+         // 多乘 `(1 - metallic) / PI`（能量归一），透射项按同一形式写才同量纲。\n        \
+         let front_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;\n        \
+         let dt_ibl = dt_color * (1.0 - metallic) * env_irradiance(-n) * diffuse_shape / PI;\n        \
+         let diffuse_ibl = mix(front_ibl, dt_ibl, clamp(dt_factor, 0.0, 1.0));\n",
+    );
+    // 3) 直接光的背面 BtDF。`-n` 就是「光穿过表面」的方向，写成 `n` 会
+    //    变成和正面漫反射同向，物理上等于什么都没做。
+    s = s.replace(
+        "    let lit = (diffuse + specular) * radiance * ndl * shadow\n",
+        "    // 光从背面来时（`dot(n, l) < 0`）主漫反射已经是 0，只能靠 BtDF 透过来。\n    \
+         var dt_btdf = vec3<f32>(0.0);\n    \
+         if dt_factor > 0.0 {\n        \
+         let back_ndl = clamp(dot(-n, l), 0.0, 1.0);\n        \
+         // 参考实现：`lightIntensity * diffuseNdotL * BRDF_lambertian(colorFactor)`。\n        \
+         // 阴影项参考实现没有（它没有阴影系统），本仓统一让直接光受影。\n        \
+         let btdf = kd * dt_color / PI * radiance * back_ndl * shadow;\n        \
+         // 镜面透射优先：两者同挂时漫透射乘 (1 - transmissionFactor)。\n        \
+         let dt_scale = clamp(dt_factor, 0.0, 1.0) * (1.0 - transmission_strength);\n        \
+         // 透射光从正面射出，受**正面透射率**约束而不是反射菲涅尔\n        \
+         // （`pbr.frag:630-635`）：正对背光时反射菲涅尔趋近 1，会把透射抹成 0。\n        \
+         let transmittance = vec3<f32>(1.0) - fresnel_schlick(ndv, dielectric_f0);\n        \
+         dt_btdf = btdf * dt_scale * transmittance;\n    \
+         }\n\n    \
+         let lit = (diffuse + specular) * radiance * ndl * shadow + dt_btdf\n",
+    );
+    s
 }
 
 /// group1 可用的 sampled texture 上限。
@@ -248,6 +357,16 @@ const EXT_SLOTS: &[(u32, u32, &str)] = &[
         "t_ext_clearcoat_roughness",
     ),
     (VariantKey::CLEARCOAT_NORMAL, 25, "t_ext_clearcoat_normal"),
+    (
+        VariantKey::DIFFUSE_TRANSMISSION,
+        26,
+        "t_ext_diffuse_transmission",
+    ),
+    (
+        VariantKey::DIFFUSE_TRANSMISSION_COLOR,
+        27,
+        "t_ext_diffuse_transmission_color",
+    ),
 ];
 
 /// 变体应保留的 material group1 binding 号（升序）。
@@ -528,6 +647,27 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
             "let cc_r_tex = textureSample(t_ext_clearcoat_roughness, s_base_color, \
              slot_uv(in.uv, UV_SLOT_CLEARCOAT_ROUGHNESS)).g;\n        \
              let cc_r = clamp(u_material.pbr_extras.y * cc_r_tex, 0.07, 1.0);",
+        );
+    }
+    // KHR_materials_diffuse_transmission：两张图各自独立，一个材质可能只挂其中一张。
+    //
+    // 强度图取 **A 通道**（`material_info.glsl:366` 是 `.a`，不是常见的 `.r`），
+    // 颜色图取 RGB。两者都只在 factor 那两行上做乘，不动光照结构 ——
+    // 这样 `dt_factor = 0` 时「挂了图但因子为 0」仍然是关闭状态。
+    if key.has(VariantKey::DIFFUSE_TRANSMISSION) {
+        s = s.replace(
+            "let dt_factor = u_material.diffuse_transmission.x;",
+            "let dt_tex = textureSample(t_ext_diffuse_transmission, s_base_color, \
+             slot_uv(in.uv, UV_SLOT_DIFFUSE_TRANSMISSION)).a;\n    \
+             let dt_factor = clamp(u_material.diffuse_transmission.x * dt_tex, 0.0, 1.0);",
+        );
+    }
+    if key.has(VariantKey::DIFFUSE_TRANSMISSION_COLOR) {
+        s = s.replace(
+            "let dt_color = u_material.diffuse_transmission.yzw;",
+            "let dt_col_tex = textureSample(t_ext_diffuse_transmission_color, s_base_color, \
+             slot_uv(in.uv, UV_SLOT_DIFFUSE_TRANSMISSION_COLOR)).rgb;\n    \
+             let dt_color = u_material.diffuse_transmission.yzw * dt_col_tex;",
         );
     }
     if key.has(VariantKey::CLEARCOAT_NORMAL) {

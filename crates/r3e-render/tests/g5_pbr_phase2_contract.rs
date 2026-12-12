@@ -2,6 +2,8 @@
 
 const SHADER: &str = include_str!("../src/shader.wgsl");
 const CORE_SM: &str = include_str!("../../r3e-core/src/scene_material.rs");
+// B1 起 `PbrExtras` 本体拆到独立文件（scene_material.rs 顶着 800 行门禁）。
+const CORE_PBR: &str = include_str!("../../r3e-core/src/pbr_extras.rs");
 const PBR: &str = include_str!("../src/pbr.rs");
 const MAT: &str = include_str!("../src/renderer/material.rs");
 
@@ -19,12 +21,13 @@ fn g5_pbr_phase2_shader_validates() {
 
 #[test]
 fn g5_pbr_phase2_data_model() {
-    assert!(CORE_SM.contains("pub struct PbrExtras"));
+    assert!(CORE_SM.contains("pub use crate::pbr_extras::{PbrExtras, PbrExtrasPacked};"));
     assert!(CORE_SM.contains("pub extras: PbrExtras"));
-    assert!(CORE_SM.contains("pub fn is_neutral"));
-    assert!(CORE_SM.contains("pub fn pack"));
+    assert!(CORE_PBR.contains("pub struct PbrExtras"));
+    assert!(CORE_PBR.contains("pub fn is_neutral"));
+    assert!(CORE_PBR.contains("pub fn pack"));
     // 场景材质键携带扩展参数（按位，进身份）。
-    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 7]"));
+    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 8]"));
     assert!(PBR.contains("self.pbr_extras_bits == other.pbr_extras_bits"));
     assert!(PBR.contains("self.pbr_extras_bits.hash(state)"));
     // uniform 里六个扩展 vec4（阶段 B 扩到 pbr_extras5/6）+ 扩展贴图挂载标志三组 + 30 个 UV 槽位 vec4，总长 992。
@@ -43,7 +46,7 @@ fn g5_pbr_phase2_data_model() {
 #[test]
 fn g5_pbr_phase2_zero_migration() {
     // PbrExtras 缺省 ior=1.5，其余全 0；is_neutral 跳过序列化。
-    assert!(CORE_SM.contains("ior: 1.5"));
+    assert!(CORE_PBR.contains("ior: 1.5"));
     assert!(CORE_SM.contains("skip_serializing_if = \"PbrExtras::is_neutral\""));
     // shader 每项都有 uniform 守卫。
     for gate in [

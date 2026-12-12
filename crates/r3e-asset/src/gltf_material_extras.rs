@@ -44,6 +44,30 @@ pub(crate) fn apply_phase_b_extras(material: &gltf::Material<'_>, e: &mut PbrExt
             }
         }
     }
+    // KHR_materials_diffuse_transmission：一个强度标量 + 一个线性颜色因子。
+    // 两张贴图在 `gltf_material.rs` 里注册；这里只管标量。
+    if let Some(dt) = material.extension_value("KHR_materials_diffuse_transmission") {
+        if let Some(v) = num(Some(dt), "diffuseTransmissionFactor") {
+            e.diffuse_transmission = v.clamp(0.0, 1.0);
+        }
+        if let Some(c) = dt
+            .get("diffuseTransmissionColorFactor")
+            .and_then(|x| x.as_array())
+        {
+            let arr: Vec<f32> = c
+                .iter()
+                .filter_map(|x| x.as_f64())
+                .map(|x| x as f32)
+                .collect();
+            if arr.len() == 3 {
+                e.diffuse_transmission_color = [
+                    arr[0].clamp(0., 1.),
+                    arr[1].clamp(0., 1.),
+                    arr[2].clamp(0., 1.),
+                ];
+            }
+        }
+    }
     if let Some(ir) = material.extension_value("KHR_materials_iridescence") {
         if let Some(v) = num(Some(ir), "iridescenceFactor") {
             e.iridescence = v.clamp(0.0, 1.0);

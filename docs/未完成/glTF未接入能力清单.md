@@ -343,7 +343,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~`KHR_draco_mesh_compression`~~ | 18 | 18 | 18 | **已完成（P0）**：16/16 个 `glTF-Draco/` 变体导入通过，见 §P0（另 2 个是 `KTX-*-Draco` 混压变体，见 §A-2） | `gltf_draco.rs` + `draco-oxide-decoder`（纯 Rust） |
 | `KHR_materials_variants` | 22 | 7 | 0 | 材质变体切换不可用，只显示默认变体 | 全仓 0 命中（本仓 `variants` 指地形 patch，非此扩展） |
 | ~~`KHR_materials_unlit`~~ | 12 | 6 | 3 | **已完成（P0）**：走 `pbr_extras6.w` 短路光照，见 §P0 | `gltf_material.rs` → `shader.wgsl` |
-| `KHR_materials_diffuse_transmission` | 9 | 5 | 0 | 叶片/纸/布料透光全无，植物类资产看着像塑料；**33 处 `diffuseTransmissionTexture` + 31 处 `diffuseTransmissionColorTexture`（含 4 个模型带贴图）** | 全仓 0 命中 |
+| ~~`KHR_materials_diffuse_transmission`~~ | 9 | 5 | 0 | **已完成（B1，2026-12-12）**：漫反射按 factor 换成背光侧辐照 + 背面 BtDF，两张图各占独立槽位。5 个模型（`DiffuseTransmissionPlant` / `Teacup` / `Test` / `MandarinOrange` / `AnimationPointerUVs`）的透光观感随之生效，详见 §A-5 | `pbr_extras.rs` + `gltf_material*.rs` + `shader.wgsl` + `shader_variants.rs` |
 | `KHR_materials_scatter` | 8 | 4 | 0 | 次表面散射（蜡、皮肤、大理石）无 | 全仓 0 命中 |
 | `KHR_node_visibility` | 6 | 3 | 2 | 节点级显隐不生效；**`CubeVisibility` / `LightVisibility` 把它写进 required**，被隐藏的节点照样渲染（详见 §A-3） | 全仓 0 命中 |
 | `KHR_materials_retroreflection` | 2 | 1 | 0 | 反光材料（路标、反光条）无 | 仅 `shader.wgsl:1106` 一句注释提到 Disney/Burley 漫反射的 retroreflection（`grep retroreflection` 可定位），与扩展无关 |
@@ -438,6 +438,105 @@ R1 像素结论可依托**，验收只能是自建夹具 —— 任何「样本�
 
 ---
 
+## A-5. B1：`KHR_materials_diffuse_transmission`（2026-12-12）
+
+### 算法（逐句对齐 `glTF-Sample-Renderer`）
+
+| 出处 | 参考实现 | 本仓 |
+|---|---|---|
+| `material_info.glsl:358-374` | `factor *= texture(...).a`；`color *= texture(...).rgb` | 同（贴图变体把 `dt_factor` / `dt_color` 两行换成乘贴图通道的版本）。**强度取 A 通道**，不是常见的 `.r` |
+| `pbr.frag:369-377` | `diffuseIBL = getDiffuseLight(-n) * color`；`f_diffuse = mix(f_diffuse, 它, factor)` | `diffuse_ibl = mix(albedo·irr(n), dt_color·irr(-n), factor)`，同样乘 `(1-metallic)·shape/PI` 保持本仓能量口径 |
+| `pbr.frag:523-535` | `l_diffuse *= (1-factor)`；`dot(n,l)<0` 时补 `l_diffuse_btdf = L·clampedDot(-n,l)·lambert(color)` | `diffuse *= (1-factor)`（在 sheen 累加**之前**）；`btdf = kd·dt_color/PI·L·clampedDot(-n,l)·shadow` |
+| `pbr.frag:630-644` | `transmittance = 1 - F(f0·specularWeight, ndv)`；`dtScale = factor * (1 - transmissionFactor)` | 同。`transmission_strength` 从 IBL 块内提到块外（采样点未动），只用于这条互斥 |
+| 参考实现**没有** | 阴影项 | BtDF 也乘 `shadow`：本仓有阴影系统，背光透射穿过挡光物比不做更假 |
+
+### 与上一轮五项扩展的口径差别
+
+这一项**有样本**（5 个模型、9 个变体），所以能跑 R1 像素回归 —— 与
+`KHR_interactivity` / `physics` 那五项（样本 0 命中、只能靠夹具）不同。
+样本里 `DiffuseTransmissionTest` 是一张 5×4 对照矩阵（因子 0/.25/.5/.75/1 × 白/红/强度图/颜色图），
+正好把「因子中档」「颜色因子」「两张图各自独立」三件事分开验。
+
+### 落点
+
+- `r3e-core`：`pbr_extras.rs`（本轮新文件，`PbrExtras` 从 `scene_material.rs` 拆出）、
+  `uv_transform.rs`（槽位 17 → 19）、`mesh.rs`（两张贴图槽）
+- `r3e-asset`：`gltf_material_extras.rs`（两个标量）、`gltf_material.rs`（两张图 + 逐槽 UV）
+- `r3e-render`：`pbr.rs`（uniform 1072 → 1168 B）、`shader_variants.rs`（20 位 key、
+  **`inject_diffuse_transmission` 三段注入**、binding 26/27）、
+  `renderer/material.rs`（两张图 resolve + 绑定 + `dt_fs` 位）、
+  `shader.wgsl`（**只有两条注入锚点，一行算法都没有** —— 见下节）
+
+### 为什么是「变体注入」而不是 fs 里的 `if dt_factor > 0.0`
+
+最初按最省事的路子写：算法常驻 `shader.wgsl`，用 `if dt_factor > 0.0` 门控，
+factor=0 时整段不执行。**R1 实测这条路走不通**：
+
+| 形态 | `Box With Spaces`（无该扩展） | 结论 |
+|---|---|---|
+| 无该扩展的代码（基线） | 与基线**逐字节一致** | — |
+| `if dt_factor > 0.0` 门控 | 2 个像素差 1 LSB（921600 里 2 个） | 破零迁移 |
+| 改成「factor=0 精确恒等」的无分支形式（`x*(1-0)`、`mix(a,b,0)`） | 同样 2 个像素差 1 LSB | 破零迁移 |
+| 把条件 store 挪到 `diffuse_ibl` / `ambient_term` / `final_rgb` 任一处 | 都一样 | 破零迁移 |
+| **整段搬进变体（现状）** | **逐字节一致** | ✅ |
+
+根因不在算法对不对，而在「fs 里多出一段算术」本身：驱动的指令重排会让 FMA 配对
+变化，边缘像素落到另一个舍入侧。所以**零迁移只能由构造保证** —— 主文件里一个字
+都不能加。具体做法：
+
+- `shader.wgsl` 只留两行**没有读者**的锚点（`let dt_factor = …` / `let dt_color = …`），
+  naga 会把它们整段消掉，主文件对不含该扩展的资产等价于未接入；
+- `VariantKey` 新增第 20 位 `DIFFUSE_TRANSMISSION_FS`（**只要因子 > 0 就置位**，
+  与贴图无关 —— 因子可以一张图都不挂），它不占采样器预算、不进 `EXT_SLOTS`、
+  不进 `DEGRADE_ORDER`（没有槽位可降级，降级等于悄悄关功能）；
+- `inject_diffuse_transmission` 在变体源码里注入三段：正面让位 / 背面辐照 mix /
+  背面 BtDF。三段都以主文件的原文为锚点，替换不到就是**静默失效**，
+  故每条锚点都在契约测试里按字面锁死。
+
+R1 全量复验（`runs/20261212-115208`）：**410 项 → 384 逐字节一致 / 0 容差内 /
+13 超差 / 13 新增 / 0 错误**。13 项超差**全部**落在 5 个带该扩展的模型
+（`DiffuseTransmissionTest` 35.4k 坏点、`Teacup` 92.5k、`Plant` 38.6k、
+`MandarinOrange` 80.4k、`AnimationPointerUVs` 4.0k）—— 那是新效果本身；
+13 项「新增」是批 0 之后一直没进基线的 KTX/Quantized/GLB 产物，与本轮无关。
+除这 5 个模型外，**其余 384 项与基线逐字节一致**。
+
+### 附带修掉的一个交互 bug：双面 × 变体
+
+`renderer/pass.rs` 旧的双面判定是
+
+```
+let double_sided = ... && material.double_sided && want.is_none();
+```
+
+即「走变体就一律关双面」。`DiffuseTransmissionTest` 的 20 块薄板全是
+`doubleSided: true` 且**背面朝相机**（它靠双面才能看见），于是修好算法之后
+因子 > 0 的四列**整列消失**（R1 里表现为「超差」但看不出透光）。
+
+修法：变体缓存里补第三种 pipeline（`Cull::NoneAndWriteDepth` = 不剔除 + 写深度），
+`double_sided` 不再看 `want`。
+
+**范围**：只在变体「涉及漫透射」（算法位或两张贴图任一位）时保留双面。
+其余扩展在旧行为下同样被误剔 —— R1 实测放开会动 5 项
+（`AnisotropyRotationTest` 2、`SheenCloth` 1、`ToyCar` 2），那是既有 bug，
+与 B1 无关，**本批不做范围外的像素变更**。要修的话是独立一笔改动：
+把 `dt_keeps_double_sided` 的判据改成恒 `true` 即可，代价是这 5 项基线要重冻。
+
+### 验收
+
+- `crates/r3e-asset/tests/gltf_diffuse_transmission_import.rs`：5 条（因子矩阵 / 两槽独立 /
+  Teacup 的双材质 / Plant 只挂颜色图 / `Box` 全中性）
+- `crates/r3e-render/tests/diffuse_transmission_contract.rs`：7 条（打包分组 / 缺省关闭 /
+  `-n` 辐照只在变体里 / BtDF 顺序与守恒 / 互斥 / 强度提升 / binding 与通道），
+  其中 3 条同时断言「主 shader 里不许出现这段算法」
+- `shader_variants_tests`：新增 `diffuse_transmission_algorithms_live_only_in_the_variant`
+  （主文件无算法 + 变体有三段），代表 key 扩到 20 位全量走 naga 校验
+
+### 明确没做
+
+`KHR_materials_volume` 的厚度衰减耦合。参考实现按「模型缩放在三轴的模长平均」算等效厚度，
+本仓 fs 里没有模型缩放这个量；样本里也没有 volume + diffuseTransmission 的组合，
+先不猜这条公式，写在这里避免下次被当成已完成。
+
 ## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
 
 原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里
@@ -474,7 +573,7 @@ R1 像素结论可依托**，验收只能是自建夹具 —— 任何「样本�
 
 | 项 | 变体 | 模型 | 状态 | 说明 |
 |---|---|---|---|---|
-| `KHR_texture_transform` | 41（17 required） | 20（9 required） | ✅ 静态 / ◐ 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（`array<vec4<f32>, 34>`，偏移 528，总长 **1072** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
+| `KHR_texture_transform` | 41（17 required） | 20（9 required） | ✅ 静态 / ◐ 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位，B1 再扩到 19 个**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（B1 起 `array<vec4<f32>, 38>`，偏移 560，总长 **1168** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
 | `TEXCOORD_1` | — | **9** | ❌ | `Vertex` 只有一套 `uv`；`gltf_import.rs:559` 只 `read_tex_coords(0)`，`texCoord:1` 的贴图退回 UV0 采样。实测 **691 个 primitive 带 `TEXCOORD_1`、215 处 `texCoord:1`**（仅 `Avocado` / `CarConcept` 等 2 个模型在材质里真用了 `texCoord:1`）。<br>旧版本写「127 个模型」，是**把 `TEXCOORD_0` 的数量当成了 `TEXCOORD_1`** —— 22575 个 primitive 带 `TEXCOORD_0`（124 个模型），`TEXCOORD_1` 只有 9 个模型。<br>可见后果（`MultiUVTest`）：README 说「颜色来自 `TEXCOORD_0`、logo 来自 `TEXCOORD_1`」，资产为此准备了两张图 —— `uv0.png` 是低对比彩格，`uv1.png` 是一张 atlas，其中一格是绿色 glTF logo、**其余格子写满「Multiple UVs not supported in this viewer」**（作者故意让不认 UV1 的查看器自己把这句话显出来）。引擎忽略 `texCoord` 用 UV0 去采 `uv1.png`，正好落在文字格：截图里立方体每个面都是**镜像的白色警告文字**，而官方参考是彩面压绿 logo。
 | `COLOR_0` 顶点色 | — | **10** | ❌ | `Vertex` 无 color 字段；实测 **90 个 primitive 带 `COLOR_0`**。`BoxVertexColors` / `VertexColorTest` 能导入但顶点色被丢弃，渲染成单色（材质无贴图时只剩 baseColorFactor）。旧版本写「50 个模型」，实为按变体计的重复计数 |
 | `TANGENT` | — | — | ✅ | `Vertex.tangent[4]`（`mesh.rs:37`）；导入出口 `to_mesh_data` 统一 `recompute_tangents()` 按 UV 补算（`asset_types.rs:226`），法线贴图 / 视差 / 清漆法线 / 各向异性共用同一套 `tangent_basis`。glTF 的 `TANGENT` 属性本身不读 —— 按 UV 重算结果等价且不依赖源文件是否带该属性；morph 形状的切线增量另走一条路径（`gltf_import.rs:610`） |
@@ -522,7 +621,7 @@ R1 像素结论可依托**，验收只能是自建夹具 —— 任何「样本�
 | ~~P1~~ | `KHR_texture_transform` 的 offset/scale + per-texture | **已完成静态部分（P1-A）** |
 | ~~P1~~ | `KHR_lights_punctual` | **已完成（P1-C）** |
 | ~~P1~~ | **压缩变体的 panic 兜底**（basisu / quantization） | **已完成（批 0，2026-12-12）**：`repair_texture_sources` 提升 basisu 的贴图 source；量化属性走 raw 解码。16 个失败变体里 11 个能加载，剩下 5 个 meshopt 变体是**干净报错**（不再 panic），要出图得真解压（P3） |
-| P2 | `KHR_materials_diffuse_transmission` | **5 模型、33 + 31 处贴图**（比 `COLOR_0` / `TEXCOORD_1` 的贴图总量更大），植物/纸/布料透光全无；`DiffuseTransmissionPlant` / `Teacup` / `Test` / `MandarinOrange` / `AnimationPointerUVs` 直接受益。旧版本按「植物透光」一句话排在最末，低估了它 |
+| ~~P2~~ | `KHR_materials_diffuse_transmission` | **已完成（B1，2026-12-12）**：5 模型、33 + 31 处贴图全部接上，见 §A-5 |
 | P2 | `COLOR_0` 顶点色 + `TEXCOORD_1` | **10 / 9 个模型**（旧版本写 50 / 127，是口径错误）；要改 `Vertex` 布局，属结构性改动。`MultiUVTest` 现在每个面都是镜像的「Multiple UVs not supported」警告文字（资产自带的 uv1 atlas 被 UV0 采到），是最扎眼的可见缺陷 |
 | P2 | `KHR_node_visibility` | 3 模型、**2 required**；`CubeVisibility` 同时需要 `STEP` 插值，两件得一起做才看得对 |
 | P3 | `KHR_materials_variants`、`pbrSpecularGlossiness`、`meshopt` 解压、`basisu` 解压（KTX2）、`cameras`、`CUBICSPLINE`、`EXT_lights_image_based` | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 meshopt / ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩 |

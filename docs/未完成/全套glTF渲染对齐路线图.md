@@ -51,7 +51,7 @@
 | `KHR_materials_anisotropy` | GGX 各向异性 (αt, αb) | ✅ | 切线基已统一；缺「各向异性 + 清漆」叠加时的 α 分离 |
 | `KHR_materials_transmission` | 背景快照 + 厚度/衰减 + `KHR_materials_dispersion` 三色折射 | ✅ | 缺 dispersion 的多波长拆分（当前是单一 IOR 偏移） |
 | `KHR_materials_volume` | `applyVolumeAttenuation` + 单次散射项 | ✅ | 缺「多散射近似」 |
-| **`KHR_materials_diffuse_transmission`** | `getDiffuseTransmissionInfo` + `pbr.frag:326-377 / 523-644` | ❌ | **完整缺失**。算法清楚：`(-n)` 方向的漫反射辐照 × colorFactor，按 factor 与普通 diffuse 混合；直接光用 `clampedDot(-n, l)` 的 BtDF，再按 `(1 - transmissionFactor)` 缩放入射光 |
+| `KHR_materials_diffuse_transmission` | `getDiffuseTransmissionInfo` + `pbr.frag:326-377 / 523-644` | ✅ | **B1 已完成（2026-12-12）**：IBL `mix(irr(n)·albedo, irr(-n)·color, factor)`、直接光 `l_diffuse ×= (1-factor)` + 背面 BtDF、`(1 - transmissionFactor)` 镜面透射互斥、正面透射率 `1 - F(ndv)`、两张图各占 binding 26/27（强度取 **A 通道**）。未做：与 `KHR_materials_volume` 的厚度衰减耦合（本仓 fs 里没有模型缩放，样本也无此组合） |
 | **`KHR_materials_scatter`** | 薄壁模式（`thickness=0`）+ 体积模式（`scatter.frag` 前表面累积 + 屏幕空间 SSS） | ❌ | **完整缺失**。薄壁模式很轻（改 `thickness` 与 diffuse 项）；体积模式要新增一个 pass + 两张 RTT |
 | **`KHR_materials_retroreflection`** | `retroreflectionFactor` 调制漫反射的逆向增益 | ❌ | 缺：一行公式（把 `NdotL` 的漫反射改成「逆反射核 + 漫反射」混合） |
 | **`KHR_materials_pbrSpecularGlossiness`** | `specular_glossiness.frag` 的转换公式 | ❌ | 缺：导入期把 SG 转 MR（纯 CPU，最省事），渲染侧不用改 |
@@ -125,7 +125,7 @@
 | 批 | 内容 | 为什么这个顺序 | 验收 |
 |---|---|---|---|
 | **B0** | panic 兜底（basisu source 提升）+ 量化 POSITION/TEXCOORD/JOINTS/WEIGHTS/morph 自建解码 | 唯一会崩的路径，先止血。「加载失败」比「渲得不像」严重 | **已完成（2026-12-12）**：345 变体 **340 成功 / 5 失败（全是 meshopt）**，panic 0；R1 397 项逐字节一致（零迁移）+ 13 项新增 → `crates/r3e-asset/tests/gltf_compressed_import.rs`（3 条） |
-| **B1** | `KHR_materials_diffuse_transmission`（含两张贴图） | 5 模型、33+31 处贴图，比 COLOR_0/TEXCOORD_1 总量还大；算法只在 fs 里加两项 | `DiffuseTransmissionTest` 四图对照；R1 新增 9 变体像素；零迁移（无该扩展的模型）|
+| **B1** ✅ | `KHR_materials_diffuse_transmission`（含两张贴图） | 5 模型、33+31 处贴图，比 COLOR_0/TEXCOORD_1 总量还大；算法三段（正面让位 / 背面辐照 / 背面 BtDF）**全部走变体注入** —— 常驻 fs 实测会让无关资产差 2 像素 1 LSB | `DiffuseTransmissionTest` 四图对照；R1 新增 9 变体像素；零迁移（无该扩展的模型逐字节一致，397 项全过）；详见 `glTF未接入能力清单` §A-5 |
 | **B2** | `KHR_materials_retroreflection` + `pbrSpecularGlossiness`（导入期转换） | 各 1 模型，改动极小，先清干净 | 各自单模型像素 + 转换等价性测试 |
 | **B3** | `COLOR_0` + `TEXCOORD_1`（`Vertex` 布局 + 逐槽 `texCoord`） | 结构性改动，牵连全管线；但一次改完 10+9 个模型 | `VertexColorTest` / `MultiUVTest` 对官方截图；全量零迁移 |
 | **B4** | `KHR_materials_scatter` 薄壁模式；体积模式（新增 SSS pass） | 薄壁只改材质项；体积要新 pass，拆两步 | 薄壁先验；体积用 `ScatteringSkull` / `ScatterTest` |

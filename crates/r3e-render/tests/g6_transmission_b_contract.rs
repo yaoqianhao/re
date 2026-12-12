@@ -2,7 +2,9 @@
 
 const SHADER: &str = include_str!("../src/shader.wgsl");
 const FRAME: &str = include_str!("../src/renderer/frame.rs");
-const CORE: &str = include_str!("../../r3e-core/src/scene_material.rs");
+// B1 起 `PbrExtras` 本体在独立文件里；`-> PbrExtrasPacked` 的签名也跟着搬了。
+// 这里只读新文件，`scene_material.rs` 已无本契约要断言的内容。
+const CORE_PBR: &str = include_str!("../../r3e-core/src/pbr_extras.rs");
 const PBR: &str = include_str!("../src/pbr.rs");
 const MESH_CACHE: &str = include_str!("../src/renderer/mesh_cache.rs");
 const INST: &str = include_str!("../src/renderer/instancing.rs");
@@ -27,13 +29,13 @@ fn g6_b_data_model() {
         "pub attenuation_distance: f32",
         "pub dispersion: f32",
     ] {
-        assert!(CORE.contains(field), "缺少 B 级字段 {field}");
+        assert!(CORE_PBR.contains(field), "缺少 B 级字段 {field}");
     }
     assert!(
-        CORE.contains("-> PbrExtrasPacked"),
+        CORE_PBR.contains("-> PbrExtrasPacked"),
         "阶段 B 把 pack 返回值抽成类型别名"
     );
-    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 7]"));
+    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 8]"));
     assert!(PBR.contains("pub fn has_transmission"));
     const PBR_TESTS: &str = include_str!("../src/pbr_tests.rs");
     assert!(

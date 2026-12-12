@@ -58,7 +58,7 @@ Sample-Renderer 是 Khronos 官方**规范一致性参考实现**，支持 glTF 
 | KHR_materials_dispersion | ✅ | ✅ | `gltf_import.rs:197` → `shader.wgsl:1609` |
 | KHR_materials_emissive_strength | ✅ | ❌ | gltf_import 无解析；`PbrExtras` 无字段 |
 | KHR_materials_iridescence | ✅ | ❌ | 全仓无痕迹 |
-| KHR_materials_diffuse_transmission | ✅ | ❌ | 全仓无痕迹 |
+| KHR_materials_diffuse_transmission | ✅ | ✅ | 2026-12-12（B1）：IBL `mix(irr(n), irr(-n)·color, factor)` + 直接光背面 BtDF + 镜面透射互斥；两张图各占 binding 26/27（强度取 A 通道）。未做 volume 厚度耦合 |
 | KHR_materials_scatter（含 thin-wall/volumetric） | ✅ | ❌ | 全仓无痕迹 |
 | KHR_materials_retroreflection | ✅ | ❌ | 全仓无痕迹 |
 | KHR_materials_specular | ✅ | ❌ | gltf_import 无；envprobe 里的 "specular" 是自有术语，非此扩展 |
@@ -126,7 +126,7 @@ Sample-Renderer 是 Khronos 官方**规范一致性参考实现**，支持 glTF 
 **P1 — 中等代价（需新 shader 路径 / 通道）**
 5. KHR_materials_pbrSpecularGlossiness — 需独立的 spec-gloss BRDF 分支
 6. KHR_materials_unlit — 简单渲染路径
-7. KHR_materials_diffuse_transmission — 需额外漫反射透射近似
+7. ~~KHR_materials_diffuse_transmission~~ — 已于 2026-12-12 完成（见 `全套glTF渲染对齐路线图.md` §2 B1）
 8. KHR_texture_transform 完整语义 — 需 URI 级纹理变换矩阵
 9. EXT_mesh_gpu_instancing 解析 — 已有实例化渲染，补 glTF 扩展解析
 

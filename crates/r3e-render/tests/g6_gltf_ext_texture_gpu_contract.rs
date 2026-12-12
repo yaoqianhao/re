@@ -27,7 +27,11 @@ fn gltf_ext_texture_reaches_gpu() {
     let mat_compact: String = MAT.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(mat_compact.contains("data.ext_transmission_texture,library"));
     assert!(MAT.contains("uniform.ext_map_flags = ext_map_flags"));
-    assert!(MAT.contains("binding: 14"));
+    // 14 号 binding 在 bind group 里（展开式或压缩式，B1 起改成 `tex_entry(N, ..)`）。
+    assert!(
+        MAT.contains("binding: 14") || MAT.contains("tex_entry(14, "),
+        "material.rs 必须给 14 号 binding 提供 entry"
+    );
 }
 
 #[test]
