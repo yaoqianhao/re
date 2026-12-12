@@ -352,13 +352,17 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~`KHR_meshopt_compression`~~ | 4 | 3 | 3 | **已完成（B7 前半，2026-12-12）**：`gltf::Gltf::open` 之前把压缩 bufferView 解压回 fallback（虚拟 uri，不落盘），三种 mode + 四种滤镜全通；5 个原本加载失败的变体全部出图，详见 §A-13。**注意规范名就只有 `KHR_` 与 `EXT_` 两种前缀、语义相同** | `gltf_meshopt.rs` + `meshopt_vertex.rs` + `meshopt_index.rs` |
 | ~~`EXT_meshopt_compression`~~ | 2 | 2 | 2 | **已完成（同 §A-13，两种前缀共用一条代码路径）**（`BrainStem` / `DragonAttenuation` 各有一个 `glTF-Meshopt-EXT/` 变体） | 同上 |
 | ~~`KHR_texture_basisu`~~ | 7 | 6 | 6 | **已完成（B7 后半，2026-12-12）**：`gltf_ktx2` 按**魔数**分流（内嵌 bufferView 与外部 `.ktx2` 同一分支），纯 Rust 的 `basisu` 把 KTX2 转成 RGBA8（UASTC 与 ETC1S 都能解），5 个变体从「贴图全缺」变成贴图正确，详见 §A-14 | `gltf_ktx2.rs` + `basisu`（纯 Rust，MSRV 1.73） |
+| `KHR_gaussian_splatting` | **0** | **0** | 0 | **方案已出（B8，2026-12-12），代码未写**：样本内 153 个模型 `grep gaussian` **0 命中**，官方 Sample-Assets 目录也没有任何 splat 资产 —— 这是**唯一一个零样本**的扩展，R1 像素回归对它完全不可用。口径、排序、合成、夹具规格、判据与分批都在 `B8_gaussian_splatting_PLAN.md`，本节不重复 | 全仓 0 命中；`grep -rl gaussian` 在 153 个模型里 0 命中 |
 | `EXT_lights_image_based` | 1 | 1 | 0 | 环境探针（`EnvironmentTest/glTF-IBL`）自带的 IBL 立方体贴图不读，只用引擎自己的环境贴图 | 全仓 0 命中（旧版本完全漏列此扩展） |
 | `KHR_xmp_json_ld` / `KHR_xmp` | 4 / 2 | 2 / 1 | 0 | 元数据，仅影响资产信息展示 | 全仓 0 命中 |
 | ~~`KHR_mesh_quantization`~~ | 10 | 7 | 7 | **已完成（批 0）**：POSITION/TEXCOORD/JOINTS/WEIGHTS/morph 全部 raw 解码，见 §C | `gltf_quantization.rs` |
 
-依赖侧证据：`Cargo.toml` / 各 crate 里搜 `draco|meshopt|basisu|ktx2`，只有
-`draco-oxide-*`（P0）与 `meshopt-rs`（B7，仅用于 `TRIANGLES` 索引流与三个滤镜；
-顶点流与 `INDICES` 序列是自写的，见 §A-13），`basisu|ktx2` 仍为空。
+依赖侧证据：`Cargo.toml` / 各 crate 里搜 `draco|meshopt|basisu|ktx2`，现在有四个：
+`draco-oxide-decoder` + `draco-oxide-core`（P0）、`meshopt-rs` 0.1.2（B7 前半，**只用于
+`TRIANGLES` 索引流与 OCTAHEDRAL/EXPONENTIAL 两个反滤镜**；顶点流、`INDICES` 序列、
+QUATERNION 反滤镜都是自写的，见 §A-13）、`basisu` 0.1（B7 后半，KTX2 → RGBA8，
+纯 Rust + `ruzstd`，见 §A-14）。**全是纯 Rust，仓内没有任何 C/C++ 绑定**，
+`ktx2` / `meshopt`(C) / `basis-universal` 一律未引 —— 这是硬约束，不是偏好。
 
 ### A-2. 加载失败清单（2026-12-12 B7 前半之后：**0 个变体**）
 
@@ -1463,6 +1467,7 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 | skinning | 8 个模型 | ✅ | `shader.wgsl` `u_joints` |
 | `EXT_mesh_gpu_instancing` | 2 变体 / **1 模型**（`SimpleInstancing`） | ✅ | `gltf_instancing.rs`（阶段 C3），旧路线图标 ◐ 已过时 |
 | `EXT_texture_webp` | 5 变体 / **4 模型** | ✅ | `gltf_strict_repair.rs:117` 提升 source + `image` 开 webp |
+| `KHR_gaussian_splatting` | **0 资产**（样本内一个都没有） | ❌ 方案已出（B8，2026-12-12），代码未写 | 唯一零样本项：153 个模型 `grep gaussian` 0 命中，官方 Sample-Assets 目录也没有 splat。规范侧已钉的口径：`mode` MUST 为 `POINTS`(0)、`kernel` 仅 `"ellipse"`、`colorSpace` 必需、SH 阶数不可部分定义、3σ 截断、back-to-front 按到**相机原点**距离排序、合成 `C = Σ c_i·α_i·Π_{j<i}(1−α_j)`、splat MUST 忽略 glTF 材质。落点与五档夹具见 `B8_gaussian_splatting_PLAN.md` |
 
 ---
 
@@ -1492,7 +1497,8 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 | ~~P2~~ | `KHR_materials_diffuse_transmission` | **已完成（B1，2026-12-12）**：5 模型、33 + 31 处贴图全部接上，见 §A-5 |
 | ~~P2~~ | `COLOR_0` 顶点色 + `TEXCOORD_1` | **已完成（B3，2026-12-12）**：`Vertex` 72 → 96 字节、location 12/13、逐贴图 20 位位图，见 §A-8。`MultiUVTest` 从「每面都是镜像的警告文字」变成「彩面压绿色 glTF logo」 |
 | ~~P2~~ | `KHR_materials_scatter` | **已完成（B4，2026-12-12）**：薄壁模式按规范改表面 BSDF；体积模式用薄壁近似 + 光学深度权重，**不新增 pass**（零迁移由构造保证）。4 个模型，`ScatteringSkull` 从全黑变磨砂青玻璃，见 §A-9 |
-| P2 | `KHR_node_visibility` | 3 模型、**2 required**；`CubeVisibility` 同时需要 `STEP` 插值，两件得一起做才看得对 |
+| ~~P2~~ | `KHR_node_visibility` | **已完成（B6 前半，2026-12-12）**：3 模型、2 required；静态部分沿父链折成有效值，动画部分按 pointer 的 `/nodes/N/…/visible` 逐帧 STEP 写回，灯用「强度 0 / 基线」表达不亮。与 `STEP` 插值一起做的，见 §A-3 |
+| **P4** | `KHR_gaussian_splatting` | **不按影响面排**：样本内 **0 个资产**，补它对现有 410 个产物**一个像素都不影响**。要做的理由是它**换的是渲染范式**（点云光栅化 + 顺序相关合成），与补一个材质扩展不是一个量级的工程。方案见 `B8_gaussian_splatting_PLAN.md`，分 B8-a/b/c，验收靠自建夹具而非 R1 |
 | P3 | `EXT_lights_image_based`、正交相机的引擎侧支持、KTX2 的 GPU 直传与 mip 链 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半，导入 + 登记，未做正交渲染）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换，未接脚本层）、**`meshopt` 解压（B7 前半，三种 mode + 四种滤镜，5 个变体全部出图）**、**`basisu`/KTX2 解压（B7 后半，UASTC 与 ETC1S 都解，贴图不再缺失）** |
 
 ---
