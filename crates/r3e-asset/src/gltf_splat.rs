@@ -178,7 +178,7 @@ pub(crate) fn collect(
         }
         match read(json, mesh_index, prim_index, document, buffers) {
             Ok(primitive) => {
-                let cloud = assemble(&primitive, world, name, node_path);
+                let cloud = assemble(&primitive, world, name, node_path, mesh_index);
                 log::info!(
                     "glTF: 网格 `{name}` 第 {prim_index} 个 primitive 是 3D 高斯点云 —— \
                      {} 个 splat / SH {}/3 阶 / {}",
@@ -416,6 +416,7 @@ pub(crate) fn assemble(
     world: Mat4,
     name: &str,
     node_path: &str,
+    mesh_index: usize,
 ) -> SplatCloud {
     let placed_matrix = mirror_matrix() * world;
     let (world_scale, world_rotation, _) = world.to_scale_rotation_translation();
@@ -428,6 +429,9 @@ pub(crate) fn assemble(
     let mut cloud = SplatCloud {
         name: name.to_string(),
         node_path: node_path.to_string(),
+        // 资产内 mesh 下标：渲染侧按「资产 + mesh」取 splat，同一资产的其他
+        // mesh 不该跟着画一遍。
+        mesh: mesh_index as u32,
         count: primitive.count,
         positions: Vec::with_capacity(primitive.count),
         rotations: Vec::with_capacity(primitive.count),
@@ -487,7 +491,7 @@ mod tests {
             sh: vec![[[0.0; 3]; SH_TOTAL]],
             ..Default::default()
         };
-        let cloud = assemble(&primitive, Mat4::IDENTITY, "t", "t");
+        let cloud = assemble(&primitive, Mat4::IDENTITY, "t", "t", 0);
         assert_eq!(cloud.positions[0], [1.0, 2.0, -3.0]);
         assert_eq!(cloud.scales[0], [1.0, 2.0, 3.0]);
         // 单位四元数在镜像下不变（只有 x/y 取反，而它们本来就是 0）

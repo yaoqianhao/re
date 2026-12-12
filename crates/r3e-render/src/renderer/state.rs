@@ -27,6 +27,13 @@ pub struct Renderer {
     pub(crate) trail_ribbon_pass: Option<crate::trail_ribbon::TrailRibbonPass>,
     pub(crate) trail_ribbon_vertices: Vec<crate::trail_ribbon::RibbonVertex>,
     pub(crate) trail_ribbon_indices: Vec<u32>,
+    /// B8-b：`KHR_gaussian_splatting` 的 splat pass。
+    ///
+    /// **懒创建**：只有场景里真有 splat 时才建管线与缓冲，没有 splat 的场景
+    /// 连 `Option` 都一直是 `None` —— 这是零迁移的构造性保证。
+    pub(crate) splat_pass: Option<crate::splat::SplatPass>,
+    /// 本帧 splat 的收集读数（`prepare_splats` 填，`render` 抄进 `RenderStats`）。
+    pub(crate) splat_stats: crate::splat::SplatStats,
     pub(crate) gpu_particle_pass: Option<crate::gpu_particle::GpuParticlePass>,
     pub(crate) gpu_particle_errors: Vec<(u64, String)>,
     pub(crate) particle_texture_provider: Option<std::sync::Arc<dyn UiImageProvider>>,

@@ -352,7 +352,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~`KHR_meshopt_compression`~~ | 4 | 3 | 3 | **已完成（B7 前半，2026-12-12）**：`gltf::Gltf::open` 之前把压缩 bufferView 解压回 fallback（虚拟 uri，不落盘），三种 mode + 四种滤镜全通；5 个原本加载失败的变体全部出图，详见 §A-13。**注意规范名就只有 `KHR_` 与 `EXT_` 两种前缀、语义相同** | `gltf_meshopt.rs` + `meshopt_vertex.rs` + `meshopt_index.rs` |
 | ~~`EXT_meshopt_compression`~~ | 2 | 2 | 2 | **已完成（同 §A-13，两种前缀共用一条代码路径）**（`BrainStem` / `DragonAttenuation` 各有一个 `glTF-Meshopt-EXT/` 变体） | 同上 |
 | ~~`KHR_texture_basisu`~~ | 7 | 6 | 6 | **已完成（B7 后半，2026-12-12）**：`gltf_ktx2` 按**魔数**分流（内嵌 bufferView 与外部 `.ktx2` 同一分支），纯 Rust 的 `basisu` 把 KTX2 转成 RGBA8（UASTC 与 ETC1S 都能解），5 个变体从「贴图全缺」变成贴图正确，详见 §A-14 | `gltf_ktx2.rs` + `basisu`（纯 Rust，MSRV 1.73） |
-| `KHR_gaussian_splatting` | **0** | **0** | 0 | **导入已完成（B8-a，2026-12-12），渲染未做**：样本内 153 个模型 `grep gaussian` **0 命中**，官方 Sample-Assets 目录也没有任何 splat 资产 —— 这是**唯一一个零样本**的扩展，R1 像素回归对它完全不可用，验收换成「自建夹具 + 数值判据」（14 个夹具 + 16 条判据）。`gltf_splat.rs` 从原始 JSON 读带前缀的属性下标（`gltf` crate 的 `Semantic` 枚举没有这些名字）+ 8 条校验；落点 `AssetExtensions::splats`，**默认空 → 零迁移由构造保证**。渲染此刻仍是 `mode = 0` 的点云回退形态（规范要求的降级行为，`import_mesh` 一行未改） | `gltf_splat.rs` + `scripts/gen_splat_fixtures.py` + `tests/gltf_splat_import.rs`；方案见 `B8_gaussian_splatting_PLAN.md` |
+| `KHR_gaussian_splatting` | **0** | **0** | 0 | **导入（B8-a）与渲染（B8-b）均已完成（2026-12-12 / 12-13），B8-c 剩 SH 高阶与颜色空间出图**：样本内 153 个模型 `grep gaussian` **0 命中**，官方 Sample-Assets 目录也没有任何 splat 资产 —— 这是**唯一一个零样本**的扩展，R1 像素回归对它完全不可用，验收换成「自建夹具 + 数值判据」（14 个夹具 + 16 条判据）。`gltf_splat.rs` 从原始 JSON 读带前缀的属性下标（`gltf` crate 的 `Semantic` 枚举没有这些名字）+ 8 条校验；落点 `AssetExtensions::splats`，**默认空 → 零迁移由构造保证**。渲染侧 `r3e_core::splat` 做全部投影数学（`Σ = L·R·diag(s²)·Rᵀ·Lᵀ` → 透视雅可比 → 像素 2×2 逆协方差 → 3σ 半边），`splat.wgsl` 只做 quad + 高斯 + `w < exp(-4.5)` 丢弃 + 预乘合成，**quad 尺寸与丢弃阈值同源**。取数经 `MeshProvider::mesh_splats`（返回切片、默认 `&[]`，热路径零分配）。详见 §A-15 | `gltf_splat.rs` + `scripts/gen_splat_fixtures.py` + `tests/gltf_splat_import.rs` + `splat.rs` / `splat.wgsl` + `tests/splat_pass.rs` |
 | `EXT_lights_image_based` | 1 | 1 | 0 | 环境探针（`EnvironmentTest/glTF-IBL`）自带的 IBL 立方体贴图不读，只用引擎自己的环境贴图 | 全仓 0 命中（旧版本完全漏列此扩展） |
 | `KHR_xmp_json_ld` / `KHR_xmp` | 4 / 2 | 2 / 1 | 0 | 元数据，仅影响资产信息展示 | 全仓 0 命中 |
 | ~~`KHR_mesh_quantization`~~ | 10 | 7 | 7 | **已完成（批 0）**：POSITION/TEXCOORD/JOINTS/WEIGHTS/morph 全部 raw 解码，见 §C | `gltf_quantization.rs` |
@@ -1467,7 +1467,7 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 | skinning | 8 个模型 | ✅ | `shader.wgsl` `u_joints` |
 | `EXT_mesh_gpu_instancing` | 2 变体 / **1 模型**（`SimpleInstancing`） | ✅ | `gltf_instancing.rs`（阶段 C3），旧路线图标 ◐ 已过时 |
 | `EXT_texture_webp` | 5 变体 / **4 模型** | ✅ | `gltf_strict_repair.rs:117` 提升 source + `image` 开 webp |
-| `KHR_gaussian_splatting` | **0 资产**（样本内一个都没有） | ◐ **导入已完成（B8-a，2026-12-12），渲染未做** | 唯一零样本项：153 个模型 `grep gaussian` 0 命中，官方 Sample-Assets 目录也没有 splat。`gltf_splat.rs`（628 行）从原始 JSON 读带前缀属性 + 8 条校验（kernel / projection / sorting / colorSpace / SH 阶数 / mode / 负 scale / opacity 越界 / 非单位四元数），产出 `AssetExtensions::splats`（默认空）。**渲染仍是 `mode = 0` 点云回退**（`POSITION` 是裸标准语义，`import_mesh` 一行未改）—— 规范要求的降级形态，splat pass 是 B8-b。判据 16 条，夹具 14 个，见 `B8_gaussian_splatting_PLAN.md` |
+| `KHR_gaussian_splatting` | **0 资产**（样本内一个都没有） | ✅ **导入 B8-a + 渲染 B8-b 已完成（2026-12-12 / 12-13）**，B8-c 未开始 | 唯一零样本项：153 个模型 `grep gaussian` 0 命中，官方 Sample-Assets 目录也没有 splat。`gltf_splat.rs`（628 行）从原始 JSON 读带前缀属性 + 8 条校验（kernel / projection / sorting / colorSpace / SH 阶数 / mode / 负 scale / opacity 越界 / 非单位四元数），产出 `AssetExtensions::splats`（默认空）。渲染侧是**独立 splat pass**（实例化 quad + 片元高斯 + 3σ 截断 + 预乘前向合成，`LoadOp::Load` 写 HDR、无深度附件），投影数学全在 `r3e_core::splat` 的 CPU 侧。判据 22 条（导入 16 + 渲染 6，其中 3 条是 headless GPU 像素判据），夹具 14 个，见 §A-15 与 `B8_gaussian_splatting_PLAN.md` |
 
 ---
 
@@ -1498,7 +1498,7 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 | ~~P2~~ | `COLOR_0` 顶点色 + `TEXCOORD_1` | **已完成（B3，2026-12-12）**：`Vertex` 72 → 96 字节、location 12/13、逐贴图 20 位位图，见 §A-8。`MultiUVTest` 从「每面都是镜像的警告文字」变成「彩面压绿色 glTF logo」 |
 | ~~P2~~ | `KHR_materials_scatter` | **已完成（B4，2026-12-12）**：薄壁模式按规范改表面 BSDF；体积模式用薄壁近似 + 光学深度权重，**不新增 pass**（零迁移由构造保证）。4 个模型，`ScatteringSkull` 从全黑变磨砂青玻璃，见 §A-9 |
 | ~~P2~~ | `KHR_node_visibility` | **已完成（B6 前半，2026-12-12）**：3 模型、2 required；静态部分沿父链折成有效值，动画部分按 pointer 的 `/nodes/N/…/visible` 逐帧 STEP 写回，灯用「强度 0 / 基线」表达不亮。与 `STEP` 插值一起做的，见 §A-3 |
-| **P4** | `KHR_gaussian_splatting` | **不按影响面排**：样本内 **0 个资产**，补它对现有 410 个产物**一个像素都不影响**。要做的理由是它**换的是渲染范式**（点云光栅化 + 顺序相关合成），与补一个材质扩展不是一个量级的工程。方案见 `B8_gaussian_splatting_PLAN.md`，分 B8-a/b/c，验收靠自建夹具而非 R1 |
+| **P4** | `KHR_gaussian_splatting` | **已完成 a/b（2026-12-12 / 12-13），剩 c**：样本内 **0 个资产**，补它对现有 410 个产物**一个像素都不影响**。做它的理由是**换渲染范式**（点云光栅化 + 顺序相关合成），与补一个材质扩展不是一个量级。导入 + 渲染已落地（§A-15），B8-c 只剩 SH 1–3 阶方向性与两种 `colorSpace` 的出图判据，验收靠自建夹具而非 R1 |
 | P3 | `EXT_lights_image_based`、正交相机的引擎侧支持、KTX2 的 GPU 直传与 mip 链 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半，导入 + 登记，未做正交渲染）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换，未接脚本层）、**`meshopt` 解压（B7 前半，三种 mode + 四种滤镜，5 个变体全部出图）**、**`basisu`/KTX2 解压（B7 后半，UASTC 与 ETC1S 都解，贴图不再缺失）** |
 
 ---
@@ -1607,3 +1607,73 @@ if bytes.starts_with(b"\xABKTX 20\xBB\r\n\x1A\n") { gltf_ktx2::decode(bytes) } e
 - **`.basis` 容器**：`KHR_texture_basisu` 规定用 KTX2；`basisu` 也支持 `.basis`，但样本里没有，
   接入面就按 KTX2 魔数收口。
 - **UASTC HDR / XUASTC**：`basisu` 支持，但 glTF 贴图管线是 LDR RGBA8，样本也没有。
+
+---
+
+## A-15. B8-b：`KHR_gaussian_splatting` 的渲染（2026-12-13）
+
+§A 表里这一项是**唯一零样本**的扩展（153 个模型 `grep gaussian` 0 命中），
+所以这一节写的不是「样本里哪几个变体出图了」，而是「在没有样本的前提下怎么证明画对了」。
+
+### 分工：数学在 CPU，着色器只剩三次运算
+
+`crates/r3e-core/src/splat.rs` 承担全部投影数学，`splat.wgsl` 只做
+「quad 展开 / `exp(-0.5·dᵀAd)` / `w < exp(-4.5)` 丢弃 / 输出预乘 `(c·α, α)`」。
+
+这不是偷懒，是判据决定的：**quad 尺寸（3σ）与丢弃阈值必须同源**。
+两者分居 CPU 与 GPU 时，任何一个跑偏都会在椭圆边缘留下硬切口或空边，
+而且只能靠肉眼看图发现。放在 CPU 上，一条单元判据就能把它们钉在一起
+（`the_three_sigma_boundary_carries_exactly_the_cutoff_weight`）。
+
+投影链路：`Σ = R·diag(s²)·Rᵀ` → 节点变换传播 `L·Σ·Lᵀ` → 视图旋转 → 透视雅可比
+（`ndc = (p00·x/(-z), p11·y/(-z))`，`J` 的 `∂/∂z` 项是 `p00·x/z²`）→ 像素缩放
+（乘 `w/2`、`h/2`）→ 2×2 的逆协方差 + 特征值定半边。
+
+### 数据流：三个 crate 的边界
+
+`splat` 的数据类型原来在 `r3e-asset::asset_types`，**搬到了 `r3e_core::splat`** ——
+`r3e-render` 的 allow 表只有 `r3e-core`（`xtask/dep_rules.json`），而 splat 要经
+`MeshProvider` 传给渲染层。`r3e_asset` 侧只留一行 `pub use`，既有路径与判据零改动。
+
+`MeshProvider::mesh_splats` 返回**切片**而不是 `Vec`：渲染层每个可见节点每帧问一次，
+`Vec` 会让「没有 splat 的资产」（即全部 153 个模型）在热路径上白分配。默认实现 `&[]`，
+四个既有实现（FBX / 程序化 / 物理 / 拾取）一行都不用改。
+
+`SplatCloud` 加 `mesh: u32`：一个资产里可能只有某个 mesh 的某个 primitive 带这个扩展，
+只按资产取会让同资产的其他 mesh 跟着画一遍。资产侧在导入末尾按 `mesh` **稳定排序**，
+渲染侧 `partition_point` 二分出连续一段。
+
+### 排序：分桶是真的
+
+超过 50k 条时切 1024 个等距桶，桶间远→近、桶内保持原序（计数排序两遍，仍 O(n)），
+打一条 warn 注明「分桶，桶内未排序」。判据用可注入的 `full_limit` 强制走这条路径，
+断言「远桶先出、同桶内保持原序」+「桶序号单调不增」。
+
+**不退回「不排序」**：splat 的合成是顺序相关的，不排序会让整片重叠区出现错误遮挡，
+而且看不出是故意的降级。
+
+### 合成式读反会导致什么（实测踩到）
+
+`C = Σ c_i·α_i·Π_{j<i}(1−α_j)` 里的 `j<i` 指的是「比 `i` **更近**（更晚画）的那些」，
+所以手算时必须**从最后画的往回走**累加透射积。第一次写判据时顺着画序累加，
+像素结果只有期望的一半（`0.25` vs `0.5`），而 GPU 侧一直是对的 ——
+`src = One, dst = OneMinusSrcAlpha` 按远→近画，本来就给出正确的 over 合成。
+
+### 验收（22 条）
+
+| 层 | 条数 | 关键几条 |
+|---|---|---|
+| `r3e-core::splat_tests` | 14 | 3σ 半边解析值（`3·138.564` px，±0.5%）、长短轴 1:0.25 → 逆方差比 **16**、旋转 90° 主轴换向、3σ 边界权重恰为 `exp(-4.5)`、等距稳定排序、分桶保序、sRGB 分段传递 |
+| `r3e-render/tests/splat_collect.rs` | 5 | 远→近、节点放大 2 倍 → 半边翻倍（协方差传播）、节点右移 → 中心 538.6 px、隐藏节点零贡献、无 splat 场景零工作 |
+| `r3e-render/tests/splat_pass.rs`（headless GPU） | 3 | 包围盒中心 ≤1.5 px、边长 ±6%、3σ 外**逐字节等于清屏值**、重叠区等于手算 over 合成（±0.02）、对调绘制顺序后颜色必须变 |
+
+### 已知限制（都是本批的边界）
+
+- **不与三角形几何交织**：splat 顺序相关、三角形乱序，要在同一 pass 共存得把整个通道
+  改成按深度分箱。本批只保证「场景里只有 splat」时正确。
+- **不吃雾 / 遮蔽 / 描边**：pass 放在 3D 链路最末端（edge 之后、composite 之前），
+  因为 splat 是 display-referred、不走 PBR 光照也不进深度缓冲。
+- **同一 splat 资产在场景里放两份只画一份**：世界变换已在导入时烘进位置，
+  渲染侧按 `MeshRef` 去重。要支持「摆放两次」得把烘进去的节点变换拆出来。
+- **`SH_DEGREE_1..3` 还没求值**：本批只用 0 阶（`0.5 + 0.282095·sh0`），
+  方向性项与两种 `colorSpace` 的**出图差异**判据在 B8-c。

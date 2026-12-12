@@ -319,6 +319,10 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
             &buffers,
         ));
     }
+    // 按 mesh 下标**稳定**排序（B8-b）：渲染侧用 `partition_point` 二分取出某个
+    // mesh 的那一段 `&[SplatCloud]`，没有这一段就只能在每帧热路径上分配。
+    // 稳定排序保住「同一 mesh 被多个节点引用时」各团从节点来的先后。
+    splats.sort_by_key(|cloud| cloud.mesh);
 
     if meshes.is_empty() {
         log::warn!("glTF: `{display}` 不含任何网格");

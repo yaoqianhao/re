@@ -207,6 +207,17 @@ impl MeshProvider for LayeredProvider {
             .texture(asset, index)
             .or_else(|| self.fallback.texture(asset, index))
     }
+
+    /// B8-b：splat 团只有资产层会有，内置图元恒空。判据与 `mesh_parts` 同构
+    /// （先问主层，空才落到回退层），只是把 `Vec` 换成切片以免热路径分配。
+    fn mesh_splats(&self, key: MeshRef) -> &[r3e_core::splat::SplatCloud] {
+        let splats = self.primary.mesh_splats(key);
+        if splats.is_empty() {
+            self.fallback.mesh_splats(key)
+        } else {
+            splats
+        }
+    }
 }
 
 /// 网格缓存：按 `MeshRef` 惰性上传 GPU 网格。

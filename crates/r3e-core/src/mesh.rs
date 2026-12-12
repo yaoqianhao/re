@@ -6,7 +6,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
-use crate::{aabb::Aabb, morph::MorphSet, AssetId, MeshRef};
+use crate::{aabb::Aabb, morph::MorphSet, splat::SplatCloud, AssetId, MeshRef};
 
 /// 缺省切线：`+X` 方向、手性 +1（表示「尚未按 UV 计算过切线」）。
 pub const DEFAULT_TANGENT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -323,6 +323,18 @@ pub trait MeshProvider {
     /// 取某个资产内第 `index` 张贴图（已解码为 RGBA8）。
     fn texture(&self, _asset: AssetId, _index: u32) -> Option<TextureImage> {
         None
+    }
+
+    /// 这个网格自带的 3D 高斯点云（`KHR_gaussian_splatting`，B8）。
+    ///
+    /// 返回**切片**而不是 `Vec`：渲染层每个可见节点每帧都要问一次，
+    /// 返回 `Vec` 会让「没有 splat 的资产」在热路径上白分配一个空 `Vec`。
+    /// 默认实现返回 `&[]`，因此 FBX / 程序化 / 物理侧的提供者一行都不用改。
+    ///
+    /// 命中判据是「资产 + 资产内 mesh 下标」，不是资产整体：一个资产里可能只有
+    /// 某个 mesh 的某个 primitive 带这个扩展。
+    fn mesh_splats(&self, _key: MeshRef) -> &[SplatCloud] {
+        &[]
     }
 }
 

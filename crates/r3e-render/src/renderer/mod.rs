@@ -5,6 +5,7 @@
 
 mod backend;
 mod buffers;
+mod capture;
 mod double_sided_pipeline;
 mod frame;
 mod init;

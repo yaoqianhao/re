@@ -1,7 +1,7 @@
 # B8 方案：`KHR_gaussian_splatting`（3D 高斯点云）
 
 > 日期：2026-12-12
-> 状态：**B8-a 已完成（2026-12-12）**；B8-b / B8-c 未开始
+> 状态：**B8-a / B8-b 已完成**（2026-12-12 / 12-13）；B8-c（SH 1–3 阶方向性 + 两种 `colorSpace` 出图）未开始
 > 上游规范：`KhronosGroup/glTF/extensions/2.0/Khronos/KHR_gaussian_splatting/README.md`
 > 相关文档：`全套glTF渲染对齐路线图.md`（B8 行）、`glTF未接入能力清单.md`
 
@@ -263,7 +263,7 @@ primitive 带这个扩展，按 mesh 摊平会让索引错位。
 | 步 | 内容 | 可独立验收 |
 |---|---|---|
 | **B8-a** ✅ | 夹具生成脚本 + `gltf_splat.rs` 导入 + 校验拒绝表 + 回退渲染（复用 `PointList`，每个 splat 画 1 像素） | **已完成（2026-12-12）**：`scripts/gen_splat_fixtures.py` 生成 **14 个夹具**（5 个合法 + 1 个 `lin` 颜色空间 + 8 个拒绝）；`gltf_splat.rs` 628 行负责读属性 + 8 条校验；`AssetExtensions::splats` 落点；**`import_mesh` 一行未改**（`POSITION` 是标准语义，点云回退白拿）。判据 **16 条**（6 单元 + 10 集成）：五档逐值相等、`extensionsRequired` 能过、8 条违规各映射到自己的拒绝变体、零迁移、回退点云还在 |
-| **B8-b** | splat pass（实例化 quad + 片元高斯 + 3σ 截断）+ CPU 排序 + 预乘前向合成 | 投影几何 / 各向异性 / 排序 / 合成 4 组判据 |
+| **B8-b** ✅ | splat pass（实例化 quad + 片元高斯 + 3σ 截断）+ CPU 排序（含分桶降级）+ 预乘前向合成 | **已完成（2026-12-13）**：`r3e_core::splat` 数学 + `r3e-render/splat.rs` pass + `splat.wgsl`；判据 **22 条**（14 单元 + 5 收集 + 3 像素），见 §11 |
 | **B8-c** | SH 1–3 阶方向性 + 两种 `colorSpace` | SH 方向性 + 颜色空间 2 条判据 |
 
 先 a 后 b 的理由：a 阶段就能把「属性读对、坐标系换对、违规拒绝」全部锁死，
@@ -336,3 +336,79 @@ b 阶段只剩数学；反过来先写渲染，一旦图不对就分不清是数
 | 3 | pass 边界 | **接受**「splat 单独一个 pass、不与三角形几何交织」，已写进 §8「明确未做」；回滚点即 B8-a 的点云回退形态 |
 
 > 三条都已落进正文（§2 / §3.3 / §7 R3 / §8），本节只作决议索引。
+
+---
+
+## 11. B8-b 实施记录（2026-12-13 已完成）
+
+| 步 | 内容 | 判据 |
+|---|---|---|
+| **B8-b** ✅ | splat pass（实例化 quad + 片元高斯 + 3σ 截断）+ CPU 排序（含分桶降级）+ 预乘前向合成 | 投影几何 / 各向异性 / 排序 / 合成 / 颜色空间 共 **22 条**（14 单元 + 5 收集 + 3 像素） |
+
+### 11.1 落点与分工
+
+投影数学**全部在 CPU**，着色器只做 quad 与高斯：
+
+- `crates/r3e-core/src/splat.rs`（新）：`SplatCloud` / `SplatColorSpace` / `SPLAT_SH_TOTAL`
+  从 `r3e-asset` **搬到这里**（渲染层只许依赖 core，`MeshProvider::mesh_splats` 要返回它），
+  加投影 `project_covariance`（`Σ = L·R·diag(s²)·Rᵀ·Lᵀ` → 透视雅可比 → 像素 2×2 逆协方差
+  → 3σ 半边）、`sort_far_to_near[_with]`（全排序 / 分桶降级）、`srgb_to_linear`。
+- `crates/r3e-render/src/splat.rs`（新）：`collect_splats`（场景 → 屏幕实例，纯 CPU）+
+  `SplatPass`（一条管线、一份 16 字节 uniform、实例缓冲）+ `prepare_splats` / `encode_splats`。
+- `crates/r3e-render/src/splat.wgsl`（新）：实例化 quad（6 顶点 / 实例）、
+  `w = exp(-0.5·dᵀAd)`、`w < exp(-4.5)` 丢弃、输出预乘 `(c·α, α)`。
+
+**为什么把数学全放 CPU**：quad 尺寸（3σ）与丢弃阈值（`exp(-4.5)`）必须同源 ——
+一个跑偏就会出现硬切口或空边。放 CPU 上两者能用同一条单元判据钉住
+（`the_three_sigma_boundary_carries_exactly_the_cutoff_weight`），着色器里只剩
+一次 2×2 乘法和一次 `exp`。
+
+### 11.2 四个实施期才暴露的决定
+
+1. **`SplatCloud` 必须搬家到 core。** 原本在 `r3e-asset::asset_types`，但
+   `r3e-render` 的 allow 表只有 `r3e-core`（`xtask/dep_rules.json`），而 splat 数据要经
+   `MeshProvider` 传给渲染层。搬到 `r3e_core::splat` 后，`r3e_asset` 侧只留一行
+   `pub use`，既有路径与判据一个没改。
+2. **`MeshProvider::mesh_splats` 返回切片而不是 `Vec`。** 渲染层每个可见节点每帧问一次，
+   `Vec` 会让「没有 splat 的资产」（即全部 153 个模型）在热路径上白分配。默认实现
+   `&[]`，FBX / 程序化 / 物理侧的四个实现一行都不用改。资产侧靠**导入末尾按 `mesh`
+   稳定排序** + `partition_point` 二分出连续一段。
+3. **`SplatCloud` 多一个 `mesh: u32`。** 一个资产里可能只有某个 mesh 的某个 primitive
+   带这个扩展，只按资产取会让同资产的其他 mesh 跟着画一遍。
+4. **渲染 pass 用 `LoadOp::Load` 而不是清屏（与 §3.4 的初稿不同）。** 初稿写「每帧清一次
+   目标」，实施时发现清屏会把同帧已画的三角形整片抹掉；而「只画 splat」的场景里
+   `Load` 读到的正好就是主通道清过的背景色，两种口径在支持范围内结果相同，但 `Load`
+   在「三角形 + splat 混排」时不会毁掉已有画面。位置也定在 **3D 链路最末端**
+   （edge 之后、composite 之前）：splat 是 display-referred 的，不该被雾 / 遮蔽 / 描边改写。
+
+### 11.3 排序：分桶是真的（且判据能抓）
+
+`sort_far_to_near_with` 的 `full_limit` 可注入，判据用 `full_limit = 1` 强制走分桶路径，
+断言「远桶先出、同桶内保持原序」以及**桶序号单调不增**。真实阈值仍是 50k（拍的数），
+超阈值时打一条 warn 注明「分桶，桶内未排序」——不退回「不排序」，那等于推翻顺序相关性。
+
+### 11.4 判据 22 条
+
+| 层 | 条数 | 关键几条 |
+|---|---|---|
+| `r3e-core::splat_tests`（单元） | 14 | 3σ 半边解析值（`3·138.564` px，±0.5%）、长短轴 1:0.25 → 逆方差比 **16**、旋转 90° 主轴换向、3σ 边界权重恰为 `exp(-4.5)`、等距稳定排序、分桶保序、sRGB 分段传递 |
+| `tests/splat_collect.rs`（CPU 收集） | 5 | 远→近、节点放大 2 倍 → 半边翻倍（协方差传播）、节点右移 → 中心 538.6 px、隐藏节点零贡献、无 splat 场景零工作 |
+| `tests/splat_pass.rs`（headless GPU 像素） | 3 | 包围盒中心 ≤1.5 px、边长 ±6%、3σ 外**逐字节等于清屏值**、重叠区等于手算的 over 合成（±0.02）、对调绘制顺序后颜色必须变 |
+
+> 像素判据要 `Rgba16Float` 读回 + `f16_to_f32` 解码；没有 adapter 的机器整组跳过
+> （与 `god_rays_pass.rs` 同口径）。
+
+### 11.5 一个差点写错的地方（记下来）
+
+像素判据第一次跑出来红色只有期望的一半：`0.25` vs `0.5`。原因是**参考实现写反了**——
+`C = Σ c_i·α_i·Π_{j<i}(1−α_j)` 里的 `j<i` 指的是「比 `i` **更近**（更晚画）的那些」，
+所以手算时必须**从最后画的往回走**累加透射积，而不是顺着画序累加。GPU 侧一直是对的：
+`src = One, dst = OneMinusSrcAlpha` 按远→近画，本来就给出正确的 over 合成。
+**教训：合成式的下标方向，光看符号会读反。**
+
+### 11.6 明确未做（B8-b 新增两条）
+
+- **同一 splat 资产在场景里放两份只画一份**：`collect_splats` 按 `MeshRef` 去重（splat 的
+  世界变换已在导入时烘进位置），多个节点共享同一 mesh 时画的是资产里那几团。
+  要支持「摆放两次」得把烘进去的节点变换拆出来，属另一批。
+- **splat 不吃雾 / 遮蔽 / 描边**：见 11.2 第 4 条，这是「display-referred」的必然结果。

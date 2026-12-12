@@ -654,6 +654,8 @@ impl Renderer {
             trail_ribbon_pass: None,
             trail_ribbon_vertices: Vec::new(),
             trail_ribbon_indices: Vec::new(),
+            splat_pass: None,
+            splat_stats: crate::splat::SplatStats::default(),
             gpu_particle_pass: None,
             gpu_particle_errors: Vec::new(),
             particle_texture_provider: None,

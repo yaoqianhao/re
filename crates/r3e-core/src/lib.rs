@@ -56,6 +56,7 @@ pub mod shadow_cull;
 pub mod skin;
 pub mod skin_align;
 pub mod spawn;
+pub mod splat;
 pub mod ssao;
 pub mod tangent;
 pub mod terrain;
@@ -181,6 +182,11 @@ pub use scene::{
     SceneFile, ShadowDesc,
 };
 pub use scene_fog::{scene_fog_factor, SceneFogMode, SceneFogSettings};
+pub use splat::{
+    covariance, project_covariance, project_splat, sort_far_to_near, sort_far_to_near_with,
+    srgb_to_linear, SplatCloud, SplatColorSpace, SplatScreen, SplatSortMode, SPLAT_CUTOFF_WEIGHT,
+    SPLAT_SH_C0, SPLAT_SH_TOTAL, SPLAT_SORT_BUCKETS, SPLAT_SORT_FULL_LIMIT,
+};
 pub use volumetric_fog::{
     beam_light_visibility, fbm3, fog_density_at, froxel_cell_index, froxel_density_at, hash3,
     hg_phase, raymarch_fog, raymarch_fog_with_froxel, value_noise3, BeamScatteringSettings,

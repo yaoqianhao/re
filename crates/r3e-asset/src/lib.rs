@@ -324,6 +324,27 @@ impl r3e_core::mesh::MeshProvider for AssetLibrary {
         let info = self.entries.get(&asset)?.textures.get(index as usize)?;
         info.image.as_deref().cloned()
     }
+
+    /// `KHR_gaussian_splatting` 的 splat 团（B8-b）。
+    ///
+    /// 资产级的表在导入末尾按 `mesh` 稳定排过序，所以这里能二分出**连续一段**
+    /// 并直接以切片返回 —— 渲染层每个可见节点每帧都要问一次，返回 `Vec`
+    /// 会让「没有 splat 的资产」白分配一个空表。
+    fn mesh_splats(&self, key: MeshRef) -> &[r3e_core::splat::SplatCloud] {
+        let MeshRef::Asset { asset, mesh } = key else {
+            return &[];
+        };
+        let Some(entry) = self.entries.get(&asset) else {
+            return &[];
+        };
+        let splats = &entry.extensions.splats;
+        if splats.is_empty() {
+            return &[];
+        }
+        let start = splats.partition_point(|cloud| cloud.mesh < mesh);
+        let end = splats.partition_point(|cloud| cloud.mesh <= mesh);
+        &splats[start..end]
+    }
 }
 
 /// 一次性导入并输出报告（`--dump-asset` 的便捷入口）。

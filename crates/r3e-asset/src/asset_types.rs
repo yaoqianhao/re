@@ -436,75 +436,11 @@ pub struct AssetMeta {
     pub notes: Vec<String>,
 }
 
-/// splat 的颜色空间（`KHR_gaussian_splatting` 的 `colorSpace`，规范里是**必需**字段）。
-///
-/// 两个值不能混：`srgb_rec709_display` 是显示域（混合后直接进色调映射），
-/// `lin_rec709_display` 是线性域（走与 PBR 相同的 HDR 路径）。判据里有一条专门要求
-/// 「同一资产两种 colorSpace 出图不同」—— 一样就说明这个字段被忽略了。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SplatColorSpace {
-    /// `srgb_rec709_display`（缺省口径：显示域）。
-    #[default]
-    SrgbRec709Display,
-    /// `lin_rec709_display`：线性域。
-    LinRec709Display,
-}
-
-impl SplatColorSpace {
-    /// 规范字符串形态（写回文件 / 日志用）。
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::SrgbRec709Display => "srgb_rec709_display",
-            Self::LinRec709Display => "lin_rec709_display",
-        }
-    }
-}
-
-/// 一团 3D 高斯（`KHR_gaussian_splatting`）。
-///
-/// **B8-a 只做导入**：字段已经带齐（B8-b 的排序要用世界位置、B8-c 的 SH 求值要用
-/// `sh` 与 `sh_degree`），但**还没有消费者** —— 渲染侧此刻仍走 `mode = 0` 的点云
-/// 回退形态（那也是规范要求的降级行为）。
-///
-/// 每个 splat primitive 一条记录，**不与 `MeshAsset` 合并**：一个 mesh 里可能只有
-/// 部分 primitive 带这个扩展，按 mesh 摊平会让索引错位。
-#[derive(Debug, Clone, Default)]
-pub struct SplatCloud {
-    /// 网格名（日志 / 调试用）。
-    pub name: String,
-    /// 挂载节点的路径（与 `NodeAsset::path` 同口径）。
-    pub node_path: String,
-    /// splat 条数（以下各表的长度都等于它）。
-    pub count: usize,
-    /// 世界坐标（已过 `bake_transform(world)` + `to_engine_axes`，与顶点同一口径）。
-    pub positions: Vec<[f32; 3]>,
-    /// 世界旋转（四元数 xyzw）：world 旋转 ∘ 局部旋转，再过 Z 镜像。
-    pub rotations: Vec<[f32; 4]>,
-    /// 世界缩放（线性，非负）：局部 scale × world 缩放的绝对值。
-    pub scales: Vec<[f32; 3]>,
-    /// 不透明度，0..1。
-    pub opacities: Vec<f32>,
-    /// 球谐系数，每 splat 固定 [`SPLAT_SH_TOTAL`] 槽（按 0→3 阶、阶内按 coef 顺序），
-    /// 未定义的槽位为 0。
-    pub sh: Vec<[[f32; 3]; SPLAT_SH_TOTAL]>,
-    /// SH 阶数 0..=3。
-    pub sh_degree: u8,
-    /// 颜色空间。
-    pub color_space: SplatColorSpace,
-}
-
-impl SplatCloud {
-    /// 是否为空（空记录不应进 `AssetExtensions::splats`）。
-    pub fn is_empty(&self) -> bool {
-        self.count == 0
-    }
-}
-
-/// 球谐系数全展开的槽数：0 阶 1 + 1 阶 3 + 2 阶 5 + 3 阶 7。
-///
-/// 与 `gltf_splat::SH_TOTAL` 是同一个数，但这里是**公开常量**：渲染侧算下标要用它，
-/// 而导入模块整体是 `pub(crate)`。
-pub const SPLAT_SH_TOTAL: usize = 16;
+// splat 的三个类型（`SplatCloud` / `SplatColorSpace` / `SPLAT_SH_TOTAL`）住在
+// `r3e_core::splat`：渲染层只许依赖 core，而 `SplatCloud` 要跟着
+// `MeshProvider::mesh_splats` 一起被渲染侧读到。这里只做**同名再导出**，
+// 资产层的既有路径（`r3e_asset::SplatCloud`）与判据都不用改。
+pub use r3e_core::splat::{SplatCloud, SplatColorSpace, SPLAT_SH_TOTAL};
 
 /// glTF 交互 / 物理扩展的导入结果（`KHR_interactivity` / `KHR_physics_rigid_bodies` /
 /// `KHR_implicit_shapes` / `KHR_node_hoverability` / `KHR_node_selectability` /
