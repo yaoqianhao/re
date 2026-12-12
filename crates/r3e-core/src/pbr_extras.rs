@@ -19,6 +19,8 @@ pub type PbrExtrasPacked = (
     [f32; 4],
     [f32; 4],
     [f32; 4],
+    // B4：`KHR_materials_scatter` 的多重散射颜色（rgb）。
+    [f32; 4],
 );
 
 /// 与「引用材质」在数值语义上不会漂移：改一个地方，两条路径同时生效。
@@ -87,6 +89,23 @@ pub struct PbrExtras {
     /// （薄膜厚度下界）有含义，y/z/w 一直空着，正好放这一个标量，
     /// `MaterialUniform` 因此不用再涨尺寸（涨一次要同步十几个布局断言）。
     pub retroreflection: f32,
+    /// `KHR_materials_scatter.scatterStrengthFactor`（0..1，缺省 0 = 关闭）。
+    ///
+    /// 混在 `specular_btdf` 与 `scatter_bsdf` 之间的权重：0 等价于「没有这个扩展」，
+    /// 1 表示透射能量全部改由散射 BSDF 带走。**没有 `KHR_materials_transmission`
+    /// 时它不起作用**（规范依赖），所以着色器把它与 transmission 因子相乘后再用。
+    pub scatter_strength: f32,
+    /// `KHR_materials_scatter.scatterAnisotropy`（-1..1，缺省 0）。
+    ///
+    /// 一个参数控制两件事：薄壁模式下决定能量在两个半球的分割
+    /// （前向 `(1+g)/2` / 后向 `(1-g)/2`），体积模式下是相位函数的各向异性。
+    /// 样例里树叶与海报都是 0.999，即「几乎全部前向」。
+    pub scatter_anisotropy: f32,
+    /// `KHR_materials_scatter.multiscatterColorFactor`（线性 RGB，缺省白）。
+    ///
+    /// 薄壁模式下是**透射光的表面色调**（与 base color 无关）；体积模式下是
+    /// 多重散射反照率 ρ_ms。两种模式都只调制散射项本身。
+    pub multiscatter_color: [f32; 3],
 }
 impl Default for PbrExtras {
     fn default() -> Self {
@@ -114,6 +133,9 @@ impl Default for PbrExtras {
             diffuse_transmission: 0.0,
             diffuse_transmission_color: [1.0, 1.0, 1.0],
             retroreflection: 0.0,
+            scatter_strength: 0.0,
+            scatter_anisotropy: 0.0,
+            multiscatter_color: [1.0, 1.0, 1.0],
         }
     }
 }
@@ -130,6 +152,7 @@ impl PbrExtras {
             && self.iridescence <= 0.0
             && self.diffuse_transmission <= 0.0
             && self.retroreflection <= 0.0
+            && self.scatter_strength <= 0.0
     }
     pub fn pack(&self) -> PbrExtrasPacked {
         let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
@@ -175,11 +198,14 @@ impl PbrExtras {
                 0.0,
             ],
             [
-                // y = 回反射强度（KHR_materials_retroreflection）。z / w 仍空。
+                // y = 回反射强度（KHR_materials_retroreflection）；
+                // z / w = 散射强度与各向异性（KHR_materials_scatter）——
+                // 这两个都是 0..1 的标量，正好填满这组一直空着的两个尾位。
+                // 各向异性的合法区间是 [-1, 1]（负值 = 后向散射），不能当 0..1 钳。
                 c(self.iridescence_thickness_min, 0., 1e4),
                 c(self.retroreflection, 0., 1.),
-                0.0,
-                0.0,
+                c(self.scatter_strength, 0., 1.),
+                c(self.scatter_anisotropy, -1., 1.),
             ],
             [
                 // 漫透射：x = factor，yzw = 颜色因子。缺省 (0, 1, 1, 1)
@@ -188,6 +214,15 @@ impl PbrExtras {
                 c(self.diffuse_transmission_color[0], 0., 1.),
                 c(self.diffuse_transmission_color[1], 0., 1.),
                 c(self.diffuse_transmission_color[2], 0., 1.),
+            ],
+            [
+                // B4 散射颜色：rgb = multiscatterColorFactor（缺省白），w 保留。
+                // 缺省值必须是白而不是黑 —— 黑会在「因子 > 0 但没写颜色」的
+                // 资产上把散射抹成零，比不接还难查。
+                c(self.multiscatter_color[0], 0., 1.),
+                c(self.multiscatter_color[1], 0., 1.),
+                c(self.multiscatter_color[2], 0., 1.),
+                0.0,
             ],
         )
     }

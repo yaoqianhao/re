@@ -90,10 +90,12 @@ fn the_main_shader_declares_neither_vertex_color_nor_second_uv() {
 fn the_algorithm_bits_sit_outside_every_texture_bit() {
     let vc = find_in(VARIANTS, "const VERTEX_COLOR_FS: u32 = 1 << 22;");
     let tc = find_in(VARIANTS, "const TEXCOORD_1_FS: u32 = 1 << 23;");
-    let all = find_in(VARIANTS, "const ALL_BITS: u32 = 0xffffff;");
+    // B4 扩到 27 位（散射两张贴图排 24/25、散射算法位 26）。
+    let all = find_in(VARIANTS, "const ALL_BITS: u32 = 0x7ffffff;");
     assert!(vc < tc && tc < all, "位布局的顺序不能乱");
-    // 扩展贴图位只占低 15 位，算法位在它们之上；24 位全用满后再加位就得换区。
-    assert!(VARIANTS.contains("const EXT_MASK: u32 = 0x7fff;"));
+    // 扩展贴图位里，前 15 个仍占低 15 位；B4 的两张散射贴图跳到 24/25
+    // （15..23 已被基础贴图、planar 与各扩展的算法位占满）。
+    assert!(VARIANTS.contains("0x7fff | Self::SCATTER_STRENGTH_TEX | Self::MULTISCATTER_COLOR_TEX"));
 
     // TRIM_MASK 是「会让变体裁剪贴图」的全部位；顶点色与第二套 UV 不在其中。
     let trim = &VARIANTS[find_in(VARIANTS, "const TRIM_MASK: u32")..][..400];

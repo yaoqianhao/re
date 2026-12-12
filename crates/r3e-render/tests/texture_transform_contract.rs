@@ -12,7 +12,8 @@ const SHADER: &str = include_str!("../src/shader.wgsl");
 
 #[test]
 fn uniform_layout_keeps_hot_write_offsets() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1200);
+    // B4（散射）加了两个 UV 槽（20/21）→ 1200 + 32 + 64 = 1296。
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1296);
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, channels),
         112,
@@ -25,9 +26,11 @@ fn uniform_layout_keeps_hot_write_offsets() {
     );
     // uv 旋转动画写的是 uv_transform.z，即 352 + 8 = 360。
     assert_eq!(std::mem::offset_of!(MaterialUniform, uv_transform), 352);
+    // B4（散射）在 flags4 之后插了 `scatter_color` 与 `ext_map_flags5` 两个 vec4，
+    // tex_uv 顺延到 592；上面三处热写的偏移一个都没动 —— 这正是「必须留在末尾」的意义。
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, tex_uv),
-        560,
+        592,
         "tex_uv 必须留在末尾，往中间插字段会让上面三处热写错位"
     );
 }

@@ -5,7 +5,7 @@
 ///
 /// 增加槽位时**必须同步** `shader_variants::EXT_SLOTS` —— 那边是 binding → WGSL
 /// 变量名的映射，两边错位会让 bind group 建在 shader 没声明的号上。
-pub(crate) const MAX_MATERIAL_BINDING: u32 = 28;
+pub(crate) const MAX_MATERIAL_BINDING: u32 = 30;
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -75,7 +75,7 @@ pub(crate) fn material_layout_entries(bindings: &[u32]) -> Vec<wgpu::BindGroupLa
     for binding in [10, 11, 12, 13] {
         all.push(texture_entry(binding, D2));
     }
-    // 14-27：扩展贴图槽（KHR_materials_*），只在变体 layout 里按需出现。
+    // 14-30：扩展贴图槽（KHR_materials_*），只在变体 layout 里按需出现。
     // 顺序必须与 `shader_variants::EXT_SLOTS` 一致。
     for binding in 14..=MAX_MATERIAL_BINDING {
         all.push(texture_entry(binding, D2));

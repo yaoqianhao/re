@@ -113,8 +113,47 @@ impl VariantKey {
     /// 不含 `TEXCOORD_1` 的资产主文件里一个字都没有，故零迁移仍由构造成立。
     pub(crate) const TEXCOORD_1_FS: u32 = 1 << 23;
 
-    /// 扩展贴图位的掩码（bit 0..14）。
-    pub(crate) const EXT_MASK: u32 = 0x7fff;
+    /// B4：`scatterStrengthTexture`（`.a` 乘强度因子）。
+    ///
+    /// 与前面 15 个扩展槽的位不连续 —— 15..19 已经是基础贴图与 planar，
+    /// 20..23 给了各扩展的算法位，只能往上排到 24。
+    pub(crate) const SCATTER_STRENGTH_TEX: u32 = 1 << 24;
+    /// B4：`multiscatterColorTexture`（`.rgb` 乘颜色因子，sRGB 颜色图）。
+    pub(crate) const MULTISCATTER_COLOR_TEX: u32 = 1 << 25;
+
+    /// B4：**散射的 fs 算法位**，判据是 `scatterStrengthFactor > 0`（与贴图无关）。
+    ///
+    /// 变体里做四件事：算散射参数、正面漫反射按透射率让位、把 IBL 里的镜面透射
+    /// 换成散射 BSDF、给直接光补一条背面 BtDF。主文件里一行都不留。
+    pub(crate) const SCATTER_FS: u32 = 1 << 26;
+
+    /// 扩展贴图位的掩码（bit 0..14 + B4 的 24/25）。
+    pub(crate) const EXT_MASK: u32 =
+        0x7fff | Self::SCATTER_STRENGTH_TEX | Self::MULTISCATTER_COLOR_TEX;
+
+    /// `ext_flags` 下标 → 变体位。
+    ///
+    /// 前 15 项与 bit 顺序一致；B4 的两项跳到 24/25，所以必须走表而不是
+    /// 「下标即位号」—— 后者会把散射贴图写进 `NORMAL_MAP` 那几位。
+    const EXT_BITS: [u32; 17] = [
+        1 << 0,
+        1 << 1,
+        1 << 2,
+        1 << 3,
+        1 << 4,
+        1 << 5,
+        1 << 6,
+        1 << 7,
+        1 << 8,
+        1 << 9,
+        1 << 10,
+        1 << 11,
+        1 << 12,
+        1 << 13,
+        1 << 14,
+        Self::SCATTER_STRENGTH_TEX,
+        Self::MULTISCATTER_COLOR_TEX,
+    ];
 
     /// 「会让变体裁剪贴图」的全部位：扩展贴图 + 四张基础贴图 + planar。
     ///
@@ -136,20 +175,20 @@ impl VariantKey {
     // planar 反射（bit 19，4 张 RTT 整体）
     pub(crate) const PLANAR: u32 = 1 << 19;
 
-    /// 全部位的掩码（24 bit）。只在测试里用来构造「全开」key，生产路径不需要。
+    /// 全部位的掩码（27 bit）。只在测试里用来构造「全开」key，生产路径不需要。
     #[cfg(test)]
-    pub(crate) const ALL_BITS: u32 = 0xffffff;
+    pub(crate) const ALL_BITS: u32 = 0x7ffffff;
 
     // 注：t_env_cube / t_env_cube_array 在 shader 里由 probe_meta.x 互斥选择，
     // 但两者都常驻声明。理论上可各裁一份腾 1 槽，但裁剪需同步改 probe_specular
     // 的分支条件（易引入微妙 bug），暂不纳入变体 key。
 
     /// 从材质的扩展 flags（15 分量）+ 基础贴图 flags + planar 开关构造。
-    pub(crate) fn new(ext_flags: [f32; 15], base_maps: BaseMapFlags, planar: bool) -> Self {
+    pub(crate) fn new(ext_flags: [f32; 17], base_maps: BaseMapFlags, planar: bool) -> Self {
         let mut bits = 0u32;
         for (i, flag) in ext_flags.iter().enumerate() {
             if *flag > 0.5 {
-                bits |= 1 << i;
+                bits |= Self::EXT_BITS[i];
             }
         }
         if base_maps.normal {
@@ -197,7 +236,7 @@ impl VariantKey {
     }
 
     /// 超预算时的降级顺序（越靠前越先被放弃）。
-    const DEGRADE_ORDER: [u32; 16] = [
+    const DEGRADE_ORDER: [u32; 18] = [
         Self::PLANAR,
         Self::IRIDESCENCE_THICKNESS,
         Self::CLEARCOAT_NORMAL,
@@ -218,6 +257,10 @@ impl VariantKey {
         // 它们是「材质类别级」的观感（半透的窗帘/灯罩），不是锦上添花。
         Self::DIFFUSE_TRANSMISSION_COLOR,
         Self::DIFFUSE_TRANSMISSION,
+        // B4：散射的两张图。先丢颜色（退化为白散射，形状还在）、再丢强度图
+        // （因子退回标量）。与漫透射同档 —— 都是「材质类别级」的观感。
+        Self::MULTISCATTER_COLOR_TEX,
+        Self::SCATTER_STRENGTH_TEX,
         Self::OCCLUSION_MAP,
         Self::EMISSIVE_MAP,
     ];
@@ -266,6 +309,16 @@ impl VariantKey {
         }
     }
 
+    /// B4：追加「要散射算法」这一位（同 [`Self::with_diffuse_transmission_fs`]：
+    /// 不占采样器预算，故在预算收敛之后加）。
+    pub(crate) fn with_scatter_fs(self, on: bool) -> Self {
+        if on {
+            Self(self.0 | Self::SCATTER_FS)
+        } else {
+            self
+        }
+    }
+
     pub(crate) fn bits(self) -> u32 {
         self.0
     }
@@ -285,12 +338,13 @@ impl VariantKey {
             || self.has(Self::RETROREFLECTION_FS)
             || self.has(Self::VERTEX_COLOR_FS)
             || self.has(Self::TEXCOORD_1_FS)
+            || self.has(Self::SCATTER_FS)
     }
 }
 
 impl fmt::Debug for VariantKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "VariantKey({:024b})", self.0)
+        write!(f, "VariantKey({:027b})", self.0)
     }
 }
 
@@ -331,10 +385,13 @@ pub(crate) fn generate_variant(key: VariantKey) -> String {
     //    与第 4 步同理，只在「因子 > 0」的变体里出现。
     src = inject::retroreflection(&src, key);
 
-    // 6. B3 顶点色：把实例色那一行改成「实例色 × 顶点色」。
+    // 6. B4 散射：薄壁散射 BSDF 取代镜面透射（因子 > 0 才出现）。
+    src = inject::scatter(&src, key);
+
+    // 7. B3 顶点色：把实例色那一行改成「实例色 × 顶点色」。
     src = inject::vertex_color(&src, key);
 
-    // 7. B3 第二套 UV：必须排在最后 —— 第 3 步注入的扩展贴图采样串
+    // 8. B3 第二套 UV：必须排在最后 —— 第 3 步注入的扩展贴图采样串
     //    （`slot_uv(in.uv, …)`）也要一起改成「逐槽选 UV 集」的版本。
     src = inject::texcoord1(&src, key);
 
@@ -386,6 +443,16 @@ const EXT_SLOTS: &[(u32, u32, &str)] = &[
         "t_ext_diffuse_transmission_color",
     ),
     (VariantKey::RETROREFLECTION, 28, "t_ext_retroreflection"),
+    (
+        VariantKey::SCATTER_STRENGTH_TEX,
+        29,
+        "t_ext_scatter_strength",
+    ),
+    (
+        VariantKey::MULTISCATTER_COLOR_TEX,
+        30,
+        "t_ext_multiscatter_color",
+    ),
 ];
 
 /// 变体应保留的 material group1 binding 号（升序）。

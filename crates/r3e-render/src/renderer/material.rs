@@ -12,6 +12,9 @@ use super::*;
 mod material_layout;
 use material_layout::material_layout_entries;
 
+#[path = "material_ext_maps.rs"]
+mod material_ext_maps;
+
 /// G3：各向异性过滤 clamp。wgpu 30 的 `wgpu_types::Features::ANISOTROPIC_FILTERING`
 /// 注释明确"all backends and all devices support"，实现允许忽略该值，
 /// 所以直接取 4（画质/成本的保守折中），无需运行时探测。
@@ -341,157 +344,10 @@ impl MaterialCache {
             TextureColorSpace::Srgb,
             self.white.clone(),
         );
-        // KHR transmissionTexture：灰度数据图，未挂时绑白图、flag=0 不采样。
-        let (ext_trans_view, ext_trans_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_transmission_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        let (ext_thick_view, ext_thick_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_thickness_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        let (ext_aniso_view, ext_aniso_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_anisotropy_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        let (ext_clear_view, ext_clear_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_clearcoat_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        // KHR_materials_specular / sheen / iridescence 的贴图（P1-B）。
-        // 颜色类（specularColor / sheenColor）是 sRGB 颜色图，强度/粗糙度/厚度类是线性数据图。
-        let (ext_spec_view, ext_spec_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_specular_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        let (ext_spec_col_view, ext_spec_col_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_specular_color_texture,
-            library,
-            TextureColorSpace::Srgb,
-            self.white.clone(),
-        );
-        let (ext_sheen_col_view, ext_sheen_col_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_sheen_color_texture,
-            library,
-            TextureColorSpace::Srgb,
-            self.white.clone(),
-        );
-        let (ext_sheen_r_view, ext_sheen_r_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_sheen_roughness_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        let (ext_irid_view, ext_irid_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_iridescence_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        let (ext_iridt_view, ext_iridt_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_iridescence_thickness_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        // clearcoat 的两张附加贴图：粗糙度是线性数据图（G 通道），法线是法线图。
-        let (ext_cc_r_view, ext_cc_r_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_clearcoat_roughness_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        let (ext_cc_n_view, ext_cc_n_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_clearcoat_normal_texture,
-            library,
-            TextureColorSpace::Normal,
-            self.flat_normal.clone(),
-        );
-        // KHR_materials_diffuse_transmission 的两张图：强度图取 A 通道（线性数据图），
-        // 颜色图取 RGB（sRGB 颜色图，GPU 侧解码到线性）。
-        let (ext_dt_view, ext_dt_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_diffuse_transmission_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        let (ext_dt_col_view, ext_dt_col_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_diffuse_transmission_color_texture,
-            library,
-            TextureColorSpace::Srgb,
-            self.white.clone(),
-        );
-        // B2：`KHR_materials_retroreflection` 的强度图。`.r` 通道，线性数据图。
-        let (ext_rr_view, ext_rr_flag) = self.resolve_pbr_map(
-            device,
-            queue,
-            data.ext_retroreflection_texture,
-            library,
-            TextureColorSpace::Linear,
-            self.white.clone(),
-        );
-        // 扩展贴图挂载标志：15 个槽位按 VariantKey 的 bit 序排列
-        // （0..3 = transmission/thickness/anisotropy/clearcoat，
-        //  4..7 = specular/specularColor/sheenColor/sheenRoughness，
-        //  8..11 = iridescence/iridescenceThickness/clearcoatRoughness/clearcoatNormal，
-        //  12..14 = diffuseTransmission/diffuseTransmissionColor/retroreflection）。
-        // 着色器只认它来决定是否采样，所以「没图」必须写 0（否则会去采样我们垫的白图）。
-        let f = |b: bool| if b { 1.0_f32 } else { 0.0 };
-        let ext_flags: [f32; 15] = [
-            f(ext_trans_flag),
-            f(ext_thick_flag),
-            f(ext_aniso_flag),
-            f(ext_clear_flag),
-            f(ext_spec_flag),
-            f(ext_spec_col_flag),
-            f(ext_sheen_col_flag),
-            f(ext_sheen_r_flag),
-            f(ext_irid_flag),
-            f(ext_iridt_flag),
-            f(ext_cc_r_flag),
-            f(ext_cc_n_flag),
-            f(ext_dt_flag),
-            f(ext_dt_col_flag),
-            f(ext_rr_flag),
-        ];
+        // 扩展贴图的 17 个槽位在子模块里按表解析（顺序 = `EXT_SLOTS`），
+        // 这里只拿结果：`ext_maps.views[i]` 对应 binding `14 + i`。
+        let ext_maps = self.resolve_ext_maps(device, queue, &data, library);
+        let ext_flags = ext_maps.flags;
         let ext_map_flags = [ext_flags[0], ext_flags[1], ext_flags[2], ext_flags[3]];
         let ext_map_flags2 = [ext_flags[4], ext_flags[5], ext_flags[6], ext_flags[7]];
         let ext_map_flags3 = [ext_flags[8], ext_flags[9], ext_flags[10], ext_flags[11]];
@@ -506,6 +362,8 @@ impl MaterialCache {
             ext_flags[14],
             uv_set_mask as f32,
         ];
+        // B4：第五组只有两个真标志（散射强度 / 散射颜色），zw 保留。
+        let ext_map_flags5 = [ext_flags[15], ext_flags[16], 0.0, 0.0];
         // 变体 key：只有扩展贴图真的挂上才建变体；无扩展走主 layout（零迁移）。
         let variant_key = crate::shader_variants::VariantKey::new(
             ext_flags,
@@ -535,6 +393,12 @@ impl MaterialCache {
         // 判据在位图上而不是「是否有 TEXCOORD_1 顶点属性」：选谁由材质决定，
         // 网格只负责把数据搬上来（没有就采到 0，那是资产自身的问题）。
         let variant_key = variant_key.with_texcoord1_fs(uv_set_mask != 0);
+        // B4：散射的 fs 算法位，判据是 `scatterStrengthFactor > 0`（与贴图无关）。
+        let sc_fs = scene_material
+            .map(|m| m.pbr_extras().6[2])
+            .unwrap_or(data.pbr_extras.scatter_strength)
+            > 0.0;
+        let variant_key = variant_key.with_scatter_fs(sc_fs);
         let is_variant = variant_key.needs_variant();
         let maps = PbrMapFlags {
             normal: normal_map,
@@ -620,6 +484,7 @@ impl MaterialCache {
         uniform.ext_map_flags2 = ext_map_flags2;
         uniform.ext_map_flags3 = ext_map_flags3;
         uniform.ext_map_flags4 = ext_map_flags4;
+        uniform.ext_map_flags5 = ext_map_flags5;
         // PBR-5~8：扩展参数优先取场景材质 key（场景 JSON 的 materials[].extras），
         // 否则回退到资产导入得到的 MaterialData.pbr_extras（glTF KHR_materials_*）。
         // 两条路径都缺省中性，旧资产逐字节一致。
@@ -639,6 +504,8 @@ impl MaterialCache {
         uniform.pbr_extras7 = extras.6;
         // 漫透射：x = factor，yzw = 颜色因子（第 8 组）。缺省 [0,1,1,1] 零迁移。
         uniform.diffuse_transmission = extras.7;
+        // 散射颜色（第 9 组）。强度与各向异性在 `pbr_extras7.z` / `.w` 里。
+        uniform.scatter_color = extras.8;
         // 阶段 P0：KHR_materials_unlit。占用 `pbr_extras6.w`（该 vec4 原来只用到
         // x/y/z 三个分量，w 是保留位）。shader 据此跳过全部光照直接吐 albedo。
         uniform.pbr_extras6[3] = if data.unlit { 1.0 } else { extras.5[3] };
@@ -692,24 +559,14 @@ impl MaterialCache {
             tex_entry(11, &self.planar_views[1]),
             tex_entry(12, &self.planar_views[2]),
             tex_entry(13, &self.planar_views[3]),
-            tex_entry(14, &ext_trans_view),
-            tex_entry(15, &ext_thick_view),
-            tex_entry(16, &ext_aniso_view),
-            tex_entry(17, &ext_clear_view),
-            tex_entry(18, &ext_spec_view),
-            tex_entry(19, &ext_spec_col_view),
-            tex_entry(20, &ext_sheen_col_view),
-            tex_entry(21, &ext_sheen_r_view),
-            tex_entry(22, &ext_irid_view),
-            tex_entry(23, &ext_iridt_view),
-            tex_entry(24, &ext_cc_r_view),
-            tex_entry(25, &ext_cc_n_view),
-            tex_entry(26, &ext_dt_view),
-            tex_entry(27, &ext_dt_col_view),
-            tex_entry(28, &ext_rr_view),
         ];
+        // 扩展贴图 14 起逐个补（顺序 = `EXT_SLOTS`，与 `ext_maps.views` 同序）。
+        let mut all_entries: Vec<wgpu::BindGroupEntry> = all_entries.to_vec();
+        for (i, view) in ext_maps.views.iter().enumerate() {
+            all_entries.push(tex_entry(14 + i as u32, view));
+        }
         // 只保留该变体 layout 声明的 binding（无扩展时 active_bindings=0..=14，
-        // 15/16/17 被过滤掉，行为与改造前完全一致）。
+        // 15 及以上被过滤掉，行为与改造前完全一致）。
         let entries: Vec<wgpu::BindGroupEntry> = all_entries
             .into_iter()
             .filter(|e| active_bindings.contains(&e.binding))

@@ -95,24 +95,30 @@ fn the_map_flag_rides_in_ext_map_flags4_z() {
     // 15 个扩展贴图标志的排布是「bit 序 = 槽位序」，最后三个进 flags4.xyz。
     // 回反射是第 15 个（下标 14）→ flags4.z。写错位会让着色器去采样
     // 我们垫的白图，或者干脆不采样。
-    let compact: String = MATERIAL.split_whitespace().collect();
+    // B4 起逐槽解析搬进了 `material_ext_maps::resolve_ext_maps` 的表：
+    // 标志位不再由 `ext_rr_flag` 这类具名变量组装，而是「表下标 = 标志下标」。
+    const EXT_MAPS: &str = include_str!("../src/renderer/material_ext_maps.rs");
+    let maps_compact: String = EXT_MAPS.split_whitespace().collect();
     assert!(
-        compact.contains("f(ext_rr_flag),"),
-        "ext_flags 里必须有回反射标志"
-    );
-    // flags4 = [12, 13, 14, w]，第三格就是回反射。第四格从 B3 起被逐槽 UV 位图占用。
-    assert!(
-        compact.contains("ext_flags[12],ext_flags[13],ext_flags[14],"),
-        "回反射标志应落在 ext_map_flags4.z"
-    );
-    // 强度图是**线性数据图**（`.r` 乘因子），不是 sRGB 颜色图。
-    assert!(
-        compact.contains("data.ext_retroreflection_texture,"),
+        maps_compact.contains("data.ext_retroreflection_texture,"),
         "必须取 MaterialData 上的回反射图"
     );
     assert!(
-        compact.contains("TextureColorSpace::Linear,"),
+        maps_compact.contains("TextureColorSpace::Linear,"),
         "回反射强度图必须按线性解码"
+    );
+    // 表顺序 = 标志顺序：回反射是第 15 行（下标 14）。
+    let table_start = EXT_MAPS.find("let table").expect("找不到槽位表");
+    let rr_row = EXT_MAPS
+        .find("data.ext_retroreflection_texture,")
+        .expect("表里缺回反射行");
+    let slot_index = EXT_MAPS[table_start..rr_row].matches("data.ext_").count();
+    assert_eq!(slot_index, 14, "回反射必须是表里的第 15 行");
+    // flags4 = [12, 13, 14, w]，第三格就是回反射。第四格从 B3 起被逐槽 UV 位图占用。
+    let compact: String = MATERIAL.split_whitespace().collect();
+    assert!(
+        compact.contains("ext_flags[12],ext_flags[13],ext_flags[14],"),
+        "回反射标志应落在 ext_map_flags4.z"
     );
 }
 
@@ -132,13 +138,13 @@ fn the_texture_occupies_binding_twenty_eight() {
     );
     let layout = include_str!("../src/renderer/material_layout.rs");
     assert!(
-        layout.contains("const MAX_MATERIAL_BINDING: u32 = 28;"),
-        "layout 上限必须跟上 binding 28"
+        layout.contains("const MAX_MATERIAL_BINDING: u32 = 30;"),
+        "B4 把上限推到 30（散射的两张图占 29/30）"
     );
     let compact_mat: String = MATERIAL.split_whitespace().collect();
     assert!(
-        compact_mat.contains("tex_entry(28,&ext_rr_view),"),
-        "bind group 必须真的把图挂到 28"
+        compact_mat.contains("tex_entry(14+iasu32,view)"),
+        "bind group 按表循环填 14..=30，回反射在其中第 28 号"
     );
 }
 
@@ -223,9 +229,10 @@ fn the_factor_enters_material_identity() {
     // 也就是说「因子不同」的两份材质会自动分到两个 bind group，
     // 不需要额外改 `SceneMaterialKey`。这条断言是那个「自动」的依据。
     let src = include_str!("../src/pbr.rs");
+    // B4 起 9 组（散射颜色新开第 9 组），回反射仍在第 7 组。
     assert!(
-        src.contains("pbr_extras_bits: [[u32; 4]; 8],"),
-        "身份必须覆盖 8 组 extras（回反射在第 7 组）"
+        src.contains("pbr_extras_bits: [[u32; 4]; 9],"),
+        "身份必须覆盖 9 组 extras（回反射在第 7 组）"
     );
     assert!(
         src.contains("self.pbr_extras_bits == other.pbr_extras_bits"),

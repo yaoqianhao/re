@@ -344,7 +344,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | `KHR_materials_variants` | 22 | 7 | 0 | 材质变体切换不可用，只显示默认变体 | 全仓 0 命中（本仓 `variants` 指地形 patch，非此扩展） |
 | ~~`KHR_materials_unlit`~~ | 12 | 6 | 3 | **已完成（P0）**：走 `pbr_extras6.w` 短路光照，见 §P0 | `gltf_material.rs` → `shader.wgsl` |
 | ~~`KHR_materials_diffuse_transmission`~~ | 9 | 5 | 0 | **已完成（B1，2026-12-12）**：漫反射按 factor 换成背光侧辐照 + 背面 BtDF，两张图各占独立槽位。5 个模型（`DiffuseTransmissionPlant` / `Teacup` / `Test` / `MandarinOrange` / `AnimationPointerUVs`）的透光观感随之生效，详见 §A-5 | `pbr_extras.rs` + `gltf_material*.rs` + `shader.wgsl` + `shader_variants.rs` |
-| `KHR_materials_scatter` | 8 | 4 | 0 | 次表面散射（蜡、皮肤、大理石）无 | 全仓 0 命中 |
+| ~~`KHR_materials_scatter`~~ | 8 | 4 | 0 | **已完成（B4，2026-12-12）**：薄壁模式按规范改写表面 BSDF（`mix(specular_btdf, scatter_bsdf, scatterStrength)`，前/后向按 `g` 分能量）；体积模式**不新增 pass**，用薄壁近似 + 光学深度权重 `1-exp(-thickness/σ_t)`。4 个模型（`ScatterTest` / `ScatterPlant` / `ScatteringSkull` / `ScatterAnemone`）的透光观感随之生效，详见 §A-9 | `pbr_extras.rs` + `gltf_material_ext_tex.rs` + `shader_variants_inject.rs` |
 | `KHR_node_visibility` | 6 | 3 | 2 | 节点级显隐不生效；**`CubeVisibility` / `LightVisibility` 把它写进 required**，被隐藏的节点照样渲染（详见 §A-3） | 全仓 0 命中 |
 | ~~`KHR_materials_retroreflection`~~ | 2 | 1 | 0 | **已完成（B2，2026-12-12）**：镜面 IBL 换采样方向再 mix（`.r` 通道强度图），`TrafficCone` 的锥面反光圈生效，详见 §A-7 | `shader_variants.rs` |
 | ~~`KHR_materials_pbrSpecularGlossiness`~~ | 2 | 1 | 1 | **已完成（B2，2026-12-12）**：导入期转成 metal-rough（含两张贴图 CPU 合成），`SpecGlossVsMetalRough` 的 SG 半边不再渲染成白瓶，详见 §A-6 | `gltf_spec_gloss.rs` |
@@ -872,15 +872,172 @@ glTF 规范要求 u8/u16 的 `COLOR_0` 带 `normalized: true`，但导出器常�
 
 ---
 
+## A-9. B4：`KHR_materials_scatter`（2026-12-12）
+
+Draft 扩展，主张统一取代 `KHR_materials_volume_scatter` 与 `KHR_materials_diffuse_transmission`
+（后者本仓已按旧草案在 B1 单独实现，两者规范上**互斥**）。三个有效属性、四份样例：
+
+| 属性 | 缺省 | 含义 |
+|---|---|---|
+| `scatterStrengthFactor` | **0**（关闭） | 散射占透射能量的比例，乘 `scatterStrengthTexture` 的 **A 通道** |
+| `multiscatterColorFactor` | **[1, 1, 1]** | 多重散射颜色，乘 `multiscatterColorTexture` 的 **RGB**（sRGB 颜色图） |
+| `scatterAnisotropy` | 0 | 区间 **(-1, 1)**，负值是后向散射 |
+
+**必须与 `KHR_materials_transmission` 同挂才有作用** —— 着色器把强度乘进 `transmission`
+因子之后再使用，所以「写了这个扩展但没有透射」的资产逐字节不变。
+
+### 两种模式：薄壁改表面，体积改介质
+
+```text
+薄壁（无 volume，或 thicknessFactor = 0）
+  base = mix(diffuse_brdf(baseColor),
+             mix(specular_btdf * baseColor, scatter_bsdf(color, g), scatterStrength),
+             transmission)
+  scatter_bsdf = (1/π)·color·forward    （v、l 分居两半球，forward  = (1+g)/2）
+               = (1/π)·color·backward   （同半球，      backward = (1-g)/2）
+
+体积（thicknessFactor > 0）
+  表面 BSDF 不变，只往介质里加 σ_s = σ_t · ρ
+```
+
+`forward + backward = 1` 是规范的设计：`g` 只决定能量怎么在两个半球之间分。
+`g = 0` 时两半球各一半，正是蜡那种「正反都透一点、正面还是自己的颜色」的观感；
+`g = 0.999`（树叶、海报）几乎全走前向，只有背光时才亮。
+
+### 体积模式：薄壁近似 + 光学深度，**没有随机游走 pass**
+
+路线图原本写「体积要新 pass，拆两步」。实际做的是一步：**不新增 pass**，
+把薄壁 BSDF 当作介质内部的散射源，用**光学深度**决定它有多强：
+
+```wgsl
+sc_vol    = 1 - exp(-thicknessFactor / σ_t)     // σ_t = 1 / attenuationDistance
+sc_weight = scatterStrength · sc_vol
+```
+
+这是近似，不是路径追踪：没有物体内部的多跳扩散，`ScatteringSkull` 的眼窝、鼻腔
+这种**异质结构**不会自己显出「光绕过遮挡物」的效果。换回来的是零迁移 —— 新 pass 会改
+所有资产的帧结构，注入式近似只影响带该扩展的变体。
+
+两个必须记住的坑：
+
+1. **`attenuationDistance` 缺省 0 表示「无限 = 无吸收」**，此时 σ_t = 0、介质不散射，
+   权重必须是 **0**。第一版写成 `select(1.0, 1.0 - exp(…), σ_t > 0)`，把 `ScatterAnemone`
+   （`atten = 0`，原本只是纯透射）从 0.89% 顶到 6.2% —— 海葵的触手变成黑块。
+   正确写法要把 `thickness <= 0` 也挡在外面：
+   ```wgsl
+   var sc_vol = 1.0;
+   if sc_thick > 0.0 {
+       sc_vol = select(0.0, 1.0 - exp(-sc_thick / max(sc_sigma, 1e-4)), sc_sigma > 0.0);
+   }
+   ```
+2. **散射色只染透射光，不染正面漫反射**。第一版把后向项（按 `irr(n)` 采环境）加进
+   `ambient_term`，等于给正面又加了一份散射色，`ScatteringSkull` 变成一块平整的青块。
+   对照官方路径追踪参考图才看明白：正面仍是 `baseColor` 的青绿 + 白色漫反射，
+   只有**穿过**物体的光被 `multiscatterColor` 染色。修法是按模式让位 ——
+   `if sc_thick <= 0.0 { diffuse *= 1 - sc_gate; }`，体积模式不动表面 BSDF。
+
+### 零迁移：主 `shader.wgsl` 一行散射算法都不留
+
+与 B1 / B2 同一口径，全部走 `inject::scatter`。五处落点：
+
+| # | 落点 | 做什么 |
+|---|---|---|
+| ① | `dielectric_f0` 之后 | 参数块：`sc_strength`（因子 × 贴图.a）、`sc_color`（因子 × 贴图.rgb）、`sc_g / sc_fwd / sc_bwd`、`sc_gate`（乘 transmission 与 `1 - metallic`）、`sc_vol`、`sc_weight` |
+| ② | `var diffuse = kd * albedo / PI;` 之后 | 薄壁模式让出正面漫反射（体积模式不动） |
+| ③ | `let radiance = …` 之后 | 直接光 BtDF：`sc_btdf = color·(fwd·dot(-n,l) + bwd·ndl)/π`；乘**正面透射率**而不是反射菲涅尔（正对背光时 `fresnel_schlick(ndv)` 趋近 1，会把透射抹成 0） |
+| ④ | `ambient_term = mix(…, transmitted·through·atten, trans_mix)` | 改成 `mix(specular_btdf, scatter, scatterStrength)`：前向项乘 `through`（穿表面）与 `absorb`（Beer-Lambert），后向项两样都不乘 |
+| ⑤ | `let lit = …` | 追加 `+ sc_direct`；**兼容漫透射已把该行改写成 `… * shadow + dt_btdf` 的形状**（规范互斥，但坏资产可能同挂，不能静默丢掉散射项） |
+
+注入顺序排在 `inject::vertex_color` / `inject::texcoord1` **之前**：它插入的
+`slot_uv(in.uv, UV_SLOT_SCATTER_*)` 必须被后面的 `texcoord1` 一起改写成 `slot_uv_pick`。
+
+### 位宽第二次扩张：24 → 27 位，且位号不再等于下标
+
+低 15 位（扩展贴图）、15..18（基础贴图）、19（planar）、20..23（各扩展算法位）已经排满，
+两张散射贴图**只能排 24 / 25**，散射算法位 26。于是「下标即位号」的写法失效：
+
+```rust
+const EXT_BITS: [u32; 17] = [1 << 0 … 1 << 14, SCATTER_STRENGTH_TEX, MULTISCATTER_COLOR_TEX];
+bits |= Self::EXT_BITS[i];   // 不能用 1 << i
+```
+
+`VariantKey::new` 的 `ext_flags` 因此从 `[f32; 15]` 变成 **`[f32; 17]`**；
+「15 位连续」的检查断言改成「前 15 位连续 + 后 2 位跳到 24/25」。
+
+### uniform 1296 与 `scatter_color` 缺省白
+
+`MaterialUniform` 1200 → **1296** 字节：
+
+| 偏移 | 字段 | 说明 |
+|---|---|---|
+| 576 | `scatter_color: vec4` | `multiscatterColorFactor`（线性，缺省 **白**） |
+| 592 | `ext_map_flags5: vec4` | x = 强度图、y = 颜色图挂载标志 |
+| 592 | `tex_uv: array<vec4, 44>` | 20 → **22** 槽（`UV_SLOT_SCATTER_STRENGTH = 20` / `UV_SLOT_MULTISCATTER_COLOR = 21`） |
+
+`scatter_color` 缺省**必须是白不是黑**：着色器算 `sc_color = uniform.rgb × 贴图.rgb`，
+黑会让「因子 > 0 但没写 `multiscatterColorFactor`」的资产把散射抹成零 —— 比不接还难查。
+
+`MAX_MATERIAL_BINDING` 28 → **30**（两张图占 binding 29 / 30），`EXT_SLOTS` 17 项。
+逐槽解析那 17 行重复形状从 `material.rs` 拆进 `material_ext_maps::resolve_ext_maps`
+（一张 `[(Option<(AssetId, u32)>, ColorSpace, bool); 17]` 表 + 一个循环）；
+导入侧 250 行贴图登记从 `gltf_material.rs` 拆进 `gltf_material_ext_tex.rs` ——
+两个原文件都会顶穿 800 行门禁。
+
+### 验收
+
+**R1 全量**（`runs/20261212-164744`）：
+
+```text
+总计 410 | 逐字节一致 332 | 容差内 0 | 超差 65 | 基线不可复现 0 | 新增 13 | 错误 0
+```
+
+与 B3（`runs/20261212-152251`，336 一致 / 61 超差）对比：**新增超差 4 项、回退 0 项**，
+4 项全部落在带 `KHR_materials_scatter` 的模型上。
+
+| 变化 | 项 | 模型 | 量级 |
+|---|---|---|---|
+| 新增超差 | 2 | `ScatterTest` | **4.72% / 最大差 193** —— 四行面板按 `transmission` 门控透出，与官方路径追踪参考图的趋势一致 |
+| 新增超差 | 2 | `ScatteringSkull` | **13.29% / 最大差 114** —— 从全黑不透变成「青绿 + 白色漫反射」的磨砂玻璃，与 README 的 frosted glass 一致 |
+| 数值微增（原已超差） | 4 | `ScatterPlant` | png 6.02% → **6.14%**、gif 6.40% → **6.58%** —— 薄壁散射让叶子多透一点光 |
+| **一分不变**（原已超差） | 4 | `ScatterAnemone` | png 0.8949% / gif 2.9040%，与 B3 **逐值相同** —— `atten = 0` → σ_t = 0 → 散射权重 0，仍是纯透射 |
+
+余下 **57 项既有超差的数值全部未动**（`BoxVertexColors` 35.61%、`SheenChair` 9.99% 等逐值相同），
+再加 332 项逐字节一致 —— 零迁移由「主 `shader.wgsl` 一行算法不留 + 变体注入」由构造成立，
+不是「恰好没走到分支」。
+
+| 项 | 结果 |
+|---|---|
+| `ScatterTest`（2 变体） | 2 项新增超差 **4.72% / 最大差 193** |
+| `ScatterPlant`（4 变体） | 2 png + 2 gif 全超差 **6.14% / 6.58%**（B3 是 6.02% / 6.40%，本就因顶点色超差） |
+| `ScatteringSkull`（2 变体） | 2 项新增超差 **13.29% / 最大差 114**，画面从全黑变磨砂青玻璃 |
+| `ScatterAnemone`（4 变体） | 4 项与 B3 逐值相同（0.89% / 2.90%）—— 体积模式 `atten = 0` 时散射必须关掉 |
+| 契约测试 | `tests/gltf_scatter_import.rs`（导入侧）+ `tests/scatter_contract.rs`（渲染侧）+ `shader_variants_tests` 真生成变体（薄壁 / 体积 / 两张贴图全开 / 与漫透射同挂） |
+| 门禁 | `cargo test --workspace` 全绿、`clippy -D warnings` 干净、`lint-size` 通过（`pbr.rs` 795 行）、`cargo xtask verify` 全绿 |
+
+### 未做 / 已知限制
+
+- **体积模式没有扩散 pass**：不做随机游走、不做 Kulla-Conty 的 `ρ_ss` 映射（只按单次散射近似取
+  `σ_s`），骨骼内部、瞳孔这类异质结构不会显出光绕射；
+- 散射权重用**材质级** `thicknessFactor` 标量；屏幕空间背面深度（B-2 的 `backface_depth_tex`）
+  只用于折射位移，没有进散射项；
+- 与 `unlit` / `pbrSpecularGlossiness` / `diffuse_transmission` 规范互斥：`unlit` 走短路光照
+  （散射自然不生效）、SG 在导入期转 metal-rough，`diffuse_transmission` 同挂时只做**形状兼容**
+  （见落点 ⑤），语义未做规范级验证 —— 样本里没有这种组合；
+- `scatterAnisotropy` 区间是 `(-1, 1)`，钳成 `0..1` 会把「背面亮」的材质全变成各向同性，
+  故 `pbr_extras7.w` 允许负值。
+
+---
+
 ## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
 
 原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里
 `xyzw = transmission / thickness / anisotropy / clearcoat` 四个开关只有 `.x` 真被采样。
-**现已扩到 12 个独立 binding（14..25），12 个标志全部生效**，见 §P1-B / §P1-B-2。
+**现已扩到 17 个独立 binding（14..30），17 个标志全部生效**，见 §P1-B / §P1-B-2 / §A-9。
 
 | 扩展 | 变体 | 模型 | 已接 | 未接 |
 |---|---|---|---|---|
 | `KHR_materials_transmission` | 85 | 37 | factor + `transmissionTexture` | — |
+| `KHR_materials_scatter`（B4） | 8 | 4 | `scatterStrengthFactor` + `scatterAnisotropy` + `multiscatterColorFactor`、**`scatterStrengthTexture`（.a）、`multiscatterColorTexture`（.rgb，sRGB）** | 体积模式的**真实扩散**（现用光学深度近似，见 §A-9） |
 | `KHR_materials_volume` | 57 | 26 | `thicknessFactor` 标量、`attenuationColor/Distance`、`dispersion`、**`thicknessTexture`（.g）** | — |
 | `KHR_materials_clearcoat` | 31 | 13 | `clearcoatFactor` + `clearcoatRoughnessFactor`、**`clearcoatTexture`（.r）、`clearcoatRoughnessTexture`（.g）、`clearcoatNormalTexture`（切线空间法线，只扰动清漆叶）** | — |
 | `KHR_materials_specular` | 20 | 10 | `specularFactor` + `specularColorFactor`、**`specularTexture`（.a）、`specularColorTexture`（.rgb）** | — |
@@ -908,8 +1065,8 @@ glTF 规范要求 u8/u16 的 `COLOR_0` 带 `normalized: true`，但导出器常�
 
 | 项 | 变体 | 模型 | 状态 | 说明 |
 |---|---|---|---|---|
-| `KHR_texture_transform` | 41（17 required） | 20（9 required） | ✅ 静态 / ◐ 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位，B1 再扩到 19 个**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（B1 起 `array<vec4<f32>, 38>`，偏移 560，总长 **1168** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
-| `TEXCOORD_1` | — | **9** | ✅（B3） | `Vertex.uv1`（`[f32;2]`，stride 88）+ 逐贴图 `texCoord` 位图。`gltf_quantization::read_tex_coords(primitive, buffers, set)` 参数化，`Attributes.uvs1` 三条分流（f64 / 量化 / reader）都读；**选谁由材质决定**：`MaterialData.uv_set_mask` 是 20 位位图（bit i = `UV_SLOT_i` 用第二套），借 `ext_map_flags4.w` 传给着色器（20 位整数在 f32 里精确可表示，不涨 uniform），`gltf_material::note_uv_sets` 把 5 张基础贴图与 15 个扩展槽的 `texCoord` 全读进来（`> 1` 时 warn 并按 uv1 处理）。着色器侧所有采样点统一过 `slot_uv_pick(uv0, uv1, mask, slot)`，内部仍是原 `slot_uv`，所以 `KHR_texture_transform` 逐槽语义不变。<br>**可见后果（`MultiUVTest`）**：官方基线是「不认 UV1 的查看器自己显出的警告文字」（资产作者故意把 `uv1.png` 除一格 logo 外全写成「Multiple UVs not supported in this viewer」）；现在采到 uv1 的正确格子，立方体每个面是**彩面压绿色 glTF logo** —— R1 该模型 2 项超差 5.77%、1 项逐字节一致（`glTF-Embedded`），与官方参考图一致 |
+| `KHR_texture_transform` | 41（17 required） | 20（9 required） | ✅ 静态 / ◐ 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位，B1 再扩到 19 个，B4 再扩到 22 个**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（B4 起 `array<vec4<f32>, 44>`，偏移 592，总长 **1296** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
+| `TEXCOORD_1` | — | **9** | ✅（B3） | `Vertex.uv1`（`[f32;2]`，stride 88）+ 逐贴图 `texCoord` 位图。`gltf_quantization::read_tex_coords(primitive, buffers, set)` 参数化，`Attributes.uvs1` 三条分流（f64 / 量化 / reader）都读；**选谁由材质决定**：`MaterialData.uv_set_mask` 是 22 位位图（bit i = `UV_SLOT_i` 用第二套），借 `ext_map_flags4.w` 传给着色器（20 位整数在 f32 里精确可表示，不涨 uniform），`gltf_material::note_uv_sets` 把 5 张基础贴图与 17 个扩展槽的 `texCoord` 全读进来（`> 1` 时 warn 并按 uv1 处理）。着色器侧所有采样点统一过 `slot_uv_pick(uv0, uv1, mask, slot)`，内部仍是原 `slot_uv`，所以 `KHR_texture_transform` 逐槽语义不变。<br>**可见后果（`MultiUVTest`）**：官方基线是「不认 UV1 的查看器自己显出的警告文字」（资产作者故意把 `uv1.png` 除一格 logo 外全写成「Multiple UVs not supported in this viewer」）；现在采到 uv1 的正确格子，立方体每个面是**彩面压绿色 glTF logo** —— R1 该模型 2 项超差 5.77%、1 项逐字节一致（`glTF-Embedded`），与官方参考图一致 |
 
 | `COLOR_0` 顶点色 | — | **10** | ✅（B3） | `Vertex.color`（`[f32;4]`，stride 72，缺省白 = 乘法恒等）；实测 **90 个 primitive 带 `COLOR_0`**。`gltf_quantization::read_colors` 对**整数类型强制除以满量程**（glTF 要求 `normalized: true` 但导出器常漏写，照 `accessor.normalized` 走会得到 0..255 的过曝色），VEC3 补 `A=1`。乘进管道的路径是**顶点着色器**：`out.color = in.color * in.vcolor`，`shader.wgsl` 一行没改（`albedo = in.color.rgb * base_color.rgb`、`surface_alpha = in.color.a * base_color.a` 本来就走实例色，逐顶点乘再插值与先插值再乘等价）。<br>**判据是「数据里存在非白顶点色」**（`MeshData::has_vertex_color`），不是「资产声明了 `COLOR_0`」—— 全白的顶点色乘上去逐位恒等，走主 pipeline 与走变体出图完全一样。<br>**`VertexColorTest` 的超差只有 0.32%** 不是没生效：该模型底色纹理是**黑底 + 彩色对勾**（92% 像素为黑），顶点色只影响对勾那几格；用探针把 `in.vcolor.r` 接进片元做 `discard` 可让 13% 的像素消失，已实测确认值真的送到 |
 
@@ -960,6 +1117,7 @@ glTF 规范要求 u8/u16 的 `COLOR_0` 带 `normalized: true`，但导出器常�
 | ~~P1~~ | **压缩变体的 panic 兜底**（basisu / quantization） | **已完成（批 0，2026-12-12）**：`repair_texture_sources` 提升 basisu 的贴图 source；量化属性走 raw 解码。16 个失败变体里 11 个能加载，剩下 5 个 meshopt 变体是**干净报错**（不再 panic），要出图得真解压（P3） |
 | ~~P2~~ | `KHR_materials_diffuse_transmission` | **已完成（B1，2026-12-12）**：5 模型、33 + 31 处贴图全部接上，见 §A-5 |
 | ~~P2~~ | `COLOR_0` 顶点色 + `TEXCOORD_1` | **已完成（B3，2026-12-12）**：`Vertex` 72 → 96 字节、location 12/13、逐贴图 20 位位图，见 §A-8。`MultiUVTest` 从「每面都是镜像的警告文字」变成「彩面压绿色 glTF logo」 |
+| ~~P2~~ | `KHR_materials_scatter` | **已完成（B4，2026-12-12）**：薄壁模式按规范改表面 BSDF；体积模式用薄壁近似 + 光学深度权重，**不新增 pass**（零迁移由构造保证）。4 个模型，`ScatteringSkull` 从全黑变磨砂青玻璃，见 §A-9 |
 | P2 | `KHR_node_visibility` | 3 模型、**2 required**；`CubeVisibility` 同时需要 `STEP` 插值，两件得一起做才看得对 |
 | P3 | `KHR_materials_variants`、`pbrSpecularGlossiness`、`meshopt` 解压、`basisu` 解压（KTX2）、`cameras`、`CUBICSPLINE`、`EXT_lights_image_based` | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 meshopt / ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩 |
 

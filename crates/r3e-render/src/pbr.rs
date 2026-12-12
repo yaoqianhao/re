@@ -38,11 +38,12 @@ pub use crate::pbr_pack::{pack_channels, pack_channels_with_base};
 ///     uv_transform: vec4<f32>,         // offset 352  G2 uv 变换（offset.xy + rotation）
 ///     // … pbr_extras ~ pbr_extras7 / ext_map_flags 在 368..496
 ///     // ext_map_flags2 496、ext_map_flags3 512、diffuse_transmission 528、flags4 544
-///     tex_uv:     array<vec4<f32>, 38>, // offset 560  KHR_texture_transform 逐槽位变换
+///     // … scatter_color 560、ext_map_flags5 576（B4）
+///     tex_uv:     array<vec4<f32>, 44>, // offset 592  KHR_texture_transform 逐槽位变换
 /// };
 /// ```
 ///
-/// 总长 560 + 608 = 1168 字节。`tex_uv` **必须留在末尾**：
+/// 总长 592 + 704 = 1296 字节。`tex_uv` **必须留在末尾**：
 /// `renderer/material.rs::ensure` 有三处按固定字节偏移热写
 /// （channels 112 起、triggers 304 起、uv 旋转 360），往中间插字段会让它们写错位，
 /// 而 `tex_uv` 的长度会随 `UV_SLOT_COUNT` 增长。
@@ -95,7 +96,8 @@ pub struct MaterialUniform {
     /// KHR_materials_iridescence：x=factor, y=ior, z=thickness(nm)。
     pub pbr_extras6: [f32; 4],
     /// KHR_materials_iridescence 薄膜厚度下界：x = `iridescenceThicknessMinimum`(nm)，
-    /// y/z/w 保留。
+    /// y = `retroreflectionFactor`（B2），z = `scatterStrengthFactor`、
+    /// w = `scatterAnisotropy`（B4，区间 [-1, 1]，负值是后向散射）。
     ///
     /// 有厚度贴图时规范式是 `mix(最小, 最大, tex.g)`，两端都要带；
     /// `pbr_extras6.z` 存的是**最大**厚度。只带一个标量时贴图最薄处
@@ -114,8 +116,13 @@ pub struct MaterialUniform {
     pub ext_map_flags3: [f32; 4],
     /// `KHR_materials_diffuse_transmission`：x = 强度因子（0 = 关闭），yzw = 颜色因子。
     pub diffuse_transmission: [f32; 4],
-    /// 扩展贴图挂载标志（第四组）：xy = diffuseTransmission / diffuseTransmissionColor。
+    /// 扩展贴图挂载标志（第四组）：xy = diffuseTransmission / diffuseTransmissionColor，
+    /// z = retroreflection，w = 逐槽 UV 集位图（B3，不是挂载标志）。
     pub ext_map_flags4: [f32; 4],
+    /// `KHR_materials_scatter`：rgb = `multiscatterColorFactor`（线性，缺省白），w 保留。
+    pub scatter_color: [f32; 4],
+    /// 扩展贴图挂载标志（第五组）：x = scatterStrength，y = multiscatterColor，zw 保留。
+    pub ext_map_flags5: [f32; 4],
     /// KHR_texture_transform：逐贴图槽位的 UV 仿射变换，每槽位 2 个 vec4。
     ///
     /// `[2s]   = (offset.x, offset.y, rotation, 挂载标志)`
@@ -398,6 +405,9 @@ impl MaterialUniform {
             ext_map_flags3: [0.0; 4],
             diffuse_transmission: [0.0, 1.0, 1.0, 1.0], // factor 关、颜色白
             ext_map_flags4: [0.0; 4],
+            // B4：散射颜色缺省白（因子为 0 时不参与，但白比黑安全）。
+            scatter_color: [1.0, 1.0, 1.0, 0.0],
+            ext_map_flags5: [0.0; 4],
             // KHR_texture_transform：缺省全恒等（挂载标志 0），采样坐标直通。
             // 资产材质由 `with_slot_uv` 在 build_full 之后覆盖。
             tex_uv: Self::identity_slot_uv(),
@@ -558,7 +568,7 @@ pub struct SceneMaterialKey {
     edge_speed_bits: u32,
     /// PBR-5~8 扩展参数（按位存，进身份：不同扩展的材质必须分 bind group）。
     /// 第 7 组是 `pbr_extras7`（薄膜厚度下界），同样进身份。
-    pbr_extras_bits: [[u32; 4]; 8],
+    pbr_extras_bits: [[u32; 4]; 9],
     /// 材质名的 FNV-1a 哈希（D4 补齐 B）。参与身份：动态材质时代，
     /// 名字就是通道状态的身份——两份静态相同但名字不同的材质必须分到
     /// 不同 bind group，否则 runtime 覆盖会写进同一份 buffer 互相覆盖。
@@ -648,18 +658,10 @@ impl SceneMaterialKey {
             edge_threshold_bits: decl.edge_threshold.to_bits(),
             edge_softness_bits: decl.edge_softness.to_bits(),
             edge_speed_bits: decl.edge_speed.to_bits(),
+            // 逐 vec4 转成位模式（9 组一行搞定，展开写要 18 行）。
             pbr_extras_bits: {
-                let (a, b, c, d, e, f, g, h) = decl.extras.pack();
-                [
-                    a.map(f32::to_bits),
-                    b.map(f32::to_bits),
-                    c.map(f32::to_bits),
-                    d.map(f32::to_bits),
-                    e.map(f32::to_bits),
-                    f.map(f32::to_bits),
-                    g.map(f32::to_bits),
-                    h.map(f32::to_bits),
-                ]
+                let (a, b, c, d, e, f, g, h, i) = decl.extras.pack();
+                [a, b, c, d, e, f, g, h, i].map(|g| g.map(f32::to_bits))
             },
             name_hash: fnv1a_64(decl.name.as_bytes()),
             channels: pack_channels_with_base(&anim, decl),
@@ -723,6 +725,8 @@ impl SceneMaterialKey {
             ext_diffuse_transmission_texture: None,
             ext_diffuse_transmission_color_texture: None,
             ext_retroreflection_texture: None,
+            ext_scatter_strength_texture: None,
+            ext_multiscatter_color_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,
@@ -760,16 +764,8 @@ impl SceneMaterialKey {
 
     /// PBR-5~8：扩展参数（从键里的按位存储还原）。
     pub fn pbr_extras(self) -> r3e_core::scene_material::PbrExtrasPacked {
-        (
-            self.pbr_extras_bits[0].map(f32::from_bits),
-            self.pbr_extras_bits[1].map(f32::from_bits),
-            self.pbr_extras_bits[2].map(f32::from_bits),
-            self.pbr_extras_bits[3].map(f32::from_bits),
-            self.pbr_extras_bits[4].map(f32::from_bits),
-            self.pbr_extras_bits[5].map(f32::from_bits),
-            self.pbr_extras_bits[6].map(f32::from_bits),
-            self.pbr_extras_bits[7].map(f32::from_bits),
-        )
+        let b = self.pbr_extras_bits.map(|g| g.map(f32::from_bits));
+        (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8])
     }
 
     /// 自发光强度（场景材质自带，不必再经物件级覆盖）。

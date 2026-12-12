@@ -24,12 +24,15 @@ fn gltf_ext_texture_reaches_gpu() {
     // 数据链路：AIR → MaterialData → uniform。
     assert!(MESH.contains("pub ext_transmission_texture: Option<(AssetId, u32)>"));
     assert!(TI.contains("info.ext_transmission_texture.map(|i| (asset, i))"));
-    let mat_compact: String = MAT.chars().filter(|c| !c.is_whitespace()).collect();
-    assert!(mat_compact.contains("data.ext_transmission_texture,library"));
+    // B4 起逐槽解析搬到了 `material_ext_maps::resolve_ext_maps` 的表里
+    // （17 个槽位的重复形状守不住 800 行门禁），transmission 仍是表的第 0 行。
+    const EXT_MAPS: &str = include_str!("../src/renderer/material_ext_maps.rs");
+    let maps_compact: String = EXT_MAPS.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(maps_compact.contains("data.ext_transmission_texture,"));
     assert!(MAT.contains("uniform.ext_map_flags = ext_map_flags"));
-    // 14 号 binding 在 bind group 里（展开式或压缩式，B1 起改成 `tex_entry(N, ..)`）。
+    // 14 号 binding 在 bind group 里（按表循环填：`tex_entry(14 + i as u32, view)`）。
     assert!(
-        MAT.contains("binding: 14") || MAT.contains("tex_entry(14, "),
+        MAT.contains("binding: 14") || MAT.contains("tex_entry(14 + i as u32, view)"),
         "material.rs 必须给 14 号 binding 提供 entry"
     );
 }

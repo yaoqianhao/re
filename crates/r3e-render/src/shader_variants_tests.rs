@@ -5,7 +5,7 @@
 use super::*;
 
 /// 全开扩展的 flags（14 个槽都挂图）。
-const ALL_EXT: [f32; 15] = [1.0; 15];
+const ALL_EXT: [f32; 17] = [1.0; 17];
 const ALL_BASE: BaseMapFlags = BaseMapFlags {
     normal: true,
     roughness: true,
@@ -22,7 +22,7 @@ fn base_shader_text_untouched() {
 // ---- VariantKey（22-bit 完整变体）----
 
 #[test]
-fn variant_key_bit_layout_is_twenty_four_bits() {
+fn variant_key_bit_layout_is_twenty_seven_bits() {
     assert_eq!(VariantKey::NORMAL_MAP, 1 << 15);
     assert_eq!(VariantKey::PLANAR, 1 << 19);
     // B1 / B2 / B3：算法位（漫透射、回反射、顶点色、第二套 UV）不占贴图槽，
@@ -31,12 +31,22 @@ fn variant_key_bit_layout_is_twenty_four_bits() {
     assert_eq!(VariantKey::RETROREFLECTION_FS, 1 << 21);
     assert_eq!(VariantKey::VERTEX_COLOR_FS, 1 << 22);
     assert_eq!(VariantKey::TEXCOORD_1_FS, 1 << 23);
-    assert_eq!(VariantKey::EXT_MASK, 0x7fff, "扩展贴图十五位必须连续");
+    // B4：两张散射贴图只能排到 24/25（15..19 是基础贴图与 planar，20..23 是算法位），
+    // 算法位再往上一位。
+    assert_eq!(VariantKey::SCATTER_STRENGTH_TEX, 1 << 24);
+    assert_eq!(VariantKey::MULTISCATTER_COLOR_TEX, 1 << 25);
+    assert_eq!(VariantKey::SCATTER_FS, 1 << 26);
+    assert_eq!(
+        VariantKey::EXT_MASK,
+        0x7fff | (1 << 24) | (1 << 25),
+        "扩展贴图掩码 = 连续十五位 + B4 的两张散射图"
+    );
     for fs_bit in [
         VariantKey::DIFFUSE_TRANSMISSION_FS,
         VariantKey::RETROREFLECTION_FS,
         VariantKey::VERTEX_COLOR_FS,
         VariantKey::TEXCOORD_1_FS,
+        VariantKey::SCATTER_FS,
     ] {
         assert_eq!(
             VariantKey::EXT_MASK & fs_bit,
@@ -44,10 +54,12 @@ fn variant_key_bit_layout_is_twenty_four_bits() {
             "算法位不在扩展贴图掩码里（否则会被当成贴图槽）"
         );
     }
-    assert_eq!(VariantKey::ALL_BITS, 0xffffff, "二十四位刚好占满");
-    // 十五个扩展位与 EXT_SLOTS 一一对应，且 binding 号连续 14..28。
+    assert_eq!(VariantKey::ALL_BITS, 0x7ffffff, "二十七位刚好占满");
+    // 扩展位与 EXT_SLOTS 一一对应，binding 号从 14 连续排。
     for (i, (bit, binding, _)) in EXT_SLOTS.iter().enumerate() {
-        assert_eq!(*bit, 1 << i, "第 {i} 个扩展位的 bit 号错了");
+        // 前 15 个位与下标一致；B4 的两项跳到 24/25（见 `VariantKey::EXT_BITS`）。
+        let expect = if i < 15 { 1 << i } else { 1 << (24 + (i - 15)) };
+        assert_eq!(*bit, expect, "第 {i} 个扩展位的 bit 号错了");
         assert_eq!(*binding, 14 + i as u32, "第 {i} 个扩展槽的 binding 号错了");
     }
 }
@@ -66,12 +78,12 @@ fn variant_key_encodes_all_ext_bits() {
 
     // 全关 → 0。
     assert_eq!(
-        VariantKey::new([0.0; 15], BaseMapFlags::default(), false).bits(),
+        VariantKey::new([0.0; 17], BaseMapFlags::default(), false).bits(),
         0
     );
     // 只开 transmission：key 有该位但不需要变体（主 layout 已含 binding 14）。
     let one = |i: usize| {
-        let mut f = [0.0; 15];
+        let mut f = [0.0; 17];
         f[i] = 1.0;
         f
     };
@@ -94,8 +106,8 @@ fn variant_key_encodes_all_ext_bits() {
 fn representative_keys() -> Vec<u32> {
     let mut out: Vec<u32> = Vec::new();
     out.push(0);
-    // 单一位全扫（含 B1 漫透射 / B2 回反射 / B3 顶点色与第二套 UV 的算法位）
-    for i in 0..24 {
+    // 单一位全扫（含 B1 漫透射 / B2 回反射 / B3 顶点色与第二套 UV / B4 散射的算法位）
+    for i in 0..27 {
         out.push(1 << i);
     }
     // 扩展位两两组合（14*13/2 = 91）
@@ -133,6 +145,20 @@ fn representative_keys() -> Vec<u32> {
         out.push(vc | uv1 | extra);
         out.push(vc | uv1 | extra | 0x3c000);
     }
+    // B4：散射的真实形态 —— 有因子没图、只有一张图、两张都有、外加基础贴图。
+    let sc = VariantKey::SCATTER_FS;
+    for tex in [
+        0,
+        VariantKey::SCATTER_STRENGTH_TEX,
+        VariantKey::MULTISCATTER_COLOR_TEX,
+        VariantKey::SCATTER_STRENGTH_TEX | VariantKey::MULTISCATTER_COLOR_TEX,
+        VariantKey::TRANSMISSION,
+    ] {
+        out.push(sc | tex);
+        out.push(sc | tex | 0x3c000);
+    }
+    // 散射 + 漫透射同挂（规范禁止，但坏资产可能同时写，不能崩）
+    out.push(sc | VariantKey::DIFFUSE_TRANSMISSION_FS);
     // 全开
     out.push(VariantKey::ALL_BITS);
     out.sort_unstable();
@@ -146,14 +172,14 @@ fn variant_all_representative_keys_parse_and_validate() {
         let key = VariantKey(bits);
         let src = generate_variant(key);
         let module = naga::front::wgsl::parse_str(&src)
-            .unwrap_or_else(|e| panic!("变体 {bits:019b} 解析失败: {}", e.emit_to_string(&src)));
+            .unwrap_or_else(|e| panic!("变体 {bits:027b} 解析失败: {}", e.emit_to_string(&src)));
         let mut validator = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         );
         validator
             .validate(&module)
-            .unwrap_or_else(|e| panic!("变体 {bits:019b} 校验失败: {:?}", e));
+            .unwrap_or_else(|e| panic!("变体 {bits:027b} 校验失败: {:?}", e));
     }
 }
 
@@ -250,7 +276,9 @@ fn variant_ext_sampling_channels_match_khronos() {
 fn variant_ext_sampling_uses_slot_uv() {
     // KHR_texture_transform 必须对扩展贴图生效（IridescenceMetallicSpheres
     // 的虹彩图带 scale=2），所以采样坐标不能写死 in.uv。
-    let key = VariantKey(VariantKey::EXT_MASK);
+    // 散射的两张图只在 `SCATTER_FS` 的变体里采样（它们与算法一起注入），
+    // 所以这里把算法位也打开，才覆盖得到它们。
+    let key = VariantKey(VariantKey::EXT_MASK | VariantKey::SCATTER_FS);
     let src = generate_variant(key);
     for (bit, _, name) in EXT_SLOTS {
         if *bit == VariantKey::TRANSMISSION {
@@ -307,7 +335,7 @@ fn raw_keys_can_exceed_budget_but_construction_converges() {
     );
     // 而任何经 `new()` 收敛的 key 都必须合法。
     for bits in 0u32..0x80000 {
-        let flags: [f32; 15] =
+        let flags: [f32; 17] =
             std::array::from_fn(|i| if bits & (1 << i) != 0 { 1.0 } else { 0.0 });
         let base = BaseMapFlags {
             normal: bits & VariantKey::NORMAL_MAP != 0,
@@ -327,7 +355,7 @@ fn raw_keys_can_exceed_budget_but_construction_converges() {
 fn variant_constructed_keys_always_fit_budget() {
     // 真正会被构造的 key 都经 `VariantKey::new` 收敛，必须全部合法。
     for bits in 0u32..0x80000 {
-        let flags: [f32; 15] =
+        let flags: [f32; 17] =
             std::array::from_fn(|i| if bits & (1 << i) != 0 { 1.0 } else { 0.0 });
         let base = BaseMapFlags {
             normal: bits & VariantKey::NORMAL_MAP != 0,
@@ -358,7 +386,7 @@ fn diffuse_transmission_algorithms_live_only_in_the_variant() {
         );
     }
     // 只有「因子 > 0」的变体才注入三处。
-    let key = VariantKey::new([0.0; 15], BaseMapFlags::default(), false)
+    let key = VariantKey::new([0.0; 17], BaseMapFlags::default(), false)
         .with_diffuse_transmission_fs(true);
     assert!(key.needs_variant(), "漫透射必须走变体路径");
     let src = generate_variant(key);
@@ -395,7 +423,7 @@ fn retroreflection_appears_only_in_the_factor_variant() {
 
     // 只置算法位、不挂图：强度就是因子本身，镜面 IBL 换采样方向再 mix。
     let key =
-        VariantKey::new([0.0; 15], BaseMapFlags::default(), false).with_retroreflection_fs(true);
+        VariantKey::new([0.0; 17], BaseMapFlags::default(), false).with_retroreflection_fs(true);
     assert!(key.needs_variant(), "回反射必须走变体路径");
     let src = generate_variant(key);
     assert!(src.contains("let retro_dir = mix(v, n, roughness * roughness);"));
@@ -411,7 +439,7 @@ fn retroreflection_appears_only_in_the_factor_variant() {
     // 挂了强度图：锚点被改写成「因子 × .r」。
     let with_map = VariantKey::new(
         {
-            let mut f = [0.0; 15];
+            let mut f = [0.0; 17];
             f[14] = 1.0;
             f
         },
@@ -510,7 +538,7 @@ fn vertex_color_and_texcoord1_appear_only_in_their_own_variants() {
     }
 
     // 顶点色：只加顶点输入、只改实例色那一行，片元着色器一行不动。
-    let vc = VariantKey::new([0.0; 15], BaseMapFlags::default(), false).with_vertex_color_fs(true);
+    let vc = VariantKey::new([0.0; 17], BaseMapFlags::default(), false).with_vertex_color_fs(true);
     assert!(vc.needs_variant(), "顶点色必须走变体路径");
     let src = generate_variant(vc);
     assert!(src.contains("@location(12) vcolor: vec4<f32>,"));
@@ -519,7 +547,7 @@ fn vertex_color_and_texcoord1_appear_only_in_their_own_variants() {
     assert!(!src.contains("slot_uv_pick"), "顶点色不碰 UV");
 
     // 第二套 UV：顶点输入 + 透传 + 采样点全换成按位图选。
-    let tc = VariantKey::new([0.0; 15], BaseMapFlags::default(), false).with_texcoord1_fs(true);
+    let tc = VariantKey::new([0.0; 17], BaseMapFlags::default(), false).with_texcoord1_fs(true);
     assert!(tc.needs_variant());
     let src = generate_variant(tc);
     assert!(src.contains("@location(13) uv1: vec2<f32>,"));

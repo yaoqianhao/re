@@ -212,6 +212,8 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
             .ext_diffuse_transmission_color_texture
             .map(|i| (asset, i)),
         ext_retroreflection_texture: info.ext_retroreflection_texture.map(|i| (asset, i)),
+        ext_scatter_strength_texture: info.ext_scatter_strength_texture.map(|i| (asset, i)),
+        ext_multiscatter_color_texture: info.ext_multiscatter_color_texture.map(|i| (asset, i)),
         base_color: info.base_color,
         emissive_factor: info.emissive_factor,
         uv_rotation: info.uv_rotation,

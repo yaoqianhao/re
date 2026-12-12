@@ -185,3 +185,145 @@ pub(super) fn vertex_color(src: &str, key: VariantKey) -> String {
     );
     s
 }
+
+/// B4：`KHR_materials_scatter` 的**薄壁散射**注入。
+///
+/// 规范把薄壁模式写成一次替换（`material.KHR_materials_scatter` 的
+/// dielectric_brdf 改写）：
+///
+/// ```text
+/// base = mix(diffuse_brdf(baseColor),
+///            mix(specular_btdf * baseColor,
+///                scatter_bsdf(multiscatterColor, g),
+///                scatterStrength),
+///            transmission)
+/// ```
+///
+/// 其中
+///
+/// ```text
+/// scatterStrength = scatterStrengthFactor * scatterStrengthTexture.a
+/// scatter_bsdf    = (1/π) · color · forward  （v 与 l 分居两半球）
+///                 = (1/π) · color · backward （同半球）
+/// forward = (1+g)/2, backward = (1-g)/2
+/// ```
+///
+/// 本仓的四处落点：
+///
+/// 1. 参数块（强度 / 颜色 / 半球份额 / 透射门）；
+/// 2. 正面漫反射按 `1 - transmission` 让位 —— 规范那个最外层的 `mix` 就是把
+///    漫反射整块换掉，只做加法会让 `transmission = 1` 的面板多出一份底色；
+/// 3. IBL：`mix(specular_btdf, scatter, strength)` 里的 specular_btdf 在本仓是
+///    「屏幕空间折射取到的背景」，散射项则是**按半球份额取的辐照**（前向用
+///    `irr(-n)`、后向用 `irr(n)`，各乘自己那份份额）；
+/// 4. 直接光：光在背面时主漫反射为 0（`n·l ≤ 0`），只能靠 BtDF 透过来 ——
+///    与漫透射同一形状，只是颜色换成散射色、份额换成 `forward`。
+///
+/// **体积模式**（`KHR_materials_volume` 且 `thicknessFactor > 0`）按规范允许的
+/// 近似处理：仍用薄壁 BSDF，但前向项额外乘 Beer-Lambert 的 `absorb`
+/// （那一段本来就在作用域里），所以厚介质的透光会被衰减色染深。真正的
+/// 体积输运（随机游走 / 扩散剖面）没有做，这一点在文档里明说。
+pub(super) fn scatter(src: &str, key: VariantKey) -> String {
+    if !key.has(VariantKey::SCATTER_FS) {
+        return src.to_string();
+    }
+    // 两张图各自可挂：挂了才声明了纹理，也才能采样。
+    let strength = if key.has(VariantKey::SCATTER_STRENGTH_TEX) {
+        "    let sc_strength_tex = textureSample(t_ext_scatter_strength, s_base_color, \
+         slot_uv(in.uv, UV_SLOT_SCATTER_STRENGTH)).a;\n    \
+         let sc_strength = clamp(u_material.pbr_extras7.z * sc_strength_tex, 0.0, 1.0);\n"
+    } else {
+        "    let sc_strength = clamp(u_material.pbr_extras7.z, 0.0, 1.0);\n"
+    };
+    let color = if key.has(VariantKey::MULTISCATTER_COLOR_TEX) {
+        "    let sc_color_tex = textureSample(t_ext_multiscatter_color, s_base_color, \
+         slot_uv(in.uv, UV_SLOT_MULTISCATTER_COLOR)).rgb;\n    \
+         let sc_color = clamp(u_material.scatter_color.rgb * sc_color_tex, \
+         vec3<f32>(0.0), vec3<f32>(1.0));\n"
+    } else {
+        "    let sc_color = clamp(u_material.scatter_color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));\n"
+    };
+    let mut s = src.to_string();
+    // ① 参数块。插在 `dielectric_f0` 之后：后面 `sc_direct` 要用它算正面透射率。
+    s = s.replace(
+        "    let dielectric_f0 = vec3<f32>(DIELECTRIC_F0) * spec_factor * spec_color;\n",
+        &format!(
+            "    let dielectric_f0 = vec3<f32>(DIELECTRIC_F0) * spec_factor * spec_color;\n\
+             // B4 散射参数：强度 = 因子 × 强度图.a，颜色 = 因子 × 颜色图.rgb。\n\
+             {strength}{color}\
+             // 各向异性一个参数管两件事：两半球的能量分割（薄壁），\n\
+             // 相位函数的偏向前向/后向（体积）。区间 [-1, 1]。\n\
+             let sc_g = clamp(u_material.pbr_extras7.w, -1.0, 1.0);\n    \
+             let sc_fwd = (1.0 + sc_g) * 0.5;\n    \
+             let sc_bwd = (1.0 - sc_g) * 0.5;\n    \
+             // 规范要求本扩展必须与 KHR_materials_transmission 同挂才有作用。\n    \
+             let sc_gate = clamp(u_material.pbr_extras.w, 0.0, 1.0) * (1.0 - metallic);\n    \
+             // 两种模式的权重不同：\n    \
+             // 薄壁（thicknessFactor = 0）直接按 scatterStrength 混合；\n    \
+             // 体积模式则按「光学深度」加权 —— σ_s = σ_t · ρ，被散射掉的比例是\n    \
+             // `1 - exp(-σ_t·t)`，σ_t = 1 / attenuationDistance。规范里没写\n    \
+             // attenuationDistance 就等于 σ_t = 0（介质不散射），此时权重必须是 0，\n    \
+             // 否则「只是透射的资产」会凭空变成一块不透明的散射体。\n    \
+             let sc_thick = clamp(u_material.pbr_extras3.x, 0.0, 1e4);\n    \
+             let sc_sigma = u_material.pbr_extras4.x;\n    \
+             var sc_vol = 1.0;\n    \
+             if sc_thick > 0.0 {{\n        \
+             sc_vol = select(0.0, 1.0 - exp(-sc_thick / max(sc_sigma, 1e-4)), sc_sigma > 0.0);\n    \
+             }}\n    \
+             let sc_weight = sc_strength * sc_vol;\n"
+        ),
+    );
+
+    // ② 正面漫反射让位：规范最外层 `mix(diffuse_brdf, base, transmission)`。
+    s = s.replace(
+        "    var diffuse = kd * albedo / PI;\n",
+        "    var diffuse = kd * albedo / PI;\n    \
+         // B4 散射：透射/散射拿走的能量从正面漫反射里整块让出（不是加法）。\n    \
+         // 只有**薄壁**模式这么做：体积模式的规范写法是「不改表面 BSDF，只往\n    \
+         // 介质里加 σ_s」，正面漫反射仍然归表面所有。\n    \
+         if sc_thick <= 0.0 { diffuse = diffuse * (1.0 - sc_gate); }\n",
+    );
+
+    // ③ 直接光的背面 BtDF。`ml` 与 `ndl` 互斥，一次表达式覆盖两个半球。
+    s = s.replace(
+        "    let radiance = u_camera.light_color.rgb * u_camera.light_color.w;\n",
+        "    let radiance = u_camera.light_color.rgb * u_camera.light_color.w;\n    \
+         // B4 散射的直接光：`scatter_bsdf` 的 if/else 在这里合并 —— 光与视线分居\n    \
+         // 两半球时 `n·l = 0`、只剩 `dot(-n,l)`，反之亦然。\n    \
+         var sc_direct = vec3<f32>(0.0);\n    \
+         if sc_strength > 0.0 && sc_gate > 0.0 {\n        \
+         let sc_ndl_back = clamp(dot(-n, l), 0.0, 1.0);\n        \
+         let sc_btdf = sc_color * (sc_fwd * sc_ndl_back + sc_bwd * ndl) / PI;\n        \
+         // 透射光从正面射出，受**正面透射率**约束而不是反射菲涅尔\n        \
+         // （与漫透射同一口径：正对背光时反射菲涅尔趋近 1，会把透射抹成 0）。\n        \
+         let sc_transmittance = vec3<f32>(1.0) - fresnel_schlick(ndv, dielectric_f0);\n        \
+         sc_direct = sc_btdf * radiance * shadow * sc_weight * sc_gate * sc_transmittance;\n    \
+         }\n",
+    );
+
+    // ④ IBL：把镜面透射换成散射。前向项乘 `through`（穿过表面）与 `absorb`
+    //    （体积模式下的 Beer-Lambert）；后向项不穿表面，两样都不乘。
+    s = s.replace(
+        "            ambient_term = mix(ambient_term, transmitted * through * atten_color, trans_mix);",
+        "            let sc_ibl_fwd = sc_color * env_irradiance(-n) * sc_fwd * through * absorb \
+         * diffuse_shape / PI;\n            \
+         let sc_ibl_bwd = sc_color * irradiance * sc_bwd * diffuse_shape / PI;\n            \
+         // B4：`mix(specular_btdf, scatter, scatterStrength)`。\n            \
+         let sc_trans = mix(transmitted * through * atten_color, sc_ibl_fwd + sc_ibl_bwd, \
+         sc_weight);\n            \
+         ambient_term = mix(ambient_term, sc_trans, trans_mix);",
+    );
+
+    // ⑤ 把 `sc_direct` 接进 `lit`。两种形状都要认：漫透射注入会把这一行改写成
+    //    `… * shadow + dt_btdf`（两者规范上互斥，但坏资产可能同时写，不能崩）。
+    if s.contains(" * shadow + dt_btdf\n") {
+        s = s.replace(" * shadow + dt_btdf\n", " * shadow + dt_btdf + sc_direct\n");
+    } else if s.contains("    let lit = (diffuse + specular) * radiance * ndl * shadow\n") {
+        s = s.replace(
+            "    let lit = (diffuse + specular) * radiance * ndl * shadow\n",
+            "    let lit = (diffuse + specular) * radiance * ndl * shadow + sc_direct\n",
+        );
+    }
+    debug_assert!(s.contains("sc_direct"), "散射直接光必须接进 lit");
+    s
+}

@@ -111,6 +111,10 @@ pub struct MaterialInfo {
     pub ext_diffuse_transmission_color_texture: Option<u32>,
     /// `KHR_materials_retroreflection` 的 `retroreflectionTexture` 下标（B2）。
     pub ext_retroreflection_texture: Option<u32>,
+    /// `KHR_materials_scatter.scatterStrengthTexture`（**A 通道**，B4）。
+    pub ext_scatter_strength_texture: Option<u32>,
+    /// `KHR_materials_scatter.multiscatterColorTexture`（RGB，sRGB，B4）。
+    pub ext_multiscatter_color_texture: Option<u32>,
 }
 
 /// 网格内的一个材质分区（连续三角形段）。

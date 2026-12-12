@@ -31,11 +31,12 @@ fn mapped_asset() -> MaterialData {
 /// KHR_texture_transform 追加逐槽位 offset/scale/rotation（每槽 2 个 vec4）；
 /// P1-B 把扩展贴图槽位补齐到 10 个（总量 15 槽 × 2 = 30 个 vec4）→ 992；
 /// 后续再补 clearcoat 两张图与薄膜下界标量（总量 17 槽 × 2 = 34 个 vec4）→ 1072；
-/// B1 补漫透射参数（1 vec4）+ 第四组挂载标志（1 vec4）+ 两个 UV 槽（4 个 vec4）→ 1200。
+/// B1 补漫透射参数（1 vec4）+ 第四组挂载标志（1 vec4）+ 两个 UV 槽（4 个 vec4）→ 1200；
+/// B4 补散射颜色（1 vec4）+ 第五组挂载标志（1 vec4）+ 两个 UV 槽（4 个 vec4）→ 1296。
 /// 平铺倍率或裁剪阈值会静默变成 0。
 #[test]
 fn uniform_layout_matches_shader() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1200);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1296);
     assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
     let uniform = MaterialUniform::build([1.0; 4], 0.0, 0.5, [0.0; 3], false);
     let base = &uniform as *const MaterialUniform as usize;

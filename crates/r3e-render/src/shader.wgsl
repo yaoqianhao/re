@@ -121,12 +121,19 @@ struct Material {
     // 扩展贴图挂载标志（第四组）：x = diffuseTransmission，y = diffuseTransmissionColor，
     // z = retroreflection，w 保留（0/1）。
     ext_map_flags4: vec4<f32>,
+    // KHR_materials_scatter：rgb = multiscatterColorFactor（线性，缺省白）。
+    // 强度因子与各向异性不单独开一组 —— 它们借 `pbr_extras7.z` / `.w`
+    // 这两个一直空着的尾位（见 `PbrExtras::pack`）。
+    scatter_color: vec4<f32>,
+    // 扩展贴图挂载标志（第五组）：x = scatterStrength，y = multiscatterColor，
+    // zw 保留（0/1）。
+    ext_map_flags5: vec4<f32>,
     // KHR_texture_transform：逐贴图槽位 UV 仿射变换，每槽位 2 个 vec4：
     //   [2s]   = (offset.x, offset.y, rotation, 挂载标志)
     //   [2s+1] = (scale.x,  scale.y,  0,        0)
     // 槽位下标见下方 UV_SLOT_* 常量，必须与 r3e_core::uv_transform 一致。
     // 挂载标志 < 0.5 时 slot_uv 直通返回原 uv（旧资产采样坐标逐位不变）。
-    tex_uv: array<vec4<f32>, 40>,
+    tex_uv: array<vec4<f32>, 44>,
 };
 
 @group(1) @binding(0)
@@ -246,6 +253,9 @@ const UV_SLOT_DIFFUSE_TRANSMISSION: u32 = 17u;
 const UV_SLOT_DIFFUSE_TRANSMISSION_COLOR: u32 = 18u;
 // B2：回反射强度图槽位。
 const UV_SLOT_RETROREFLECTION: u32 = 19u;
+// B4：`KHR_materials_scatter` 的两张图（A 通道强度 / RGB 颜色）。
+const UV_SLOT_SCATTER_STRENGTH: u32 = 20u;
+const UV_SLOT_MULTISCATTER_COLOR: u32 = 21u;
 
 /// 单张贴图的 UV 仿射变换（glTF `KHR_texture_transform`）。
 ///

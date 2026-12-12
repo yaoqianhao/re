@@ -27,7 +27,7 @@ fn g5_pbr_phase2_data_model() {
     assert!(CORE_PBR.contains("pub fn is_neutral"));
     assert!(CORE_PBR.contains("pub fn pack"));
     // 场景材质键携带扩展参数（按位，进身份）。
-    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 8]"));
+    assert!(PBR.contains("pbr_extras_bits: [[u32; 4]; 9]"));
     assert!(PBR.contains("self.pbr_extras_bits == other.pbr_extras_bits"));
     assert!(PBR.contains("self.pbr_extras_bits.hash(state)"));
     // uniform 里六个扩展 vec4（阶段 B 扩到 pbr_extras5/6）+ 扩展贴图挂载标志三组 + 30 个 UV 槽位 vec4，总长 992。

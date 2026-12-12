@@ -1843,9 +1843,36 @@
           "format": "float",
           "type": "number"
         },
+        "multiscatterColor": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "`KHR_materials_scatter.multiscatterColorFactor`（线性 RGB，缺省白）。\n\n薄壁模式下是**透射光的表面色调**（与 base color 无关）；体积模式下是\n多重散射反照率 ρ_ms。两种模式都只调制散射项本身。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
         "retroreflection": {
           "default": 0.0,
           "description": "KHR_materials_retroreflection：`retroreflectionFactor`（0..1，缺省 0）。\n\n反射方向与视线方向的关系被翻过来：普通镜面沿 `reflect(-v, n)` 采环境，\n回反射材料沿**接近视线**的方向采（光沿原路返回），于是迎面打光时整片发亮。\n与其它扩展不同，它没有单独的 uniform 组 —— `pbr_extras7` 里只有 x\n（薄膜厚度下界）有含义，y/z/w 一直空着，正好放这一个标量，\n`MaterialUniform` 因此不用再涨尺寸（涨一次要同步十几个布局断言）。",
+          "format": "float",
+          "type": "number"
+        },
+        "scatterAnisotropy": {
+          "default": 0.0,
+          "description": "`KHR_materials_scatter.scatterAnisotropy`（-1..1，缺省 0）。\n\n一个参数控制两件事：薄壁模式下决定能量在两个半球的分割\n（前向 `(1+g)/2` / 后向 `(1-g)/2`），体积模式下是相位函数的各向异性。\n样例里树叶与海报都是 0.999，即「几乎全部前向」。",
+          "format": "float",
+          "type": "number"
+        },
+        "scatterStrength": {
+          "default": 0.0,
+          "description": "`KHR_materials_scatter.scatterStrengthFactor`（0..1，缺省 0 = 关闭）。\n\n混在 `specular_btdf` 与 `scatter_bsdf` 之间的权重：0 等价于「没有这个扩展」，\n1 表示透射能量全部改由散射 BSDF 带走。**没有 `KHR_materials_transmission`\n时它不起作用**（规范依赖），所以着色器把它与 transmission 因子相乘后再用。",
           "format": "float",
           "type": "number"
         },

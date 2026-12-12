@@ -74,6 +74,36 @@ pub(crate) fn apply_phase_b_extras(material: &gltf::Material<'_>, e: &mut PbrExt
             }
         }
     }
+    // B4：`KHR_materials_scatter`。三个标量/颜色因子，两张贴图在
+    // `gltf_material_ext_tex` 里登记；这里只管数值。
+    //
+    // 注意 `scatterStrengthFactor` 的缺省是 **0**（关）而不是 1：扩展存在但没写
+    // 这个字段时按规范就是「不生效」。`multiscatterColorFactor` 的缺省相反是白，
+    // 两者都在 `PbrExtras::default()` 里定好了，这里只在字段存在时覆盖。
+    if let Some(sc) = material.extension_value("KHR_materials_scatter") {
+        if let Some(v) = num(Some(sc), "scatterStrengthFactor") {
+            e.scatter_strength = v.clamp(0.0, 1.0);
+        }
+        // 区间是 (-1, 1)：负值是后向散射，钳成 0..1 会把「背面亮」的材质
+        // 全变成各向同性，观感差得不多但语义错。
+        if let Some(v) = num(Some(sc), "scatterAnisotropy") {
+            e.scatter_anisotropy = v.clamp(-1.0, 1.0);
+        }
+        if let Some(c) = sc.get("multiscatterColorFactor").and_then(|x| x.as_array()) {
+            let arr: Vec<f32> = c
+                .iter()
+                .filter_map(|x| x.as_f64())
+                .map(|x| x as f32)
+                .collect();
+            if arr.len() == 3 {
+                e.multiscatter_color = [
+                    arr[0].clamp(0., 1.),
+                    arr[1].clamp(0., 1.),
+                    arr[2].clamp(0., 1.),
+                ];
+            }
+        }
+    }
     if let Some(ir) = material.extension_value("KHR_materials_iridescence") {
         if let Some(v) = num(Some(ir), "iridescenceFactor") {
             e.iridescence = v.clamp(0.0, 1.0);

@@ -310,6 +310,9 @@ impl SceneMaterialDecl {
             ext_diffuse_transmission_texture: None,
             ext_diffuse_transmission_color_texture: None,
             ext_retroreflection_texture: None,
+            // B4 的两张散射贴图同理：只在 glTF 资产导入路径上存在。
+            ext_scatter_strength_texture: None,
+            ext_multiscatter_color_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: self.uv_rotation,

@@ -393,6 +393,12 @@ pub struct MaterialData {
     pub ext_diffuse_transmission_color_texture: Option<(AssetId, u32)>,
     /// `KHR_materials_retroreflection` 的 `retroreflectionTexture`（B2）。
     pub ext_retroreflection_texture: Option<(AssetId, u32)>,
+    /// `KHR_materials_scatter.scatterStrengthTexture`（B4）：**A 通道**乘
+    /// `scatterStrengthFactor`（与漫透射强度图同通道，见 `material_info.glsl`）。
+    pub ext_scatter_strength_texture: Option<(AssetId, u32)>,
+    /// `KHR_materials_scatter.multiscatterColorTexture`（B4）：RGB 乘
+    /// `multiscatterColorFactor`（sRGB 颜色图）。
+    pub ext_multiscatter_color_texture: Option<(AssetId, u32)>,
     /// 线性 base color（与贴图相乘的染色因子）。
     pub base_color: [f32; 4],
     /// 线性自发光强度（glTF emissiveFactor）；与 emissive_texture 相乘。
@@ -493,6 +499,8 @@ impl Default for MaterialData {
             ext_diffuse_transmission_texture: None,
             ext_diffuse_transmission_color_texture: None,
             ext_retroreflection_texture: None,
+            ext_scatter_strength_texture: None,
+            ext_multiscatter_color_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,

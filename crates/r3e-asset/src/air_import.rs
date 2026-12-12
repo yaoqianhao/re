@@ -817,6 +817,8 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             ext_diffuse_transmission_texture: None,
             ext_diffuse_transmission_color_texture: None,
             ext_retroreflection_texture: None,
+            ext_scatter_strength_texture: None,
+            ext_multiscatter_color_texture: None,
             ext_clearcoat_roughness_texture: None,
             ext_clearcoat_normal_texture: None,
         };
