@@ -1195,8 +1195,13 @@ pub fn sync_probe_with(layer: &AnimLayer, phase: f32, source: Option<&str>) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::anim::{AnimKey, AnimTrack};
+    use crate::anim::AnimTrack;
     use glam::Vec3;
+
+    /// 夹具搬到独立文件：本文件已在大文件债务白名单里，只许降不许涨。
+    #[path = "../../anim_blend_fixtures.rs"]
+    mod fixtures;
+    use fixtures::{ramp_track, track_span};
 
     #[test]
     fn blend_space_drives_clip_weights() {
@@ -1324,27 +1329,6 @@ mod tests {
         assert!(info.contains("v=(0.50,0.00,0.00)"), "{info}");
     }
 
-    fn track_at(node_index: u32, path: &str, end: Vec3) -> AnimTrack {
-        AnimTrack {
-            node_path: path.to_string(),
-            node_index,
-            keys: vec![
-                AnimKey {
-                    time: 0.0,
-                    position: Vec3::ZERO,
-                    rotation: Quat::IDENTITY,
-                    scale: Vec3::ONE,
-                },
-                AnimKey {
-                    time: 1.0,
-                    position: end,
-                    rotation: Quat::IDENTITY,
-                    scale: Vec3::ONE,
-                },
-            ],
-        }
-    }
-
     fn clip(name: &str, tracks: Vec<AnimTrack>) -> Arc<AnimClip> {
         Arc::new(AnimClip {
             name: name.to_string(),
@@ -1360,13 +1344,6 @@ mod tests {
             duration,
             tracks,
         })
-    }
-
-    /// 关键帧铺满 `duration` 的线性轨道（0 → `end`）。
-    fn track_span(index: u32, path: &str, end: Vec3, duration: f32) -> AnimTrack {
-        let mut t = track_at(index, path, end);
-        t.keys[1].time = duration;
-        t
     }
 
     #[test]
@@ -1445,11 +1422,11 @@ mod tests {
     fn sample_layer_pose_blends_weighted_clips() {
         let walk = clip(
             "walk",
-            vec![track_at(1, "root/arm", Vec3::new(10.0, 0.0, 0.0))],
+            vec![track_span(1, "root/arm", Vec3::new(10.0, 0.0, 0.0), 1.0)],
         );
         let run = clip(
             "run",
-            vec![track_at(1, "root/arm", Vec3::new(20.0, 0.0, 0.0))],
+            vec![track_span(1, "root/arm", Vec3::new(20.0, 0.0, 0.0), 1.0)],
         );
         let clips = vec![LayerClip::new(walk, 0.5), LayerClip::new(run, 0.5)];
 
@@ -1461,33 +1438,6 @@ mod tests {
             s.pose.position
         );
         assert!((s.reference.position.x).abs() < 1e-4, "参考姿态取首帧");
-    }
-
-    /// 一段双关键帧轨道：位置 / 旋转 / 缩放各自从 `from` 走到 `to`。
-    fn ramp_track(
-        index: u32,
-        path: &str,
-        from: (Vec3, Quat, Vec3),
-        to: (Vec3, Quat, Vec3),
-    ) -> AnimTrack {
-        AnimTrack {
-            node_path: path.to_string(),
-            node_index: index,
-            keys: vec![
-                AnimKey {
-                    time: 0.0,
-                    position: from.0,
-                    rotation: from.1,
-                    scale: from.2,
-                },
-                AnimKey {
-                    time: 1.0,
-                    position: to.0,
-                    rotation: to.1,
-                    scale: to.2,
-                },
-            ],
-        }
     }
 
     #[test]
@@ -1605,8 +1555,11 @@ mod tests {
     #[test]
     fn additive_normalizes_partial_weights() {
         // 权重 1 / 3 → 份额 0.25 / 0.75，增量按份额分
-        let a = clip("a", vec![track_at(1, "root/arm", Vec3::new(4.0, 0.0, 0.0))]);
-        let b = clip("b", vec![track_at(1, "root/arm", Vec3::ZERO)]);
+        let a = clip(
+            "a",
+            vec![track_span(1, "root/arm", Vec3::new(4.0, 0.0, 0.0), 1.0)],
+        );
+        let b = clip("b", vec![track_span(1, "root/arm", Vec3::ZERO, 1.0)]);
         let clips = vec![LayerClip::new(a, 1.0), LayerClip::new(b, 3.0)];
         let s = sample_layer_pose_additive(&clips, 1.0, 1, "root/arm").expect("应采到姿态");
         assert!(
@@ -1619,7 +1572,10 @@ mod tests {
 
     #[test]
     fn additive_skips_zero_weight_and_missing_track() {
-        let arm = clip("a", vec![track_at(1, "root/arm", Vec3::new(4.0, 0.0, 0.0))]);
+        let arm = clip(
+            "a",
+            vec![track_span(1, "root/arm", Vec3::new(4.0, 0.0, 0.0), 1.0)],
+        );
         // 权重 0 的那路不参与（否则会被当成"零增量"稀释掉唯一有效路）
         let clips = vec![LayerClip::new(arm.clone(), 1.0), LayerClip::new(arm, 0.0)];
         let s = sample_layer_pose_additive(&clips, 1.0, 1, "root/arm").expect("应采到姿态");
@@ -1669,13 +1625,13 @@ mod tests {
     fn sample_layer_pose_skips_missing_track() {
         let only_arm = clip(
             "walk",
-            vec![track_at(1, "root/arm", Vec3::new(10.0, 0.0, 0.0))],
+            vec![track_span(1, "root/arm", Vec3::new(10.0, 0.0, 0.0), 1.0)],
         );
         let clips = vec![LayerClip::new(only_arm, 1.0)];
         assert!(sample_layer_pose(&clips, 0.0, 2, "root/leg").is_none());
         // 权重全零时同样不产出
         let zero = vec![LayerClip::new(
-            clip("walk", vec![track_at(1, "root/arm", Vec3::ZERO)]),
+            clip("walk", vec![track_span(1, "root/arm", Vec3::ZERO, 1.0)]),
             0.0,
         )];
         assert!(sample_layer_pose(&zero, 0.0, 1, "root/arm").is_none());
@@ -1685,7 +1641,7 @@ mod tests {
     fn layer_fade_ramps_weight_smoothly() {
         let mut layer = AnimLayer::new(
             "upper",
-            clip("atk", vec![track_at(1, "root/arm", Vec3::ZERO)]),
+            clip("atk", vec![track_span(1, "root/arm", Vec3::ZERO, 1.0)]),
             0.0,
         );
         layer.fade_to(1.0, 0.4);
@@ -1705,7 +1661,7 @@ mod tests {
     fn layer_advance_wraps_time_and_keeps_order() {
         let mut layer = AnimLayer::new(
             "good",
-            clip("w", vec![track_at(1, "root/arm", Vec3::ZERO)]),
+            clip("w", vec![track_span(1, "root/arm", Vec3::ZERO, 1.0)]),
             1.0,
         );
         layer.advance(2.5);
@@ -1719,10 +1675,13 @@ mod tests {
     fn layer_clip_management_respects_bounds() {
         let mut layer = AnimLayer::new(
             "upper",
-            clip("a", vec![track_at(1, "root/arm", Vec3::ZERO)]),
+            clip("a", vec![track_span(1, "root/arm", Vec3::ZERO, 1.0)]),
             1.0,
         );
-        assert!(layer.add_clip(clip("b", vec![track_at(1, "root/arm", Vec3::ZERO)]), 0.5));
+        assert!(layer.add_clip(
+            clip("b", vec![track_span(1, "root/arm", Vec3::ZERO, 1.0)]),
+            0.5
+        ));
         assert_eq!(layer.clips.len(), 2);
         assert!(layer.set_clip_weight("b", 2.0));
         let w = layer.normalized_weights();
@@ -2004,7 +1963,7 @@ mod tests {
     #[test]
     fn clip_playback_changes_sampled_pose() {
         // 位置轨道 0 → (10,0,0)，时长 1 s；层时间 0.25 时老口径采到 x = 2.5
-        let track = track_at(1, "root/arm", Vec3::new(10.0, 0.0, 0.0));
+        let track = track_span(1, "root/arm", Vec3::new(10.0, 0.0, 0.0), 1.0);
         let walk = clip_of("walk", 1.0, vec![track]);
 
         let plain = vec![LayerClip::new(walk.clone(), 1.0)];

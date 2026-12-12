@@ -39,6 +39,14 @@ pub struct AnimTrack {
     /// 资产内节点下标（`NodeAsset::index`）。
     pub node_index: u32,
     pub keys: Vec<AnimKey>,
+    /// 采样语义：`true` = STEP —— 保持左侧关键帧的值直到下一个关键帧，
+    /// 对应 glTF `sampler.interpolation = "STEP"`。
+    ///
+    /// 不能靠「把关键帧加密成台阶」来模拟：加密后运行时仍在台阶内部做 lerp，
+    /// 只是把跳变提前了一个 ε，等于把一个确定语义换成一个数值近似。
+    /// 加这一个 bool 的代价是所有构造点都要显式声明，收益是
+    /// `InterpolationTest` 的 3 条 STEP 轨道与参考实现**逐帧相同**。
+    pub step: bool,
 }
 
 impl AnimTrack {
@@ -83,6 +91,11 @@ impl AnimTrack {
         }
         let a = &self.keys[lo];
         let b = &self.keys[hi];
+        // STEP 轨道：`lo` 之前已经保证 `keys[lo].time <= time < keys[hi].time`，
+        // 所以「保持左侧值」就是直接返回 `a`，不做任何插值。
+        if self.step {
+            return Some(a.transform());
+        }
         let span = b.time - a.time;
         let t = if span > 1e-6 {
             ((time - a.time) / span).clamp(0.0, 1.0)

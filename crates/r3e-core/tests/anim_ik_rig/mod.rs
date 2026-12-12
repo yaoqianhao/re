@@ -261,6 +261,7 @@ pub fn linear_track(path: &str, dur: f32, speed: Vec3) -> AnimTrack {
                 scale: Vec3::ONE,
             },
         ],
+        step: false,
     }
 }
 

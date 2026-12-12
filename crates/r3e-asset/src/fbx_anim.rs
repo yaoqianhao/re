@@ -54,6 +54,7 @@ pub(crate) fn extract_animations(scene: &ufbx::Scene, nodes: &[NodeAsset]) -> Ve
                 node_path: bind.path.clone(),
                 node_index,
                 keys,
+                step: false,
             });
         }
         if tracks.is_empty() {

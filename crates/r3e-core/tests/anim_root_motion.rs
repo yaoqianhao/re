@@ -47,6 +47,7 @@ fn linear_root(path: &str, dur: f32, speed: Vec3) -> AnimTrack {
                 scale: Vec3::ONE,
             },
         ],
+        step: false,
     }
 }
 
@@ -69,6 +70,7 @@ fn rot_root(path: &str, dur: f32, q: Quat) -> AnimTrack {
                 scale: Vec3::ONE,
             },
         ],
+        step: false,
     }
 }
 

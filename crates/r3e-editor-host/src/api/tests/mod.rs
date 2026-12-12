@@ -180,6 +180,7 @@ fn anim_clip(name: &str, end_x: f32) -> AnimClip {
             node_path: "cube".to_string(),
             node_index: 0,
             keys: vec![anim_key(0.0, 0.0), anim_key(1.0, end_x)],
+            step: false,
         }],
     }
 }

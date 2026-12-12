@@ -366,6 +366,7 @@ fn root_track(terrain: &[TerrainPatch], hero_x0: f32) -> AnimTrack {
         node_path: "Root".into(),
         node_index: 0,
         keys,
+        step: false,
     }
 }
 
@@ -393,6 +394,7 @@ fn foot_track(name: &str, hip_dx: f32, foot_dy: f32, phase: f32) -> AnimTrack {
         node_path: name.into(),
         node_index: 0,
         keys,
+        step: false,
     }
 }
 

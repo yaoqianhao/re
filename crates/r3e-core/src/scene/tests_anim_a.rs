@@ -23,6 +23,7 @@ fn clip_with_move() -> AnimClip {
                 scale: Vec3::ONE,
             },
         ],
+        step: false,
     };
     AnimClip {
         name: "walk".to_string(),
@@ -322,6 +323,7 @@ fn additive_layer_multiclip_uses_delta_semantics() {
                 scale: Vec3::ONE,
             },
         ],
+        step: false,
     };
     let hold = Quat::from_rotation_y(80f32.to_radians());
     let hold_track = AnimTrack {
@@ -341,6 +343,7 @@ fn additive_layer_multiclip_uses_delta_semantics() {
                 scale: Vec3::ONE,
             },
         ],
+        step: false,
     };
 
     let (mut scene, arm, _leg) = layer_scene();

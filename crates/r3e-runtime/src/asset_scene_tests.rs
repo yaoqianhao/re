@@ -41,6 +41,7 @@ fn single_track_clip(name: &str, duration: f32) -> AnimClip {
             node_path: "Root_bone".to_string(),
             node_index: 0,
             keys: vec![key(0.0), key(duration)],
+            step: false,
         }],
     }
 }

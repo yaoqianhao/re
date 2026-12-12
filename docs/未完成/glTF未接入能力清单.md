@@ -1028,6 +1028,88 @@ bits |= Self::EXT_BITS[i];   // 不能用 1 << i
 
 ---
 
+## A-10. B5：动画采样语义 `STEP` / `CUBICSPLINE`（2026-12-12）
+
+两件事卡在同一个结构问题上：**关键帧表装不下插值语义** —— `AnimKey` 是
+`(time, TRS)`，既没有「保持到下一帧」的标志，也没有切线。
+
+### STEP：加一个 bool，而不是把关键帧加密成台阶
+
+`AnimTrack.step`（与 `MorphTrack.step` 同名同义）。`sample` 在二分之后直接返回左侧
+关键帧，不做任何插值。
+
+**区间判定必须左闭右开**：`t` 正好落在某个关键帧时刻时归**下一段**。写成闭区间时
+`sample(0.5)` 会命中 `[0.0, 0.5]` 并返回第 0 帧 —— 整条轨道晚一帧跳变。这个 bug
+肉眼几乎看不出来：动作看起来「还是对的」，只是永远跟不上节拍。
+
+为什么不做「台阶化」（把每个 key 复制成 `t_i` 与 `t_{i+1} − ε`）：运行时仍在台阶
+内部 lerp，只是把跳变提前一个 ε，等于用一个确定语义换一个数值近似，还要多付一倍
+关键帧。加一个 bool 的代价是所有构造点显式声明 —— 39 处，全在测试夹具里。
+
+### CUBICSPLINE：切线只活在导入层
+
+规范每个采样点输出 **3 个**值（入切线、顶点、出切线），gltf crate 按 accessor 的
+`count` 原样吐出 3N 个 —— 直接当线性通道读，旋转会每 3 帧跳一次。
+
+`Channel` 按 3 分组后走附录 C 的 Hermite：
+
+```text
+h00 = 2s³ − 3s² + 1     h10 = s³ − 2s² + s
+h01 = −2s³ + 3s²        h11 = s³ − s²
+v   = h00·p0 + h10·td·m0 + h01·p1 + h11·td·m1
+```
+
+`m` 的单位是「值 / 秒」，所以乘区间长度 `td`。四元数逐分量求值后**必须归一化**
+（不归一化会让缩放慢慢漂移）；曲线退化到零向量时退回左端点，别把 NaN 传下去。
+
+切线进不了 `AnimKey`，所以曲线得先在**原始区间内部**加密：每段再插 3 个点
+（`CUBIC_SUBDIV = 4`），5 帧 → 17 帧。加密点同时进合并时间轴，同节点的其它通道
+也在这些时刻求值，否则两个通道会在同一帧里各走各的时间。
+
+样例的切线全 0，曲线因此退化成 smoothstep：`s = 0.25` 处给 **0.15625**（不是
+0.84375 —— 曲线从 p0 起步很慢），而线性给 0.25。这个数值是唯一能区分「真的走了
+Hermite」与「被当线性」的判据，契约测试钉的就是它。
+
+### 零迁移
+
+`step = false` 且非 cubic 的轨道走的是原路径（同一份时间轴、同一份 slerp / lerp）。
+实测 `CommercialRefrigerator` 的 17 帧导入结果与改动前**逐位相同**（9 位小数逐行对比）。
+
+### 验收
+
+**R1 全量**（`runs/20261212-173002`）：
+
+```text
+总计 410 | 逐字节一致 329 | 容差内 0 | 超差 68 | 基线不可复现 0 | 新增 13 | 错误 0
+```
+
+相对 B4（332 / 65）**新增 2 项**，都是 `InterpolationTest` 的 GIF 变体：
+**0.34% / 最大差 75**，12 帧里 8 帧有差。逐帧差异图显示品红**整块覆盖**其中一块
+方块 —— 那一列正是 `Step Scale`（STEP 保持原尺寸，线性已缩掉一半）。
+
+> 同一轮里 `CommercialRefrigerator` 的 `frame004` 也报了一次超差（0.60% / max 171）。
+> 单模型复跑（`runs/20261212-174622`）**4/4 逐字节一致**，且该资产 17 帧导入结果与
+> 改动前逐位相同 —— 是抓图的一次单帧抖动，不是回归。记在这里是因为「新增超差
+> 全落在带该能力的模型上」这条判据容易被它误伤。
+
+| 项 | 结果 |
+|---|---|
+| 契约测试 | `tests/gltf_anim_interpolation_import.rs`（9 片段齐全、STEP 保持左值、Cubic 17 帧、s=0.25 处 0.15625、四元数归一化、无关资产无 step）+ `tests/anim_interpolation.rs`（区间内部 / 关键帧时刻 / 左闭右开 / 端点钳制 / `Default` 是线性） |
+| 门禁 | `cargo test --workspace` 全绿、`clippy -D warnings` 干净、`lint-size` 通过（`anim_blend.rs` 删掉未使用的 `track_span` 夹具抵消字段行数） |
+
+### 未做
+
+- `KHR_animation_pointer` 的 `offset` / `scale` 与**逐贴图** `rotation`
+  （`AnimationPointerUVs` 的 103 条通道）：现在 rotation 仍按**材质级**施加到该材质的
+  全部槽位。逐槽存储（`tex_uv` 每槽 2 个 vec4：`offset.xy / rotation / 启用` + `scale.xy`）
+  早就具备，缺的是导入侧「pointer 段 → `UV_SLOT_*`」映射与运行时逐槽写回。
+  这一步不需要再涨 uniform —— 热写已有槽位即可；
+- `MorphTrack` 只有 `step`、没有 cubic：weights 的 CUBICSPLINE 样本里没有；
+- 同节点三通道插值方式**不同**（translation STEP + rotation LINEAR）时，
+  `AnimTrack.step` 一个 bool 表达不了，按线性处理并 warn —— 规范允许，样本里没有。
+
+---
+
 ## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
 
 原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里
@@ -1082,8 +1164,8 @@ bits |= Self::EXT_BITS[i];   // 不能用 1 << i
 | `alphaMode: BLEND` | 水面、玻璃、半透片 | ✅（P0） | `MaterialData.alpha_blend` → `MeshCache::mesh_declares_blend` → 半透明段；贴图 alpha 已由 `surface_alpha` 覆盖 |
 | `cameras` | 16 个模型（32 个变体） | ❌ | 实测 `Cameras.gltf` 只导入 1 个 mesh，相机完全被忽略（无相机节点、无 `scene.upsert_camera`） |
 | `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ◐ 真正按规范生效的只有 **1/108** | 每个变体 **108 条 pointer 通道**，构成实测如下（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/rotation` **37 条 ◐**：`gltf_rotation_anim.rs:37` 只做 `pointer.ends_with("/KHR_texture_transform/rotation")` 匹配，**不区分是哪张贴图**，结果当**材质级**旋转（`mdex_uv_transform`）施加到该材质的所有槽位 —— 规范要求只转那一张图<br>· `offset` **33 条 ❌**、`scale` **35 条 ❌**：完全没接<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ❌**<br>所以 `AnimationPointerUVs` 播起来是「全材质贴图一起转、且不缩放不位移」，与官方参考差得很远 |
-| 动画 `CUBICSPLINE` | 1 个模型（`InterpolationTest`） | ❌ | 全仓无 `CUBICSPLINE` 字样；按线性读取会让 3 倍长度输出错位 |
-| 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ❌ | glTF 路径不读 `sampler.interpolation`；`step` 仅在 AIR 导入路径存在（`air_import.rs:696`） |
+| 动画 `CUBICSPLINE` | 1 个模型（`InterpolationTest`） | ✅（B5，2026-12-12） | 切线只活在导入层：每个采样点 3 个值按 `(in, 顶点, out)` 切分，Hermite 求值（`m` 单位是「值/秒」，乘区间长度），四元数逐分量求值后归一化。`AnimKey` 装不下切线，所以**在原始区间内部加密**（每段 3 个内点，5 帧 → 17 帧），加密点同时进合并时间轴。详见 §A-10 |
+| 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ◐（B5：节点 TRS 已接） | `AnimTrack.step` + `sample` 分支，区间**左闭右开**（写成闭区间会让整条轨道晚一帧跳变）；`InterpolationTest` 的 Step 片段已按参考语义出图。`CubeVisibility` / `LightVisibility` 的 STEP 是 `KHR_node_visibility` 的 pointer 通道，随 B6 一起生效（见 §A-10） |
 | `sparse` accessor | 1 个模型 | ⚠ | 实测 `SimpleSparseAccessor` 可导入（走 gltf crate reader）；但量化/JSON 回退等**自建 raw 读取路径不覆盖 sparse**，未做等价性验证 |
 | morph targets | 4 个模型（`AnimatedMorphCube` / `MorphPrimitivesTest` / `MorphStressTest` / `SimpleMorph`） | ✅ | `gltf_import.rs:435` `assemble_morph`（调用点 683） |
 | skinning | 8 个模型 | ✅ | `shader.wgsl` `u_joints` |

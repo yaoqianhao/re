@@ -45,6 +45,7 @@ fn line_track(index: u32, path: &str, end: Vec3, duration: f32) -> AnimTrack {
                 scale: Vec3::ONE,
             },
         ],
+        step: false,
     }
 }
 

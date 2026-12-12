@@ -1047,6 +1047,7 @@ fn convert_animations(doc: &AirDoc, nodes: &[NodeAsset]) -> Vec<AnimClip> {
                 node_path: bind.map(|n| n.path.clone()).unwrap_or_default(),
                 node_index,
                 keys,
+                step: false,
             });
         }
 
