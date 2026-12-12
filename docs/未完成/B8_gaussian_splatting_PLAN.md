@@ -1,7 +1,7 @@
 # B8 方案：`KHR_gaussian_splatting`（3D 高斯点云）
 
-> 日期：2026-12-12
-> 状态：**B8-a / B8-b 已完成**（2026-12-12 / 12-13）；B8-c（SH 1–3 阶方向性 + 两种 `colorSpace` 出图）未开始
+> 日期：2026-12-12（方案 / B8-a）/ 12-13（B8-b / B8-c）
+> 状态：**B8-a / B8-b / B8-c 全部完成**（B8 收尾）
 > 上游规范：`KhronosGroup/glTF/extensions/2.0/Khronos/KHR_gaussian_splatting/README.md`
 > 相关文档：`全套glTF渲染对齐路线图.md`（B8 行）、`glTF未接入能力清单.md`
 
@@ -412,3 +412,82 @@ b 阶段只剩数学；反过来先写渲染，一旦图不对就分不清是数
   世界变换已在导入时烘进位置），多个节点共享同一 mesh 时画的是资产里那几团。
   要支持「摆放两次」得把烘进去的节点变换拆出来，属另一批。
 - **splat 不吃雾 / 遮蔽 / 描边**：见 11.2 第 4 条，这是「display-referred」的必然结果。
+
+---
+
+## 12. B8-c 实施记录（2026-12-13 已完成，B8 收尾）
+
+| 步 | 内容 | 判据 |
+|---|---|---|
+| **B8-c** ✅ | SH 1–3 阶方向性求值（含节点旋转与 Z 镜像）+ 两种 `colorSpace` 的**正确合成顺序** | 新增 **10 条**：单元 6（基函数常量 / 阶数门控 / 方向符号 / 镜像 + 旋转 / 钳制 / 求值不分空间）+ 收集 2（相机侧改变颜色、两种空间分组）+ 像素 1（先混合后解码）+ 跨实现对账 1（Python 独立实现 5 个方向）。**B8 合计 51 条** |
+
+### 12.1 一个**规范 MUST** 把 B8-b 的实现推翻了
+
+规范原文（`colorSpace` 一节）：
+
+> all intermediate rendering steps (including but not limited to alpha blending)
+> MUST be performed before any color gamut or transfer function conversions.
+
+B8-b 的做法是「逐 splat 先 `srgb_to_linear`，再在线性 HDR 里合成」——**违反这条 MUST**。
+两种做法在同一份数据上的读数差到 0.16（见 `srgb_blends_before_decoding`），
+不是可以糊过去的量级。
+
+于是 B8-c 把合成拆成两段：
+
+1. **splat 目标**（`Rgba16Float`，与视口同尺寸）：颜色**留在声明空间**里做预乘前向合成；
+2. **resolve**（`splat_resolve.wgsl`）：逐像素「反预乘 → 解码 → 重新预乘」over 到线性 HDR。
+
+反预乘看着危险（`alpha≈0` 时除法会炸），但输出要再乘回 alpha，分母用 `1e-5` 兜底
+就够；数学上也站得住：前向合成累加出的 alpha 恰好是 `1 − Π(1−α_i)`（望远镜求和），
+所以 `rgb/alpha` 正是规范意义上「合成后的颜色」。
+
+### 12.2 为什么用动态偏移而不是两次 `write_buffer`
+
+两种 `colorSpace` 要两个 uniform 值。`queue.write_buffer` 是全帧一次性提交的，
+两组共用同一偏移时后写的必然覆盖先写的（编码器执行时只看最终内容）。
+所以 resolve 的 uniform 开成两个槽、走 `has_dynamic_offset`，按空间选槽位；
+槽步长 256 是 `min_uniform_buffer_offset_alignment` 的下限，用 `const _: () = assert!(..)`
+在编译期钉住。
+
+### 12.3 混合色空间：分组，且组间顺序不保证
+
+一张目标只有一个空间语义，所以按 `colorSpace` 分组、每组「清零 → 画 → resolve」。
+组内顺序严格远→近（先整体排序再分组，拿到的就是正确序列的子序列）；
+**跨组不保证顺序** —— 两个不同训练的 splat 资产在同一场景里互相重叠才会碰到，
+写进未做清单，统计里用 `SplatStats::color_groups` 摆出来（>1 就是撞上了）。
+
+### 12.4 SH：旋转系数等价于反向旋转求值方向
+
+规范说 "coefficients SHOULD be transformed by the rotation component of the global
+transformation matrix"，并注明「通常用 Wigner-D 矩阵」。但每一阶 SH 在旋转下封闭，
+所以 **`f(R·x)` 与「用 Wigner-D 转系数后再求值」是同一个函数**。于是：
+
+- 导入时把 primitve 节点的世界旋转（**glTF 轴、不镜像**）存进 `SplatCloud::sh_rotation`；
+- 求值时把「相机 → splat」的方向先从引擎轴转回 glTF（Z 取反），再乘逆旋转进局部系。
+
+好处是零截断误差（不是近似）、成本只有一次四元数乘。代价是每条 splat 每帧算一遍 ——
+16 个系数的点积，5 万条也就毫秒级。
+
+`sh_basis` 的槽序与导入端的打包顺序严格一致（0 阶 1 槽、1 阶 3 槽、2 阶 5 槽、3 阶 7 槽），
+`degree` 之外的槽恒为 0，所以「阶数门控」不需要调用方再做一次。
+
+### 12.5 判据
+
+| 层 | 条数 | 关键几条 |
+|---|---|---|
+| `r3e-core::splat_tests` | 19（新增 6，替换 1） | 轴向上的解析取值（`+z` 时 `2z²−x²−y²=2`、`+x` 时 m=0 项反号）、`degree` 之外全 0、`0.5 ± 0.4886` 的正负两侧、**Z 镜像**（漏了会「从背面看亮」）、节点绕 y 转 90° 后 `m=0` 项失效、零四元数回退单位旋转、`[0,1]` 钳制 |
+| `r3e-render/tests/splat_collect.rs` | 7（新增 2） | 相机换到 −z 侧颜色必须从 0.9886 翻到 0.0114；两种 `colorSpace` 必须分成两组 |
+| `r3e-render/tests/splat_pass.rs` | 4（新增 1） | `srgb_blends_before_decoding`：同一份数据两种空间的读数差 > 0.1，且 sRGB 读数离「先解码后混合」的值 > 0.1 |
+| `r3e-asset/tests/gltf_splat_import.rs` | 11（新增 1） | `splat_sh3.gltf` 的 5 个方向颜色 vs **Python 的独立实现**（两边零共享，错法不会一样） |
+
+> 特意不用纯黑 / 纯白做 `srgb_blends_before_decoding` 的输入：`0` 与 `1` 是 sRGB 曲线的
+> **不动点**，用端点会让「先解码」与「后解码」算出同一个数，判据就没有分辨力了。
+> 用 `0.05 / 0.95` 才能把两种实现拉开 0.16。
+
+### 12.6 明确未做（B8-c 新增）
+
+- **`lin_rec709_display` 的色调映射口径**：规范只说最终 `C` "MUST be either clamped or
+  tonemapped in an implementation-specific manner"。我们走的是主链路的 composite 色调映射，
+  与三角形共用一条曲线；splat 的 image state 是 display-referred，所以严格说它**不该**
+  被场景曝光影响 —— 本批没做独立的色调映射分支。
+- **跨组顺序**：见 12.3。

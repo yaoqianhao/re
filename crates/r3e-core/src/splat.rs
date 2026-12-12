@@ -18,6 +18,92 @@ pub const SPLAT_SH_TOTAL: usize = 16;
 /// SH 0 阶基函数常数。规范给 `COLOR_0` 的回退公式是 `0.5 + SH_C0 * sh0`。
 pub const SPLAT_SH_C0: f32 = 0.282_094_8;
 
+// ---- SH 各阶基函数的常量（规范附录 A 的 "Table of Constants" 逐字抄下来）----
+//
+// 符号已含 Condon–Shortley 相位：`Y_{l,-m}` 的负号是**定义的一部分**，不是笔误。
+// 抄错一个符号的表现是「某些视角偏色」，肉眼极难定位 —— 所以每条常量都在
+// `splat_tests.rs` 里对着解析值钉住（轴方向上的取值可以手算）。
+const SH_C1: f32 = 0.488_602_51;
+const SH_C2_XY: f32 = 1.092_548_4;
+const SH_C2_Z2: f32 = 0.315_391_57;
+const SH_C2_X2Y2: f32 = 0.546_274_2;
+const SH_C3_Y3X2Y2: f32 = -0.590_043_6;
+const SH_C3_XYZ: f32 = 2.890_611_4;
+const SH_C3_Y4Z2: f32 = -0.457_045_8;
+const SH_C3_Z2Z2: f32 = 0.373_176_33;
+const SH_C3_ZXY: f32 = 1.445_305_7;
+
+/// SH 基函数在方向 `dir` 上的取值，按**导入端的槽序**排（0→15）。
+///
+/// 槽序与 `gltf_splat` 的打包顺序一致：0 阶 1 槽、1 阶 m=-1..1 三槽、
+/// 2 阶 m=-2..2 五槽、3 阶 m=-3..3 七槽。`degree` 之外的槽恒为 0，
+/// 所以「阶数门控」不需要调用方再做一次。
+///
+/// 规范要求方向是归一化的（`r = 1`），这里内部单位化；退化方向（零向量）
+/// 只保留 0 阶项 —— 那正是「方向未知时用漫反射色」的合理回退。
+pub fn sh_basis(degree: u8, dir: Vec3) -> [f32; SPLAT_SH_TOTAL] {
+    let mut basis = [0.0_f32; SPLAT_SH_TOTAL];
+    let d = if dir.length_squared() > 1e-12 {
+        dir.normalize()
+    } else {
+        Vec3::ZERO
+    };
+    let (x, y, z) = (d.x, d.y, d.z);
+    basis[0] = SPLAT_SH_C0;
+    if degree < 1 {
+        return basis;
+    }
+    // 1 阶：m=-1 → y，m=0 → z，m=1 → x
+    basis[1] = -SH_C1 * y;
+    basis[2] = SH_C1 * z;
+    basis[3] = -SH_C1 * x;
+    if degree < 2 {
+        return basis;
+    }
+    // 2 阶：注意 m=0 用 `2z² − x² − y²`（即 `3z² − r²` 在 r=1 时的形态）
+    basis[4] = SH_C2_XY * x * y;
+    basis[5] = -SH_C2_XY * y * z;
+    basis[6] = SH_C2_Z2 * (2.0 * z * z - x * x - y * y);
+    basis[7] = -SH_C2_XY * x * z;
+    basis[8] = SH_C2_X2Y2 * (x * x - y * y);
+    if degree < 3 {
+        return basis;
+    }
+    // 3 阶：`5z² − r²` 写成 `4z² − x² − y²`、`5z² − 3r²` 写成 `2z² − 3x² − 3y²`
+    basis[9] = SH_C3_Y3X2Y2 * y * (3.0 * x * x - y * y);
+    basis[10] = SH_C3_XYZ * x * y * z;
+    basis[11] = SH_C3_Y4Z2 * y * (4.0 * z * z - x * x - y * y);
+    basis[12] = SH_C3_Z2Z2 * z * (2.0 * z * z - 3.0 * x * x - 3.0 * y * y);
+    basis[13] = SH_C3_Y4Z2 * x * (4.0 * z * z - x * x - y * y);
+    basis[14] = SH_C3_ZXY * z * (x * x - y * y);
+    basis[15] = SH_C3_Y3X2Y2 * x * (x * x - 3.0 * y * y);
+    basis
+}
+
+/// 按方向求值 SH，返回**声明颜色空间里**的 RGB（含 `+0.5` 偏置，已钳到 `[0,1]`）。
+///
+/// 不做任何传递函数转换：规范要求「所有中间渲染步骤（尤其是 alpha 混合）
+/// 必须在任何色域 / 传递函数转换之前完成」。转换发生在合成之后，
+/// 见 `SplatPass` 的 resolve 阶段。
+pub fn evaluate_sh(sh: &[[f32; 3]; SPLAT_SH_TOTAL], degree: u8, dir: Vec3) -> [f32; 3] {
+    let basis = sh_basis(degree, dir);
+    let mut color = [0.5_f32; 3];
+    for (slot, weight) in basis.iter().enumerate() {
+        if *weight == 0.0 {
+            continue;
+        }
+        for (channel, value) in color.iter_mut().enumerate() {
+            *value += *weight * sh[slot][channel];
+        }
+    }
+    // 训练时的 0.5 偏置保证 0 阶落在 [0,1]，但高阶项可以把结果推出区间；
+    // 规范给的回退公式明确要求钳制，单条 splat 的颜色也就统一在这里钳。
+    for value in color.iter_mut() {
+        *value = value.clamp(0.0, 1.0);
+    }
+    color
+}
+
 /// 3σ 截断对应的权重阈值 `exp(-0.5 * 9)`。
 ///
 /// 片元着色器里 `weight < SPLAT_CUTOFF_WEIGHT` 的像素必须丢弃：3σ 之外的高斯
@@ -35,12 +121,23 @@ pub const SPLAT_SORT_FULL_LIMIT: usize = 50_000;
 pub const SPLAT_SORT_BUCKETS: usize = 1024;
 
 /// splat 的颜色空间（规范 `colorSpace`，**必填**字段）。
+///
+/// 这个字段决定的是「重建出的 splat 颜色值活在哪个空间」，**不是**「画的时候
+/// 先转一道线性」。规范写得很硬：
+///
+/// > all intermediate rendering steps (including but not limited to alpha blending)
+/// > MUST be performed before any color gamut or transfer function conversions.
+///
+/// 也就是说 `srgb_rec709_display` 的 splat 必须**在 sRGB 域里做 alpha 混合**，
+/// 混完再转线性；把每条 splat 先转线性再混是**另一种结果**（暗部差到 50%，
+/// 见 `splat_pass.rs` 的 `srgb_blends_before_decoding`）。所以 [`SplatScreen::color`]
+/// 一直保持在声明空间里，转换发生在渲染侧的 resolve 阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SplatColorSpace {
-    /// `srgb_rec709_display`：颜色是显示域，混进线性 HDR 前要转线性。
+    /// `srgb_rec709_display`：颜色是 BT.709 sRGB 显示域值，混合后统一解码成线性。
     #[default]
     SrgbRec709Display,
-    /// `lin_rec709_display`：颜色已是线性，直接混。
+    /// `lin_rec709_display`：颜色已是 BT.709 线性值，混合后不需要解码。
     LinRec709Display,
 }
 
@@ -82,6 +179,17 @@ pub struct SplatCloud {
     pub sh: Vec<[[f32; 3]; SPLAT_SH_TOTAL]>,
     /// SH 阶数 0..=3。
     pub sh_degree: u8,
+    /// 这团 splat **在 glTF 坐标系里的世界旋转**（四元数 xyzw）。
+    ///
+    /// 规范："The spherical harmonics coefficients SHOULD be transformed by the
+    /// rotation component of the global transformation matrix of the glTF node"。
+    /// 旋转一组 SH 系数与「把求值方向反向旋转」在数学上完全等价（每一阶在旋转下
+    /// 封闭），所以这里存旋转、在求值时把方向转进局部系 —— 比 Wigner-D 矩阵
+    /// 便宜好几个数量级，而且**没有截断误差**（不是近似）。
+    ///
+    /// 注意这是 **glTF 轴**（未经 Z 镜像）：系数本来就是 glTF 轴的，镜像属于
+    /// 引擎侧的另一件事，`color_at` 里一并处理。
+    pub sh_rotation: [f32; 4],
     /// 颜色空间。
     pub color_space: SplatColorSpace,
 }
@@ -92,23 +200,44 @@ impl SplatCloud {
         self.count == 0
     }
 
-    /// 第 `index` 个 splat 的基色（线性域，已按 `color_space` 转换）。
+    /// 这团 splat 的世界旋转（退化数据回退到单位旋转）。
     ///
-    /// 只取 0 阶项：规范给 `COLOR_0` 的回退公式就是 `0.5 + SH_C0 * sh0`，
-    /// 也就是「只看 0 阶」时的正确取值。1–3 阶的方向性项是 B8-c。
-    pub fn base_color(&self, index: usize) -> [f32; 3] {
+    /// `SplatCloud::default()` 给的是 `[0, 0, 0, 0]`，直接 `Quat::from_array`
+    /// 再 `inverse()` 会得到 NaN —— 而 NaN 一旦进了颜色就会一路传到屏幕上，
+    /// 排查成本极高。这里统一兜住。
+    pub fn sh_rot(&self) -> Quat {
+        let q = Quat::from_array(self.sh_rotation);
+        if q.length_squared() > 1e-12 {
+            q.normalize()
+        } else {
+            Quat::IDENTITY
+        }
+    }
+
+    /// 第 `index` 个 splat 朝 `dir_world` 方向看的颜色。
+    ///
+    /// `dir_world` 是**引擎坐标系**里「相机 → splat」的单位方向（规范原文
+    /// "vector from the camera position to the splat's mean"）。内部先转回 glTF 轴
+    /// （Z 取反）再用 [`Self::sh_rot`] 的逆转进 splat 的局部系 —— 这样导入时抄下来的
+    /// 系数一个都不用改。
+    ///
+    /// 返回值在**声明颜色空间里**（`srgb_rec709_display` 时是显示域值，不是线性），
+    /// 合成完才转线性。理由见 [`SplatColorSpace`] 与 `evaluate_sh`。
+    pub fn color_at(&self, index: usize, dir_world: Vec3) -> [f32; 3] {
         let Some(sh) = self.sh.get(index) else {
             return [0.5; 3];
         };
-        let mut color = [0.0_f32; 3];
-        for (channel, value) in color.iter_mut().enumerate() {
-            let dc = 0.5 + SPLAT_SH_C0 * sh[0][channel];
-            *value = match self.color_space {
-                SplatColorSpace::SrgbRec709Display => srgb_to_linear(dc),
-                SplatColorSpace::LinRec709Display => dc,
-            };
-        }
-        color
+        let gltf = Vec3::new(dir_world.x, dir_world.y, -dir_world.z);
+        let local = self.sh_rot().inverse() * gltf;
+        evaluate_sh(sh, self.sh_degree, local)
+    }
+
+    /// 只看漫反射项的颜色：方向退化成零向量，`sh_basis` 只留下 0 阶。
+    ///
+    /// 这是规范给 `COLOR_0` 回退的公式（`0.5 + SH_C0 · sh0`）的同一份实现，
+    /// 判据用它把「0 阶是否正确」与「高阶项是否干扰」分开。
+    pub fn base_color(&self, index: usize) -> [f32; 3] {
+        self.color_at(index, Vec3::ZERO)
     }
 }
 
@@ -138,7 +267,9 @@ pub struct SplatScreen {
     pub half_extent: f32,
     /// `Σ⁻¹ = [[a, b], [b, c]]`，单位 1/px²。
     pub inv_cov: [f32; 3],
-    /// 基色（线性域，已按 `color_space` 转换）。
+    /// 基色，**在 splat 声明的颜色空间里**（`srgb_rec709_display` 时不转线性）。
+    ///
+    /// 转换放在合成之后是规范的 MUST，所以这里存原值，由渲染侧的 resolve 统一解码。
     pub color: [f32; 3],
     /// 峰值不透明度（椭圆中心处的 alpha）。
     pub alpha: f32,

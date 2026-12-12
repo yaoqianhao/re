@@ -439,6 +439,9 @@ pub(crate) fn assemble(
         opacities: primitive.opacities.clone(),
         sh: primitive.sh.clone(),
         sh_degree: primitive.sh_degree,
+        // SH 是 glTF 轴上的量（不经 Z 镜像）：规范要求按节点全局旋转转系数，
+        // 我们用「把求值方向转进局部系」等价实现，所以这里存**未镜像**的旋转。
+        sh_rotation: world_rotation.to_array(),
         color_space: primitive.color_space,
     };
     for (index, position) in primitive.positions.iter().enumerate() {

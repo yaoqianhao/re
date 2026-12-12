@@ -172,6 +172,35 @@ fn sh_two_degree_fills_nine_slots() {
 
 /// 两种 `colorSpace` 都必须读成各自的值（渲染侧忽略它时，两个夹具的出图会一样）。
 #[test]
+fn sh_three_degree_matches_an_independent_evaluation() {
+    let entry = load("splat_sh3.gltf");
+    let cloud = single(&entry, "splat_sh3");
+    assert_eq!(cloud.sh_degree, 3, "这档夹具就是要考 3 阶");
+    // 期望值由 `scripts/gen_splat_fixtures.py` 的 `sh_color` **独立实现**算出
+    // （那份实现只抄规范附录 A 的基函数，与本仓 Rust 代码零共享）。
+    // 表里是 glTF 轴的方向；引擎坐标 Z 镜像，所以传 `(x, y, −z)`。
+    let cases: [([f32; 3], [f32; 3]); 5] = [
+        ([0.0, 0.0, -1.0], [0.951761, 0.529533, 0.357389]),
+        ([0.0, 1.0, 0.0], [0.665946, 0.409087, 0.193532]),
+        ([0.6, 0.8, 0.0], [0.750254, 0.724612, 0.347072]),
+        ([-0.4, 0.5, -0.8], [0.785305, 0.556578, 0.488545]),
+        // 绿色在这里被钳到 1.0 —— 顺带钉住「高阶项可以把和推出 [0,1]」那条
+        ([0.0, 0.0, 1.0], [0.612429, 1.0, 0.655930]),
+    ];
+    for (gltf_dir, expected) in cases {
+        let direction = r3e_core::Vec3::new(gltf_dir[0], gltf_dir[1], -gltf_dir[2]);
+        let color = cloud.color_at(0, direction);
+        for (channel, want) in expected.iter().enumerate() {
+            assert!(
+                (color[channel] - want).abs() < 1e-4,
+                "方向 {gltf_dir:?} 的第 {channel} 通道应为 {want}，实际 {}",
+                color[channel]
+            );
+        }
+    }
+}
+
+#[test]
 fn color_space_is_read_verbatim() {
     assert_eq!(
         single(&load("splat_lin.gltf"), "splat_lin").color_space,

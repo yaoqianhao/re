@@ -21,6 +21,7 @@ pub mod postfx;
 pub mod renderer;
 pub mod shader_variants;
 pub mod splat;
+pub mod splat_pass;
 pub mod ssao;
 pub mod terrain;
 pub mod text;

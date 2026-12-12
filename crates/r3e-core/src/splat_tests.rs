@@ -271,21 +271,129 @@ fn base_color_uses_the_documented_dc_term() {
     }
 }
 
-/// 两种 `colorSpace` 必须给出**不同**的线性基色：字段被忽略时它们会完全一样。
+/// 两种 `colorSpace` **不改变求值结果**：规范要求「所有中间步骤（尤其是 alpha 混合）
+/// 都必须发生在任何传递函数转换之前」，所以逐 splat 转线性是错的 —— 解码在
+/// 合成之后的 resolve 阶段（像素判据在 `r3e-render/tests/splat_pass.rs`）。
 #[test]
-fn color_space_changes_the_linear_base_color() {
+fn color_space_does_not_convert_per_splat() {
     let mut srgb = SplatCloud {
         count: 1,
         sh: vec![[[0.5; 3]; SPLAT_SH_TOTAL]],
         color_space: SplatColorSpace::SrgbRec709Display,
         ..Default::default()
     };
-    let srgb_color = srgb.base_color(0);
+    let display = srgb.base_color(0);
     srgb.color_space = SplatColorSpace::LinRec709Display;
-    let lin_color = srgb.base_color(0);
+    let linear = srgb.base_color(0);
+    for channel in 0..3 {
+        assert!(
+            (display[channel] - linear[channel]).abs() < 1e-9,
+            "求值阶段不该分颜色空间，实际 {display:?} / {linear:?}"
+        );
+    }
+    // 同一个值 `0.5 + C0·0.5` 落在显示域里，解码后必然更暗 —— 这就是差异所在
+    assert!(srgb_to_linear(display[0]) < display[0] - 0.05);
+}
+
+/// 3 阶基函数在坐标轴上的取值可以手算：把这些解析值钉住，常量抄错一位就会红。
+#[test]
+fn sh_basis_matches_the_analytic_values_on_the_axes() {
+    let c1 = 0.488_602_51;
+    let c2z2 = 0.315_391_57;
+    let c2x2y2 = 0.546_274_2;
+    let c3z3 = 0.373_176_33;
+    let c3a = -0.590_043_6;
+
+    // +z：只有 m=0 的三项非零。`2z²−x²−y² = 2`、`z(2z²−3x²−3y²) = 2`
+    let z = sh_basis(3, Vec3::Z);
+    assert!((z[0] - SPLAT_SH_C0).abs() < 1e-6);
+    assert!(z[1].abs() < 1e-6 && z[3].abs() < 1e-6);
+    assert!((z[2] - c1).abs() < 1e-6);
+    assert!((z[6] - c2z2 * 2.0).abs() < 1e-5);
+    assert!((z[12] - c3z3 * 2.0).abs() < 1e-5);
+
+    // +x：m=1 与 m=2 的两项出头，m=0 的符号与 +z 相反（Condon–Shortley 相位）
+    let x = sh_basis(3, Vec3::X);
+    assert!((x[3] + c1).abs() < 1e-6);
+    assert!((x[6] + c2z2).abs() < 1e-5, "x 方向应为负 m=0 项");
+    assert!((x[8] - c2x2y2).abs() < 1e-6);
+    // 3 阶 m=3：`x(x²−3y²) = 1`，常量本身含负号，所以取值就是那个常量
+    assert!((x[15] - c3a).abs() < 1e-5);
+}
+
+/// 阶数门控：`degree` 之外的槽必须恰好是 0，否则「只定义了 1 阶」的资产会
+/// 悄悄用上不存在的 2 阶系数。
+#[test]
+fn degree_gates_the_higher_slots() {
+    let dir = Vec3::new(0.3, 0.5, 0.8);
+    for (degree, first_zero) in [(0u8, 1usize), (1, 4), (2, 9), (3, SPLAT_SH_TOTAL)] {
+        let basis = sh_basis(degree, dir);
+        assert!(
+            basis[first_zero.min(SPLAT_SH_TOTAL)..]
+                .iter()
+                .all(|v| *v == 0.0),
+            "degree={degree} 时第 {first_zero} 槽之后必须全 0"
+        );
+        assert!(basis[0] > 0.0, "0 阶永远在");
+    }
+}
+
+/// 方向性：系数只放在 `m=0`（z 项）上，从 +z 与 −z 看必须一明一暗，
+/// 且亮的那一侧与系数符号一致。
+#[test]
+fn degree_one_brightens_the_side_the_coefficient_points_to() {
+    let mut sh = [[0.0_f32; 3]; SPLAT_SH_TOTAL];
+    sh[2] = [1.0; 3];
+    let front = evaluate_sh(&sh, 1, Vec3::Z);
+    let back = evaluate_sh(&sh, 1, -Vec3::Z);
+    assert!((front[0] - (0.5 + 0.488_602_5)).abs() < 1e-5);
+    assert!((back[0] - (0.5 - 0.488_602_5)).abs() < 1e-5);
     assert!(
-        (srgb_color[0] - lin_color[0]).abs() > 0.05,
-        "sRGB 与线性两种解释必须出不同值，实际 {srgb_color:?} / {lin_color:?}"
+        front[0] > back[0],
+        "正系数应让指向的一侧更亮：{} vs {}",
+        front[0],
+        back[0]
     );
-    assert!(lin_color[0] > srgb_color[0], "转线性后暗部应该更暗");
+}
+
+/// 求值方向要先从引擎坐标转回 glTF（Z 取反）再进局部系：
+/// 这两步任一漏掉，颜色都会「从背面看亮」或「旋转节点后方向不跟」。
+#[test]
+fn direction_is_mirrored_then_rotated_into_the_local_frame() {
+    let mut sh = [[0.0_f32; 3]; SPLAT_SH_TOTAL];
+    sh[2] = [1.0; 3]; // m=0，即 z 项
+    let mut cloud = SplatCloud {
+        count: 1,
+        sh: vec![sh],
+        sh_degree: 1,
+        ..Default::default()
+    };
+    // 相机在 +z（引擎）→ 光线方向 (0,0,−1)；glTF 轴上是 (0,0,+1) → 应该变亮
+    let straight = cloud.color_at(0, -Vec3::Z);
+    assert!(
+        straight[0] > 0.9,
+        "引擎 → glTF 的 Z 镜像漏了：{}",
+        straight[0]
+    );
+
+    // 云绕 y 轴转 90°：世界 +z 在局部系里落到 +x，而 `m=0` 项对 x 不敏感
+    cloud.sh_rotation = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2).to_array();
+    let turned = cloud.color_at(0, -Vec3::Z);
+    assert!(
+        (turned[0] - 0.5).abs() < 1e-5,
+        "旋转没进局部系时这里会依旧变亮，实际 {}",
+        turned[0]
+    );
+
+    // 零四元数（`Default` 的形态）必须回退成单位旋转，而不是 NaN
+    cloud.sh_rotation = [0.0; 4];
+    assert!(cloud.color_at(0, -Vec3::Z)[0] > 0.9);
+}
+
+#[test]
+fn out_of_range_sh_is_clamped() {
+    let mut sh = [[0.0_f32; 3]; SPLAT_SH_TOTAL];
+    sh[0] = [10.0, -10.0, 0.0];
+    let color = evaluate_sh(&sh, 0, Vec3::ZERO);
+    assert_eq!(color, [1.0, 0.0, 0.5]);
 }

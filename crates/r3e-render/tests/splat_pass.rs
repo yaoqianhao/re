@@ -1,16 +1,20 @@
-//! B8-b 的像素判据：对着**真实 device**（headless，无窗口）画 splat 再读回。
+//! B8 的像素判据：对着**真实 device**（headless，无窗口）画 splat 再读回。
 //!
-//! 三件事只能在这里验：
+//! 四件事只能在这里验：
 //! 1. 椭圆真的落在 CPU 算出来的位置与尺寸上（包围盒中心 ≤1.5 px、边长 ±6%）；
 //! 2. 3σ 之外**逐字节等于背景**（quad 再大也不会漏出高斯尾巴）；
-//! 3. 重叠区的颜色等于手算的预乘前向合成 `C = Σ c_i·α_i·Π_{j<i}(1−α_j)`。
+//! 3. 重叠区的颜色等于手算的预乘前向合成 `C = Σ c_i·α_i·Π_{j<i}(1−α_j)`；
+//! 4. `srgb_rec709_display` 是**先混合、后解码**（规范 MUST），
+//!    与「先解码、后混合」在同样的数据上必须给出明显不同的读数。
 //!
 //! 没有 adapter 的机器（CI 无 GPU）整组跳过 —— 与 `god_rays_pass.rs` 同口径。
 
-use r3e_core::splat::{project_splat, SplatScreen, SPLAT_CUTOFF_WEIGHT};
+use r3e_core::splat::{
+    project_splat, srgb_to_linear, SplatColorSpace, SplatScreen, SPLAT_CUTOFF_WEIGHT,
+};
 use r3e_core::{Camera, Quat, Vec3};
 use r3e_render::postfx::HDR_FORMAT;
-use r3e_render::splat::SplatPass;
+use r3e_render::splat::{SplatGroup, SplatPass};
 
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 160;
@@ -67,8 +71,22 @@ impl Frame {
     }
 }
 
-/// 清成透明黑 → 只跑 splat pass → 读回。
+/// 清成透明黑 → 跑 splat pass（含 resolve）→ 读回。
 fn render(device: &wgpu::Device, queue: &wgpu::Queue, screens: &[SplatScreen]) -> Frame {
+    render_groups(
+        device,
+        queue,
+        &[SplatGroup {
+            // 判据里的解析参考直接拿 `SplatScreen::color` 当「合成后的颜色」，
+            // 所以这组必须是线性空间 —— 那样 resolve 只做一次恒等搬运。
+            color_space: SplatColorSpace::LinRec709Display,
+            screens: screens.to_vec(),
+        }],
+    )
+}
+
+/// 同 [`render`]，但组与颜色空间由调用方给。
+fn render_groups(device: &wgpu::Device, queue: &wgpu::Queue, groups: &[SplatGroup]) -> Frame {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("splat-probe-target"),
         size: wgpu::Extent3d {
@@ -86,7 +104,7 @@ fn render(device: &wgpu::Device, queue: &wgpu::Queue, screens: &[SplatScreen]) -
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
     let mut pass = SplatPass::new(device);
-    pass.prepare(device, queue, (WIDTH, HEIGHT), screens);
+    pass.prepare(device, queue, (WIDTH, HEIGHT), groups);
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("splat-probe"),
@@ -314,5 +332,74 @@ fn empty_batch_keeps_the_target_untouched() {
     assert!(
         frame.pixels.iter().all(|px| *px == [0.0; 4]),
         "空表时不该产生任何绘制"
+    );
+}
+
+/// 规范 MUST：alpha 混合必须发生在任何传递函数转换之前。
+///
+/// 两条重合的 splat（远 0.05、近 0.95，各 α=0.5），同一份数据跑两种 `colorSpace`：
+///
+/// - **先混合后解码**（本实现的 sRGB 组）：显示域合成 → 解码 → 乘累计 alpha；
+/// - **线性组**：颜色本来就是线性，合成结果不动。
+///
+/// 两者读数必须明显不同，且本实现的 sRGB 读数必须**离「逐 splat 先解码再混合」
+/// 那种错误实现的值更远**。特意不用纯黑 / 纯白：`0` 与 `1` 是 sRGB 曲线的
+/// 不动点，用端点会让「先解码」与「后解码」算出同一个数，判据就没有分辨力了。
+#[test]
+fn srgb_blends_before_decoding() {
+    let Some((device, queue)) = headless_device() else {
+        eprintln!("跳过：没有可用的 GPU adapter");
+        return;
+    };
+    let far = screen_of(Vec3::new(0.0, 0.0, -1.0), 0.3, 0.5, [0.05; 3]);
+    let near = screen_of(Vec3::ZERO, 0.3, 0.5, [0.95; 3]);
+
+    // 像素 (80,80) 的中心是 (80.5, 80.5)，所以相对椭圆中心的偏移是 (0.5, 0.5)
+    let a_far = (0.5 * far.weight_at(0.5, 0.5)).clamp(0.0, 1.0);
+    let a_near = (0.5 * near.weight_at(0.5, 0.5)).clamp(0.0, 1.0);
+    // over 是「后画的在上面」：远的贡献被近的 alpha 衰减，近的贡献不衰减
+    let acc = 0.05 * a_far * (1.0 - a_near) + 0.95 * a_near;
+    let total = a_far + a_near * (1.0 - a_far);
+    let composed = acc / total;
+
+    let srgb = render_groups(
+        &device,
+        &queue,
+        &[SplatGroup {
+            color_space: SplatColorSpace::SrgbRec709Display,
+            screens: vec![far, near],
+        }],
+    );
+    let lin = render_groups(
+        &device,
+        &queue,
+        &[SplatGroup {
+            color_space: SplatColorSpace::LinRec709Display,
+            screens: vec![far, near],
+        }],
+    );
+
+    let srgb_read = srgb.at(80, 80)[0];
+    let lin_read = lin.at(80, 80)[0];
+    // 线性组：合成结果就是累计的预乘 rgb
+    assert!(
+        (lin_read - acc).abs() < 0.02,
+        "线性组应为累计预乘值 {acc}，实际 {lin_read}"
+    );
+    // sRGB 组：先合成出显示域颜色，再解码，最后乘回 alpha
+    let expected_srgb = srgb_to_linear(composed) * total;
+    assert!(
+        (srgb_read - expected_srgb).abs() < 0.02,
+        "sRGB 组应为 {expected_srgb}（先混合后解码），实际 {srgb_read}"
+    );
+    // 两种 colorSpace 在同一份数据上必须给出明显不同的读数
+    assert!(
+        (srgb_read - lin_read).abs() > 0.1,
+        "两种 colorSpace 读数太接近：{srgb_read} vs {lin_read}"
+    );
+    // 分辨力：与「逐 splat 先解码再混合」会得到的值（也就是线性组那一支）拉开距离
+    assert!(
+        (srgb_read - acc).abs() > 0.1,
+        "与错误实现的读数太接近，判据没有分辨力：{srgb_read} vs {acc}"
     );
 }

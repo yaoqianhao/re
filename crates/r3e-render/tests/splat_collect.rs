@@ -1,16 +1,24 @@
-//! B8-b 的 CPU 判据：`collect_splats` 的取数与排序（不需要 GPU）。
+//! B8 的 CPU 判据：`collect_splats` 的取数、排序与颜色（不需要 GPU）。
 //!
 //! 这里验的是「从场景与 provider 到屏幕实例」这一段，而像素级判据
-//! （包围盒、3σ 截断、合成）在 `splat_pass.rs` 里对着真实 device 验。
+//! （包围盒、3σ 截断、合成、解码）在 `splat_pass.rs` 里对着真实 device 验。
 
-use r3e_core::splat::{SplatCloud, SPLAT_SH_TOTAL};
+use r3e_core::splat::{SplatCloud, SplatColorSpace, SplatScreen, SPLAT_SH_TOTAL};
 use r3e_core::{AssetId, Camera, MeshData, MeshProvider, MeshRef, ObjectDesc, Scene, Vec3};
-use r3e_render::splat::collect_splats;
+use r3e_render::splat::{collect_splats, SplatBatch};
 
-/// 只提供一团 splat 的假 provider：splat 的取数通道与网格同构，
+/// 只提供 splat 的假 provider：splat 的取数通道与网格同构，
 /// 所以这里只实现用得上的两个方法。
 struct FakeProvider {
-    cloud: SplatCloud,
+    clouds: Vec<SplatCloud>,
+}
+
+impl FakeProvider {
+    fn one(cloud: SplatCloud) -> Self {
+        Self {
+            clouds: vec![cloud],
+        }
+    }
 }
 
 impl MeshProvider for FakeProvider {
@@ -19,7 +27,7 @@ impl MeshProvider for FakeProvider {
     }
 
     fn mesh_splats(&self, _key: MeshRef) -> &[SplatCloud] {
-        std::slice::from_ref(&self.cloud)
+        &self.clouds
     }
 }
 
@@ -30,6 +38,20 @@ fn camera() -> Camera {
         aspect: 1.0,
         ..Default::default()
     }
+}
+
+/// 判据里的场景只有一种 `colorSpace`，所以直接取那一组。
+fn screens(batch: &SplatBatch) -> &[SplatScreen] {
+    assert!(
+        batch.groups.len() <= 1,
+        "这个场景不该有 {} 组颜色空间",
+        batch.groups.len()
+    );
+    batch
+        .groups
+        .first()
+        .map(|group| group.screens.as_slice())
+        .unwrap_or(&[])
 }
 
 /// 一团 n 个 splat、全部 0 阶 SH、单位缩放的云。
@@ -45,7 +67,8 @@ fn cloud(positions: &[[f32; 3]]) -> SplatCloud {
         opacities: vec![1.0; positions.len()],
         sh: vec![[[0.0; 3]; SPLAT_SH_TOTAL]; positions.len()],
         sh_degree: 0,
-        color_space: r3e_core::splat::SplatColorSpace::LinRec709Display,
+        sh_rotation: [0.0, 0.0, 0.0, 1.0],
+        color_space: SplatColorSpace::LinRec709Display,
     }
 }
 
@@ -64,21 +87,16 @@ fn scene_with_splat() -> (Scene, r3e_core::NodeId) {
 #[test]
 fn splats_project_and_are_sorted_far_to_near() {
     let (scene, _) = scene_with_splat();
-    let provider = FakeProvider {
-        cloud: cloud(&[[0.0, 0.0, 0.0], [0.0, 0.0, -2.0]]),
-    };
+    let provider = FakeProvider::one(cloud(&[[0.0, 0.0, 0.0], [0.0, 0.0, -2.0]]));
     let batch = collect_splats(&scene, &provider, &camera(), (800, 800));
-    assert_eq!(batch.screens.len(), 2, "两个 splat 都该投出来");
+    let screens = screens(&batch);
+    assert_eq!(screens.len(), 2, "两个 splat 都该投出来");
     assert_eq!(batch.clouds, 1);
     // 距离 7 的（z = -2）比距离 5 的先画：同缩放下 3σ 半边与距离成反比
     assert!(
-        batch.screens[0].half_extent < batch.screens[1].half_extent,
+        screens[0].half_extent < screens[1].half_extent,
         "远→近排序错了：{:?}",
-        batch
-            .screens
-            .iter()
-            .map(|s| s.half_extent)
-            .collect::<Vec<_>>()
+        screens.iter().map(|s| s.half_extent).collect::<Vec<_>>()
     );
 }
 
@@ -86,31 +104,26 @@ fn splats_project_and_are_sorted_far_to_near() {
 /// 「画出来了」本身判不出顺序对不对。
 #[test]
 fn swapping_the_positions_swaps_the_draw_order() {
-    let (mut scene, id) = scene_with_splat();
+    let (scene, _) = scene_with_splat();
     let near_first = collect_splats(
         &scene,
-        &FakeProvider {
-            cloud: cloud(&[[0.0, 0.0, 0.0], [0.0, 0.0, -2.0]]),
-        },
+        &FakeProvider::one(cloud(&[[0.0, 0.0, 0.0], [0.0, 0.0, -2.0]])),
         &camera(),
         (800, 800),
     );
-    // 交换：近的那个变成 y 轴上的偏移，方便用中心坐标区分
-    scene.get_mut(id).unwrap().visible = true;
     let swapped = collect_splats(
         &scene,
-        &FakeProvider {
-            cloud: cloud(&[[0.0, 0.0, -2.0], [0.0, 0.0, 0.0]]),
-        },
+        &FakeProvider::one(cloud(&[[0.0, 0.0, -2.0], [0.0, 0.0, 0.0]])),
         &camera(),
         (800, 800),
     );
-    assert_eq!(near_first.screens.len(), 2);
-    assert_eq!(swapped.screens.len(), 2);
-    // 两种情况下「先画的那个」都是小的（远的）；但各自的来源不同：
-    // 前者的 0 号是 z=-2 的，后者的 0 号是 z=0 的 → 半边尺寸比值互为倒数
-    let ratio_a = near_first.screens[0].half_extent / near_first.screens[1].half_extent;
-    let ratio_b = swapped.screens[0].half_extent / swapped.screens[1].half_extent;
+    let a = screens(&near_first);
+    let b = screens(&swapped);
+    assert_eq!(a.len(), 2);
+    assert_eq!(b.len(), 2);
+    // 两种情况下「先画的那个」都是远的；各自的来源不同 → 半边尺寸比值互为倒数
+    let ratio_a = a[0].half_extent / a[1].half_extent;
+    let ratio_b = b[0].half_extent / b[1].half_extent;
     assert!(
         (ratio_a - ratio_b).abs() < 1e-6,
         "顺序判据应只看距离，与输入顺序无关：{ratio_a} vs {ratio_b}"
@@ -123,13 +136,11 @@ fn hidden_nodes_contribute_nothing() {
     scene.get_mut(id).unwrap().visible = false;
     let batch = collect_splats(
         &scene,
-        &FakeProvider {
-            cloud: cloud(&[[0.0, 0.0, 0.0]]),
-        },
+        &FakeProvider::one(cloud(&[[0.0, 0.0, 0.0]])),
         &camera(),
         (800, 800),
     );
-    assert!(batch.screens.is_empty());
+    assert!(batch.is_empty());
     assert_eq!(batch.clouds, 0);
 }
 
@@ -139,13 +150,11 @@ fn node_scale_doubles_the_extent_and_translation_moves_the_center() {
     let (base, _) = scene_with_splat();
     let base_batch = collect_splats(
         &base,
-        &FakeProvider {
-            cloud: cloud(&[[0.0, 0.0, 0.0]]),
-        },
+        &FakeProvider::one(cloud(&[[0.0, 0.0, 0.0]])),
         &camera(),
         (800, 800),
     );
-    let reference = base_batch.screens[0].half_extent;
+    let reference = screens(&base_batch)[0].half_extent;
 
     // 节点放大 2 倍：σ 翻倍 → 3σ 半边翻倍（协方差按 L·Σ·Lᵀ 传播）
     let (mut scaled, sid) = scene_with_splat();
@@ -153,13 +162,11 @@ fn node_scale_doubles_the_extent_and_translation_moves_the_center() {
     scaled.update_world_transforms();
     let scaled_batch = collect_splats(
         &scaled,
-        &FakeProvider {
-            cloud: cloud(&[[0.0, 0.0, 0.0]]),
-        },
+        &FakeProvider::one(cloud(&[[0.0, 0.0, 0.0]])),
         &camera(),
         (800, 800),
     );
-    let scaled_extent = scaled_batch.screens[0].half_extent;
+    let scaled_extent = screens(&scaled_batch)[0].half_extent;
     assert!(
         (scaled_extent - reference * 2.0).abs() < reference * 0.02,
         "半边应翻倍：{reference} → 期望 {}，实际 {scaled_extent}",
@@ -172,13 +179,11 @@ fn node_scale_doubles_the_extent_and_translation_moves_the_center() {
     moved.update_world_transforms();
     let moved_batch = collect_splats(
         &moved,
-        &FakeProvider {
-            cloud: cloud(&[[0.0, 0.0, 0.0]]),
-        },
+        &FakeProvider::one(cloud(&[[0.0, 0.0, 0.0]])),
         &camera(),
         (800, 800),
     );
-    let center_x = moved_batch.screens[0].center[0];
+    let center_x = screens(&moved_batch)[0].center[0];
     assert!(
         (center_x - (400.0 + 138.56)).abs() < 3.0,
         "中心应移到约 538.6 px，实际 {center_x}"
@@ -189,12 +194,76 @@ fn node_scale_doubles_the_extent_and_translation_moves_the_center() {
 fn a_scene_without_splat_needs_no_work() {
     let batch = collect_splats(
         &Scene::new(),
+        &FakeProvider::one(cloud(&[[0.0, 0.0, 0.0]])),
+        &camera(),
+        (800, 800),
+    );
+    assert!(batch.is_empty());
+    assert_eq!(batch.sort, r3e_core::splat::SplatSortMode::None);
+}
+
+/// 颜色随视线方向变：同一团 splat，从 +z 与 −z 两个相机看，亮度必须反号。
+///
+/// 这条判据的关键在于它走的是**整条链路**（`collect_splats` 自己算方向），
+/// 所以「方向传错」「方向不归一化」都会红，而不只是 SH 求值本身。
+#[test]
+fn color_follows_the_view_direction() {
+    let (scene, _) = scene_with_splat();
+    let mut directional = cloud(&[[0.0, 0.0, 0.0]]);
+    // 1 阶 m=0（z 项）放一个正系数：从 +z 看更亮，从 −z 看更暗
+    directional.sh_degree = 1;
+    directional.sh[0][2] = [1.0, 1.0, 1.0];
+
+    let from_front = collect_splats(
+        &scene,
+        &FakeProvider::one(directional.clone()),
+        &camera(),
+        (800, 800),
+    );
+    let mut behind = camera();
+    behind.position = Vec3::new(0.0, 0.0, -5.0);
+    behind.target = Vec3::ZERO;
+    let from_back = collect_splats(&scene, &FakeProvider::one(directional), &behind, (800, 800));
+
+    // 相机在 +z：引擎方向 (0,0,−1) → glTF +z → 加亮
+    let front = screens(&from_front)[0].color[0];
+    let back = screens(&from_back)[0].color[0];
+    assert!(
+        (front - (0.5 + 0.488_6)).abs() < 1e-3,
+        "+z 侧应接近 0.9886，实际 {front}"
+    );
+    assert!(
+        (back - (0.5 - 0.488_6)).abs() < 1e-3,
+        "−z 侧应接近 0.0114，实际 {back}"
+    );
+}
+
+/// 两个不同 `colorSpace` 的云必须落到两组里：合成阶段要按空间分开处理
+/// （解码时机不同），混在一组会让其中一半用错传递函数。
+#[test]
+fn mixed_color_spaces_split_into_groups() {
+    let (scene, _) = scene_with_splat();
+    let mut lin = cloud(&[[0.0, 0.0, 0.0]]);
+    lin.color_space = SplatColorSpace::LinRec709Display;
+    let mut srgb = cloud(&[[0.0, 0.0, -1.0]]);
+    srgb.color_space = SplatColorSpace::SrgbRec709Display;
+    let batch = collect_splats(
+        &scene,
         &FakeProvider {
-            cloud: cloud(&[[0.0, 0.0, 0.0]]),
+            clouds: vec![lin, srgb],
         },
         &camera(),
         (800, 800),
     );
-    assert!(batch.screens.is_empty());
-    assert_eq!(batch.sort, r3e_core::splat::SplatSortMode::None);
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch.groups.len(), 2, "两种空间必须是两组");
+    // 组的先后跟着「谁先被排到」走（远的那团先建组），所以只断言两种空间都在
+    assert!(batch
+        .groups
+        .iter()
+        .any(|g| g.color_space == SplatColorSpace::LinRec709Display));
+    assert!(batch
+        .groups
+        .iter()
+        .any(|g| g.color_space == SplatColorSpace::SrgbRec709Display));
 }

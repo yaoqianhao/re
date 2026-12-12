@@ -228,6 +228,91 @@ def splat(pos, quat=Q_IDENTITY, scale=(0.1, 0.1, 0.1), opacity=1.0, sh0=(1.0, 0.
 
 
 # ---------------------------------------------------------------------------
+# SH 到 3 阶：系数在每一阶都留非零项，期望颜色由**本文件独立实现**的求值给出
+# ---------------------------------------------------------------------------
+
+# 0 阶 1 + 1 阶 3 + 2 阶 5 + 3 阶 7 = 16 个系数，每个 RGB 三通道。
+# 槽序与规范一致：0 阶 m=0；1 阶 m=-1,0,1；2 阶 m=-2..2；3 阶 m=-3..3。
+SH3_COEFFS: list[tuple[float, float, float]] = [
+    (1.0, 0.3, -0.2),
+    (0.6, 0.0, 0.0),
+    (-0.5, 0.3, 0.0),
+    (0.0, -0.4, 0.2),
+    (0.4, 0.0, 0.0),
+    (0.0, 0.2, 0.0),
+    (0.0, 0.5, 0.1),
+    (0.1, 0.0, 0.3),
+    (0.0, 0.2, 0.4),
+    (0.3, 0.0, 0.0),
+    (0.2, 0.1, 0.0),
+    (0.0, 0.2, 0.0),
+    (0.1, 0.3, 0.2),
+    (0.0, 0.1, 0.2),
+    (0.2, 0.0, 0.3),
+    (0.1, 0.2, 0.0),
+]
+
+# 求值用的方向（**glTF 轴**：+x 右、+y 上、+z 朝观察者）。Rust 侧的引擎坐标是
+# Z 镜像的，所以测试会把 z 取反再传进去。
+SH3_DIRECTIONS: list[tuple[float, float, float]] = [
+    (0.0, 0.0, -1.0),
+    (0.0, 1.0, 0.0),
+    (0.6, 0.8, 0.0),
+    (-0.4, 0.5, -0.8),
+    (0.0, 0.0, 1.0),
+]
+
+
+def sh_color(degree: int, coeffs: list[tuple[float, float, float]], direction):
+    """按规范附录 A 的基函数独立求一遍方向性颜色（含 +0.5 偏置与钳制）。
+
+    故意不复用任何球谐库、也不复用 Rust 实现：这条判据的意义就在于
+    「夹具与实现不能一起错」—— 两边各写一遍，错法才会不一样。
+    """
+    x, y, z = direction
+    r = math.sqrt(x * x + y * y + z * z)
+    x, y, z = x / r, y / r, z / r
+
+    c0 = 0.2820947917738781
+    c1 = 0.4886025119029199
+    c2xy = 1.092548430592079
+    c2z2 = 0.3153915652525200
+    c2x2y2 = 0.5462742152960395
+    c3a = -0.5900435899266435
+    c3xyz = 2.890611442640554
+    c3b = -0.4570457994644657
+    c3z3 = 0.3731763325901154
+    c3z2 = 1.445305721320277
+
+    basis = [c0]
+    if degree >= 1:
+        basis += [-c1 * y, c1 * z, -c1 * x]
+    if degree >= 2:
+        basis += [
+            c2xy * x * y,
+            -c2xy * y * z,
+            c2z2 * (2 * z * z - x * x - y * y),
+            -c2xy * x * z,
+            c2x2y2 * (x * x - y * y),
+        ]
+    if degree >= 3:
+        basis += [
+            c3a * y * (3 * x * x - y * y),
+            c3xyz * x * y * z,
+            c3b * y * (4 * z * z - x * x - y * y),
+            c3z3 * z * (2 * z * z - 3 * x * x - 3 * y * y),
+            c3b * x * (4 * z * z - x * x - y * y),
+            c3z2 * z * (x * x - y * y),
+            c3a * x * (x * x - 3 * y * y),
+        ]
+    rgb = [0.5, 0.5, 0.5]
+    for slot, weight in enumerate(basis):
+        for channel in range(3):
+            rgb[channel] += weight * coeffs[slot][channel]
+    return [min(1.0, max(0.0, value)) for value in rgb]
+
+
+# ---------------------------------------------------------------------------
 # 五档夹具（一一对应方案 §2 的表）
 # ---------------------------------------------------------------------------
 
@@ -291,6 +376,26 @@ def fixtures() -> dict[str, dict]:
         "splat_lin",
         [splat((0.0, 0.0, 0.0), scale=(0.1, 0.1, 0.1), sh0=(1.0, 0.5, 0.0))],
         color_space="lin_rec709_display",
+    )
+
+    # 7) SH 到 3 阶：这一档问的不是「能不能读」，而是「方向性求值对不对」。
+    #    期望颜色由本文件里的 `sh_color` 独立算出（见 `EXPECTED`），
+    #    Rust 侧按同一张表比对 —— 两边不共享实现。
+    out["splat_sh3.gltf"] = build(
+        "splat_sh3",
+        [
+            splat(
+                (0.0, 0.0, 0.0),
+                scale=(0.1, 0.1, 0.1),
+                sh0=SH3_COEFFS[0],
+                higher={
+                    1: SH3_COEFFS[1:4],
+                    2: SH3_COEFFS[4:9],
+                    3: SH3_COEFFS[9:16],
+                },
+            )
+        ],
+        sh_degree=3,
     )
 
     return out
@@ -380,6 +485,18 @@ EXPECTED = {
     },
     "splat_sh.gltf": {"count": 1, "sh_degree": 2, "color_space": "srgb_rec709_display"},
     "splat_lin.gltf": {"count": 1, "sh_degree": 0, "color_space": "lin_rec709_display"},
+    # 3 阶 SH 的期望颜色：`rgb` 由本文件的 `sh_color`（独立实现）算出，
+    # `gltf_dir` 是 glTF 轴上的求值方向 —— 引擎坐标是 Z 镜像的，
+    # 所以 Rust 侧传进去的是 `(x, y, -z)`。
+    "splat_sh3.gltf": {
+        "count": 1,
+        "sh_degree": 3,
+        "color_space": "srgb_rec709_display",
+        "sh_colors": [
+            {"gltf_dir": list(direction), "rgb": sh_color(3, SH3_COEFFS, direction)}
+            for direction in SH3_DIRECTIONS
+        ],
+    },
 }
 
 
