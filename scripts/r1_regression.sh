@@ -1,37 +1,49 @@
 #!/usr/bin/env bash
-# r1_regression.sh —— R1 全资产 × 全格式变体回归（截图 + 动画 GIF）
+# r1_regression.sh —— R1 全资产 × 全格式变体回归（截图 + 动画 GIF + 基线比对）
 #
 # 用法（在 E:\re 仓库根执行）：
-#   bash scripts/r1_regression.sh              # 全量：153 模型 / 345 变体（~17 分钟）
-#   bash scripts/r1_regression.sh -m RiggedFigure   # 单模型：只跑该模型的所有格式变体
-#   bash scripts/r1_regression.sh -p 5         # 试点：按模型名排序取前 5 个
-#   bash scripts/r1_regression.sh -h           # 帮助
+#   bash scripts/r1_regression.sh                 # 全量：抓图 → 与 snapshot 比对（~17 分钟）
+#   bash scripts/r1_regression.sh -m RiggedFigure  # 单模型：只跑该模型的所有格式变体
+#   bash scripts/r1_regression.sh -p 5             # 试点：按模型名排序取前 5 个
+#   bash scripts/r1_regression.sh --no-compare     # 只抓图，不比对
+#   bash scripts/r1_regression.sh --freeze-baseline# 抓完把本次结果冻结为新基线（谨慎）
+#   bash scripts/r1_regression.sh 20261211-200721  # 指定时间戳（复跑同一批）
+#   bash scripts/r1_regression.sh -h               # 帮助
 #
-# 产物（不入库）：
-#   glTF-Sample-Assets/screenshot/R1/<模型>/<模型>_<格式>.png
-#   glTF-Sample-Assets/screenshot/R1/<模型>/<模型>_<格式>.gif   （仅官方标为 GIF 的资产）
-#   glTF-Sample-Assets/screenshot/R1/_manifest.json              （每条记录的 status/note/aabb/camera）
-#   glTF-Sample-Assets/screenshot/R1/_generated_files.txt        （本次生成文件绝对路径清单）
+# 产物（全部在 glTF-Sample-Assets/screenshot/runs/<ts>/ 下，每次运行互不覆盖）：
+#   R1/<模型>/<模型>_<格式>.png      本次抓图
+#   R1/<模型>/<模型>_<格式>.gif      含 animations 的模型（--gif-all）
+#   R1/_manifest.json                每条记录的 status / note / aabb / camera
+#   diff/report.json                 机器可读的逐项比对结果
+#   diff/report.md                   人读摘要（按坏点比例降序）
+#   diff/*.diff.png / *.diff.txt     未通过项的差异图（坏点品红）与明细
+#   RUN.json / RUN.md                本次运行的时间戳、commit、统计、容差
+#   _generated_files.txt             本次生成文件绝对路径清单
 #
-# 执行结束会在终端逐行打印所有生成文件的绝对路径（全量约 345 行），
-# 同时写入 _generated_files.txt 便于查阅/复制。
+# 基线 glTF-Sample-Assets/screenshot/snapshot/ 是冻结的，脚本绝不写入它。
 #
 # 关键约定（脚本替你处理的历史坑）：
 #   1. r1_capture 硬编码调用 target/debug/r3e.exe —— 故先 build，否则跑出空结果
 #   2. 每模型目录下平铺所有格式变体（glTF / glTF-Binary / glTF-Draco / glTF-Embedded ...）
 #   3. 失败变体不生成截图/GIF，只在 manifest 里记 status=failed + 可读 note
-#   4. 当前基线：345 变体 / 313 成功 / 32 失败 / 32 GIF / 成功率 90.7%
-#      剩余失败均为阶段 D3/D4 未实施压缩扩展（Draco 17 + KTX/Quantized/Meshopt 15）
+#   4. 比对口径与 L1 像素回归一致：单像素最大通道差 ≤ 2，坏点比例 ≤ 0.1%
+#   5. 基线里 28 个动画模型的静态图是旧工具按墙钟随机相位抓的，差异不代表回归
+#      —— 由 animated_models.txt 标记成 baseline-unstable 单列，不混进 fail
 #
-# 环境：Windows Git Bash；需 cargo + rust 工具链；仓库根执行。
+# 环境：Windows Git Bash；需 cargo + rust 工具链 + python；仓库根执行。
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+SHOT="glTF-Sample-Assets/screenshot"
 ARGS=()
 MODE="全量"
+STAMP=""
+DO_COMPARE=1
+FREEZE=0
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -m|--model)
@@ -40,25 +52,37 @@ while [[ $# -gt 0 ]]; do
         -p|--pilot)
             [[ $# -ge 2 ]] || { echo "错误：$1 需要一个数字" >&2; exit 2; }
             ARGS+=(--pilot "$2"); MODE="试点前 $2 个模型"; shift 2 ;;
+        --no-compare)      DO_COMPARE=0; shift ;;
+        --freeze-baseline) FREEZE=1; shift ;;
         -h|--help)
-            sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
-        *)
-            echo "未知参数：$1（用 -h 看帮助）" >&2; exit 2 ;;
+            sed -n '2,34p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        --*) echo "未知参数：$1（用 -h 看帮助）" >&2; exit 2 ;;
+        *)   STAMP="$1"; shift ;;   # 位置参数 = 时间戳
     esac
 done
 
+[[ -n "$STAMP" ]] || STAMP="$(date +%Y%m%d-%H%M%S)"
+RUN="$SHOT/runs/$STAMP"
+mkdir -p "$RUN"
+COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+
 echo "=== R1 逐格式变体回归（$MODE）==="
 echo "仓库根: $ROOT"
+echo "时间戳: $STAMP（提交 $COMMIT）"
+echo "产物目录: $RUN"
 
 # r1_capture 内部 spawn target/debug/r3e.exe，必须先构建该二进制
-echo "[1/3] 构建 r3e 二进制..."
+echo "[1/4] 构建 r3e 二进制与抓图/比对示例..."
 cargo build -q -p r3e-app --bin r3e
+cargo build -q -p r3e-asset --example r1_capture --example r1_compare
 
-echo "[2/3] 抓取（日志重定向到文件，避免 Windows pipe 死锁）..."
+echo "[2/4] 抓取（日志重定向到文件，避免 Windows pipe 死锁）..."
+# --gif-all：凡含 animations 的模型都出 GIF（缺省只在官方样例本身给了 GIF 时才出）。
 # 注意：不要用 `| grep ... || true` 吞掉退出码——抓取失败必须显式报错，
 # 否则会在旧 manifest 上报假成功、产物目录空空如也却返回 0。
 set +e
-cargo run -q -p r3e-asset --example r1_capture -- "${ARGS[@]}" > /tmp/r1_regression.log 2>&1
+cargo run -q -p r3e-asset --example r1_capture -- \
+    "${ARGS[@]}" --out "$RUN" --gif-all > /tmp/r1_regression.log 2>&1
 CAP_RC=$?
 set -e
 grep -E "^\[|总计|产物目录" /tmp/r1_regression.log || true
@@ -68,11 +92,13 @@ if [[ $CAP_RC -ne 0 ]]; then
     exit "$CAP_RC"
 fi
 
-echo "[3/3] 产物统计（校验文件真实落盘）..."
-python - <<'PY'
-import json
+echo "[3/4] 产物统计与落盘校验..."
+python - "$RUN" <<'PY'
+import json, sys
 from pathlib import Path
-r1 = Path("glTF-Sample-Assets/screenshot/R1")
+
+run = Path(sys.argv[1])
+r1 = run / "R1"
 manifest = r1 / "_manifest.json"
 if not manifest.exists():
     print("错误：无 manifest，抓取未产出结果")
@@ -110,15 +136,98 @@ if missing:
         print("  ", m)
     raise SystemExit(1)
 
-print("产物目录:", r1.resolve())
-models = sorted({r["model"] for r in recs})
-print(f"含 {len(models)} 个模型目录：{', '.join(models[:5])}" + (" ..." if len(models) > 5 else ""))
-
-# 生成文件清单落盘，便于全量模式下查阅（命令行逐行打印见下）
-listing = r1 / "_generated_files.txt"
+# 清单落在运行目录根，不放进 R1 —— 比对会遍历树内文件，多出来的会误判成 new。
+listing = run / "_generated_files.txt"
 listing.write_text("\n".join(str(p) for p in generated) + "\n", encoding="utf-8")
-print(f"\n=== 生成文件（{len(generated)} 个，绝对路径）===")
-for p in generated:
-    print(p)
-print(f"\n清单已写入: {listing.resolve()}")
+print(f"生成文件 {len(generated)} 个，清单已写入 {listing.resolve()}")
 PY
+
+# 清理中间产物：_frames 是逐帧 PNG（GIF 已合成）、场景 JSON 只在抓图时有意义。
+# 留在树里会让比对把它们当成新增项。
+rm -rf "$RUN/R1/_frames"
+find "$RUN/R1" -name '_scene*.json' -delete || true
+
+if [[ "$FREEZE" -eq 1 ]]; then
+    echo "=== 冻结为新基线 → $SHOT/snapshot ==="
+    rm -rf "$SHOT/snapshot"
+    mkdir -p "$SHOT/snapshot"
+    cp -r "$RUN/R1/." "$SHOT/snapshot/"
+    rm -f "$SHOT/snapshot/_manifest.json"
+    echo "基线已更新：$(find "$SHOT/snapshot" -type f | wc -l) 个文件"
+fi
+
+if [[ "$DO_COMPARE" -eq 1 && ! -d "$SHOT/snapshot" ]]; then
+    echo "缺少基线 $SHOT/snapshot，跳过比对（先用 --freeze-baseline 建一份）"
+    DO_COMPARE=0
+fi
+
+if [[ "$DO_COMPARE" -eq 1 ]]; then
+    echo "[4/4] 比对 snapshot ↔ R1 → $RUN/diff ..."
+    cargo run -q -p r3e-asset --example r1_compare -- \
+        --base "$SHOT/snapshot" \
+        --actual "$RUN/R1" \
+        --out "$RUN/diff" \
+        --stamp "$STAMP" \
+        --unstable-list "$SHOT/animated_models.txt"
+else
+    echo "[4/4] 跳过比对"
+fi
+
+echo "[摘要] 写 RUN.json / RUN.md ..."
+export STAMP RUN COMMIT DO_COMPARE SHOT
+python - <<'PY'
+import datetime, json, os
+from pathlib import Path
+
+stamp = os.environ["STAMP"]
+run = Path(os.environ["RUN"])
+shot = Path(os.environ["SHOT"])
+
+png = len(list((run / "R1").rglob("*.png")))
+gif = len(list((run / "R1").rglob("*.gif")))
+rec = {
+    "stamp": stamp,
+    "commit": os.environ["COMMIT"],
+    "finished": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    "png": png,
+    "gif": gif,
+    "baseline": str(shot / "snapshot"),
+}
+
+summary = None
+rp = run / "diff" / "report.json"
+if rp.exists():
+    r = json.loads(rp.read_text(encoding="utf-8"))
+    keys = ("total", "identical", "passed", "failed", "new", "missing",
+            "errors", "baseline_unstable")
+    summary = {k: (r.get(k) or 0) for k in keys}
+    rec["tolerance"] = {"channel_delta": r.get("channel_delta"),
+                        "bad_pixel_ratio": r.get("bad_pixel_ratio")}
+    rec["result"] = summary
+(run / "RUN.json").write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n",
+                              encoding="utf-8")
+
+md = [f"# R1 回归 {stamp}", "",
+      f"- 提交：`{rec['commit']}`",
+      f"- 完成：{rec['finished']}",
+      f"- 抓图：{png} PNG / {gif} GIF",
+      f"- 基线：`{rec['baseline']}`", ""]
+if summary:
+    md += ["| 总计 | 逐字节一致 | 容差内 | 超差 | 新增 | 缺失 | 错误 | 基线不可复现 |",
+           "|---|---|---|---|---|---|---|---|",
+           "| {total} | {identical} | {passed} | {failed} | {new} | {missing} | {errors} | {baseline_unstable} |"
+           .format(**summary), ""]
+    t = rec["tolerance"]
+    md += [f"容差：单像素最大通道差 ≤ {t['channel_delta']}，坏点比例 ≤ {t['bad_pixel_ratio']}",
+           "", "明细见 `diff/report.md`，差异图见 `diff/*.diff.png`。"]
+else:
+    md += ["本次未比对（`--no-compare` 或基线缺失）。"]
+(run / "RUN.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+print(f"RUN.json / RUN.md 已写入 {run}")
+PY
+
+echo
+echo "=== 完成：$RUN ==="
+echo "本次产物：$(find "$RUN" -type f | wc -l) 个文件"
+[[ "$DO_COMPARE" -eq 1 ]] && echo "报告：$RUN/diff/report.md"
+exit 0

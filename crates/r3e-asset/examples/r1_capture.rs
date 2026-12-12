@@ -2,16 +2,24 @@
 //!
 //! 用法：
 //!   cargo run -p r3e-asset --example r1_capture -- [--pilot N] [--model NAME]
+//!        [--out DIR] [--gif-all]
 //!
 //! 流程（每个模型）：
 //!   1. 找资产：优先 glTF-Binary/*.glb，否则 glTF/*.gltf
 //!   2. `--dump-asset` 读 AABB → 算 per-model 相机（中心 + 半径 × margin）
 //!   3. 生成临时场景 JSON（1280×720 由 CLI 参数控制）
-//!   4. `--capture-frame` 截静态图 → R1/{model}.png
-//!   5. 若含动画：多次 `--capture-after N` 截序列帧 → 合成 R1/{model}.gif
+//!   4. `--capture-frame` 截静态图 → {out}/R1/{model}.png
+//!   5. 若含动画：多次 `--capture-after N` 截序列帧 → 合成 {out}/R1/{model}.gif
 //!   6. 写 manifest.json（成功/失败/跳过 + 状态）
 //!
-//! 产物不入库（用户决策）；目录 screenshots/R1 若不存在自动创建。
+//! `--out` 缺省为 `screenshot/`（产物落 `screenshot/R1`）；回归比对时传时间戳目录，
+//! 让每次运行与冻结基线各自独立、互不覆盖。
+//!
+//! `--gif-all`：对**所有**含 `animations` 的模型出 GIF。缺省只在官方样例本身给了
+//! GIF 时才出（见 [`official_is_gif`]）——那是为了让我们的动图能和官方动图对齐比较；
+//! 回归场景想要「有动画就有动图」，用这个开关。
+//!
+//! 产物不入库（用户决策）；输出目录若不存在自动创建。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,17 +27,19 @@ use std::process::Command;
 
 #[path = "r1_modules/geom.rs"]
 mod r1_geom;
+#[path = "r1_modules/media.rs"]
+mod r1_media;
 #[path = "r1_modules/parallel.rs"]
 mod r1_parallel;
 use r1_geom::*;
-
-use image::codecs::gif::{GifEncoder, Repeat};
-use image::{Delay, Frame};
+use r1_media::*;
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
-const GIF_FRAMES: u32 = 12;
-const GIF_DELAY_MS: u32 = 100;
+/// 动画资产的静态图取周期的哪个相位（0..1）：1/4 避开绑定姿态，且完全确定。
+const STATIC_PHASE_FRACTION: f32 = 0.25;
+/// 固定仿真步长（秒）：让回归抓帧的动画相位与墙钟负载无关。
+const FIXED_DT: f32 = 1.0 / 60.0;
 
 #[derive(Debug, Clone, serde::Serialize)]
 struct ModelRecord {
@@ -56,52 +66,6 @@ fn repo_root() -> PathBuf {
         .nth(2)
         .expect("crates/r3e-asset 上两级是仓库根")
         .to_path_buf()
-}
-
-/// 截图「有内容」判定：拿四角当背景色，统计明显偏离背景的像素占比。
-///
-/// 早先用 PNG 字节数（>25KB）当空白判据，对内容少的模型会误判：`UnlitTest`
-/// 只有 24 个不发光小球，1280×720 的 PNG 压缩后 23KB，被判成「空白」，
-/// 于是明明抓帧成功却记为失败。改成直接看像素后，空白图命中率是 0，
-/// 稀疏内容只要占 0.15% 就不会被误杀。
-fn frame_has_content(png: &Path) -> bool {
-    let Ok(img) = image::open(png) else {
-        return false;
-    };
-    let img = img.to_rgba8();
-    let (w, h) = img.dimensions();
-    if w == 0 || h == 0 {
-        return false;
-    }
-    // 四角差异大 ⇒ 画面没有纯色背景（模型铺满视图），直接算有内容。
-    let c0 = img.get_pixel(0, 0);
-    let c1 = img.get_pixel(w - 1, h - 1);
-    let corner_delta: u32 = (0..3).map(|k| c0[k].abs_diff(c1[k]) as u32).sum();
-    if corner_delta > 36 {
-        return true;
-    }
-    let mut bg = [0u32; 3];
-    for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
-        let p = img.get_pixel(x, y);
-        for k in 0..3 {
-            bg[k] += p[k] as u32;
-        }
-    }
-    let bg = bg.map(|v| v / 4);
-    let mut hit = 0usize;
-    let mut total = 0usize;
-    // 隔像素抽样：判「有没有内容」不需要全量，速度更关键。
-    for y in (0..h).step_by(2) {
-        for x in (0..w).step_by(2) {
-            let p = img.get_pixel(x, y);
-            let d: i32 = (0..3).map(|k| (p[k] as i32 - bg[k] as i32).abs()).sum();
-            if d > 24 {
-                hit += 1;
-            }
-            total += 1;
-        }
-    }
-    total > 0 && (hit as f32) / (total as f32) > 0.0015
 }
 
 fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, String> {
@@ -164,58 +128,15 @@ fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, Stri
     }
 }
 
-/// 从 --dump-asset 输出解析所有网格 AABB 的并集。
-/// 固定仿真步长（秒）：让回归抓帧的动画相位与墙钟负载无关。
-const FIXED_DT: f32 = 1.0 / 60.0;
-
-/// 从 `--dump-asset` 报告读动画时长（取最长片段）。无动画返回 None。
-/// 相机：资产已被场景 assets 段归一化（中心归零、最大边=1），
-/// 视线沿最短轴（投影面积最大），轻微斜角避免单面剔除。
-/// 把 AABB 中心归零、最大边归一到 1 所需的 scale 与平移。
-fn has_animations(asset: &Path) -> bool {
-    let Ok(bytes) = fs::read(asset) else {
-        return false;
-    };
-    if asset.extension().and_then(|e| e.to_str()) == Some("glb") {
-        // GLB JSON chunk 在 header(12) + chunk header(8) 之后
-        let n = (bytes.len() - 20).min(512 * 1024);
-        let chunk = &bytes[20..20 + n];
-        return chunk.windows(12).any(|w| w == b"\"animations\"");
+/// 仓库内路径 → 相对仓库根的正斜杠串（r3e 的 CLI 与场景 JSON 都按它解析）。
+///
+/// 输出目录可能在仓库外（`--out` 允许任意路径），此时 `strip_prefix` 会失败：
+/// 回退成绝对路径并同样正斜杠化，而不是 `unwrap` 掉。
+fn rel_to_root(root: &Path, path: &Path) -> String {
+    match path.strip_prefix(root) {
+        Ok(p) => p.to_string_lossy().replace('\\', "/"),
+        Err(_) => path.to_string_lossy().replace('\\', "/"),
     }
-    let text = String::from_utf8_lossy(&bytes);
-    text.contains("\"animations\"")
-}
-
-fn official_is_gif(model_dir: &Path) -> bool {
-    let path = model_dir.join("metadata.json");
-    let Ok(bytes) = fs::read(path) else {
-        return false;
-    };
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return false;
-    };
-    let metadata_gif = v
-        .get("screenshot")
-        .and_then(|s| s.as_str())
-        .map(|s| s.to_ascii_lowercase().ends_with(".gif"))
-        .unwrap_or(false);
-    if metadata_gif {
-        return true;
-    }
-    // 有些模型 metadata 指向 jpg，但官方在 screenshot/ 另放了动画 GIF
-    // （如 PotOfCoalsAnimationPointer.gif）。配合调用处的 has_animations
-    // 守卫，不会把纯静态模型的说明动图误判为动画。
-    fs::read_dir(model_dir.join("screenshot"))
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok())
-        .any(|e| {
-            e.path()
-                .extension()
-                .and_then(|x| x.to_str())
-                .is_some_and(|x| x.eq_ignore_ascii_case("gif"))
-        })
 }
 
 fn scene_json(
@@ -273,36 +194,6 @@ fn scene_json(
     )
 }
 
-/// 视线沿 Y 时 lookAt 的 up(+Y) 会退化 → 画面旋转（Z-up 人形模型躺倒）。
-/// 此时改用 +Z 作 up，让画面垂直方向对齐模型高度轴。
-fn make_gif(frames_dir: &Path, model: &str, out: &Path, delay_ms: u32) -> Result<(), String> {
-    let mut frames: Vec<image::RgbaImage> = Vec::new();
-    for i in 0..GIF_FRAMES {
-        let p = frames_dir.join(format!("{model}_{i:03}.png"));
-        let img = image::open(&p)
-            .map_err(|e| format!("读序列帧失败 {}: {e}", p.display()))?
-            .to_rgba8();
-        // GIF 通常 256 色，缩放到 640×360 控制体积
-        frames.push(image::imageops::resize(
-            &img,
-            640,
-            360,
-            image::imageops::FilterType::Lanczos3,
-        ));
-    }
-    let file = fs::File::create(out).map_err(|e| format!("创建 GIF 失败: {e}"))?;
-    let mut enc = GifEncoder::new_with_speed(file, 10);
-    let _ = enc.set_repeat(Repeat::Infinite);
-    for frame in &frames {
-        let delay = Delay::from_numer_denom_ms(delay_ms, 1);
-        let f = Frame::from_parts(frame.clone(), 0, 0, delay);
-        enc.encode_frame(f)
-            .map_err(|e| format!("GIF 编码失败: {e}"))?;
-    }
-    Ok(())
-}
-
-/// 列出模型目录下所有含 gltf/glb 的格式变体子目录名（排除 screenshot）。
 fn discover_variants(dir: &Path) -> Vec<String> {
     let mut out: Vec<String> = fs::read_dir(dir)
         .ok()
@@ -372,6 +263,7 @@ fn capture_variant(
     frames_dir: &Path,
     model: &str,
     variant: &str,
+    gif_all: bool,
     progress: (usize, usize),
 ) -> ModelRecord {
     eprintln!("[{}/{}] {}/{}", progress.0, progress.1, model, variant);
@@ -392,11 +284,7 @@ fn capture_variant(
         };
     };
     let label = format!("{model}_{variant}");
-    let asset_rel = asset
-        .strip_prefix(root)
-        .unwrap()
-        .to_string_lossy()
-        .replace('\\', "/");
+    let asset_rel = rel_to_root(root, &asset);
     let asset_arg = asset_rel.as_str();
 
     // 2. dump-asset 读 AABB
@@ -436,11 +324,24 @@ fn capture_variant(
     };
 
     // 3. 生成场景
+    //
+    // 动画资产：静态图也必须锁相位。不锁的话 `--capture-after 3` 走的是墙钟时间，
+    // 每次抓到的是动画某个随机姿态 —— 同一个二进制连跑两次都不逐字节一致，
+    // 像素回归直接失效（实测 AnimatedCube 两次相差 31% 像素）。
+    // 取周期的 1/4 而不是 0：0 常落在绑定姿态（T-pose），既不好看也不代表运行态。
+    let anim_duration = dump.as_ref().ok().and_then(|d| parse_anim_duration(d));
+    let static_anim = has_animations(&asset).then(|| {
+        anim_duration
+            .map(|d| d * STATIC_PHASE_FRACTION)
+            .unwrap_or(0.0)
+    });
     let (center, scale) = normalize_transform(aabb);
     let scene_path = frames_dir.join(format!("_scene_{label}.json"));
     if fs::write(
         &scene_path,
-        scene_json(&label, asset_arg, cam, center, scale, skinned, None),
+        scene_json(
+            &label, asset_arg, cam, center, scale, skinned, static_anim,
+        ),
     )
     .is_err()
     {
@@ -455,11 +356,7 @@ fn capture_variant(
             gif: None,
         };
     }
-    let scene_rel = scene_path
-        .strip_prefix(root)
-        .unwrap()
-        .to_string_lossy()
-        .replace('\\', "/");
+    let scene_rel = rel_to_root(root, &scene_path);
 
     // 4. 静态截图。gif_scene_rel 记录 GIF 该用哪个场景：
     // 平面/薄片模型正面被剔除时会走背面 fallback，GIF 必须同步用背面场景，
@@ -482,6 +379,10 @@ fn capture_variant(
             &png.to_string_lossy(),
             "--capture-after",
             "3",
+            // 锁定步长：静态图的姿态由 `anim.time` 决定，但 dt 也一并固定，
+            // 免得任何依赖仿真步长的量（动画采样、粒子）掺进墙钟噪声。
+            "--fixed-dt",
+            &format!("{FIXED_DT:.8}"),
         ],
         120,
     );
@@ -515,15 +416,13 @@ fn capture_variant(
         let back_scene = frames_dir.join(format!("_scene_back_{label}.json"));
         if fs::write(
             &back_scene,
-            scene_json(model, asset_arg, back_cam, center, scale, skinned, None),
+            scene_json(
+                model, asset_arg, back_cam, center, scale, skinned, static_anim,
+            ),
         )
         .is_ok()
         {
-            let back_rel = back_scene
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
+            let back_rel = rel_to_root(root, &back_scene);
             let retry = run_r3e(
                 root,
                 &[
@@ -535,6 +434,8 @@ fn capture_variant(
                     &png.to_string_lossy(),
                     "--capture-after",
                     "3",
+                    "--fixed-dt",
+                    &format!("{FIXED_DT:.8}"),
                 ],
                 120,
             );
@@ -550,12 +451,12 @@ fn capture_variant(
         }
     }
 
-    // 5. 动画 GIF
+    // 5. 动画 GIF。`--gif-all` 时不看官方有没有给 GIF，只要资产含 animations 就出。
     let mut gif_name = None;
-    if has_animations(&asset) && official_is_gif(&dir) {
+    if has_animations(&asset) && (gif_all || official_is_gif(&dir)) {
         // 每帧用 anim.time 直接跳到目标相位并冻结（play=false），固定抓第 3 帧。
         // 不再逐帧推进到越来越大的 after —— 那是全量 17→41 分钟的根源。
-        let duration = dump.as_ref().ok().and_then(|d| parse_anim_duration(d));
+        let duration = anim_duration;
         let gif_delay_ms = duration
             .map(|d| ((d / GIF_FRAMES as f32) * 1000.0).round() as u32)
             .unwrap_or(GIF_DELAY_MS);
@@ -657,10 +558,16 @@ fn main() {
         .windows(2)
         .find(|w| w[0] == "--model")
         .map(|w| w[1].clone());
+    let out = args
+        .windows(2)
+        .find(|w| w[0] == "--out")
+        .map(|w| PathBuf::from(&w[1]));
+    let gif_all = args.iter().any(|a| a == "--gif-all");
 
     let root = repo_root();
     let models_dir = root.join("glTF-Sample-Assets/Models");
-    let r1 = root.join("glTF-Sample-Assets/screenshot/R1");
+    let out_root = out.unwrap_or_else(|| root.join("glTF-Sample-Assets/screenshot"));
+    let r1 = out_root.join("R1");
     let frames_dir = r1.join("_frames");
     fs::create_dir_all(&r1).expect("创建 R1 目录失败");
     fs::create_dir_all(&frames_dir).expect("创建 _frames 目录失败");
@@ -698,6 +605,7 @@ fn main() {
             &frames_dir,
             model,
             variant,
+            gif_all,
             progress,
         )
     });
@@ -744,7 +652,15 @@ fn main() {
         failed,
         skipped
     );
-    eprintln!("产物目录: {}", r1.display());
+    eprintln!(
+        "产物目录: {}（GIF 口径：{}）",
+        r1.display(),
+        if gif_all {
+            "所有含 animations 的模型"
+        } else {
+            "仅官方样例本身提供 GIF 的模型"
+        }
+    );
 }
 
 // 需要 serde/serde_json：r3e-asset 已有 serde 吗？见 Cargo.toml
