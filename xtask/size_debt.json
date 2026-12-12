@@ -4,7 +4,7 @@
   "files": {
     "crates/r3e-asset/src/air_import.rs": 2010,
     "crates/r3e-audio/src/lib.rs": 1375,
-    "crates/r3e-core/src/air.rs": 928,
+    "crates/r3e-core/src/air.rs": 907,
     "crates/r3e-core/src/anim_blend.rs": 2178,
     "crates/r3e-core/src/blend_space.rs": 2759,
     "crates/r3e-core/src/envmap.rs": 1288,

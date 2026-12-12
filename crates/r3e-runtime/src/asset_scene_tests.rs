@@ -75,6 +75,7 @@ fn synthetic_quadruped(path: &str) -> AssetEntry {
         ],
         lights: Vec::new(),
         cameras: Vec::new(),
+        material_variants: Vec::new(),
         animations: vec![
             single_track_clip("Arm_Dog|Walk_F_IP", 1.0),
             single_track_clip("Arm_Dog|Trot_F_IP", 0.83),
@@ -485,4 +486,49 @@ fn asset_cameras_are_registered_but_not_applied() {
     assert!(scene.apply_asset_camera("cams/CamA"));
     assert_eq!(scene.camera.position, glam::Vec3::new(11.0, 2.0, 3.0));
     assert!((scene.camera.fov_deg - 40.0).abs() < 1e-6);
+}
+
+#[test]
+fn asset_material_variants_are_registered_but_not_selected() {
+    // `KHR_materials_variants`：装配只登记名字表，**默认不选**任何一个变体。
+    // 选中的话 32 个变体的像素基线会全变；不选则渲染仍读各分段的默认材质。
+    let path = "models/variants.gltf";
+    let mut asset = synthetic_quadruped(path);
+    asset.animations.clear();
+    asset.nodes.clear();
+    asset.material_variants = vec!["night".to_string(), "day".to_string()];
+
+    let mut library = AssetLibrary::new();
+    library.insert(asset);
+    let mut scene = Scene::new();
+    let mut out: Vec<NodeId> = Vec::new();
+    let spec = AssetSpec {
+        path: PathBuf::from(path),
+        position: None,
+        rotation: None,
+        scale: None,
+        spawn: true,
+        anim: None,
+    };
+    spawn_asset_nodes(&mut scene, &library, &[spec], &mut out, false);
+
+    assert_eq!(
+        scene.material_variant_names(r3e_core::AssetId::from_path(path)),
+        ["night", "day"],
+        "名字表要按 glTF 声明顺序登记"
+    );
+    assert!(
+        scene
+            .selected_material_variant(r3e_core::AssetId::from_path(path))
+            .is_none(),
+        "默认不选 —— 零迁移的守卫"
+    );
+    assert!(scene.material_variant_selections().is_empty());
+    // 显式选择才生效。
+    assert!(scene.select_material_variant(r3e_core::AssetId::from_path(path), "day"));
+    assert_eq!(
+        scene.selected_material_variant(r3e_core::AssetId::from_path(path)),
+        Some(1),
+        "序号即声明顺序里的位置"
+    );
 }

@@ -74,6 +74,7 @@ fn entry(lights: Vec<LightAsset>) -> AssetEntry {
         nodes: Vec::new(),
         lights,
         cameras: Vec::new(),
+        material_variants: Vec::new(),
         animations: Vec::new(),
         skins: Vec::new(),
         morph_animations: Vec::new(),

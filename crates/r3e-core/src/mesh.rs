@@ -556,6 +556,11 @@ pub struct MeshPartData {
     pub index_count: u32,
     /// `None` 表示该段使用默认材质（无贴图、白色）。
     pub material: Option<(AssetId, u32)>,
+    /// `KHR_materials_variants`：该段在**每个变体**下的材质（空 = 该资产没有变体）。
+    ///
+    /// `None` 表示该变体没有覆盖这个分段 → 回落到 `material`。与 `material` 用同一个
+    /// `(资产, 下标)` 口径，渲染层不必知道变体名，只需一个「当前变体序号」。
+    pub variants: Vec<Option<(AssetId, u32)>>,
 }
 
 /// G3：贴图降采样域。不同数据必须在不同域里平均，否则法线会失去单位长度、

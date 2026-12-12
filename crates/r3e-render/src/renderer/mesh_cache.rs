@@ -131,11 +131,32 @@ impl MeshMorph {
 pub const MAX_MORPH_TABLE_FLOATS: usize = 1 << 18;
 
 /// GPU 侧的一个材质分区。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct GpuPart {
     pub(crate) first_index: u32,
     pub(crate) index_count: u32,
     pub(crate) material: MaterialKey,
+    /// `KHR_materials_variants`：该分段在**每个变体**下的材质（空 = 没有变体）。
+    ///
+    /// 与 `material` 同一口径（`(资产, 下标)`），`None` = 该变体没覆盖这一段 → 用
+    /// `material`。选变体是每帧一次的查表，**不需要重建网格或材质缓存**。
+    pub(crate) variants: Vec<Option<(r3e_core::AssetId, u32)>>,
+}
+
+impl GpuPart {
+    /// 按当前变体选择取这一段真正要绑的材质（未选 / 该变体没覆盖时用默认）。
+    ///
+    /// `selection` 是**该网格所属资产**的变体序号；不是全局的 —— 两个资产各自选各自的。
+    pub(crate) fn material_for(&self, selection: Option<u16>) -> MaterialKey {
+        match selection
+            .and_then(|v| self.variants.get(v as usize))
+            .copied()
+            .flatten()
+        {
+            Some((asset, index)) => MaterialKey::Asset { asset, index },
+            None => self.material,
+        }
+    }
 }
 
 /// 分层提供者：**资产优先、程序化兜底**。
@@ -491,6 +512,7 @@ impl MeshCache {
                     Some((asset, index)) => MaterialKey::Asset { asset, index },
                     None => MaterialKey::Default,
                 },
+                variants: part.variants.clone(),
             })
             .collect();
 
@@ -507,5 +529,68 @@ impl MeshCache {
         );
         self.meshes.insert(key, gpu);
         true
+    }
+}
+
+#[cfg(test)]
+mod variant_tests {
+    use super::*;
+
+    fn part(variants: Vec<Option<(AssetId, u32)>>) -> GpuPart {
+        GpuPart {
+            first_index: 0,
+            index_count: 6,
+            material: MaterialKey::Asset {
+                asset: AssetId(1),
+                index: 0,
+            },
+            variants,
+        }
+    }
+
+    #[test]
+    fn unselected_part_keeps_its_default_material() {
+        let p = part(vec![Some((AssetId(1), 3))]);
+        assert_eq!(
+            p.material_for(None),
+            MaterialKey::Asset {
+                asset: AssetId(1),
+                index: 0
+            }
+        );
+    }
+
+    #[test]
+    fn selected_variant_picks_that_slots_material() {
+        let p = part(vec![Some((AssetId(1), 3)), Some((AssetId(1), 4))]);
+        assert_eq!(
+            p.material_for(Some(1)),
+            MaterialKey::Asset {
+                asset: AssetId(1),
+                index: 4
+            }
+        );
+        // 该变体没覆盖这一段 → 回落默认材质，而不是拿到别的变体的材质。
+        let p = part(vec![Some((AssetId(1), 3)), None]);
+        assert_eq!(
+            p.material_for(Some(1)),
+            MaterialKey::Asset {
+                asset: AssetId(1),
+                index: 0
+            }
+        );
+    }
+
+    #[test]
+    fn out_of_range_selection_falls_back_instead_of_panicking() {
+        // 资产表与分段表理论上等长，但越界必须回落到默认材质 —— 绘制路径不能 panic。
+        let p = part(vec![Some((AssetId(1), 3))]);
+        assert_eq!(
+            p.material_for(Some(7)),
+            MaterialKey::Asset {
+                asset: AssetId(1),
+                index: 0
+            }
+        );
     }
 }

@@ -540,6 +540,7 @@ pub(super) fn extract_mesh(
                 material_name: material_name.clone(),
                 triangle_offset: tri_offset,
                 triangle_count: tri_count,
+                variant_materials: Vec::new(),
             });
             part_mat = Some(global_material);
         }

@@ -173,6 +173,7 @@ pub(crate) fn upload_mesh(
             first_index: 0,
             index_count,
             material: MaterialKey::Default,
+            variants: Vec::new(),
         });
     } else {
         // 资产层给的分区若越界（数据错误），裁到索引范围内，避免 draw 越界。
@@ -191,6 +192,7 @@ pub(crate) fn upload_mesh(
                 first_index: 0,
                 index_count,
                 material: MaterialKey::Default,
+                variants: Vec::new(),
             });
         }
     }

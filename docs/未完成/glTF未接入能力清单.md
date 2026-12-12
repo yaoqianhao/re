@@ -342,7 +342,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 |---|---|---|---|---|---|
 | ~~`KHR_lights_punctual`~~ | 30 | 15 | 7 | **已完成（P1-C）**：点光/聚光进场景局部光源表、方向光进主光，见 §P1-C | `gltf_lights.rs` + `asset_lights.rs` |
 | ~~`KHR_draco_mesh_compression`~~ | 18 | 18 | 18 | **已完成（P0）**：16/16 个 `glTF-Draco/` 变体导入通过，见 §P0（另 2 个是 `KTX-*-Draco` 混压变体，见 §A-2） | `gltf_draco.rs` + `draco-oxide-decoder`（纯 Rust） |
-| `KHR_materials_variants` | 22 | 7 | 0 | 材质变体切换不可用，只显示默认变体 | 全仓 0 命中（本仓 `variants` 指地形 patch，非此扩展） |
+| ~~`KHR_materials_variants`~~ | 22 | 7 | 0 | **已完成（B6 收尾，2026-12-12）**：导入期把变体名表 + 每个分段的「变体 → 材质下标」摊平带出，运行期 `Scene::select_material_variant(name)` 显式切换。**默认不选**，7 个资产的 R1 记录与改动前逐字相等，详见 §A-12 | `gltf_variants.rs` + `scene/material_variants.rs` + `GpuPart::material_for` |
 | ~~`KHR_materials_unlit`~~ | 12 | 6 | 3 | **已完成（P0）**：走 `pbr_extras6.w` 短路光照，见 §P0 | `gltf_material.rs` → `shader.wgsl` |
 | ~~`KHR_materials_diffuse_transmission`~~ | 9 | 5 | 0 | **已完成（B1，2026-12-12）**：漫反射按 factor 换成背光侧辐照 + 背面 BtDF，两张图各占独立槽位。5 个模型（`DiffuseTransmissionPlant` / `Teacup` / `Test` / `MandarinOrange` / `AnimationPointerUVs`）的透光观感随之生效，详见 §A-5 | `pbr_extras.rs` + `gltf_material*.rs` + `shader.wgsl` + `shader_variants.rs` |
 | ~~`KHR_materials_scatter`~~ | 8 | 4 | 0 | **已完成（B4，2026-12-12）**：薄壁模式按规范改写表面 BSDF（`mix(specular_btdf, scatter_bsdf, scatterStrength)`，前/后向按 `g` 分能量）；体积模式**不新增 pass**，用薄壁近似 + 光学深度权重 `1-exp(-thickness/σ_t)`。4 个模型（`ScatterTest` / `ScatterPlant` / `ScatteringSkull` / `ScatterAnemone`）的透光观感随之生效，详见 §A-9 | `pbr_extras.rs` + `gltf_material_ext_tex.rs` + `shader_variants_inject.rs` |
@@ -1246,6 +1246,69 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 
 ---
 
+## A-12. B6 收尾：`KHR_materials_variants`（2026-12-12）
+
+7 个模型 / 22 个变体带这个扩展，形态很规整：**变体名表在根部，映射挂在每个 primitive 上**。
+一条 `mappings[]` 是「一个材质 + 它适用于哪些变体下标」，所以一个材质可以服务多个变体，
+一个变体也可以不覆盖某个 primitive（此时用 `primitive.material` 的默认材质）。
+
+### 数据流（三段，每段都不改默认渲染）
+
+| 段 | 落点 | 内容 |
+|---|---|---|
+| 解析 | `gltf_variants.rs` | gltf-json 1.4 没有这个扩展的类型，走 `gltf_ext_json` 的原始 JSON（与 `KHR_interactivity` 同一入口）。产出**名字表** + `per_mesh[m][p][v] = Option<材质下标>` |
+| 资产 | `AssetEntry::material_variants: Vec<String>` + `MaterialPart::variant_materials: Vec<Option<u32>>` | 名字在资产级只有一份，分段只存下标；分段表的长度**恒等于**变体数（全 `None` ≠ 空数组：前者是「这个变体没覆盖我」，后者是「没有变体」） |
+| 运行期 | `Scene::material_variants` + `MeshPartData::variants` | `register_material_variants` / `select_material_variant(name)` / `select_material_variant_index` / `clear_material_variant`；`GpuPart::material_for(selection)` 每帧一次查表 |
+
+### 三个坑
+
+1. **默认绝不能选**。选中的话 32 个变体的像素基线全变，而「打开模型」这个动作本身没有
+   任何「请换变体」的语义。`register_material_variants` 只登记，`selected` 恒 `None`。
+2. **作用域是整个资产，不是单个物件**。分段表挂在网格上，而网格按 `MeshRef`（= 资产 + 网格下标）共享；
+   两个实例各选一个变体在当前架构下表达不了（材质键在 `GpuPart` 上，是每网格一份）。
+   把作用域诚实地写成「资产」比假装支持「每实例」要安全。
+3. **找不到名字不能清空**。选失败时保持原选择：否则调用方无法区分「换成功了」与
+   「静默回到默认材质」——后者在画面上表现为「模型突然变色」，比报错难查得多。
+
+### 零迁移：七个资产逐个对过数
+
+单模型 R1（`runs/20261212-205822` / `205845` / `205853` / `205859` / `205926` / `205930` / `210001`），
+与 B5 全量 `20261212-184732` 的**同一行数字逐个相等**：
+
+| 资产 | 结果 |
+|---|---|
+| `MaterialsVariantsShoe` | 2 变体逐字节一致 |
+| `GlamVelvetSofa` | 2 变体逐字节一致 |
+| `StainedGlassLamp` | 2 变体一致 + 1 新增（KTX 变体） |
+| `DragonAttenuation` | 2 一致 + 2 加载失败（meshopt，§A-2 既有） |
+| `SheenChair` | 9.986% / max 197 —— **改动前就是这两个数**（丝绒半球高光偏差，B2 起既有） |
+| `ChronographWatch` | gif 9.484% / png 7.523% —— 同上，改动前逐字相同 |
+| `CarConcept` | 5.075% / max 160 —— 同上，改动前逐字相同 |
+
+> `SheenChair` / `ChronographWatch` / `CarConcept` 三项本来就在超差清单里（不是本批引入），
+> 判据是「同一条记录、同一个坏点数、同一个最大差」。逐字相等才叫零迁移，容差内的近似不算。
+
+### 验收
+
+| 项 | 结果 |
+|---|---|
+| 导入契约 | `tests/gltf_material_variants_import.rs`（3 条：鞋三变体各指一材质、未覆盖分段拿到全 `None` 而非空表、无扩展资产两张表都为空） |
+| 场景契约 | `tests/material_variants.rs`（6 条：登记不选、名字→序号、找不到不清空、无变体资产拒绝、清空回默认、重复登记保留首次） |
+| 绘制键解析 | `mesh_cache::variant_tests`（3 条：未选保默认、选中取该槽、越界回落不 panic） |
+| 装配 | `asset_scene_tests::asset_material_variants_are_registered_but_not_selected` |
+| 门禁 | `cargo test --workspace` / `clippy -D warnings` / `lint-size` / `doc-gate` / `cargo xtask verify` 全绿 |
+
+### 未做
+
+- **脚本 / UI 入口**：`Scene::select_material_variant` 已经可用，但没有对应的 rhai 命令，
+  也没有编辑器面板 —— 本轮只保证「渲染侧能换」，不碰脚本层；
+- **每实例变体**：如上，材质键在网格上，要支持得把材质键下移到实例缓冲（`InstanceRaw` 已有
+  材质索引位？没有——那是一次真正的结构改动）；
+- **变体 + 材质动画的组合**：`KHR_animation_pointer` 的材质侧轨道按 `(资产, 材质下标)` 绑定，
+  换变体后目标材质是另一个下标，轨道不会跟着换。样本里没有这种组合。
+
+---
+
 ## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
 
 原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里
@@ -1299,6 +1362,7 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 |---|---|---|---|
 | `alphaMode: BLEND` | 水面、玻璃、半透片 | ✅（P0） | `MaterialData.alpha_blend` → `MeshCache::mesh_declares_blend` → 半透明段；贴图 alpha 已由 `surface_alpha` 覆盖 |
 | `cameras` | 16 个模型（32 个变体） | ✅ 导入 + 登记，**不自动接管**（B6 后半） | `gltf_cameras.rs` 按 `nodes[].camera` 展开定义表 → `CameraAsset`（透视 / 正交双形态）；`asset_cameras.rs` 登记进 `Scene::asset_cameras`，**默认不改渲染相机**，启用要显式 `Scene::apply_asset_camera(name)`。正交**拒绝启用**（`xmag/ymag` 与 `yfov` 无换算关系）。详见 §A-11 |
+| `KHR_materials_variants` | 22 变体 / **7 模型** | ✅ 导入 + 登记 + 显式切换（B6 收尾） | 名字表 `AssetEntry::material_variants`，分段表 `MaterialPart::variant_materials`（长度恒等于变体数）；运行期 `Scene::material_variants` → 渲染侧 `GpuPart::material_for(selection)` 每帧查表，**不重建网格 / 不重建材质缓存**。默认不选，7 个资产的 R1 记录与改动前逐字相等。详见 §A-12 |
 | `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ◐ 材质侧全接，节点侧待 B6 | 每个变体 **108 条 pointer 通道**，构成与实测（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/{offset,rotation,scale}` **105 条 ✅**（B5 后半）：`gltf_uv_anim.rs` 按路径里的贴图名映射到 `UV_SLOT_*`，`AnimationPointerUVs` 103 条收敛成 **99 条逐槽轨道 / 19 个槽位**，`PotOfCoalsAnimationPointer` 2 条各转各的（法线 / 厚度）<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ✅**（B6 前半）：`gltf_visibility_anim.rs` 按 `/nodes/N` 寻址，布尔 accessor（`UNSIGNED_BYTE`）按 `!= 0` 判定，`Scene::visibility_anims` 逐帧 STEP 写回节点 / 灯的强度基线 |
 | 动画 `CUBICSPLINE` | 1 个模型（`InterpolationTest`） | ✅（B5，2026-12-12） | 切线只活在导入层：每个采样点 3 个值按 `(in, 顶点, out)` 切分，Hermite 求值（`m` 单位是「值/秒」，乘区间长度），四元数逐分量求值后归一化。`AnimKey` 装不下切线，所以**在原始区间内部加密**（每段 3 个内点，5 帧 → 17 帧），加密点同时进合并时间轴。详见 §A-10 |
 | 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ✅（B5 + B6 前半） | `AnimTrack.step` + `sample` 分支，区间**左闭右开**（写成闭区间会让整条轨道晚一帧跳变）；`InterpolationTest` 的 Step 片段已按参考语义出图。`CubeVisibility` / `LightVisibility` 的 STEP 走 `KHR_node_visibility` 的 pointer 通道，B6 前半接完（见 §A-3） |
@@ -1337,7 +1401,7 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 | ~~P2~~ | `COLOR_0` 顶点色 + `TEXCOORD_1` | **已完成（B3，2026-12-12）**：`Vertex` 72 → 96 字节、location 12/13、逐贴图 20 位位图，见 §A-8。`MultiUVTest` 从「每面都是镜像的警告文字」变成「彩面压绿色 glTF logo」 |
 | ~~P2~~ | `KHR_materials_scatter` | **已完成（B4，2026-12-12）**：薄壁模式按规范改表面 BSDF；体积模式用薄壁近似 + 光学深度权重，**不新增 pass**（零迁移由构造保证）。4 个模型，`ScatteringSkull` 从全黑变磨砂青玻璃，见 §A-9 |
 | P2 | `KHR_node_visibility` | 3 模型、**2 required**；`CubeVisibility` 同时需要 `STEP` 插值，两件得一起做才看得对 |
-| P3 | `KHR_materials_variants`、`meshopt` 解压、`basisu` 解压（KTX2）、`EXT_lights_image_based`、正交相机的引擎侧支持 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 meshopt / ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半，导入 + 登记，未做正交渲染） |
+| P3 | `meshopt` 解压、`basisu` 解压（KTX2）、`EXT_lights_image_based`、正交相机的引擎侧支持 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 meshopt / ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半，导入 + 登记，未做正交渲染）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换，未接脚本层） |
 
 ---
 

@@ -362,6 +362,10 @@ pub struct Scene {
     /// 相机节点没有几何，自动套用会改掉所有带相机资产的构图；启用走
     /// [`Scene::apply_asset_camera`]。运行期表，不进场景文件 / state_hash。
     pub asset_cameras: Vec<crate::camera::SceneCamera>,
+    /// `KHR_materials_variants` 的变体名表与当前选择（B6）。**默认不选**，渲染读的还是
+    /// 各分段的默认材质；换变体走 [`Scene::select_material_variant`]，作用域是整个资产。
+    /// 运行期表，不进场景文件 / state_hash。
+    pub material_variants: std::collections::HashMap<crate::AssetId, MaterialVariantSet>,
     /// 运行期由 uv_anims 写回的 (资产, 材质下标) → 该材质各槽的 UV 变换。
     /// 一个材质可能同时有多槽在动（`AnimationPointerUVs` 就是），所以值是一个列表；
     /// 渲染侧每帧读取并按槽热写 `tex_uv`；不进场景文件 / state_hash。
@@ -486,6 +490,7 @@ impl Scene {
             uv_anims: Vec::new(),
             visibility_anims: Vec::new(),
             asset_cameras: Vec::new(),
+            material_variants: std::collections::HashMap::new(),
             material_uv_overrides: std::collections::HashMap::new(),
             texts: Vec::new(),
             text_enabled: true,
@@ -755,6 +760,8 @@ mod anim_blendspace;
 mod anim_ik;
 mod anim_layer;
 mod camera_assets;
+mod material_variants;
+pub use material_variants::MaterialVariantSet;
 mod hierarchy;
 mod io;
 mod morph;

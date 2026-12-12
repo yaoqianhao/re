@@ -7,7 +7,6 @@ use std::sync::Arc;
 use r3e_core::air::normalize::{self, Axes};
 use r3e_core::anim::{AnimClip, AnimKey, AnimTrack};
 use r3e_core::mesh::{MeshData, TextureImage, Vertex};
-use r3e_core::morph::{MorphSet, MorphTarget, MAX_MORPH_TARGETS};
 use r3e_core::skin::{SkinData, SkinJoint};
 use r3e_core::{AssetId, Mat4, Quat, Vec3};
 
@@ -239,6 +238,8 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let skins = import_skins(&document, &worlds, &path_of);
 
     // ---- 网格 ----
+    // 材质变体（KHR_materials_variants）：gltf-json 没有类型，从原始 JSON 读。
+    let variants = crate::gltf_variants::Variants::parse(ext_src.json());
     let mut meshes: Vec<MeshAsset> = Vec::new();
     let mut node_mesh: HashMap<u32, u32> = HashMap::new();
     for node in document.nodes() {
@@ -258,6 +259,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
             &path_of,
             &buffers,
             f64_table,
+            &variants,
         )?;
         asset.instance_trs = instance_trs;
         node_mesh.insert(node.index() as u32, meshes.len() as u32);
@@ -294,6 +296,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         nodes,
         lights,
         cameras,
+        material_variants: variants.names().to_vec(),
         animations,
         morph_animations,
         color_animations,
@@ -433,84 +436,6 @@ fn import_skins(
     skins
 }
 
-/// 一个 primitive 贡献的形变增量（扩展三十六）。
-///
-/// 顶点下标是**primitive 内的局部下标**，`base` 是它在整网格顶点数组里的起点，
-/// 组装时按下标搬进全局形状（不同 primitive 的形状数可以不同，缺的按 0 增量补齐）。
-struct MorphChunk {
-    base: u32,
-    count: usize,
-    positions: Vec<Vec<[f32; 3]>>,
-    normals: Vec<Vec<[f32; 3]>>,
-    /// 每形状一组切线增量（扩展三十七）；形状没给 TANGENT 时是空 vec。
-    tangents: Vec<Vec<[f32; 3]>>,
-}
-
-/// 把各 primitive 的增量拼成整网格的 [`MorphSet`]（扩展三十六）。
-///
-/// 形状下标以 glTF 的 `targets` 顺序为准：脚本里 `morph_set(name, t, w)` 的 `t`
-/// 就是这里的下标，所以**不能跳过全零形状**（跳过会让后面的下标整体前移）。
-/// 超过 [`MAX_MORPH_TARGETS`] 的形状直接丢弃并告警 —— 每实例权重只有 2 组 `vec4`
-/// （扩展三十九），第 9 个形状起没有分量可写。
-fn assemble_morph(
-    prim_morphs: &[MorphChunk],
-    vertex_count: usize,
-    mesh_name: &str,
-) -> Option<MorphSet> {
-    let target_count = prim_morphs
-        .iter()
-        .map(|chunk| chunk.positions.len())
-        .max()?;
-    if target_count > MAX_MORPH_TARGETS {
-        log::warn!(
-            "glTF: 网格 `{mesh_name}` 有 {target_count} 个形变形状，只取前 {MAX_MORPH_TARGETS} 个",
-        );
-    }
-    let count = target_count.min(MAX_MORPH_TARGETS);
-    let mut targets = Vec::with_capacity(count);
-    for t in 0..count {
-        let mut positions = vec![[0.0f32; 3]; vertex_count];
-        let mut normals = vec![[0.0f32; 3]; vertex_count];
-        let mut tangents = vec![[0.0f32; 3]; vertex_count];
-        let mut has_normals = false;
-        let mut has_tangents = false;
-        for chunk in prim_morphs {
-            if let Some(deltas) = chunk.positions.get(t) {
-                // 长度短于顶点数的坏资产按 0 补齐，绝不让越界写进缓冲。
-                for (i, d) in deltas.iter().take(chunk.count).enumerate() {
-                    positions[chunk.base as usize + i] = *d;
-                }
-            }
-            if let Some(deltas) = chunk.normals.get(t) {
-                if !deltas.is_empty() {
-                    has_normals = true;
-                    for (i, d) in deltas.iter().take(chunk.count).enumerate() {
-                        normals[chunk.base as usize + i] = *d;
-                    }
-                }
-            }
-            // 扩展三十七：切线增量同样按 primitive 范围搬进整网格形状。
-            if let Some(deltas) = chunk.tangents.get(t) {
-                if !deltas.is_empty() {
-                    has_tangents = true;
-                    for (i, d) in deltas.iter().take(chunk.count).enumerate() {
-                        tangents[chunk.base as usize + i] = *d;
-                    }
-                }
-            }
-        }
-        let mut target = MorphTarget::new(format!("target{t}"), positions);
-        if has_normals {
-            target.normals = normals;
-        }
-        if has_tangents {
-            target.tangents = tangents;
-        }
-        targets.push(target);
-    }
-    Some(MorphSet::new(targets))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn import_mesh<'a>(
     path: &Path,
@@ -523,11 +448,12 @@ fn import_mesh<'a>(
     path_of: &HashMap<u32, String>,
     buffers: &'a [Vec<u8>],
     f64: &crate::gltf_f64::Float64Accessors,
+    variants: &crate::gltf_variants::Variants,
 ) -> Result<MeshAsset, AssetError> {
     let mut data = MeshData::default();
     let mut mesh_mode: Option<u8> = None;
     let mut parts: Vec<MaterialPart> = Vec::new();
-    let mut prim_morphs: Vec<MorphChunk> = Vec::new();
+    let mut prim_morphs: Vec<crate::gltf_morph::MorphChunk> = Vec::new();
     let mut skinned = false;
     let mut missing_normals = false;
     let mut missing_uv = false;
@@ -605,7 +531,7 @@ fn import_mesh<'a>(
             shape_tangents.push(shape_tan);
         }
         if !shape_positions.is_empty() {
-            prim_morphs.push(MorphChunk {
+            prim_morphs.push(crate::gltf_morph::MorphChunk {
                 base,
                 count: positions.len(),
                 positions: shape_positions,
@@ -662,6 +588,11 @@ fn import_mesh<'a>(
             material_name: material.name().unwrap_or_default().to_string(),
             triangle_offset: first_triangle,
             triangle_count,
+            variant_materials: if variants.is_empty() {
+                Vec::new()
+            } else {
+                variants.part(mesh.index(), prim_index)
+            },
         });
     }
 
@@ -677,7 +608,7 @@ fn import_mesh<'a>(
 
     // 扩展三十六：形变形状必须在换轴 / 烘变换**之前**挂上 `data.morph`，
     // 这样 `bake_transform` 才会把增量一起过一遍线性部分（见 `air::normalize`）。
-    if let Some(morph) = assemble_morph(
+    if let Some(morph) = crate::gltf_morph::assemble(
         &prim_morphs,
         data.vertices.len(),
         mesh.name().unwrap_or("<unnamed>"),

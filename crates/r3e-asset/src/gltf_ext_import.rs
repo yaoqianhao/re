@@ -55,6 +55,12 @@ impl ExtensionsSource {
         &self.f64
     }
 
+    /// 整份原始 JSON。`KHR_materials_variants` 这类「gltf-json 没有类型、只要读一遍」
+    /// 的扩展直接从这里拿，不再各读一次盘。
+    pub(crate) fn json(&self) -> Option<&Value> {
+        self.doc.as_ref()
+    }
+
     /// 把原始 JSON 翻成 [`AssetExtensions`]。
     ///
     /// 单个扩展解析失败**不会**让整份资产失败：坏数据留给各自的 warning，

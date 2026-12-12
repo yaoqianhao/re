@@ -704,28 +704,22 @@ mod tests {
         assert!(kinds(&validate_with(&mesh, Some(4))).contains(&AirIssueKind::SkinJointOutOfRange));
     }
 
+    /// 分区字面量：本文件只用得到「起止 + 默认材质」，其余字段走缺省。
+    fn part(first_index: u32, index_count: u32) -> MeshPartData {
+        MeshPartData {
+            first_index,
+            index_count,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn rejects_parts_gap_and_overrun() {
         let mesh = quad();
-        let parts = vec![
-            MeshPartData {
-                first_index: 0,
-                index_count: 3,
-                material: None,
-            },
-            MeshPartData {
-                first_index: 4,
-                index_count: 3,
-                material: None,
-            },
-        ];
+        let parts = vec![part(0, 3), part(4, 3)];
         assert!(kinds(&validate_parts(&mesh, &parts)).contains(&AirIssueKind::PartsCoverage));
 
-        let covered = vec![MeshPartData {
-            first_index: 0,
-            index_count: 6,
-            material: None,
-        }];
+        let covered = vec![part(0, 6)];
         assert_eq!(validate_parts(&mesh, &covered), Vec::new());
     }
 
@@ -753,18 +747,7 @@ mod tests {
         assert_eq!(issue.anchor.vertex, None);
 
         let mesh = quad();
-        let gap = vec![
-            MeshPartData {
-                first_index: 0,
-                index_count: 3,
-                material: None,
-            },
-            MeshPartData {
-                first_index: 4,
-                index_count: 3,
-                material: None,
-            },
-        ];
+        let gap = vec![part(0, 3), part(4, 3)];
         let issue = validate_parts(&mesh, &gap)
             .into_iter()
             .find(|issue| issue.anchor.part.is_some())
@@ -772,11 +755,7 @@ mod tests {
         assert_eq!(issue.anchor.part, Some(1));
 
         // 尾段没铺满这类问题是整网格级的：不该有锚点
-        let short = vec![MeshPartData {
-            first_index: 0,
-            index_count: 3,
-            material: None,
-        }];
+        let short = vec![part(0, 3)];
         let issue = validate_parts(&mesh, &short)
             .into_iter()
             .find(|issue| issue.kind == AirIssueKind::PartsCoverage)

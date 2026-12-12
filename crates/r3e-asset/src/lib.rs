@@ -42,6 +42,7 @@ pub(crate) mod gltf_instancing;
 pub(crate) mod gltf_interaction;
 pub(crate) mod gltf_lights;
 pub(crate) mod gltf_material_extras;
+pub(crate) mod gltf_morph;
 pub(crate) mod gltf_node_visible;
 pub(crate) mod gltf_physics;
 pub(crate) mod gltf_primitive;
@@ -49,6 +50,7 @@ pub(crate) mod gltf_quantization;
 pub(crate) mod gltf_shapes;
 pub(crate) mod gltf_strict_repair;
 pub(crate) mod gltf_uv_anim;
+pub(crate) mod gltf_variants;
 pub(crate) mod gltf_visibility_anim;
 pub mod importer;
 pub mod texture_import;
@@ -297,6 +299,11 @@ impl r3e_core::mesh::MeshProvider for AssetLibrary {
                 first_index: part.triangle_offset * 3,
                 index_count: part.triangle_count * 3,
                 material: part.material_index.map(|m| (asset, m)),
+                variants: part
+                    .variant_materials
+                    .iter()
+                    .map(|slot| slot.map(|m| (asset, m)))
+                    .collect(),
             })
             .collect()
     }
@@ -507,6 +514,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         nodes,
         lights: Vec::new(),
         cameras: Vec::new(),
+        material_variants: Vec::new(),
         animations,
         morph_animations: Vec::new(),
         color_animations: Vec::new(),

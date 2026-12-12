@@ -62,7 +62,10 @@ impl Renderer {
                 // S4-A：场景材质整份取代网格资产材质与物件级覆盖
                 let material_key = match scene_material {
                     Some(material) => MaterialKey::Scene(*material),
-                    None => part.material.with_surface(*surface),
+                    // 材质变体：按该网格所属资产当前选中的变体取这一段的材质。
+                    None => part
+                        .material_for(self.variant_of(*key))
+                        .with_surface(*surface),
                 };
                 // depth-prepass 通道只用默认材质：它的 pipeline layout 是主 layout，
                 // 与变体 bind group 不兼容；原实现也是在 draw 前绑 Default 后由这里覆盖，
@@ -156,6 +159,19 @@ impl Renderer {
         (draw_calls, instances)
     }
 
+    /// 该网格当前选中的材质变体序号（`KHR_materials_variants`）。
+    ///
+    /// 只有资产网格有变体；程序化图元（`MeshRef::Primitive` 一类）永远 `None`。
+    /// 一次 draw 里每个分段都要问一遍，所以这是个纯查表 —— 不重建网格、不重建材质。
+    fn variant_of(&self, key: r3e_core::MeshRef) -> Option<u16> {
+        match key {
+            r3e_core::MeshRef::Asset { asset, .. } => {
+                self.material_variant_selection.get(&asset).copied()
+            }
+            _ => None,
+        }
+    }
+
     /// 收齐本帧要用到的材质并建好 bind group（默认材质也要有一份）。
     pub(crate) fn prepare_materials(&mut self, groups: &[DrawGroup]) {
         let mut keys: Vec<MaterialKey> = vec![MaterialKey::Default];
@@ -171,7 +187,9 @@ impl Renderer {
                 // S4-A：批次带场景材质时由它整份取代，网格资产材质不参与。
                 let material = match scene_material {
                     Some(material) => MaterialKey::Scene(*material),
-                    None => part.material.with_surface(*surface),
+                    None => part
+                        .material_for(self.variant_of(*key))
+                        .with_surface(*surface),
                 };
                 if !keys.contains(&material) {
                     keys.push(material);

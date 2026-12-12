@@ -126,6 +126,11 @@ pub struct MaterialPart {
     /// 该分区首个三角形在 `MeshAsset::indices` 中的序号（三角形为单位）。
     pub triangle_offset: u32,
     pub triangle_count: u32,
+    /// `KHR_materials_variants`：该分段在**每个变体**下的材质下标（长度 = 变体数）。
+    ///
+    /// 空数组 = 该资产没有材质变体（绝大多数资产）；`None` = 该变体没有覆盖这个分段，
+    /// 渲染时用 `material_index` 的默认材质。空数组与全 `None` 是两件事，别混用。
+    pub variant_materials: Vec<Option<u32>>,
 }
 
 /// 资产内的单个网格（世界空间）。
@@ -482,6 +487,11 @@ pub struct AssetEntry {
     pub nodes: Vec<NodeAsset>,
     /// 场景灯（P1-C：`KHR_lights_punctual`）。空表示资产没有灯，装配时不会碰场景光照。
     pub lights: Vec<LightAsset>,
+    /// `KHR_materials_variants` 的变体名表（顺序即变体下标）。空表示资产没有变体。
+    ///
+    /// 每个 `MaterialPart::variant_materials` 的长度都等于这张表的长度；名字在资产级
+    /// 只有一份，分段只存下标，避免同一份名字在几十个分段里重复几十份。
+    pub material_variants: Vec<String>,
     /// 核心规范的 `cameras`（B6）。空表示资产没有相机。
     ///
     /// 只导数据、**不自动接管**渲染相机：相机节点没有几何，自动套用会改掉所有带相机的

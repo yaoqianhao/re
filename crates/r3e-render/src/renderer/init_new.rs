@@ -685,6 +685,7 @@ impl Renderer {
             msaa_depth_view,
             mesh_cache: MeshCache::new(),
             material_cache,
+            material_variant_selection: std::collections::HashMap::new(),
             instance_buffer,
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
             // 首帧没有影子：第一次上传自然走全量，之后就只传脏段

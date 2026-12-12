@@ -191,6 +191,7 @@ fn mesh_parts(asset: r3e_core::AssetId, mesh: &crate::MeshAsset) -> Vec<MeshPart
                 first_index: part.triangle_offset * unit,
                 index_count: part.triangle_count * unit,
                 material: part.material_index.map(|m| (asset, m)),
+                variants: Vec::new(),
             }
         })
         .collect()
@@ -265,6 +266,7 @@ mod tests {
                 material_name: String::new(),
                 triangle_offset: 0,
                 triangle_count: 1,
+                variant_materials: Vec::new(),
             }],
             aabb_min: [0.0, 0.0, 0.0],
             aabb_max: [1.0, 1.0, 0.0],
@@ -287,6 +289,7 @@ mod tests {
             nodes: Vec::new(),
             lights: Vec::new(),
             cameras: Vec::new(),
+            material_variants: Vec::new(),
             animations: Vec::new(),
             morph_animations: Vec::new(),
             color_animations: Vec::new(),

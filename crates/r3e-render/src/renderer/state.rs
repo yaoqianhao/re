@@ -75,6 +75,9 @@ pub struct Renderer {
     pub(crate) msaa_depth_view: wgpu::TextureView,
     pub(crate) mesh_cache: MeshCache,
     pub(crate) material_cache: MaterialCache,
+    /// 每帧从场景同步的「资产 → 当前材质变体序号」（`KHR_materials_variants`）。
+    /// 没选变体的资产不在这张表里，因此无变体资产的绘制路径与之前逐字节相同。
+    pub(crate) material_variant_selection: std::collections::HashMap<r3e_core::AssetId, u16>,
     pub(crate) instance_buffer: wgpu::Buffer,
     pub(crate) instance_capacity: u64,
     /// 扩展三十一：**上一帧真正传上 GPU 的实例记录**的影子副本。

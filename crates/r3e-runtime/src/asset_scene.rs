@@ -211,6 +211,13 @@ pub(crate) fn spawn_asset_nodes(
         if cams > 0 {
             log::info!("资产 `{path_str}` 登记了 {cams} 台相机（未自动接管渲染相机）");
         }
+        // 材质变体（KHR_materials_variants）：只登记名字表，**保持未选**。
+        // 默认渲染读各分段的默认材质，换变体由 `Scene::select_material_variant` 显式发起。
+        let variant_count =
+            scene.register_material_variants(entry.id, entry.material_variants.clone());
+        if variant_count > 0 {
+            log::info!("资产 `{path_str}` 登记了 {variant_count} 个材质变体（默认不选）");
+        }
         // 可见性动画要在灯落地**之后**注册：灯的强度基线取装配后（已 sanitized）的值。
         let default_decl = r3e_core::AnimDecl::default();
         crate::asset_visibility_anim::register_visibility_anims(

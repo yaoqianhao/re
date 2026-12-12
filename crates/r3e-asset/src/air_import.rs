@@ -619,6 +619,7 @@ pub fn to_asset_entry(
         nodes,
         lights: Vec::new(),
         cameras: Vec::new(),
+        material_variants: Vec::new(),
         animations,
         morph_animations,
         color_animations: Vec::new(),
@@ -877,6 +878,7 @@ fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
                     material_name: part.material_name.clone(),
                     triangle_offset: part.triangle_offset,
                     triangle_count: part.triangle_count,
+                    variant_materials: Vec::new(),
                 })
                 .collect(),
             aabb_min: mesh.aabb_min,

@@ -9,7 +9,7 @@ use crate::transparency;
 
 use super::*;
 
-/// 批次键：网格 + 物件级 PBR 材质 + 场景材质；抽别名压平 clippy 的 `type_complexity`。
+/// 批次键：网格 + 物件级 PBR 材质 + 场景材质（别名压平 `type_complexity`）。
 type GroupKey = (
     MeshRef,
     Option<SurfaceKey>,
@@ -26,10 +26,10 @@ type BucketKey = (
 
 impl Renderer {
     /// 把场景里可见的物件整理成按 `MeshRef` 分组的实例区间，并上传到 GPU。
-    ///
-    /// 返回值 ；供阴影通道生成光源相机。
+    /// 返回值供阴影通道生成光源相机。
     pub(crate) fn prepare_instances(&mut self, scene: &Scene) -> InstancePlan {
-        // 更新相机 / 光照 uniform
+        // 材质变体只拷已选资产（没选的按默认材质画）；随后更新相机 / 光照 uniform。
+        self.material_variant_selection = scene.material_variant_selections();
         let mut camera = scene.camera;
         // P5：每帧重新收集 morph 实例表（权重 32 f32 + 槽序号 8 u32）
         self.morph_instance_weights.clear();
