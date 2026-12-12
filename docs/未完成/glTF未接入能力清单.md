@@ -493,33 +493,49 @@ factor=0 时整段不执行。**R1 实测这条路走不通**：
   背面 BtDF。三段都以主文件的原文为锚点，替换不到就是**静默失效**，
   故每条锚点都在契约测试里按字面锁死。
 
-R1 全量复验（`runs/20261212-115208`）：**410 项 → 384 逐字节一致 / 0 容差内 /
-13 超差 / 13 新增 / 0 错误**。13 项超差**全部**落在 5 个带该扩展的模型
-（`DiffuseTransmissionTest` 35.4k 坏点、`Teacup` 92.5k、`Plant` 38.6k、
-`MandarinOrange` 80.4k、`AnimationPointerUVs` 4.0k）—— 那是新效果本身；
-13 项「新增」是批 0 之后一直没进基线的 KTX/Quantized/GLB 产物，与本轮无关。
-除这 5 个模型外，**其余 384 项与基线逐字节一致**。
+R1 全量复验（`runs/20261212-131217`，双面修复 + 基线重冻后）：
+**410 项 → 384 逐字节一致 / 0 容差内 / 13 超差 / 13 新增 / 0 错误**。
+13 项超差**全部**落在 5 个带该扩展的模型（`DiffuseTransmissionTest` 35.4k 坏点、
+`Teacup` 92.5k、`Plant` 38.6k、`MandarinOrange` 80.4k、`AnimationPointerUVs` 4.0k）
+—— 那是新效果本身；13 项「新增」是批 0 之后一直没进基线的 KTX/Quantized/GLB
+产物，与本轮无关。除这 5 个模型外，**其余 384 项与基线逐字节一致**。
+
+此前一轮（`runs/20261212-130400`，双面已放开、基线未重冻）是
+`379 一致 / 5 容差内 / 13 超差 / 13 新增`，那 5 项容差内正是本批修掉双面 bug
+的三个模型（见下节）。重冻这 5 张基线后回到 `384 一致 / 0 容差内`。
 
 ### 附带修掉的一个交互 bug：双面 × 变体
 
-`renderer/pass.rs` 旧的双面判定是
+`renderer/pass.rs` 旧的双面判定末尾挂着 `want.is_none()`，即「走变体就一律关双面」。
+「双面」是**材质属性**，「要不要变体」是**着色路径**，两者正交 —— 旧写法把它们
+耦合在一起，凡是「`doubleSided: true` + 挂了走变体的扩展」的材质都被背面剔除。
 
-```
-let double_sided = ... && material.double_sided && want.is_none();
-```
+`DiffuseTransmissionTest` 的 20 块薄板正是这种组合（且**背面朝相机**，它靠双面
+才能看见），于是修好算法之后因子 > 0 的四列**整列消失**。同一 bug 还命中另外
+三个模型，只是此前没人发现：
 
-即「走变体就一律关双面」。`DiffuseTransmissionTest` 的 20 块薄板全是
-`doubleSided: true` 且**背面朝相机**（它靠双面才能看见），于是修好算法之后
-因子 > 0 的四列**整列消失**（R1 里表现为「超差」但看不出透光）。
+| 模型 | 材质 | 触发变体的扩展 | 被误剔的背面 |
+|---|---|---|---|
+| `AnisotropyRotationTest` | 5 / 6 `doubleSided` | `KHR_materials_anisotropy` | 圆柱缝里的背面，197 点（δ 最大 68） |
+| `SheenCloth` | 1 / 1 | `KHR_materials_sheen` | 布料内侧背光面，403 点（δ 最大 94，集中在一个 80×31 区域） |
+| `ToyCar` | 2 / 3 | `clearcoat` / `sheen` | x=723 单列 2 点（δ 21 / 28） |
 
-修法：变体缓存里补第三种 pipeline（`Cull::NoneAndWriteDepth` = 不剔除 + 写深度），
-`double_sided` 不再看 `want`。
+修法两步：
 
-**范围**：只在变体「涉及漫透射」（算法位或两张贴图任一位）时保留双面。
-其余扩展在旧行为下同样被误剔 —— R1 实测放开会动 5 项
-（`AnisotropyRotationTest` 2、`SheenCloth` 1、`ToyCar` 2），那是既有 bug，
-与 B1 无关，**本批不做范围外的像素变更**。要修的话是独立一笔改动：
-把 `dt_keeps_double_sided` 的判据改成恒 `true` 即可，代价是这 5 项基线要重冻。
+1. 变体缓存补第三种 pipeline（`Cull::NoneAndWriteDepth` = 不剔除 + 写深度），
+   与「单面不透明」、「半透明（不剔除 + 不写深度）」并列 —— 三者不能用一个
+   `bool` 表达，故 `make_pipeline` 的入参从 `transparent: bool` 改成三态 `Cull`；
+2. `double_sided` 判定里把 `want` 整个摘掉，只剩
+   `!transparent && !keep_default_material && material.double_sided`。
+
+**代价（不可消除）**：`cull=None` 让背面也参与光栅化，与正面做深度竞争，
+斜率大的边缘有 1 LSB 抖动 —— R1 实测 `SheenCloth` 434 点、`ToyCar` 163 点
+δ=1。这是双面渲染的固有代价，不是回归；R1 的 `bad_pixels` 判据（δ>2）不计入。
+
+**基线处理**：`--freeze-baseline` 是**全量**重冻（`rm -rf snapshot` + `cp -r`），
+会把 13 项漫透射超差与未入基线的 KTX/Quantized 产物一并冻进去，等于放弃
+「其余资产逐字节不变」的证明。故这 5 张图**手工**从 run 目录覆盖进 `snapshot/`，
+再跑一次全量确认「除这 5 项外仍逐字节一致」。
 
 ### 验收
 

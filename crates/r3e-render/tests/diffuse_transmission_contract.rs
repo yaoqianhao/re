@@ -237,6 +237,8 @@ fn double_sided_survives_the_variant_switch() {
     // 写成 `&& want.is_none()`，于是双面 + 扩展贴图的材质退回背面剔除 ——
     // `DiffuseTransmissionTest` 的 20 块薄板全是 `doubleSided: true` 且背面
     // 朝相机，因子 > 0 的四列整列消失（R1 实测：2 像素级差异 → 整列不见）。
+    // 同一个 bug 也命中 `AnisotropyRotationTest` / `SheenCloth` / `ToyCar`，
+    // 故判定整体放开，不再按扩展名逐项豁免。
     let pass = include_str!("../src/renderer/pass.rs");
     // 逐字比对会被 rustfmt 的重排打断，先压掉全部空白再匹配表达式形状。
     let flat: String = pass.split_whitespace().collect();
@@ -245,17 +247,14 @@ fn double_sided_survives_the_variant_switch() {
         !flat.contains("&&want.is_none()"),
         "双面判定不得再写成 `&& want.is_none()` —— 走了变体也必须保留双面"
     );
+    // 判定只剩材质三条件：`want` 一个字都不许进来（双面是材质属性，
+    // 与着色路径正交）。R1 实测这条放开后 `AnisotropyRotationTest` 197 点、
+    // `SheenCloth` 403 点、`ToyCar` 2 点的背面都补回来了。
     assert!(
         flat.contains(
-            "letdouble_sided=!transparent&&!keep_default_material&&material.double_sided&&dt_keeps_double_sided;"
+            "letdouble_sided=!transparent&&!keep_default_material&&material.double_sided;"
         ),
-        "双面判定必须保留材质本身的 double_sided"
-    );
-    assert!(
-        flat.contains(
-            "dt_keeps_double_sided=matchwant{None=>true,Some(k)=>k.has_diffuse_transmission(),};"
-        ),
-        "漫透射材质（含因子为 0 但挂了图的）必须保留双面"
+        "双面判定必须只由材质决定，且保留 double_sided"
     );
     assert!(
         pass.contains("get_double_sided_pipeline(vk)"),

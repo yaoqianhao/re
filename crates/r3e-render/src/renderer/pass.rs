@@ -88,25 +88,17 @@ impl Renderer {
                 // 双面不透明材质走 cull=None 管线；透明管线本身已 cull=None，无需再切。
                 // depth-only pass（keep_default_material）统一用默认材质，也不切双面。
                 //
-                // B1：变体材质原本一律关掉双面（旧判定把「要有变体」也当成了
-                // 「不用双面管线」），于是
-                // 「双面 + 扩展贴图」的薄板被背面剔除 —— `DiffuseTransmissionTest`
-                // 的 20 块薄板全是 `doubleSided: true` 且背面朝相机，因子 > 0 的
-                // 整列直接消失。这里改成「变体带漫透射位时保留双面」。
-                //
-                // 只对漫透射放开是刻意的：其余扩展在旧行为下同样被误剔（R1 实测
-                // `AnisotropyRotationTest` / `SheenCloth` / `ToyCar` 共 5 项会变），
-                // 但那属既有 bug，与 B1 无关；本批不做范围外的像素变更，
-                // 记在 `docs/未完成/glTF未接入能力清单.md` 的遗留项里。
-                // `Option::is_none_or` 要 Rust 1.82，本仓 MSRV 是 1.79，用 match 写。
-                let dt_keeps_double_sided = match want {
-                    None => true,
-                    Some(k) => k.has_diffuse_transmission(),
-                };
-                let double_sided = !transparent
-                    && !keep_default_material
-                    && material.double_sided
-                    && dt_keeps_double_sided;
+                // 旧判定把「要走变体」当成了「不用双面管线」（末尾把 want 也并进了条件），
+                // 于是**任何**挂了变体扩展的双面材质都被背面剔除：
+                //   - `DiffuseTransmissionTest` 的 20 块薄板（`doubleSided` + 背面朝相机）
+                //     → 因子 > 0 的四列整列消失；
+                //   - `AnisotropyRotationTest`（圆柱缝里的背面）197 点、
+                //     `SheenCloth`（布料内侧背光面）403 点、`ToyCar` 2 点。
+                // 「双面」是材质属性，「要不要变体」是着色路径，两者正交 —— 这里
+                // 不再让 `want` 参与判定。双面材质的背面不再被剔除后，`cull=None`
+                // 会让它参与光栅化、与正面做深度竞争，斜率大的边缘有 1 LSB 抖动
+                // （R1 实测 597 点 δ=1），那是双面渲染的固有代价，不是回归。
+                let double_sided = !transparent && !keep_default_material && material.double_sided;
                 // 阶段 C：点/线图元强制走专用 pipeline（无扩展贴图变体概念）。
                 // depth-only pass（shadow/prepass）的目标格式与 HDR 管线不兼容，
                 // 那里沿用主 pipeline 的默认行为，不切非三角管线。

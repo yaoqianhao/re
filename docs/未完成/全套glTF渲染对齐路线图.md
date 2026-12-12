@@ -125,7 +125,7 @@
 | 批 | 内容 | 为什么这个顺序 | 验收 |
 |---|---|---|---|
 | **B0** | panic 兜底（basisu source 提升）+ 量化 POSITION/TEXCOORD/JOINTS/WEIGHTS/morph 自建解码 | 唯一会崩的路径，先止血。「加载失败」比「渲得不像」严重 | **已完成（2026-12-12）**：345 变体 **340 成功 / 5 失败（全是 meshopt）**，panic 0；R1 397 项逐字节一致（零迁移）+ 13 项新增 → `crates/r3e-asset/tests/gltf_compressed_import.rs`（3 条） |
-| **B1** ✅ | `KHR_materials_diffuse_transmission`（含两张贴图） | 5 模型、33+31 处贴图，比 COLOR_0/TEXCOORD_1 总量还大；算法三段（正面让位 / 背面辐照 / 背面 BtDF）**全部走变体注入** —— 常驻 fs 实测会让无关资产差 2 像素 1 LSB | `DiffuseTransmissionTest` 四图对照；R1 新增 9 变体像素；零迁移（无该扩展的模型逐字节一致，397 项全过）；详见 `glTF未接入能力清单` §A-5 |
+| **B1** ✅ | `KHR_materials_diffuse_transmission`（含两张贴图） | 5 模型、33+31 处贴图，比 COLOR_0/TEXCOORD_1 总量还大；算法三段（正面让位 / 背面辐照 / 背面 BtDF）**全部走变体注入** —— 常驻 fs 实测会让无关资产差 2 像素 1 LSB | `DiffuseTransmissionTest` 四图对照；R1 `410 → 384 逐字节一致 / 0 容差内 / 13 超差（全是 5 个带该扩展的模型）/ 13 新增`；零迁移靠「主文件零算法 + 变体注入」由构造保证；顺带修掉「双面 × 变体」误剔（3 模型 5 项，基线已选择性重冻）；详见 `glTF未接入能力清单` §A-5 |
 | **B2** | `KHR_materials_retroreflection` + `pbrSpecularGlossiness`（导入期转换） | 各 1 模型，改动极小，先清干净 | 各自单模型像素 + 转换等价性测试 |
 | **B3** | `COLOR_0` + `TEXCOORD_1`（`Vertex` 布局 + 逐槽 `texCoord`） | 结构性改动，牵连全管线；但一次改完 10+9 个模型 | `VertexColorTest` / `MultiUVTest` 对官方截图；全量零迁移 |
 | **B4** | `KHR_materials_scatter` 薄壁模式；体积模式（新增 SSS pass） | 薄壁只改材质项；体积要新 pass，拆两步 | 薄壁先验；体积用 `ScatteringSkull` / `ScatterTest` |

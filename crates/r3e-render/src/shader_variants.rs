@@ -195,19 +195,6 @@ impl VariantKey {
         }
     }
 
-    /// 该变体是否**涉及**漫透射：算法位、或两张贴图任意一位。
-    ///
-    /// `pipeline` 侧用它决定「双面材质要不要保留双面」。三位置位与否都要算进来：
-    /// 样本里存在 `factor = 0` 但挂了强度图的材质（`DiffuseTransmissionTest`
-    /// 的 0.0 列），它们没有算法位、却仍然是该扩展的材质。
-    pub(crate) fn has_diffuse_transmission(self) -> bool {
-        self.0
-            & (Self::DIFFUSE_TRANSMISSION_FS
-                | Self::DIFFUSE_TRANSMISSION
-                | Self::DIFFUSE_TRANSMISSION_COLOR)
-            != 0
-    }
-
     pub(crate) fn bits(self) -> u32 {
         self.0
     }
