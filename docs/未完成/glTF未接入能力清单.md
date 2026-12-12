@@ -1,10 +1,14 @@
 # glTF 未接入能力清单
 
-> 日期：2026-12-11
-> 口径：以 `glTF-Sample-Assets/Models`（325 个模型，按首格式变体计）为样本，
-> 逐项在 `crates/` 里做代码实证；「模型数」= 声明该扩展的模型数量，
-> 「Required」= 写进 `extensionsRequired`（不实现就无法正确加载）的数量。
-> 本文是对 `glTF-Sample-Renderer能力差距与路线图.md`（2026-12-09）的**重新实测与更正**。
+> 日期：2026-12-12（数据全量重扫，替换此前混用口径的数字）
+> 口径：`glTF-Sample-Assets/Models` 共 **153 个模型目录 / 345 个变体文件**
+> （220 个 `.gltf` + 125 个 `.glb`；一个模型多格式，如 `glTF/` `glTF-Binary/`
+> `glTF-Embedded/` `glTF-Draco/` `glTF-KTX-BasisU/` 等）。
+> 所有表格统一给**双口径**：「变体」= 声明该扩展的文件数，「模型」= 去重后的模型目录数。
+> 此前版本把两种口径混着写（同一列里既有变体数也有模型数），是本文最大的一类错。
+> 「Required(模型)」= 把该扩展写进 `extensionsRequired` 的模型数。
+> 逐项在 `crates/` 里做代码实证；本文是对 `glTF-Sample-Renderer能力差距与路线图.md`
+> （2026-12-09）的**重新实测与更正**。
 
 ---
 
@@ -34,7 +38,7 @@
 
 | 项 | 实现 | 验证 |
 |---|---|---|
-| `KHR_draco_mesh_compression` | 新增 `crates/r3e-asset/src/gltf_draco.rs`，依赖 `draco-oxide-decoder` + `draco-oxide-core`（decoder-only，不链 encoder）；`import_mesh` 里命中扩展就整段绕过 `gltf` reader | 16/16 Draco 样例导入通过；三角数与未压缩版逐一相等；CesiumMan 的 Draco 与 glTF-Binary 截图差异 0.77%（蒙皮+贴图）；`gltf_draco_test.rs` 2 条 |
+| `KHR_draco_mesh_compression` | 新增 `crates/r3e-asset/src/gltf_draco.rs`，依赖 `draco-oxide-decoder` + `draco-oxide-core`（decoder-only，不链 encoder）；`import_mesh` 里命中扩展就整段绕过 `gltf` reader | 16/16 个 `glTF-Draco/` 变体导入通过（全样本声明该扩展的变体是 18 个，另 2 个是 KTX+Draco 混压，见 §A-2）；三角数与未压缩版逐一相等；CesiumMan 的 Draco 与 glTF-Binary 截图差异 0.77%（蒙皮+贴图）；`gltf_draco_test.rs` 2 条 |
 | `KHR_materials_unlit` | `MaterialInfo.unlit` → `MaterialData.unlit` → uniform `pbr_extras6.w`（原保留位）→ `fs_main` 在法线贴图之前短路返回 albedo | UnlitTest 开关 A/B：开启后橙 `(254,128,1)` / 蓝 `(2,128,253)` 纯色均匀，关闭后降到 `(159,79,1)` / `(2,83,174)`；`gltf_alpha_test.rs` + `p0_material_capability_contract.rs` |
 | `alphaMode: BLEND` | `MaterialInfo.alpha_blend` → `MaterialData.alpha_blend` → `MeshCache::mesh_declares_blend` → 与 transmission 合并进 `mesh_needs_transparent_segment` | AlphaBlendModeTest 的 `MatBlend` 批次 `transparent=true`；PotOfCoals 改动前后逐像素差异 0.000%（零迁移） |
 
@@ -93,8 +97,13 @@ DiffuseTransmissionPlant / DamagedHelmet / AlphaBlendModeTest 改动前后逐像
 
 **先量后改，把这项工作从「结构改造」降级为「加槽位」。** 设计文档按 137 个受影响模型
 推断要把 `binding(14)` 单槽拆成多槽、采样器推到 16 上限、变体 key 扩到 9 位以上。
-实测全 `glTF-Sample-Assets`：带扩展贴图的材质 126 个，
-**单个材质同时用到的扩展贴图最多 2 张** —— 采样器预算从未真正告急。
+实测全 `glTF-Sample-Assets`（按变体计，含同模型多格式重复）：出现扩展贴图的材质 **305 处**，
+分布为 **1 张 174 / 2 张 123 / 3 张 8** —— **单个材质最多 3 张**，采样器预算仍未告急。
+（此处原写「最多 2 张」，漏掉了 8 个三图材质：`AnimationPointerUVs` 的 3 个清漆材质 ×
+`gltf`/`glb` 两变体，三张清漆图齐全；`IridescentDishWithOlives` × 两变体，
+`iridescenceTexture` + `iridescenceThicknessTexture` + `volume.thicknessTexture`。）
+3 张扩展 + 最多 6 张基础图（baseColor / normal / metalRough / occlusion / emissive /
+transmission）= 9，仍在 `SAMPLED_TEXTURE_BUDGET = 12` 以内，所以降级顺序只是兜底、从未触发。
 真正卡住的是「一张扩展贴图都没有自己的 binding」，所以只需按需加槽位。
 
 **成对贴图不能塞进同一张图的通道**：`specularTexture` 与 `specularColorTexture`
@@ -210,8 +219,8 @@ let thick = clamp(mix(thick_lo, thick_hi, thick_tex.g), 0.0, 1e4);
 （`pbr_extras7` 插在 `pbr_extras6` 之后，`tex_uv` 512 → **528**、
 `array<vec4<f32>, 30>` → **34**）、`ext_map_flags3` 由「4 选 3」变满 4 位、
 bind group 18..25、`MAX_MATERIAL_BINDING = 25`、变体 key 15 → **17 位**
-（`EXT_MASK = 0x0fff`、planar `1<<16`）。实测单材质最多 2 张扩展贴图，
-加满 12 槽仍在 12 的预算内，降级顺序只是兜底。
+（`EXT_MASK = 0x0fff`、planar `1<<16`）。实测单材质最多 3 张扩展贴图（8 例），
+加 6 张基础图仍在 12 的预算内，降级顺序只是兜底。
 
 **端到端 A/B（探针球 + 真实资产，双路取证）**：
 
@@ -328,22 +337,68 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 
 ## A. 完全缺失（无任何代码痕迹）
 
-| 扩展 | 模型数 | Required | 影响 | 证据 |
-|---|---|---|---|---|
-| ~~`KHR_lights_punctual`~~ | 30 | 14 | **已完成（P1-C）**：点光/聚光进场景局部光源表、方向光进主光，见 §P1-C | `gltf_lights.rs` + `asset_lights.rs` |
-| ~~`KHR_draco_mesh_compression`~~ | 16 | 16 | **已完成（P0）**：16/16 导入通过，见 §P0 | `gltf_draco.rs` + `draco-oxide-decoder`（纯 Rust） |
-| `KHR_materials_variants` | 13 | 0 | 材质变体切换不可用，只显示默认变体 | 全仓 0 命中（本仓 `variants` 指地形 patch，非此扩展） |
-| ~~`KHR_materials_unlit`~~ | 12 | 6 | **已完成（P0）**：走 `pbr_extras6.w` 短路光照，见 §P0 | `gltf_material.rs` → `shader.wgsl` |
-| `KHR_materials_diffuse_transmission` | 9 | 0 | 叶片/纸/布料透光全无，植物类资产看着像塑料 | 全仓 0 命中 |
-| `KHR_materials_scatter` | 8 | 0 | 次表面散射（蜡、皮肤、大理石）无 | 全仓 0 命中 |
-| `KHR_node_visibility` | 6 | 4 | 节点级显隐不生效 | 全仓 0 命中 |
-| `KHR_materials_retroreflection` | 2 | 0 | 反光材料（路标、反光条）无 | 仅 `shader.wgsl:1106` 一句注释提到 Disney/Burley 漫反射的 retroreflection（`grep retroreflection` 可定位），与扩展无关 |
-| `KHR_materials_pbrSpecularGlossiness` | 2 | 2 | **2 个模型材质错**（已废弃扩展，但仍是 required） | 全仓 0 命中 |
-| `KHR_meshopt_compression` | 1 | 0 | 该模型加载失败 | 无 meshopt 依赖 |
-| `KHR_xmp_json_ld` / `KHR_xmp` | 4 / 2 | 0 | 元数据，仅影响资产信息展示 | 全仓 0 命中 |
-| `KHR_texture_basisu` | 样本外 | — | KTX2/basisu 压缩贴图无法解码 | `image` 依赖未开 ktx2 特性 |
+| 扩展 | 变体 | 模型 | Required(模型) | 影响 | 证据 |
+|---|---|---|---|---|---|
+| ~~`KHR_lights_punctual`~~ | 30 | 15 | 7 | **已完成（P1-C）**：点光/聚光进场景局部光源表、方向光进主光，见 §P1-C | `gltf_lights.rs` + `asset_lights.rs` |
+| ~~`KHR_draco_mesh_compression`~~ | 18 | 18 | 18 | **已完成（P0）**：16/16 个 `glTF-Draco/` 变体导入通过，见 §P0（另 2 个是 `KTX-*-Draco` 混压变体，见 §A-2） | `gltf_draco.rs` + `draco-oxide-decoder`（纯 Rust） |
+| `KHR_materials_variants` | 22 | 7 | 0 | 材质变体切换不可用，只显示默认变体 | 全仓 0 命中（本仓 `variants` 指地形 patch，非此扩展） |
+| ~~`KHR_materials_unlit`~~ | 12 | 6 | 3 | **已完成（P0）**：走 `pbr_extras6.w` 短路光照，见 §P0 | `gltf_material.rs` → `shader.wgsl` |
+| `KHR_materials_diffuse_transmission` | 9 | 5 | 0 | 叶片/纸/布料透光全无，植物类资产看着像塑料；**33 处 `diffuseTransmissionTexture` + 31 处 `diffuseTransmissionColorTexture`（含 4 个模型带贴图）** | 全仓 0 命中 |
+| `KHR_materials_scatter` | 8 | 4 | 0 | 次表面散射（蜡、皮肤、大理石）无 | 全仓 0 命中 |
+| `KHR_node_visibility` | 6 | 3 | 2 | 节点级显隐不生效；**`CubeVisibility` / `LightVisibility` 把它写进 required**，被隐藏的节点照样渲染（详见 §A-3） | 全仓 0 命中 |
+| `KHR_materials_retroreflection` | 2 | 1 | 0 | 反光材料（路标、反光条）无 | 仅 `shader.wgsl:1106` 一句注释提到 Disney/Burley 漫反射的 retroreflection（`grep retroreflection` 可定位），与扩展无关 |
+| `KHR_materials_pbrSpecularGlossiness` | 2 | 1 | 1 | **材质错**（已废弃扩展，但仍被写进 required） | 全仓 0 命中 |
+| `KHR_meshopt_compression` | 4 | 3 | 3 | 该 5 个 meshopt 变体全部加载失败（§A-2）；**注意规范名就只有 `KHR_` 与 `EXT_` 两种前缀、语义相同** | 无 meshopt 依赖 |
+| `EXT_meshopt_compression` | 2 | 2 | 2 | 同上（`BrainStem` / `DragonAttenuation` 各有一个 `glTF-Meshopt-EXT/` 变体） | 无 meshopt 依赖 |
+| `KHR_texture_basisu` | 7 | 6 | 6 | **basisu 变体全部加载失败**：5 个卡在 `texture.source()` unwrap panic，1 个（`CarConcept/glTF-KTX-BasisU-Draco`）先撞 Draco 混压失败（§A-2）。旧版本写作「样本外」，是把「样本里没有」当成了「可以不看」 | 无 ktx2 依赖；`texture.source()` 直接 unwrap |
+| `EXT_lights_image_based` | 1 | 1 | 0 | 环境探针（`EnvironmentTest/glTF-IBL`）自带的 IBL 立方体贴图不读，只用引擎自己的环境贴图 | 全仓 0 命中（旧版本完全漏列此扩展） |
+| `KHR_xmp_json_ld` / `KHR_xmp` | 4 / 2 | 2 / 1 | 0 | 元数据，仅影响资产信息展示 | 全仓 0 命中 |
+| `KHR_mesh_quantization` | 10 | 7 | 7 | 见 §C：只解 `NORMAL`，量化 POSITION **会 panic** | `gltf_quantization.rs:14` |
 
-依赖侧证据：`Cargo.toml` / 各 crate 里搜 `draco|meshopt|basisu|ktx2` 全部为空。
+依赖侧证据：`Cargo.toml` / 各 crate 里搜 `draco|meshopt|basisu|ktx2`，除 `draco-oxide-*` 外全部为空。
+
+### A-2. 当前加载失败清单（16 个变体 / 4 类压缩管线）
+
+R1 全量跑 `runs/20261212-085119`（提交 `c1aacae`，基线同批冻结）的实测：
+**345 个变体 → 329 成功 / 16 失败**，成功率 95.4%；397 个产物（329 PNG + 68 GIF）
+全部逐字节一致。失败全部来自压缩管线，与「模型本身不支持」无关 —— 同一个模型的
+未压缩变体都能正常加载。
+
+| 类 | 变体数 | 变体 | 失败表现（实测，非推测） |
+|---|---|---|---|
+| `KHR_texture_basisu`（`texture.source` 缺失） | 5 | `AnisotropyBarnLamp` `ChronographWatch` `FlightHelmet` `StainedGlassLamp` `CarConcept/GLB` | **panic**：`gltf-1.4.1/src/texture.rs:177` `Option::unwrap()` on `None`。无校验回退解析后 texture 只有 `extensions.KHR_texture_basisu.source`、没有标准 `source`，`gltf_material::register_texture` 一调 `texture.source()` 即崩（调用栈：`register_texture → Texture::source → Option::unwrap`） |
+| `KHR_mesh_quantization`（量化 POSITION） | 6 | `AnimatedMorphCube` `Avocado` `Duck` `Lantern` `DragonAttenuation`（`glTF-Meshopt` / `glTF-Meshopt-EXT`） | **panic**：`gltf-1.4.1/src/accessor/util.rs:371` `assertion left == right failed: 12 vs 6`。`import_mesh` 用 `reader.read_positions()`（按 f32 VEC3 = 12 字节迭代）读 u16 量化 POSITION（6 字节），断言当场死（调用栈：`accessor::util::Iter::new<[f32;3]> → import_mesh`） |
+| `KHR_meshopt_compression`（bufferView 无数据） | 3 | `BrainStem`（`glTF-Meshopt` / `glTF-Meshopt-EXT`）`MeshoptCubeTest` | 干净降级：所有 primitive 报「没有 POSITION，已跳过」→ 空资产，`dump-asset` 无 AABB |
+| `KTX-ETC1S` + Draco 混压 | 2 | `ABeautifulGame/glTF-Binary-KTX-ETC1S-Draco`、`CarConcept/glTF-KTX-BasisU-Draco` | Draco 段解码失败（`gltf_draco.rs` 只处理 `KHR_draco_mesh_compression` 的标准 bufferView，ETC1S / BasisU 码流不在其覆盖内），在贴图解码之前先撞上 |
+| **合计** | **16** | | 12 个 panic（进程直接死）/ 4 个降级 |
+
+> **这不是「16 个模型不支持」，是十六个变体撞上了两条没兜住的路径。** 其中 12 个是
+> 依赖库 panic（进程直接死），只有 4 个是干净降级。加载外部资产时 panic 比「渲染不对」
+> 严重得多：一个坏文件能让整个进程消失。**兜底修复见 §F 新增的 P1 项。**
+>
+> `KHR_texture_basisu` 那条**不限于样本**：规范推荐把 KTX2 放 `extensionsUsed`、同时留
+> PNG/JPG fallback；但只要有贴图**只**在 `extensions.KHR_texture_basisu.source` 里给
+> source（样本里 7 个变体全这么写），严格校验就报 `textures[N].source: Missing data`、
+> 回退到无校验解析，接着 `texture.source()` 照样 unwrap。所以真实资产把 basisu 写进
+> `extensionsUsed` 也一样会崩，不是「样本里恰好 required」的特例。
+>
+> **基线口径提醒**：`snapshot/` 里没有这 16 项（失败变体不产图）。将来兜底修好之后，
+> 它们会以 `new`（新增）出现在比对报告里，**不是回归**；要按本节的清单逐项确认再冻结基线。
+
+### A-3. `KHR_node_visibility`：靠「跳过校验」蒙过去，不是靠剥离 required
+
+旧版本的说法（「`strict_repair` 剥掉必需项」）不准确。实际链路是：
+`gltf` crate 严格校验报 `Unsupported extension: KHR_node_visibility` →
+`load_after_strict_failure` 命中 `Unsupported extension` 分支 → **不修 JSON，直接
+`from_slice_without_validation`** → 解析成功，但 `visible: false` 的数据没有任何消费方，
+于是隐藏节点照旧进场景。
+
+`NodeVisibilityTest`（10 个节点带扩展）视觉上看不出问题，是因为它的隐藏节点本来就
+不可见或与可见节点重叠；`CubeVisibility` / `LightVisibility` 则一眼看出 —— 该隐藏的立方体
+/ 灯全在。要修不是补一条 repair，而是接 `node.extensions.KHR_node_visibility.visible`
+到节点的可见标志（同时补 `KHR_animation_pointer` 的
+`/nodes/N/extensions/KHR_node_visibility/visible` 通道）。
+
 
 ---
 
@@ -353,18 +408,18 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 `xyzw = transmission / thickness / anisotropy / clearcoat` 四个开关只有 `.x` 真被采样。
 **现已扩到 12 个独立 binding（14..25），12 个标志全部生效**，见 §P1-B / §P1-B-2。
 
-| 扩展 | 模型数 | 已接 | 未接 |
-|---|---|---|---|
-| `KHR_materials_transmission` | 73 | factor + `transmissionTexture` | — |
-| `KHR_materials_volume` | 52 | `thicknessFactor` 标量、`attenuationColor/Distance`、`dispersion`、**`thicknessTexture`（.g）** | — |
-| `KHR_materials_clearcoat` | 25 | `clearcoatFactor` + `clearcoatRoughnessFactor`、**`clearcoatTexture`（.r）、`clearcoatRoughnessTexture`（.g）、`clearcoatNormalTexture`（切线空间法线，只扰动清漆叶）** | — |
-| `KHR_materials_specular` | 20 | `specularFactor` + `specularColorFactor`、**`specularTexture`（.a）、`specularColorTexture`（.rgb）** | — |
-| `KHR_materials_sheen` | 19 | `sheenColorFactor` + `sheenRoughnessFactor`、**`sheenColorTexture`（.rgb）、`sheenRoughnessTexture`（.a）** | — |
-| `KHR_materials_iridescence` | 19 | `iridescenceFactor` + `iridescenceIor` + 厚度上下界、**`iridescenceTexture`（.r）、`iridescenceThicknessTexture`（.g 作 `mix(min,max,.g)` 的插值参数）** | — |
-| `KHR_materials_anisotropy` | 14 | `anisotropyStrength` + `anisotropyRotation`、**`anisotropyTexture` 的 `.rg` 方向 + `.b` 强度**、切线基取自导入期补算的 mesh `TANGENT` | — |
-| `KHR_materials_emissive_strength` | 12 | ✅ 完整（`gltf_material_extras.rs:18` → `pbr_extras4.z`） | — |
-| `KHR_materials_ior` | 32 | ✅ 完整（`gltf_import.rs:97`） | — |
-| `KHR_materials_dispersion` | 8 | ✅ 标量（`gltf_import.rs:152`） | — |
+| 扩展 | 变体 | 模型 | 已接 | 未接 |
+|---|---|---|---|---|
+| `KHR_materials_transmission` | 85 | 37 | factor + `transmissionTexture` | — |
+| `KHR_materials_volume` | 57 | 26 | `thicknessFactor` 标量、`attenuationColor/Distance`、`dispersion`、**`thicknessTexture`（.g）** | — |
+| `KHR_materials_clearcoat` | 31 | 13 | `clearcoatFactor` + `clearcoatRoughnessFactor`、**`clearcoatTexture`（.r）、`clearcoatRoughnessTexture`（.g）、`clearcoatNormalTexture`（切线空间法线，只扰动清漆叶）** | — |
+| `KHR_materials_specular` | 20 | 10 | `specularFactor` + `specularColorFactor`、**`specularTexture`（.a）、`specularColorTexture`（.rgb）** | — |
+| `KHR_materials_sheen` | 19 | 10 | `sheenColorFactor` + `sheenRoughnessFactor`、**`sheenColorTexture`（.rgb）、`sheenRoughnessTexture`（.a）** | — |
+| `KHR_materials_iridescence` | 23 | 10 | `iridescenceFactor` + `iridescenceIor` + 厚度上下界、**`iridescenceTexture`（.r）、`iridescenceThicknessTexture`（.g 作 `mix(min,max,.g)` 的插值参数）** | — |
+| `KHR_materials_anisotropy` | 15 | 7 | `anisotropyStrength` + `anisotropyRotation`、**`anisotropyTexture` 的 `.rg` 方向 + `.b` 强度**、切线基取自导入期补算的 mesh `TANGENT` | — |
+| `KHR_materials_emissive_strength` | 17 | 6 | ✅ 完整（`gltf_material_extras.rs:18` → `pbr_extras4.z`） | — |
+| `KHR_materials_ior` | 33 | 17 | ✅ 完整（`gltf_import.rs:97`） | — |
+| `KHR_materials_dispersion` | 8 | 4 | ✅ 标量（`gltf_import.rs:152`） | — |
 
 > 旧路线图把 `emissive_strength` / `iridescence` / `specular` 标成 ❌，已过时，此处更正。
 > 加粗项为 P1-B / P1-B-2 新增。**B 类「贴图未接」缺口已清零**：七类扩展、12 个贴图槽
@@ -381,13 +436,13 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 
 ## C. 纹理坐标与顶点属性
 
-| 项 | 模型数 | 状态 | 说明 |
-|---|---|---|---|
-| `KHR_texture_transform` | 30（15 required） | ✅ 静态 / ◐ 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（`array<vec4<f32>, 34>`，偏移 528，总长 **1072** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
-| `TEXCOORD_1` | 127 | ❌ | `Vertex` 只有一套 `uv`；`gltf_import.rs:559` 只 `read_tex_coords(0)`，缺则填 0 |
-| `COLOR_0` 顶点色 | 50 | ❌ | `Vertex` 无 color 字段；实测 `BoxVertexColors` 导入成功但材质数 0，顶点色被丢弃 |
-| `TANGENT` | — | ✅ | `Vertex.tangent[4]`（`mesh.rs:37`）；导入出口 `to_mesh_data` 统一 `recompute_tangents()` 按 UV 补算（`asset_types.rs:204`），法线贴图 / 视差 / 清漆法线 / 各向异性共用同一套 `tangent_basis`。glTF 的 `TANGENT` 属性本身不读 —— 按 UV 重算结果等价且不依赖源文件是否带该属性；morph 形状的切线增量另走一条路径（`gltf_import.rs:611`） |
-| `KHR_mesh_quantization` | 1 | ◐ | 只解 `NORMAL`（`gltf_quantization.rs:14`）；POSITION / TEXCOORD / TANGENT 量化未处理 |
+| 项 | 变体 | 模型 | 状态 | 说明 |
+|---|---|---|---|---|
+| `KHR_texture_transform` | 41（17 required） | 20（9 required） | ✅ 静态 / ◐ 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（`array<vec4<f32>, 34>`，偏移 528，总长 **1072** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
+| `TEXCOORD_1` | — | **9** | ❌ | `Vertex` 只有一套 `uv`；`gltf_import.rs:559` 只 `read_tex_coords(0)`，`texCoord:1` 的贴图退回 UV0 采样。实测 **691 个 primitive 带 `TEXCOORD_1`、215 处 `texCoord:1`**（仅 `Avocado` / `CarConcept` 等 2 个模型在材质里真用了 `texCoord:1`）。<br>旧版本写「127 个模型」，是**把 `TEXCOORD_0` 的数量当成了 `TEXCOORD_1`** —— 22575 个 primitive 带 `TEXCOORD_0`（124 个模型），`TEXCOORD_1` 只有 9 个模型。<br>可见后果（`MultiUVTest`）：README 说「颜色来自 `TEXCOORD_0`、logo 来自 `TEXCOORD_1`」，资产为此准备了两张图 —— `uv0.png` 是低对比彩格，`uv1.png` 是一张 atlas，其中一格是绿色 glTF logo、**其余格子写满「Multiple UVs not supported in this viewer」**（作者故意让不认 UV1 的查看器自己把这句话显出来）。引擎忽略 `texCoord` 用 UV0 去采 `uv1.png`，正好落在文字格：截图里立方体每个面都是**镜像的白色警告文字**，而官方参考是彩面压绿 logo。
+| `COLOR_0` 顶点色 | — | **10** | ❌ | `Vertex` 无 color 字段；实测 **90 个 primitive 带 `COLOR_0`**。`BoxVertexColors` / `VertexColorTest` 能导入但顶点色被丢弃，渲染成单色（材质无贴图时只剩 baseColorFactor）。旧版本写「50 个模型」，实为按变体计的重复计数 |
+| `TANGENT` | — | — | ✅ | `Vertex.tangent[4]`（`mesh.rs:37`）；导入出口 `to_mesh_data` 统一 `recompute_tangents()` 按 UV 补算（`asset_types.rs:226`），法线贴图 / 视差 / 清漆法线 / 各向异性共用同一套 `tangent_basis`。glTF 的 `TANGENT` 属性本身不读 —— 按 UV 重算结果等价且不依赖源文件是否带该属性；morph 形状的切线增量另走一条路径（`gltf_import.rs:610`） |
+| `KHR_mesh_quantization` | 10 | 7 | ❌（会崩） | 只解 `NORMAL`（`gltf_quantization.rs:14`）。**量化 POSITION 不是「不支持」而是 panic**：`import_mesh` 走 `reader.read_positions()`（f32 VEC3，12 字节步长）读 u16 量化数据（6 字节），`gltf-1.4.1/src/accessor/util.rs:371` 断言 `12 == 6` 直接死。`TEXCOORD`（`into_f32`）、`JOINTS`（`into_u16`）同理未兜。详见 §A-2 |
 
 ---
 
@@ -396,15 +451,15 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | 项 | 影响 | 状态 | 证据 |
 |---|---|---|---|
 | `alphaMode: BLEND` | 水面、玻璃、半透片 | ✅（P0） | `MaterialData.alpha_blend` → `MeshCache::mesh_declares_blend` → 半透明段；贴图 alpha 已由 `surface_alpha` 覆盖 |
-| `cameras` | 16 个模型 | ❌ | 实测 `Cameras.gltf` 只导入 1 个 mesh，相机完全被忽略 |
-| `KHR_animation_pointer` 覆盖度 | 10 个模型 | ◐ | 只支持 `/materials/N/pbrMetallicRoughness/baseColorFactor`（`gltf_color_anim.rs:85`）与 `/…/KHR_texture_transform/rotation`（`gltf_rotation_anim.rs:37`）；`AnimationPointerUVs` 需要的 **per-texture offset/scale/rotation**、`/nodes/N/extensions/KHR_node_visibility/visible` 均不支持（108 条 pointer 通道里绝大多数落在未覆盖区间） |
-| 动画 `CUBICSPLINE` | 1 个模型（InterpolationTest） | ❌ | 全仓无 `CUBICSPLINE` 字样；按线性读取会让 3 倍长度输出错位 |
-| 动画 `STEP` | 3 个模型（含 CubeVisibility） | ❌ | glTF 路径不读 `sampler.interpolation`；`step` 仅在 AIR 导入路径存在（`air_import.rs:696`） |
+| `cameras` | 16 个模型（32 个变体） | ❌ | 实测 `Cameras.gltf` 只导入 1 个 mesh，相机完全被忽略（无相机节点、无 `scene.upsert_camera`） |
+| `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ◐ 真正按规范生效的只有 **1/108** | 每个变体 **108 条 pointer 通道**，构成实测如下（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/rotation` **37 条 ◐**：`gltf_rotation_anim.rs:37` 只做 `pointer.ends_with("/KHR_texture_transform/rotation")` 匹配，**不区分是哪张贴图**，结果当**材质级**旋转（`mdex_uv_transform`）施加到该材质的所有槽位 —— 规范要求只转那一张图<br>· `offset` **33 条 ❌**、`scale` **35 条 ❌**：完全没接<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ❌**<br>所以 `AnimationPointerUVs` 播起来是「全材质贴图一起转、且不缩放不位移」，与官方参考差得很远 |
+| 动画 `CUBICSPLINE` | 1 个模型（`InterpolationTest`） | ❌ | 全仓无 `CUBICSPLINE` 字样；按线性读取会让 3 倍长度输出错位 |
+| 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ❌ | glTF 路径不读 `sampler.interpolation`；`step` 仅在 AIR 导入路径存在（`air_import.rs:696`） |
 | `sparse` accessor | 1 个模型 | ⚠ | 实测 `SimpleSparseAccessor` 可导入（走 gltf crate reader）；但量化/JSON 回退等**自建 raw 读取路径不覆盖 sparse**，未做等价性验证 |
-| morph targets | 4 个模型 | ✅ | `gltf_import.rs:435` `assemble_morph`（调用点 683） |
-| skinning | — | ✅ | `shader.wgsl` `u_joints` |
-| `EXT_mesh_gpu_instancing` | 2 个模型 | ✅ | `gltf_instancing.rs`（阶段 C3），旧路线图标 ◐ 已过时 |
-| `EXT_texture_webp` | 3 个模型 | ✅ | `gltf_strict_repair.rs:117` 提升 source + `image` 开 webp |
+| morph targets | 4 个模型（`AnimatedMorphCube` / `MorphPrimitivesTest` / `MorphStressTest` / `SimpleMorph`） | ✅ | `gltf_import.rs:435` `assemble_morph`（调用点 683） |
+| skinning | 8 个模型 | ✅ | `shader.wgsl` `u_joints` |
+| `EXT_mesh_gpu_instancing` | 2 变体 / **1 模型**（`SimpleInstancing`） | ✅ | `gltf_instancing.rs`（阶段 C3），旧路线图标 ◐ 已过时 |
+| `EXT_texture_webp` | 5 变体 / **4 模型** | ✅ | `gltf_strict_repair.rs:117` 提升 source + `image` 开 webp |
 
 ---
 
@@ -427,13 +482,14 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~P0~~ | `KHR_draco_mesh_compression` | **已完成** |
 | ~~P0~~ | `KHR_materials_unlit` | **已完成** |
 | ~~P0~~ | `alphaMode: BLEND` | **已完成** |
-| ~~P1~~ | 扩展贴图第二槽位（clearcoat / thickness / specular / sheen / iridescence / anisotropy） | **已完成（P1-B + P1-B-2）**：12 个独立 binding（14..25）、17 位变体 key、预算超限按序降级；实测单材质最多只用到 2 张扩展贴图。clearcoat 的三张图、anisotropy 的 `.rg/.b`、iridescence 的 `mix(min,max,.g)` 均已落地，各向异性切线基也统一到 mesh `TANGENT` |
+| ~~P1~~ | 扩展贴图第二槽位（clearcoat / thickness / specular / sheen / iridescence / anisotropy） | **已完成（P1-B + P1-B-2）**：12 个独立 binding（14..25）、17 位变体 key、预算超限按序降级；实测单材质最多 3 张扩展贴图（8 例），3 + 6 基础图 = 9 仍在 12 以内，降级路径未触发。clearcoat 的三张图、anisotropy 的 `.rg/.b`、iridescence 的 `mix(min,max,.g)` 均已落地，各向异性切线基也统一到 mesh `TANGENT` |
 | ~~P1~~ | `KHR_texture_transform` 的 offset/scale + per-texture | **已完成静态部分（P1-A）** |
 | ~~P1~~ | `KHR_lights_punctual` | **已完成（P1-C）** |
-| P2 | `KHR_materials_diffuse_transmission` / `scatter` | 植物、蜡、皮肤观感，PotOfCoals/DiffuseTransmissionPlant 类资产直接受益 |
-| P2 | `COLOR_0` 顶点色 + `TEXCOORD_1` | 50 / 127 模型；要改 `Vertex` 布局，属结构性改动 |
-| P2 | `KHR_node_visibility` | 6 模型、4 required；`CubeVisibility` 同时需要 STEP 插值 |
-| P3 | `KHR_materials_variants`、`pbrSpecularGlossiness`、`meshopt`、`basisu`、`cameras`、`CUBICSPLINE` | 用例少或已废弃 |
+| **P1（新）** | **压缩变体的 panic 兜底**（basisu / quantization） | 16 个变体加载失败里 **12 个是依赖库 panic**，不是干净报错：一个坏文件能让整个进程消失。修法很轻：① `gltf_strict_repair` 里加一条 basisu 的 `source` 提升（与 `EXT_texture_webp` 同构，约 15 行），`texture.source()` 不再 unwrap；② `read_positions` / `read_tex_coords` / `read_joints` 改走 `gltf_quantization` 的 raw 解码（`read_normals` 已是这个写法），读不出就 `continue` 跳过该 primitive。**这是唯一会崩的缺口，优先于所有观感项** |
+| P2 | `KHR_materials_diffuse_transmission` | **5 模型、33 + 31 处贴图**（比 `COLOR_0` / `TEXCOORD_1` 的贴图总量更大），植物/纸/布料透光全无；`DiffuseTransmissionPlant` / `Teacup` / `Test` / `MandarinOrange` / `AnimationPointerUVs` 直接受益。旧版本按「植物透光」一句话排在最末，低估了它 |
+| P2 | `COLOR_0` 顶点色 + `TEXCOORD_1` | **10 / 9 个模型**（旧版本写 50 / 127，是口径错误）；要改 `Vertex` 布局，属结构性改动。`MultiUVTest` 现在每个面都是镜像的「Multiple UVs not supported」警告文字（资产自带的 uv1 atlas 被 UV0 采到），是最扎眼的可见缺陷 |
+| P2 | `KHR_node_visibility` | 3 模型、**2 required**；`CubeVisibility` 同时需要 `STEP` 插值，两件得一起做才看得对 |
+| P3 | `KHR_materials_variants`、`pbrSpecularGlossiness`、`meshopt` 解压、`basisu` 解压（KTX2）、`cameras`、`CUBICSPLINE`、`EXT_lights_image_based` | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 meshopt / ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩 |
 
 ---
 
@@ -445,7 +501,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | `PotOfCoals_官方截图与Viewer渲染对比分析.md`、`锅口遮挡渲染核心_问题诊断与方案.md` | **部分闭环，暂不归档**：煤炭不可见已修（`0e62d3d`，资产材质的 transmission 也进半透明段）；但锅口仍黑 —— 折射采样的 snapshot 里该处本就没有煤炭几何，是绘制顺序问题；单面铜锅内壁的暗边也还在。两文记录的「后续待对齐项」仍然有效 |
 | `扩展贴图接齐_实施设计.md`、`扩展贴图接齐_架构对照与方案.md` | **已全部实施**（B 类「贴图未接」缺口在 P1-B-2 后清零），结论已并入本文，可归档 |
 | `RiggedFigure_*`（3 份）、`asset3d与当前项目_glTF加载渲染核心区别.md` | 调查已完结，结论并入本文 D 类 |
-| `AnimatedColorsCube_GIF差异调查.md`、`GIF动画修复_方案C备选归档.md` | 待确认是否已修；若已修则归档 |
+| `AnimatedColorsCube_GIF差异调查.md`、`GIF动画修复_方案C备选归档.md` | **部分闭环**：emissive 被乘 0 已修（`cf6f0a8`），GIF 从「仅 5/12 帧不同」到 12/12 帧各不相同；但文中「修复 1：UV 水平镜像」的结论**已被撤销**（`0d5d15d` 删掉了 `1.0 - uv[0]`，真因判错），归档前须在文首加这条批注，否则会误导后人。剩余「emissive 偏暗 / 锅口黑」属调色与透射 snapshot 限制，不阻塞归档 |
 | `M2_PLAN.md`、`M2_F_PLAN.md`、`M2_PROPOSAL_CAPABILITY_SLOTS.md` | 计划类，保留 |
 | `R1全资产截图抓取方案.md`、`AIR文件导入与截图验证报告.md`、`引擎能力建设方案.md`、`阶段A_严格校验解锁样例详解.md` | 保留（工具链 / 方案基线） |
 | `DiffuseTransmissionPlant` 被切开问题 | **已闭环并成文**：`docs/已完成/DiffuseTransmissionPlant_双缺陷归因.md`，结论摘要见 §H |
