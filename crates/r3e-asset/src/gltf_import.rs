@@ -206,6 +206,11 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
 
     let document = gltf.document;
 
+    // 五个「gltf crate 表达不了」的扩展（行为图 / 物理 / 隐式形状 / 交互标志 /
+    // float64 accessor）都从原始 JSON 读，见 `gltf_ext_import` 的模块注释。
+    let ext_src = crate::gltf_ext_import::ExtensionsSource::load(path);
+    let f64_table = ext_src.float64();
+
     // ---- 节点树与世界变换 ----
     let node_count = document.nodes().len();
     let mut parents: Vec<Option<usize>> = vec![None; node_count];
@@ -251,6 +256,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
             node.skin().map(|s| s.index() as u32),
             &path_of,
             &buffers,
+            f64_table,
         )?;
         asset.instance_trs = instance_trs;
         node_mesh.insert(node.index() as u32, meshes.len() as u32);
@@ -266,6 +272,9 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     for node in &mut nodes {
         node.mesh = node_mesh.get(&node.index).copied();
     }
+
+    // ---- 交互 / 物理 / 形状 / float64 扩展 ----
+    let extensions = ext_src.collect();
 
     // ---- 动画 ----
     let animations = import_animations(&document, &nodes, &buffers, &path_of);
@@ -289,6 +298,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         garment_groups: Vec::new(),
         meta: None,
         skins,
+        extensions,
     })
 }
 
@@ -502,6 +512,7 @@ fn import_mesh<'a>(
     skin: Option<u32>,
     path_of: &HashMap<u32, String>,
     buffers: &'a [Vec<u8>],
+    f64: &crate::gltf_f64::Float64Accessors,
 ) -> Result<MeshAsset, AssetError> {
     let mut data = MeshData::default();
     let mut mesh_mode: Option<u8> = None;
@@ -544,7 +555,7 @@ fn import_mesh<'a>(
                 // 量化感知的属性读取（KHR_mesh_quantization）在 gltf_primitive 里，
                 // 那里把「元素宽度不是 12 字节」的路径分流到自建解码 —— 直接喂给
                 // gltf 1.4 的 reader 会 `assert_eq!` 崩进程。
-                let attrs = crate::gltf_primitive::read_attributes(&primitive, &reader, buffers);
+                let attrs = crate::gltf_primitive::read_attributes(&primitive, &reader, buffers, f64);
                 if attrs.positions.is_empty() {
                     log::warn!(
                         "glTF: 网格 `{}` 第 {prim_index} 个 primitive 没有 POSITION，已跳过",
@@ -603,7 +614,7 @@ fn import_mesh<'a>(
         // 只给了切线没给位置增量的形状在规范里没有意义，按「位置为空」丢掉整形状。
         // 量化资产的形变增量同样是整型 accessor，由 `read_morph_targets` 分流到自建解码。
         for (shape_pos, shape_nrm, shape_tan) in
-            crate::gltf_primitive::read_morph_targets(&primitive, &reader, buffers)
+            crate::gltf_primitive::read_morph_targets(&primitive, &reader, buffers, f64)
         {
             shape_positions.push(shape_pos);
             shape_normals.push(shape_nrm);

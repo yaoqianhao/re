@@ -85,6 +85,7 @@ fn synthetic_quadruped(path: &str) -> AssetEntry {
         colliders: Vec::new(),
         garment_groups: Vec::new(),
         meta: None,
+        extensions: Default::default(),
     }
 }
 

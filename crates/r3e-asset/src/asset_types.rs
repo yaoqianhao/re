@@ -356,6 +356,44 @@ pub struct AssetMeta {
     pub notes: Vec<String>,
 }
 
+/// glTF 交互 / 物理扩展的导入结果（`KHR_interactivity` / `KHR_physics_rigid_bodies` /
+/// `KHR_implicit_shapes` / `KHR_node_hoverability` / `KHR_node_selectability` /
+/// `KHR_accessor_float64`）。
+///
+/// 为什么统一挂在一个字段下而不是散在 `AssetEntry` 里：这六项都是**可选扩展**，
+/// 绝大多数资产一个都没有；集中成 `Default` 的结构体，FBX / AIR 路径一行就能
+/// 交白卷，也不会让 `AssetEntry` 的字段表继续膨胀。
+#[derive(Debug, Clone, Default)]
+pub struct AssetExtensions {
+    /// `KHR_implicit_shapes` 的形状表（`shapes[]`，2.1 顶层数组优先）。
+    pub shapes: Vec<super::gltf_shapes::ShapeDef>,
+    /// `KHR_physics_rigid_bodies` 的物理数据；`None` = 资产没有物理。
+    pub physics: Option<super::gltf_physics::PhysicsScene>,
+    /// 每个节点的 hoverable / selectable 声明（含父链继承解析）。
+    pub interaction: super::gltf_interaction::InteractionFlags,
+    /// `KHR_interactivity` 的行为图（坏图不入列，原因进 `graph_warnings`）。
+    pub graphs: Vec<r3e_core::interactivity::Graph>,
+    /// 被丢弃的行为图 / 形状 / 物理条目的原因。
+    pub graph_warnings: Vec<String>,
+    /// `KHR_accessor_float64` 的 accessor 个数。
+    pub float64_accessors: usize,
+    /// 窄化到 f32 时丢过精度的分量个数（0 = 无损）。
+    pub float64_lossy_components: usize,
+    /// float64 数据里出现过的最大绝对值（>1e7 说明资产在做地理坐标）。
+    pub float64_max_abs: f64,
+}
+
+impl AssetExtensions {
+    /// 有没有任何扩展数据。
+    pub fn is_empty(&self) -> bool {
+        self.shapes.is_empty()
+            && self.physics.is_none()
+            && self.interaction.is_empty()
+            && self.graphs.is_empty()
+            && self.float64_accessors == 0
+    }
+}
+
 /// 一个资产文件（FBX）的导入结果。
 #[derive(Debug, Clone)]
 pub struct AssetEntry {
@@ -388,6 +426,8 @@ pub struct AssetEntry {
     pub meta: Option<AssetMeta>,
     /// 骨骼表（P4 起）：`MeshAsset::skin` 指向这里，关节记录 FBX 节点下标与逆绑定矩阵。
     pub skins: Vec<SkinData>,
+    /// glTF 交互 / 物理扩展（默认全空，FBX / AIR 路径不填）。
+    pub extensions: AssetExtensions,
 }
 
 impl AssetEntry {

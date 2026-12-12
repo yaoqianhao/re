@@ -28,17 +28,24 @@ pub use r3e_core::AssetId;
 use thiserror::Error;
 
 pub mod air_import;
+pub mod extensions;
 pub(crate) mod gltf_axes;
 pub(crate) mod gltf_color_anim;
 pub(crate) mod gltf_data_uri;
 pub(crate) mod gltf_draco;
+pub(crate) mod gltf_ext_import;
+pub(crate) mod gltf_ext_json;
+pub(crate) mod gltf_f64;
 pub mod gltf_import;
 pub(crate) mod gltf_instancing;
+pub(crate) mod gltf_interaction;
 pub(crate) mod gltf_lights;
 pub(crate) mod gltf_material_extras;
+pub(crate) mod gltf_physics;
 pub(crate) mod gltf_primitive;
 pub(crate) mod gltf_quantization;
 pub(crate) mod gltf_rotation_anim;
+pub(crate) mod gltf_shapes;
 pub(crate) mod gltf_strict_repair;
 pub mod importer;
 pub mod texture_import;
@@ -131,6 +138,7 @@ pub enum AssetError {
 #[path = "asset_types.rs"]
 mod asset_types;
 pub use asset_types::AssetEntry;
+pub use asset_types::AssetExtensions;
 pub use asset_types::AssetMeta;
 pub use asset_types::GarmentGroup;
 pub use asset_types::LightAsset;
@@ -503,6 +511,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         garment_groups: Vec::new(),
         meta: None,
         skins,
+        extensions: crate::AssetExtensions::default(),
     })
 }
 
@@ -692,6 +701,11 @@ pub fn render_dump(entry: &AssetEntry) -> String {
                 clip.tracks.len()
             );
         }
+    }
+
+    // 扩展段：只在真的读到扩展时出现，普通资产的报告保持原样。
+    if let Some(text) = crate::extensions::render_report(entry) {
+        out.push_str(&text);
     }
 
     // 统一审计段：无论来源格式是什么，报告末尾都给出同一套 AIR 结论。

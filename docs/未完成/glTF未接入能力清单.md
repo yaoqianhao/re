@@ -395,6 +395,49 @@ R1 全量跑 `runs/20261212-092123` 实测：**345 个变体 → 340 成功 / 5 
 
 ---
 
+## A-4. 样本外扩展：五个运行时扩展已接入（2026-12-12）
+
+### 口径先钉死：它们**在样本里一个都没有**
+
+| 扩展 | 样本变体数 | 样本模型数 |
+|---|---|---|
+| `KHR_interactivity` | **0** | **0** |
+| `KHR_physics_rigid_bodies` | **0** | **0** |
+| `KHR_implicit_shapes` | **0** | **0** |
+| `KHR_node_hoverability` | **0** | **0** |
+| `KHR_node_selectability` | **0** | **0** |
+| `KHR_accessor_float64` | **0** | **0** |
+
+逐文件扫 `glTF-Sample-Assets/Models` 的 345 个变体、全部 `extensionsUsed` /
+`extensionsRequired` / 节点级 `extensions` 字段：命中数为 0。所以**这五项没有任何
+R1 像素结论可依托**，验收只能是自建夹具 —— 任何「样本全过」的说法在这里都不成立。
+这也是此前版本把它们归到「不做」的真实原因（不是判断错，是没有可验收的证据）。
+
+### 已接入的部分
+
+| 扩展 | 状态 | 落点 | 证据 |
+|---|---|---|---|
+| `KHR_interactivity` | ✅ 解析 + 运行时求值 | `crates/r3e-core/src/interactivity/`（`value` / `graph` / `host` / `vm` / `vm_flow` / `vm_ease` / `ops_math` / `ops_geom`）+ `crates/r3e-asset/src/gltf_interaction.rs` | 规范 153 个操作表的求值实现；十种值签名与 type-default；`values` / `flows` 插座形态；值引用只能向前（否则整图拒绝）；未支持操作按 §Unsupported Operations 降级 no-op；`event/onSelect` / `onHover*` 沿节点树冒泡。`cargo test -p r3e-core --lib interactivity` 28 条 |
+| `KHR_physics_rigid_bodies` | ✅ 解析 | `crates/r3e-asset/src/gltf_physics.rs` | `motion` 与 `collider` 在 node 上平级；`mass=0` / `inertiaDiagonal` 任一分量 0 = 无限；关节默认互不碰撞（需 `enableCollision`）；`collisionFilters` 双向判定；节点缩放三轴全 0 → 形状禁用、负缩放取绝对值。7 条测试 |
+| `KHR_implicit_shapes` | ✅ 解析 | `crates/r3e-asset/src/gltf_shapes.rs` | 球/盒/圆柱/胶囊以原点为中心，圆柱与胶囊沿 +Y，平面法线 +Y（可选 `sizeX`/`sizeZ`）；半径 ≤ 0、盒轴 ≤ 0、圆柱双半径为 0 一律跳过并告警；glTF 2.1 草案的顶层 `shapes[]` 与扩展内两份都读，**顶层优先**。6 条测试 |
+| `KHR_node_hoverability` / `KHR_node_selectability` | ✅ 解析（拾取未接） | `crates/r3e-asset/src/gltf_interaction.rs` | 单布尔字段（默认 `true`）、**沿父链继承**（祖先写 `false` 则整棵子树禁，最多 64 跳防环）；`first_hoverable` / `first_selectable` 按「跳过不可交互命中，取第一个可交互」实现。7 条测试 |
+| `KHR_accessor_float64` | ✅ 解析 + 窄化 | `crates/r3e-asset/src/gltf_f64.rs` + `gltf_primitive.rs` | `componentType = 5130` 在 `gltf` 1.4 里落成 `Checked::Invalid`（`data_type()` 会 panic），故从 bufferView 原字节读 f64；POSITION / NORMAL / TEXCOORD / WEIGHTS / morph 优先走 f64 分支；记录 `float64_lossy_components` 与 `float64_max_abs`。4 条测试 |
+
+导入结果统一挂在 `AssetEntry::extensions`（`AssetExtensions`），
+`--dump-asset` 报告里多一段「扩展:」，只在真读到扩展时出现（否则普通资产报告一字不变）。
+
+### 明确没做的（写在这里，避免下次被当成「已完成」）
+
+1. **物理世界未生成**：`PhysicsScene` 还没转成 `r3e-physics` 的刚体/关节；
+   `r3e-asset` 不能依赖 `r3e-physics`（见 `xtask/dep_rules.json`），转换必须发生在引擎侧。
+2. **行为图宿主未接**：`GraphHost` trait 只有 `NullHost` 与 `RecordingHost` 两个测试实现；
+   没接到 `r3e-doc` 的写入口，所以图里的 `pointer/set` 目前改不到真场景。
+3. **拾取未过滤**：`hoverable` / `selectable` 没接进射线拾取与选中，
+   `first_hoverable` 只是把语义做成了可调用的函数。
+4. **`KHR_node_visibility` 仍未接**（见 §A-3）—— 它不属于这五项，别混算。
+
+---
+
 ## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
 
 原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里

@@ -141,7 +141,7 @@ prepareScene：gatherNodes → 桶分类（opaque / transparent / transmission /
 | IBL / 反射探针 / 平面反射 | ✅ | ✅（HDR 全景 + diffuse/specular/sheen LUT） |
 | SSAO / 体积雾 / God Rays / 流体烟雾 | ✅ | ❌ |
 | 粒子 / 拖尾 | ✅ | ⚠️ Gaussian splatting |
-| glTF 交互图 / 物理扩展 / 音频 | ⚠️ Rhai 脚本 + 自研物理门面（非 glTF 扩展语义） | ✅（KHR_interactivity / 物理 / 拾取） |
+| glTF 交互图 / 物理扩展 / 音频 | ⚠️ Rhai 脚本 + 自研物理门面（非 glTF 扩展语义） | ◐ 2026-12-12 补：`KHR_interactivity` 解析 + 运行时求值、`KHR_physics_rigid_bodies` / `KHR_implicit_shapes` 解析、`hoverable` / `selectable` 父链继承；**宿主与拾取尚未接线**（详见 `docs/未完成/glTF未接入能力清单.md` §A-4） |
 | 文本 / UI 渲染 | ✅（引擎内独立 pass） | ❌（由前端承担） |
 | 跨后端 | ✅（wgpu：DX12 / Vulkan / GLES） | ❌（仅 WebGL2） |
 

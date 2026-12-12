@@ -292,6 +292,7 @@ mod tests {
             colliders: Vec::new(),
             garment_groups: Vec::new(),
             meta: None,
+            extensions: Default::default(),
             skins: Vec::new(),
         }
     }

@@ -91,12 +91,30 @@
 | `EXT_mesh_gpu_instancing` | ✅ | ✅ | — |
 | `EXT_texture_webp` | ✅ | ✅ | — |
 
-### 1.5 明确不做
+### 1.5 运行时 / 交互 / 物理扩展（原判「明确不做」，2026-12-12 已做）
 
-`KHR_interactivity`（行为图运行时）、`KHR_physics_rigid_bodies`（PhysX）、
-`KHR_implicit_shapes`、`KHR_node_hoverability` / `selectability`（UI 语义）、
-`KHR_accessor_float64`（WebGL 限制项，本仓也不支持 f64 GPU 属性）。
-这些与「渲染技术」无关，属运行时/交互/物理，另立项目。
+这五项此前被排除在「渲染对齐」之外，理由是「与渲出来像不像无关」。这个判断对**像素**成立，
+对**资产能不能被完整消费**不成立：资产里写了物理与行为图，加载器读不懂就等于丢掉一半信息。
+本轮把它们接到导入层 + 内核运行时语义，**渲染侧一行未改**（所以像素零迁移是必然结果，不是运气）。
+
+| 扩展 | 落点 | 钉住什么 |
+|---|---|---|
+| `KHR_interactivity` | `r3e-core/src/interactivity/`（8 个文件）+ `r3e-asset/src/gltf_interaction.rs` | 153 个操作表的求值、十种值签名、`values`/`flows` 插座形态、前向引用拒绝、未支持操作降级 no-op、事件冒泡 |
+| `KHR_physics_rigid_bodies` | `crates/r3e-asset/src/gltf_physics.rs` | `motion` 与 `collider` 平级、`mass=0`/`inertiaDiagonal` 分量 0 = 无限、关节默认互不碰、`collisionFilters` 双向判定、缩放三轴全 0 形状禁用 |
+| `KHR_implicit_shapes` | `crates/r3e-asset/src/gltf_shapes.rs` | 球/盒/圆柱/胶囊中心在原点、圆柱与胶囊沿 +Y、平面法线 +Y、退化形状禁止、2.1 顶层 `shapes[]` 优先 |
+| `KHR_node_hoverability` / `selectability` | `crates/r3e-asset/src/gltf_interaction.rs` | 单布尔字段（默认 true）、**沿父链继承**、拾取跳过不可交互命中 |
+| `KHR_accessor_float64` | `crates/r3e-asset/src/gltf_f64.rs` + `gltf_primitive.rs` | `componentType = 5130`、必须进 `extensionsRequired`、窄化到 f32 并统计丢精度分量 |
+
+**一个必须先说的事实**：`glTF-Sample-Assets` 的 345 个变体里，这五个扩展**一个都没有**
+（逐文件 grep 为 0）。所以本轮**没有样本可回归**，验收只能靠自建夹具 ——
+`crates/r3e-asset/tests/gltf_ext_interactivity_physics.rs` 四条契约 + `r3e-core` 的 28 条库内测试。
+任何「跑样本都过了」的说法在这五项上都不成立，只能看夹具钉了什么。
+
+**本轮边界（没做的部分）**：三个宿主还没实现 ——
+把 `PhysicsScene` 转成 `r3e-physics` 的世界、把 `GraphHost` 接到 `r3e-doc` 的写入口
+（`pointer/set` 落成可撤销事务）、把 `hoverable` 过滤接进拾取射线。
+接口都留好了（`GraphHost` trait、`first_hoverable` / `first_selectable`），但**没有接**，
+所以现在这些数据「读得对、跑得动、还没驱动物件」。
 
 ---
 

@@ -121,6 +121,7 @@ pub fn import_texture(
         garment_groups: Vec::new(),
         meta: None,
         skins: Vec::new(),
+        extensions: crate::AssetExtensions::default(),
     };
     lib.insert(entry);
 

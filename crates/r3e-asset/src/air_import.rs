@@ -627,6 +627,7 @@ pub fn to_asset_entry(
         garment_groups,
         meta,
         skins,
+        extensions: crate::AssetExtensions::default(),
     }
 }
 

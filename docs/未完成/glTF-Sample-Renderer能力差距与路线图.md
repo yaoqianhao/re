@@ -80,8 +80,8 @@ Sample-Renderer 是 Khronos 官方**规范一致性参考实现**，支持 glTF 
 | EXT_texture_webp | ✅ | ❌ | 无 WebP 解码 |
 | KHR_texture_transform | ✅ | ○/◐ | 有 uv_scale/uv_offset/uv_rotation 自有实现，但非 KHR_texture_transform 扩展语义 |
 | KHR_node_visibility | ✅ | ❌ | 无痕迹 |
-| KHR_node_selectability | ✅ | ❌ | 无痕迹 |
-| KHR_node_hoverability | ✅ | ❌ | 无痕迹 |
+| KHR_node_selectability | ✅ | ◐ | 2026-12-12：导入层已解析（`gltf_interaction.rs`，含父链继承），拾取射线尚未过滤 |
+| KHR_node_hoverability | ✅ | ◐ | 2026-12-12：同上游解析 + `first_hoverable`，未接进拾取 |
 | EXT_mesh_gpu_instancing | ✅ | ◐ | 本仓有实例化渲染（`InstanceRaw`/`instance_buffer`），但非 glTF 扩展解析路径 |
 | KHR_xmp_json_ld | ✅ | ❌ | 无痕迹 |
 
@@ -97,10 +97,10 @@ Sample-Renderer 是 Khronos 官方**规范一致性参考实现**，支持 glTF 
 | Morph targets（形变） | ✅ | ✅ | `shader.wgsl:167-217` `morph_table/weights/slots` + `morph_accumulate`；有 parity 测试 |
 | KHR_lights_punctual | ✅ | ◐ | 本仓有自己的点光/方向光系统，非该扩展解析路径 |
 | KHR_gaussian_splatting | ✅ | ❌ | 无痕迹 |
-| KHR_interactivity（行为图） | ✅ | ❌ | 无痕迹 |
-| KHR_implicit_shapes | ✅ | ❌ | 无痕迹 |
-| KHR_physics_rigid_bodies | ✅ | ◐ | 本仓有 Rapier 物理（`r3e-character`），但非 glTF 扩展驱动 |
-| KHR_accessor_float64 | 部分（Mesh/Skins 不支持） | ❌ | 无痕迹 |
+| KHR_interactivity（行为图） | ✅ | ◐ | 2026-12-12：解析 + 运行时 VM（`r3e-core/src/interactivity/`，28 条测试）；`GraphHost` 未实现到 `r3e-doc` |
+| KHR_implicit_shapes | ✅ | ◐ | 2026-12-12：形状表已解析（含体积/半尺寸，退化形状跳过），未生成物理形状 |
+| KHR_physics_rigid_bodies | ✅ | ◐ | 2026-12-12：扩展语义已解析（`gltf_physics.rs`），尚未转成 `r3e-physics` 世界；`r3e-character` 的 Rapier 仍是独立路径 |
+| KHR_accessor_float64 | 部分（Mesh/Skins 不支持） | ✅ | 2026-12-12：`componentType 5130` 从 bufferView 直读并窄化 f32（`gltf_f64.rs`），统计丢精度分量 |
 
 ### 2.4 本仓有、Sample-Renderer 未列的能力（加分项）
 
@@ -135,10 +135,10 @@ Sample-Renderer 是 Khronos 官方**规范一致性参考实现**，支持 glTF 
 11. 纹理压缩（KTX2/basisu / WebP）— 需解码库 + GPU 格式支持
 12. KHR_materials_scatter / retroreflection — 新 BRDF 模型
 13. KHR_animation_pointer — 动画系统扩展
-14. KHR_interactivity — 行为图引擎（Sample-Renderer 用了独立 authoring tool 的行为引擎）
-15. KHR_physics_rigid_bodies / implicit_shapes — glTF 驱动的物理
+14. ~~KHR_interactivity~~ — 已于 2026-12-12 完成导入 + 运行时求值（宿主未接）
+15. ~~KHR_physics_rigid_bodies / implicit_shapes~~ — 已于 2026-12-12 完成解析（未接物理世界）
 16. KHR_gaussian_splatting — 全新渲染管线
-17. node 三扩展（visibility/selectability/hoverability）— 场景图交互层
+17. node 三扩展（visibility/selectability/hoverability）— 三者里 selectability/hoverability 已于 2026-12-12 解析；**`visibility` 仍未接**
 
 ---
 

@@ -68,17 +68,34 @@ pub(crate) fn read_attributes<'a, 's, F>(
     primitive: &gltf::mesh::Primitive<'a>,
     reader: &gltf::mesh::Reader<'a, 's, F>,
     buffers: &[Vec<u8>],
+    f64: &crate::gltf_f64::Float64Accessors,
 ) -> Attributes
 where
     F: Clone + Fn(gltf::Buffer<'a>) -> Option<&'s [u8]>,
 {
-    let is_quantized = |sem: &gltf::mesh::Semantic| -> bool {
-        primitive
-            .get(sem)
-            .map(|a| a.data_type() != gltf::accessor::DataType::F32)
-            .unwrap_or(false)
+    // 判断顺序有讲究：**先看 float64**。f64 accessor 在 gltf crate 里是
+    // `Checked::Invalid`，`data_type()` 一调就 panic；量化判断必须先避开它们。
+    let accessor_of = |sem: &gltf::mesh::Semantic| primitive.get(sem).map(|a| a.index());
+    let is_f64 = |sem: &gltf::mesh::Semantic| -> bool {
+        accessor_of(sem).map(|i| f64.contains(i)).unwrap_or(false)
     };
-    let positions: Vec<[f32; 3]> = if is_quantized(&gltf::mesh::Semantic::Positions) {
+    let is_quantized = |sem: &gltf::mesh::Semantic| -> bool {
+        match accessor_of(sem) {
+            Some(i) if f64.contains(i) => false,
+            Some(_) => primitive
+                .get(sem)
+                .map(|a| a.data_type() != gltf::accessor::DataType::F32)
+                .unwrap_or(false),
+            None => false,
+        }
+    };
+    let positions: Vec<[f32; 3]> = if is_f64(&gltf::mesh::Semantic::Positions) {
+        let idx = accessor_of(&gltf::mesh::Semantic::Positions).unwrap_or_default();
+        f64.read_f32(idx, buffers)
+            .iter()
+            .map(|v| [v[0], v[1], v[2]])
+            .collect()
+    } else if is_quantized(&gltf::mesh::Semantic::Positions) {
         crate::gltf_quantization::read_positions(primitive, buffers).unwrap_or_default()
     } else {
         reader
@@ -86,13 +103,31 @@ where
             .map(|p| p.collect::<Vec<_>>())
             .unwrap_or_default()
     };
-    let normals = crate::gltf_quantization::read_normals(
-        primitive,
-        buffers,
-        "<primitive>",
-        usize::MAX, // 只用于日志，调用方不关心
-    );
-    let uvs: Option<Vec<[f32; 2]>> = if is_quantized(&gltf::mesh::Semantic::TexCoords(0)) {
+    let normals = if is_f64(&gltf::mesh::Semantic::Normals) {
+        let idx = accessor_of(&gltf::mesh::Semantic::Normals).unwrap_or_default();
+        Some(
+            f64.read_f32(idx, buffers)
+                .iter()
+                .map(|v| [v[0], v[1], v[2]])
+                .collect(),
+        )
+    } else {
+        crate::gltf_quantization::read_normals(
+            primitive,
+            buffers,
+            "<primitive>",
+            usize::MAX, // 只用于日志，调用方不关心
+        )
+    };
+    let uvs: Option<Vec<[f32; 2]>> = if is_f64(&gltf::mesh::Semantic::TexCoords(0)) {
+        let idx = accessor_of(&gltf::mesh::Semantic::TexCoords(0)).unwrap_or_default();
+        Some(
+            f64.read_f32(idx, buffers)
+                .iter()
+                .map(|v| [v[0], v[1]])
+                .collect(),
+        )
+    } else if is_quantized(&gltf::mesh::Semantic::TexCoords(0)) {
         crate::gltf_quantization::read_tex_coords(primitive, buffers)
     } else {
         reader
@@ -106,7 +141,10 @@ where
             .read_joints(0)
             .map(|j| j.into_u16().collect::<Vec<_>>())
     };
-    let weights: Option<Vec<[f32; 4]>> = if is_quantized(&gltf::mesh::Semantic::Weights(0)) {
+    let weights: Option<Vec<[f32; 4]>> = if is_f64(&gltf::mesh::Semantic::Weights(0)) {
+        let idx = accessor_of(&gltf::mesh::Semantic::Weights(0)).unwrap_or_default();
+        Some(f64.read_f32(idx, buffers).to_vec())
+    } else if is_quantized(&gltf::mesh::Semantic::Weights(0)) {
         crate::gltf_quantization::read_weights(primitive, buffers)
     } else {
         reader
@@ -132,10 +170,33 @@ pub(crate) fn read_morph_targets<'a, 's, F>(
     primitive: &gltf::mesh::Primitive<'a>,
     reader: &gltf::mesh::Reader<'a, 's, F>,
     buffers: &[Vec<u8>],
+    f64: &crate::gltf_f64::Float64Accessors,
 ) -> Vec<MorphShape>
 where
     F: Clone + Fn(gltf::Buffer<'a>) -> Option<&'s [u8]>,
 {
+    let any_f64 = primitive.morph_targets().any(|t| {
+        t.positions()
+            .or_else(|| t.normals())
+            .or_else(|| t.tangents())
+            .is_some_and(|a| f64.contains(a.index()))
+    });
+    if any_f64 {
+        return primitive
+            .morph_targets()
+            .map(|t| {
+                let read = |a: Option<gltf::Accessor<'_>>| match a {
+                    Some(acc) => f64
+                        .read_f32(acc.index(), buffers)
+                        .iter()
+                        .map(|v| [v[0], v[1], v[2]])
+                        .collect(),
+                    None => Vec::new(),
+                };
+                (read(t.positions()), read(t.normals()), read(t.tangents()))
+            })
+            .collect();
+    }
     let quantized = primitive.morph_targets().any(|t| {
         t.positions()
             .map(|a| a.data_type() != gltf::accessor::DataType::F32)

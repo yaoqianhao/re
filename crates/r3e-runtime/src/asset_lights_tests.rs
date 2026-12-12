@@ -82,6 +82,7 @@ fn entry(lights: Vec<LightAsset>) -> AssetEntry {
         colliders: Vec::new(),
         garment_groups: Vec::new(),
         meta: None,
+        extensions: Default::default(),
     }
 }
 
