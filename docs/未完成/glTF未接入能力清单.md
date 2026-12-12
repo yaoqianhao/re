@@ -346,7 +346,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~`KHR_materials_diffuse_transmission`~~ | 9 | 5 | 0 | **已完成（B1，2026-12-12）**：漫反射按 factor 换成背光侧辐照 + 背面 BtDF，两张图各占独立槽位。5 个模型（`DiffuseTransmissionPlant` / `Teacup` / `Test` / `MandarinOrange` / `AnimationPointerUVs`）的透光观感随之生效，详见 §A-5 | `pbr_extras.rs` + `gltf_material*.rs` + `shader.wgsl` + `shader_variants.rs` |
 | `KHR_materials_scatter` | 8 | 4 | 0 | 次表面散射（蜡、皮肤、大理石）无 | 全仓 0 命中 |
 | `KHR_node_visibility` | 6 | 3 | 2 | 节点级显隐不生效；**`CubeVisibility` / `LightVisibility` 把它写进 required**，被隐藏的节点照样渲染（详见 §A-3） | 全仓 0 命中 |
-| `KHR_materials_retroreflection` | 2 | 1 | 0 | 反光材料（路标、反光条）无 | 仅 `shader.wgsl:1106` 一句注释提到 Disney/Burley 漫反射的 retroreflection（`grep retroreflection` 可定位），与扩展无关；B2 处理中 |
+| ~~`KHR_materials_retroreflection`~~ | 2 | 1 | 0 | **已完成（B2，2026-12-12）**：镜面 IBL 换采样方向再 mix（`.r` 通道强度图），`TrafficCone` 的锥面反光圈生效，详见 §A-7 | `shader_variants.rs` |
 | ~~`KHR_materials_pbrSpecularGlossiness`~~ | 2 | 1 | 1 | **已完成（B2，2026-12-12）**：导入期转成 metal-rough（含两张贴图 CPU 合成），`SpecGlossVsMetalRough` 的 SG 半边不再渲染成白瓶，详见 §A-6 | `gltf_spec_gloss.rs` |
 | `KHR_meshopt_compression` | 4 | 3 | 3 | 该 5 个 meshopt 变体全部加载失败（§A-2）；**注意规范名就只有 `KHR_` 与 `EXT_` 两种前缀、语义相同** | 无 meshopt 依赖 |
 | `EXT_meshopt_compression` | 2 | 2 | 2 | 同上（`BrainStem` / `DragonAttenuation` 各有一个 `glTF-Meshopt-EXT/` 变体） | 无 meshopt 依赖 |
@@ -618,6 +618,107 @@ SG 半边与 MR 对照组观感一致。
 - 把 `specular` 偏离 0.04 的色相（RGB 三通道 vs 单个 metallic 标量）转成
   `KHR_materials_specular` 补偿 —— 转换必然有损，这是它的上界；
 - `diffuseTexture` 缺 A 通道时的 alphaMode 推断（样本两张图都带 A=255）。
+
+## A-7. B2：`KHR_materials_retroreflection`（2026-12-12）
+
+### 算法真源与等价写法
+
+参考实现（`glTF-Sample-Renderer`）只动**镜面 IBL**，直接光一行不改：
+
+| 位置 | 代码 | 含义 |
+|---|---|---|
+| `material_info.glsl:351` | `factor *= texture(retroreflectionTexture, ...).r` | 通道是 **`.r`**（漫透射强度图用的是 `.a`，别串） |
+| `pbr.frag:338` | `vec3 v_retro = normalize(reflect(-v, n));` | 出射光沿入射方向折回 |
+| `pbr.frag:423-443` | `f_specular_retro = getIBLRadianceGGX(n, v_retro, perceptualRoughness)`，再 `mix(原值, retro, factor)` | 金属与介电两条 IBL 叶都换 |
+
+**两次反射抵消**：`getIBLRadianceGGX(n, v_retro, ·)` 内部还要再取一次
+`reflect(-v_retro, n)`，正好回到 `v` —— 净效果是「沿视线方向采环境」。
+参考实现注释点明前提：`v → v_retro` 下 `n·v` 不变，所以 Fresnel / split-sum
+权重可以原样复用。
+
+本仓的等价写法（`shader_variants::inject_retroreflection`）：
+
+```wgsl
+let retro_dir = mix(v, n, roughness * roughness);                        // 粗糙度拉向法线，与正面同口径
+let retro_spec = env_radiance(retro_dir, roughness) * (f0 * ab.x + ab.y); // 复用同一个 ab
+specular_ibl = mix(specular_ibl, retro_spec, rr_mix);
+```
+
+**为什么只改 IBL、不改直接光**：回反射把光送回**光源**方向，定向光的「光源方向」
+正是相机看不到的那一侧 —— 能进相机的只有间接光沿视线原路折回的那一份。
+参考实现也是这么切的；样本（`TrafficCone`）也没有任何「直接光被回反射改亮」的预期。
+另：本仓 clearcoat 只有直接光叶（`shader.wgsl:1692-1702` 叠在 `specular` 上）、
+没有独立的 clearcoat IBL 叶，所以「只改 `specular_ibl`」就是全部环境贡献，不存在漏项。
+
+### uniform 借位，不涨尺寸
+
+`retroreflectionFactor` 没有新开 vec4：`PbrExtras::pack()` 的第 7 组
+（`pbr_extras7`）原本只有 `x`（薄膜厚度下界）有含义，`y/z/w` 一直空着，正好借 `y`。
+`MaterialUniform` 尺寸仍是 **1200 字节** —— 它已经被 B2 的 `tex_uv`（38 → 40 个 vec4，
++32 字节）撑到位，这一项是白拿的。
+
+材质身份（`SceneMaterialKey`）不用改：`pbr_extras_bits` 是 8 组**全量**进 `Eq`/`Hash`，
+因子不同的两份材质自动分到两个 bind group，不需要新增身份字段。
+
+### 位宽第三次扩张
+
+| 项 | 前 | 后 | 理由 |
+|---|---|---|---|
+| `UV_SLOT_COUNT` | 19 | **20** | 强度图要自己的 `KHR_texture_transform` 槽位 |
+| 扩展贴图位 / binding | 14 位（14..27） | **15 位（14..28）** | `EXT_MASK` `0x3fff → 0x7fff` |
+| `VariantKey` | 20 位 | **22 位** | +`RETROREFLECTION`(1<<14)、+`RETROREFLECTION_FS`(1<<21) |
+| `ALL_BITS` | `0xfffff` | `0x3fffff` | 22 位刚好占满 |
+| `DEGRADE_ORDER` | 15 项 | **16 项** | `RETROREFLECTION` 插在 `CLEARCOAT` 之后、漫透射之前 |
+| `MAX_MATERIAL_BINDING` | 27 | **28** | 与 `EXT_SLOTS` 同源，差一个就 layout 不匹配 |
+
+算法位（`_FS` 后缀）不占贴图槽、不进 `EXT_MASK`、不进退化顺序 —— 它由「因子 > 0」
+决定，与「要不要挂图」正交（因子可以一张图都不带，照样要换采样方向）。
+
+### 零迁移：算法只活在变体里
+
+B1 已实测过「主文件常驻一段 `if factor > 0` 的算术」也会让无关资产差 1 LSB
+（驱动重排指令 / FMA 配对变化）。所以主文件只留一行**没有读者**的锚点：
+
+```wgsl
+let rr_mix = u_material.pbr_extras7.y;   // naga 整段消掉
+```
+
+变体里再把它替换成「× 贴图 `.r`」的版本，算法片段另起一次注入
+（顺序：贴图注入 → 漫透射算法 → 回反射算法，后者读的是前者的结果）。
+
+### 落点
+
+- `r3e-core`：`PbrExtras::retroreflection` + `pack()` 第 7 组 `y` + `is_neutral`；
+  `UV_SLOT_RETROREFLECTION = 19`；`MaterialData.ext_retroreflection_texture`
+- `r3e-asset`：`MaterialInfo.ext_retroreflection_texture`；`gltf_material.rs` 注册
+  `retroreflectionTexture` + 槽位变换；`gltf_material_extras.rs` 读因子；
+  `texture_import.rs` / `air_import.rs` / `fbx_extract.rs` 三处构造点补字段
+- `r3e-render`：`ext_map_flags4.z` 挂载标志、`tex_entry(28, …)`、变体位与注入、
+  `material_layout` 上限 28
+
+### 验收
+
+- `crates/r3e-render/tests/retroreflection_contract.rs`：7 条 —— 打包借位 /
+  缺省关闭 / `flags4.z` / binding 28 / 主 shader 无算法 / 采样方向与 mix 顺序 /
+  因子进身份
+- `shader_variants_tests::retroreflection_appears_only_in_the_factor_variant`：
+  真的生成变体比对（不挂图不采样、挂图乘 `.r`、位不置一个字不加）
+- `crates/r3e-asset/tests/gltf_retroreflection_import.rs`：3 条 —— `TrafficCone`
+  的 `ConeMatRetro` 因子 1.0 + 图指向 `Cone_Retro` + 槽位恒等；另外三份材质
+  （specular / 全裸 / unlit）必须全中性；`Box` 资产级 `is_neutral`
+- R1（`runs/20261212-141948`）：`410 → 380 逐字节一致 / 0 容差内 / 17 超差 /
+  0 基线不可复现 / 13 新增`。17 项超差 = 13 项 B1 漫透射 + **2 项
+  `SpecGlossVsMetalRough`** + **2 项 `TrafficCone`**（各 1131 坏点、max δ 68、
+  mean 0.014）；`TrafficCone` 从「一致」移到「超差」正是这次唯一的行为变化 ——
+  除这 8 个模型外全部逐字节一致，零迁移由构造成立。
+
+### 未做 / 已知限制
+
+- 变体里的 `env_radiance` 直接采**解析天空**。开了 HDR 探针（`u_camera.env_probe.x`）
+  或平面反射（`planar_meta.x`）的场景，正面镜面走 `probe_specular` / `planar_specular`，
+  回反射这一份仍走解析天空 —— 两者不完全同源。样本用解析天空，先不为此加分支；
+- 规范没有给「回反射 + 漫透射」的组合语义（光既原路折回又穿过表面），样本无此组合，
+  不做推断。
 
 ---
 

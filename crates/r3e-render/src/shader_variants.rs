@@ -77,6 +77,9 @@ impl VariantKey {
     /// B1：`diffuseTransmissionColorTexture`（`.rgb` 乘颜色因子）。
     pub(crate) const DIFFUSE_TRANSMISSION_COLOR: u32 = 1 << 13;
 
+    /// B2：`retroreflectionTexture`（`.r` 乘回反射强度）。
+    pub(crate) const RETROREFLECTION: u32 = 1 << 14;
+
     /// B1：**漫透射的 fs 算法位**，与上面两位的「贴图槽」语义不同。
     ///
     /// 上两位回答「有没有挂这张图」，这一位回答「这个变体要不要漫透射算法」，
@@ -86,30 +89,34 @@ impl VariantKey {
     /// 它**不占 sampler 预算**、不进 [`EXT_SLOTS`]、也不进 `DEGRADE_ORDER`：
     /// 没有可降级的槽位，降级它等于悄悄关掉功能。放在 `EXT_MASK` 之外
     /// （bit 19），因此 `material_bindings` / 声明裁剪都不受影响。
-    pub(crate) const DIFFUSE_TRANSMISSION_FS: u32 = 1 << 19;
+    pub(crate) const DIFFUSE_TRANSMISSION_FS: u32 = 1 << 20;
 
-    /// 扩展贴图位的掩码（bit 0..13）。
-    pub(crate) const EXT_MASK: u32 = 0x3fff;
+    /// B2：**回反射的 fs 算法位**，同样不占采样器预算、不进 `DEGRADE_ORDER`。
+    /// 由材质的 `retroreflectionFactor > 0` 决定 —— 因子可以不带贴图。
+    pub(crate) const RETROREFLECTION_FS: u32 = 1 << 21;
 
-    // 基础贴图位（bit 14..17）
-    pub(crate) const NORMAL_MAP: u32 = 1 << 14;
-    pub(crate) const ROUGHNESS_MAP: u32 = 1 << 15;
-    pub(crate) const OCCLUSION_MAP: u32 = 1 << 16;
-    pub(crate) const EMISSIVE_MAP: u32 = 1 << 17;
+    /// 扩展贴图位的掩码（bit 0..14）。
+    pub(crate) const EXT_MASK: u32 = 0x7fff;
 
-    // planar 反射（bit 18，4 张 RTT 整体）
-    pub(crate) const PLANAR: u32 = 1 << 18;
+    // 基础贴图位（bit 15..18）
+    pub(crate) const NORMAL_MAP: u32 = 1 << 15;
+    pub(crate) const ROUGHNESS_MAP: u32 = 1 << 16;
+    pub(crate) const OCCLUSION_MAP: u32 = 1 << 17;
+    pub(crate) const EMISSIVE_MAP: u32 = 1 << 18;
 
-    /// 全部位的掩码（19 bit）。只在测试里用来构造「全开」key，生产路径不需要。
+    // planar 反射（bit 19，4 张 RTT 整体）
+    pub(crate) const PLANAR: u32 = 1 << 19;
+
+    /// 全部位的掩码（22 bit）。只在测试里用来构造「全开」key，生产路径不需要。
     #[cfg(test)]
-    pub(crate) const ALL_BITS: u32 = 0xfffff;
+    pub(crate) const ALL_BITS: u32 = 0x3fffff;
 
     // 注：t_env_cube / t_env_cube_array 在 shader 里由 probe_meta.x 互斥选择，
     // 但两者都常驻声明。理论上可各裁一份腾 1 槽，但裁剪需同步改 probe_specular
     // 的分支条件（易引入微妙 bug），暂不纳入变体 key。
 
-    /// 从材质的扩展 flags（12 分量）+ 基础贴图 flags + planar 开关构造。
-    pub(crate) fn new(ext_flags: [f32; 14], base_maps: BaseMapFlags, planar: bool) -> Self {
+    /// 从材质的扩展 flags（15 分量）+ 基础贴图 flags + planar 开关构造。
+    pub(crate) fn new(ext_flags: [f32; 15], base_maps: BaseMapFlags, planar: bool) -> Self {
         let mut bits = 0u32;
         for (i, flag) in ext_flags.iter().enumerate() {
             if *flag > 0.5 {
@@ -161,7 +168,7 @@ impl VariantKey {
     }
 
     /// 超预算时的降级顺序（越靠前越先被放弃）。
-    const DEGRADE_ORDER: [u32; 15] = [
+    const DEGRADE_ORDER: [u32; 16] = [
         Self::PLANAR,
         Self::IRIDESCENCE_THICKNESS,
         Self::CLEARCOAT_NORMAL,
@@ -173,6 +180,10 @@ impl VariantKey {
         Self::SPECULAR,
         Self::ANISOTROPY,
         Self::CLEARCOAT,
+        // 回反射：整类材质只有 1 个模型用，且丢掉只是「少了逆光发亮」，
+        // 不比 clearcoat 更致命。放在漫透射之前 —— 漫透射是「半透窗帘/灯罩」
+        // 那种类别级的观感，丢了整块形状都不对。
+        Self::RETROREFLECTION,
         // 漫透射的两张图：先丢颜色（退化为白色透射，形状还在），
         // 再丢强度图（因子退回标量）。两者都晚于 clearcoat 才丢 ——
         // 它们是「材质类别级」的观感（半透的窗帘/灯罩），不是锦上添花。
@@ -195,6 +206,16 @@ impl VariantKey {
         }
     }
 
+    /// 追加「要回反射算法」这一位（与 [`Self::with_diffuse_transmission_fs`] 同理：
+    /// 不占采样器预算，故在预算收敛之后加）。
+    pub(crate) fn with_retroreflection_fs(self, on: bool) -> Self {
+        if on {
+            Self(self.0 | Self::RETROREFLECTION_FS)
+        } else {
+            self
+        }
+    }
+
     pub(crate) fn bits(self) -> u32 {
         self.0
     }
@@ -211,12 +232,13 @@ impl VariantKey {
     pub(crate) fn needs_variant(self) -> bool {
         self.0 & (Self::EXT_MASK & !Self::TRANSMISSION) != 0
             || self.has(Self::DIFFUSE_TRANSMISSION_FS)
+            || self.has(Self::RETROREFLECTION_FS)
     }
 }
 
 impl fmt::Debug for VariantKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "VariantKey({:020b})", self.0)
+        write!(f, "VariantKey({:022b})", self.0)
     }
 }
 
@@ -253,7 +275,46 @@ pub(crate) fn generate_variant(key: VariantKey) -> String {
     //    主文件一行都没有（零迁移的**唯一**可靠做法，见 §模块文档）。
     src = inject_diffuse_transmission(&src, key);
 
+    // 5. 回反射：把镜面 IBL 的采样方向从 `reflect(-v,n)` 换成视线侧。
+    //    与第 4 步同理，只在「因子 > 0」的变体里出现。
+    src = inject_retroreflection(&src, key);
+
     src
+}
+
+/// 把 `KHR_materials_retroreflection` 的 IBL 替换注入变体源码。
+///
+/// 参考实现（`pbr.frag:423-443`）只动**镜面 IBL**，不动直接光：
+///
+/// ```glsl
+/// vec3 v_retro = normalize(reflect(-v, n));            // = 本仓的 reflect_dir
+/// vec3 f_specular_retro = getIBLRadianceGGX(n, v_retro, perceptualRoughness);
+/// f_metal_brdf_ibl = mix(f_metal_brdf_ibl, f_metal_brdf_retro, factor);
+/// f_dielectric_brdf_ibl = mix(f_dielectric_brdf_ibl, f_dielectric_brdf_retro, factor);
+/// ```
+///
+/// `getIBLRadianceGGX(n, v_retro, ·)` 内部再取 `reflect(-v_retro, n)`，两次反射
+/// 正好抵消回 `v` —— 也就是「沿视线方向采环境」，物理语义是光沿原路返回。
+/// 本仓的等价写法：把插值方向换成 `mix(v, n, r²)`（粗糙度拉向法线的做法与
+/// 正面一致），再用同一个 split-sum 系数 `ab`（`v → v_retro` 下 n·v 不变，
+/// 这是参考实现注释里点明的前提）。
+fn inject_retroreflection(src: &str, key: VariantKey) -> String {
+    if !key.has(VariantKey::RETROREFLECTION_FS) {
+        return src.to_string();
+    }
+    let mut s = src.to_string();
+    s = s.replace(
+        "        var specular_ibl = env_specular * (f0 * ab.x + ab.y);",
+        "        var specular_ibl = env_specular * (f0 * ab.x + ab.y);\n        \
+         // KHR_materials_retroreflection：光沿原路返回，等效于「沿视线采环境」。\n        \
+         // 只换采样方向、复用同一个 split-sum 系数 —— `v → v_retro` 下 n·v 不变。\n        \
+         if rr_mix > 0.0 {\n            \
+         let retro_dir = mix(v, n, roughness * roughness);\n            \
+         let retro_spec = env_radiance(retro_dir, roughness) * (f0 * ab.x + ab.y);\n            \
+         specular_ibl = mix(specular_ibl, retro_spec, rr_mix);\n        \
+         }",
+    );
+    s
 }
 
 /// 把 `KHR_materials_diffuse_transmission` 的三段算法注入变体源码。
@@ -354,13 +415,14 @@ const EXT_SLOTS: &[(u32, u32, &str)] = &[
         27,
         "t_ext_diffuse_transmission_color",
     ),
+    (VariantKey::RETROREFLECTION, 28, "t_ext_retroreflection"),
 ];
 
 /// 变体应保留的 material group1 binding 号（升序）。
 ///
 /// 始终保留：0(uniform), 1(base_color), 2(sampler), 6(env_cube), 8(uv sampler), 9(cube_array)。
 /// 按需保留：3(normal), 4(roughness), 5(occlusion), 7(emissive),
-///           10-13(planar 整体), 14-25(扩展贴图，见 [`EXT_SLOTS`])。
+///           10-13(planar 整体), 14-28(扩展贴图，见 [`EXT_SLOTS`])。
 ///
 /// 这是 layout 与 bind group 构造的**单一真源**：两者都按此列表过滤，保证一致。
 pub(crate) fn material_bindings(key: VariantKey) -> Vec<u32> {
@@ -580,6 +642,16 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
              textureSample(t_ext_specular_color, s_base_color, \
              slot_uv(in.uv, UV_SLOT_SPECULAR_COLOR)).rgb, \
              vec3<f32>(0.0), vec3<f32>(1.0));",
+        );
+    }
+    // B2 回反射：`.r` 乘强度（`material_info.glsl:351` 写的是 `texture(...).r`，
+    // 与漫透射强度图的 `.a` 不是同一个通道）。
+    if key.has(VariantKey::RETROREFLECTION) {
+        s = s.replace(
+            "let rr_mix = u_material.pbr_extras7.y;",
+            "let rr_tex = textureSample(t_ext_retroreflection, s_base_color, \
+             slot_uv(in.uv, UV_SLOT_RETROREFLECTION)).r;\n    \
+             let rr_mix = clamp(u_material.pbr_extras7.y * rr_tex, 0.0, 1.0);",
         );
     }
     // sheen：颜色 `.rgb` 调制 sheen 颜色，粗糙度 `.a` 调制 sheen roughness。

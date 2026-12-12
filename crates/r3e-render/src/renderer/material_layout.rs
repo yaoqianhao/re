@@ -5,7 +5,7 @@
 ///
 /// 增加槽位时**必须同步** `shader_variants::EXT_SLOTS` —— 那边是 binding → WGSL
 /// 变量名的映射，两边错位会让 bind group 建在 shader 没声明的号上。
-pub(crate) const MAX_MATERIAL_BINDING: u32 = 27;
+pub(crate) const MAX_MATERIAL_BINDING: u32 = 28;
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {

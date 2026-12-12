@@ -101,7 +101,7 @@ pub const UV_SCALE_LIMIT: f32 = 256.0;
 
 /// 参与逐槽位 UV 变换的贴图槽位数。必须与 `shader.wgsl` 的
 /// `UV_SLOT_*` 常量、`MaterialUniform::tex_uv` 的长度（2 倍）一致。
-pub const UV_SLOT_COUNT: usize = 19;
+pub const UV_SLOT_COUNT: usize = 20;
 
 /// 底色贴图（`baseColorTexture`）。
 pub const UV_SLOT_BASE_COLOR: usize = 0;
@@ -143,6 +143,8 @@ pub const UV_SLOT_DIFFUSE_TRANSMISSION: usize = 17;
 /// 漫透射颜色贴图（`diffuseTransmissionColorTexture`，取 RGB 乘
 /// `diffuseTransmissionColorFactor`）。
 pub const UV_SLOT_DIFFUSE_TRANSMISSION_COLOR: usize = 18;
+/// `KHR_materials_retroreflection` 的 `retroreflectionTexture`（B2）。
+pub const UV_SLOT_RETROREFLECTION: usize = 19;
 
 #[cfg(test)]
 mod tests {
@@ -225,7 +227,7 @@ mod tests {
         // 槽位下标必须与 `shader.wgsl` 的 `UV_SLOT_*` 一一对应。
         let slots = [UvTransform::IDENTITY; UV_SLOT_COUNT];
         assert!(slots.iter().all(UvTransform::is_identity));
-        assert_eq!(UV_SLOT_COUNT, 19);
+        assert_eq!(UV_SLOT_COUNT, 20);
         // 槽位下标两两不同（防止改常量时手滑写重）
         let idx = [
             UV_SLOT_BASE_COLOR,
@@ -247,6 +249,7 @@ mod tests {
             UV_SLOT_CLEARCOAT_NORMAL,
             UV_SLOT_DIFFUSE_TRANSMISSION,
             UV_SLOT_DIFFUSE_TRANSMISSION_COLOR,
+            UV_SLOT_RETROREFLECTION,
         ];
         for (i, a) in idx.iter().enumerate() {
             assert_eq!(*a, i);

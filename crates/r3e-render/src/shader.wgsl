@@ -118,15 +118,15 @@ struct Material {
     //   IBL     diffuse = mix(irr(n)·albedo, irr(-n)·color, factor)
     //   直接光  l_diffuse ×= (1 - factor)，背面补 BtDF(factor·color)
     diffuse_transmission: vec4<f32>,
-    // 扩展贴图挂载标志（第四组）：xy = diffuseTransmission / diffuseTransmissionColor，
-    // zw 保留（0/1）。
+    // 扩展贴图挂载标志（第四组）：x = diffuseTransmission，y = diffuseTransmissionColor，
+    // z = retroreflection，w 保留（0/1）。
     ext_map_flags4: vec4<f32>,
     // KHR_texture_transform：逐贴图槽位 UV 仿射变换，每槽位 2 个 vec4：
     //   [2s]   = (offset.x, offset.y, rotation, 挂载标志)
     //   [2s+1] = (scale.x,  scale.y,  0,        0)
     // 槽位下标见下方 UV_SLOT_* 常量，必须与 r3e_core::uv_transform 一致。
     // 挂载标志 < 0.5 时 slot_uv 直通返回原 uv（旧资产采样坐标逐位不变）。
-    tex_uv: array<vec4<f32>, 38>,
+    tex_uv: array<vec4<f32>, 40>,
 };
 
 @group(1) @binding(0)
@@ -244,6 +244,8 @@ const UV_SLOT_CLEARCOAT_ROUGHNESS: u32 = 15u;
 const UV_SLOT_CLEARCOAT_NORMAL: u32 = 16u;
 const UV_SLOT_DIFFUSE_TRANSMISSION: u32 = 17u;
 const UV_SLOT_DIFFUSE_TRANSMISSION_COLOR: u32 = 18u;
+// B2：回反射强度图槽位。
+const UV_SLOT_RETROREFLECTION: u32 = 19u;
 
 /// 单张贴图的 UV 仿射变换（glTF `KHR_texture_transform`）。
 ///
@@ -1563,6 +1565,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // 让**无关资产**也差 2 像素 1 LSB（实测），那是零迁移无法接受的。
     let dt_factor = u_material.diffuse_transmission.x;
     let dt_color = u_material.diffuse_transmission.yzw;
+    // B2 锚点：回反射强度（借 `pbr_extras7.y`，那一组只有 x 有用）。
+    // 主文件里没有读者，naga 会把这一行整段消掉 —— 不含该扩展的资产
+    // 拿到的代码与本扩展接入前逐字节相同（零迁移由构造成立）。
+    let rr_mix = u_material.pbr_extras7.y;
 
     // KHR_materials_unlit（pbr_extras6.w = 1）：跳过全部光照，直接输出 base color。
     // 规范要求 unlit 材质忽略 occlusion / normal / emissive / 环境与阴影，

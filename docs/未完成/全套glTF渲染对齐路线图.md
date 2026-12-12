@@ -53,8 +53,8 @@
 | `KHR_materials_volume` | `applyVolumeAttenuation` + 单次散射项 | ✅ | 缺「多散射近似」 |
 | `KHR_materials_diffuse_transmission` | `getDiffuseTransmissionInfo` + `pbr.frag:326-377 / 523-644` | ✅ | **B1 已完成（2026-12-12）**：IBL `mix(irr(n)·albedo, irr(-n)·color, factor)`、直接光 `l_diffuse ×= (1-factor)` + 背面 BtDF、`(1 - transmissionFactor)` 镜面透射互斥、正面透射率 `1 - F(ndv)`、两张图各占 binding 26/27（强度取 **A 通道**）。未做：与 `KHR_materials_volume` 的厚度衰减耦合（本仓 fs 里没有模型缩放，样本也无此组合） |
 | **`KHR_materials_scatter`** | 薄壁模式（`thickness=0`）+ 体积模式（`scatter.frag` 前表面累积 + 屏幕空间 SSS） | ❌ | **完整缺失**。薄壁模式很轻（改 `thickness` 与 diffuse 项）；体积模式要新增一个 pass + 两张 RTT |
-| **`KHR_materials_retroreflection`** | `retroreflectionFactor` 调制漫反射的逆向增益 | ❌ | 缺：一行公式（把 `NdotL` 的漫反射改成「逆反射核 + 漫反射」混合） |
-| **`KHR_materials_pbrSpecularGlossiness`** | `specular_glossiness.frag` 的转换公式 | ❌ | 缺：导入期把 SG 转 MR（纯 CPU，最省事），渲染侧不用改 |
+| `KHR_materials_retroreflection` | `getRetroreflectionInfo` + `pbr.frag:338 / 423-443`（只换镜面 IBL 采样方向，**不改直接光**） | ✅ | **B2 已完成（2026-12-12）**：`v_retro = reflect(-v,n)` 两次反射抵消成「沿视线采环境」，本仓写作 `mix(v, n, r²)` + 复用同一个 split-sum `ab`；`retroreflectionTexture` 取 **`.r`**、binding 28、槽位 19。未做：开 HDR 探针 / 平面反射时 retro 这一份仍采解析天空 |
+| `KHR_materials_pbrSpecularGlossiness` | `specular_glossiness.frag` 的转换公式 | ✅ | **B2 已完成（2026-12-12）**：导入期把 SG 转 MR（纯 CPU，`gltf_spec_gloss.rs`），含 `diffuse × (1-max3(specular))` + 金属项 + 两张贴图合成；渲染侧一行未改 |
 | `KHR_materials_unlit` | 短路 | ✅ | — |
 
 ### 1.2 顶点 / 纹理属性
@@ -126,7 +126,7 @@
 |---|---|---|---|
 | **B0** | panic 兜底（basisu source 提升）+ 量化 POSITION/TEXCOORD/JOINTS/WEIGHTS/morph 自建解码 | 唯一会崩的路径，先止血。「加载失败」比「渲得不像」严重 | **已完成（2026-12-12）**：345 变体 **340 成功 / 5 失败（全是 meshopt）**，panic 0；R1 397 项逐字节一致（零迁移）+ 13 项新增 → `crates/r3e-asset/tests/gltf_compressed_import.rs`（3 条） |
 | **B1** ✅ | `KHR_materials_diffuse_transmission`（含两张贴图） | 5 模型、33+31 处贴图，比 COLOR_0/TEXCOORD_1 总量还大；算法三段（正面让位 / 背面辐照 / 背面 BtDF）**全部走变体注入** —— 常驻 fs 实测会让无关资产差 2 像素 1 LSB | `DiffuseTransmissionTest` 四图对照；R1 `410 → 384 逐字节一致 / 0 容差内 / 13 超差（全是 5 个带该扩展的模型）/ 13 新增`；零迁移靠「主文件零算法 + 变体注入」由构造保证；顺带修掉「双面 × 变体」误剔（3 模型 5 项，基线已选择性重冻）；详见 `glTF未接入能力清单` §A-5 |
-| **B2** 进行中 | `KHR_materials_retroreflection` + `pbrSpecularGlossiness`（导入期转换） | 各 1 模型，改动极小，先清干净 | **`pbrSpecularGlossiness` ✅（2026-12-12）**：导入期转 metal-rough + 两张贴图 CPU 合成，`SpecGlossVsMetalRough` 的 SG 与 MR 半边观感一致；R1 `410 → 382 一致 / 0 容差内 / 15 超差（13 漫透射 + 2 specGloss）/ 13 新增`，shader 零改动，详见 `glTF未接入能力清单` §A-6。**`retroreflection` 待做**：IBL 镜面项按 `reflect(-v,n)` 换采样方向再 mix，需要新槽位 + 变体注入 |
+| **B2** ✅ | `KHR_materials_retroreflection` + `pbrSpecularGlossiness`（导入期转换） | 各 1 模型，改动极小，先清干净 | **已完成（2026-12-12）**。① `pbrSpecularGlossiness`：导入期转 metal-rough + 两张贴图 CPU 合成（`gltf_spec_gloss.rs`，**shader 零改动**），`SpecGlossVsMetalRough` 的 SG 与 MR 半边字段级相等；② `retroreflection`：镜面 IBL 换采样方向再 `mix`（`.r` 通道强度图，仍走变体注入），`TrafficCone` 锥面反光圈生效；因子借 `pbr_extras7.y` 不涨 uniform，位宽第三次扩张（槽 20 / `VariantKey` 22 位 / binding 28）。R1 `410 → 380 逐字节一致 / 0 容差内 / 17 超差（13 漫透射 + 2 specGloss + 2 TrafficCone）/ 0 基线不可复现 / 13 新增`，详见 `glTF未接入能力清单` §A-6 / §A-7 |
 | **B3** | `COLOR_0` + `TEXCOORD_1`（`Vertex` 布局 + 逐槽 `texCoord`） | 结构性改动，牵连全管线；但一次改完 10+9 个模型 | `VertexColorTest` / `MultiUVTest` 对官方截图；全量零迁移 |
 | **B4** | `KHR_materials_scatter` 薄壁模式；体积模式（新增 SSS pass） | 薄壁只改材质项；体积要新 pass，拆两步 | 薄壁先验；体积用 `ScatteringSkull` / `ScatterTest` |
 | **B5** | 动画语义：`STEP` / `CUBICSPLINE` / pointer 全路径 | 影响 GIF 回归与 `AnimationPointerUVs` | GIF 逐帧比对；`CubeVisibility` 可见性动画 |

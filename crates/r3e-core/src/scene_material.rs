@@ -309,6 +309,7 @@ impl SceneMaterialDecl {
             // （它的 JSON 只声明基础五张图），所以恒为 None。
             ext_diffuse_transmission_texture: None,
             ext_diffuse_transmission_color_texture: None,
+            ext_retroreflection_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: self.uv_rotation,

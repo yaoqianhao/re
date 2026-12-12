@@ -120,6 +120,7 @@ pub(super) fn import_materials(
             ext_iridescence_thickness_texture: None,
             ext_diffuse_transmission_texture: None,
             ext_diffuse_transmission_color_texture: None,
+            ext_retroreflection_texture: None,
         };
 
         // glTF 的贴图槽位是显式字段（不像 FBX 靠槽名猜），逐个登记即可。
@@ -462,6 +463,20 @@ pub(super) fn import_materials(
             slot_transform_of_json(dt, "diffuseTransmissionTexture");
         info.slot_uv[r3e_core::UV_SLOT_DIFFUSE_TRANSMISSION_COLOR] =
             slot_transform_of_json(dt, "diffuseTransmissionColorTexture");
+        // B2：`KHR_materials_retroreflection` 的强度图。通道是 **.r**（与漫透射
+        // 强度图的 .a 不同）——`material_info.glsl:351` 写的是 `texture(...).r`。
+        let rr = material.extension_value("KHR_materials_retroreflection");
+        info.ext_retroreflection_texture = ext_texture_by_json(
+            document,
+            rr,
+            "retroreflectionTexture",
+            &mut textures,
+            &mut decoded,
+            buffers,
+            base_dir,
+        );
+        info.slot_uv[r3e_core::UV_SLOT_RETROREFLECTION] =
+            slot_transform_of_json(rr, "retroreflectionTexture");
         // AO 合并：register_texture 按 image_index 去重，ORM 合并图被两个槽位引用时
         // roughness 与 occlusion 会得到相同下标 → shader 可复用那次采样读 R 通道。
         info.ao_is_packed = match (info.roughness_texture, info.occlusion_texture) {

@@ -1843,6 +1843,12 @@
           "format": "float",
           "type": "number"
         },
+        "retroreflection": {
+          "default": 0.0,
+          "description": "KHR_materials_retroreflection：`retroreflectionFactor`（0..1，缺省 0）。\n\n反射方向与视线方向的关系被翻过来：普通镜面沿 `reflect(-v, n)` 采环境，\n回反射材料沿**接近视线**的方向采（光沿原路返回），于是迎面打光时整片发亮。\n与其它扩展不同，它没有单独的 uniform 组 —— `pbr_extras7` 里只有 x\n（薄膜厚度下界）有含义，y/z/w 一直空着，正好放这一个标量，\n`MaterialUniform` 因此不用再涨尺寸（涨一次要同步十几个布局断言）。",
+          "format": "float",
+          "type": "number"
+        },
         "sheen": {
           "default": 0.0,
           "description": "布料绒感强度 0..1。",

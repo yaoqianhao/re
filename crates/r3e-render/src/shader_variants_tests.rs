@@ -5,7 +5,7 @@
 use super::*;
 
 /// 全开扩展的 flags（14 个槽都挂图）。
-const ALL_EXT: [f32; 14] = [1.0; 14];
+const ALL_EXT: [f32; 15] = [1.0; 15];
 const ALL_BASE: BaseMapFlags = BaseMapFlags {
     normal: true,
     roughness: true,
@@ -19,22 +19,28 @@ fn base_shader_text_untouched() {
     assert!(BASE_SHADER.contains("var t_ext_transmission:"));
 }
 
-// ---- VariantKey（19-bit 完整变体）----
+// ---- VariantKey（22-bit 完整变体）----
 
 #[test]
-fn variant_key_bit_layout_is_twenty_bits() {
-    assert_eq!(VariantKey::NORMAL_MAP, 1 << 14);
-    assert_eq!(VariantKey::PLANAR, 1 << 18);
-    // B1：bit 19 是「漫透射 fs 算法」位，不占贴图槽，所以在 EXT_MASK 之外。
-    assert_eq!(VariantKey::DIFFUSE_TRANSMISSION_FS, 1 << 19);
-    assert_eq!(VariantKey::EXT_MASK, 0x3fff, "扩展贴图十四位必须连续");
-    assert_eq!(
-        VariantKey::EXT_MASK & VariantKey::DIFFUSE_TRANSMISSION_FS,
-        0,
-        "算法位不在扩展贴图掩码里（否则会被当成贴图槽）"
-    );
-    assert_eq!(VariantKey::ALL_BITS, 0xfffff, "二十位刚好占满");
-    // 十四个扩展位与 EXT_SLOTS 一一对应，且 binding 号连续 14..27。
+fn variant_key_bit_layout_is_twenty_two_bits() {
+    assert_eq!(VariantKey::NORMAL_MAP, 1 << 15);
+    assert_eq!(VariantKey::PLANAR, 1 << 19);
+    // B1 / B2：算法位（漫透射、回反射）不占贴图槽，在 EXT_MASK 之外。
+    assert_eq!(VariantKey::DIFFUSE_TRANSMISSION_FS, 1 << 20);
+    assert_eq!(VariantKey::RETROREFLECTION_FS, 1 << 21);
+    assert_eq!(VariantKey::EXT_MASK, 0x7fff, "扩展贴图十五位必须连续");
+    for fs_bit in [
+        VariantKey::DIFFUSE_TRANSMISSION_FS,
+        VariantKey::RETROREFLECTION_FS,
+    ] {
+        assert_eq!(
+            VariantKey::EXT_MASK & fs_bit,
+            0,
+            "算法位不在扩展贴图掩码里（否则会被当成贴图槽）"
+        );
+    }
+    assert_eq!(VariantKey::ALL_BITS, 0x3fffff, "二十二位刚好占满");
+    // 十五个扩展位与 EXT_SLOTS 一一对应，且 binding 号连续 14..28。
     for (i, (bit, binding, _)) in EXT_SLOTS.iter().enumerate() {
         assert_eq!(*bit, 1 << i, "第 {i} 个扩展位的 bit 号错了");
         assert_eq!(*binding, 14 + i as u32, "第 {i} 个扩展槽的 binding 号错了");
@@ -43,7 +49,7 @@ fn variant_key_bit_layout_is_twenty_bits() {
 
 #[test]
 fn variant_key_encodes_all_ext_bits() {
-    // 十四个扩展位全挂、无基础贴图：3 常驻 + 14 扩展 = 17 > 12，必须收敛。
+    // 十五个扩展位全挂、无基础贴图：3 常驻 + 15 扩展 = 18 > 12，必须收敛。
     let key = VariantKey::new(ALL_EXT, BaseMapFlags::default(), false);
     assert!(
         sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
@@ -55,12 +61,12 @@ fn variant_key_encodes_all_ext_bits() {
 
     // 全关 → 0。
     assert_eq!(
-        VariantKey::new([0.0; 14], BaseMapFlags::default(), false).bits(),
+        VariantKey::new([0.0; 15], BaseMapFlags::default(), false).bits(),
         0
     );
     // 只开 transmission：key 有该位但不需要变体（主 layout 已含 binding 14）。
     let one = |i: usize| {
-        let mut f = [0.0; 14];
+        let mut f = [0.0; 15];
         f[i] = 1.0;
         f
     };
@@ -281,7 +287,7 @@ fn raw_keys_can_exceed_budget_but_construction_converges() {
     );
     // 而任何经 `new()` 收敛的 key 都必须合法。
     for bits in 0u32..0x80000 {
-        let flags: [f32; 14] =
+        let flags: [f32; 15] =
             std::array::from_fn(|i| if bits & (1 << i) != 0 { 1.0 } else { 0.0 });
         let base = BaseMapFlags {
             normal: bits & VariantKey::NORMAL_MAP != 0,
@@ -301,7 +307,7 @@ fn raw_keys_can_exceed_budget_but_construction_converges() {
 fn variant_constructed_keys_always_fit_budget() {
     // 真正会被构造的 key 都经 `VariantKey::new` 收敛，必须全部合法。
     for bits in 0u32..0x80000 {
-        let flags: [f32; 14] =
+        let flags: [f32; 15] =
             std::array::from_fn(|i| if bits & (1 << i) != 0 { 1.0 } else { 0.0 });
         let base = BaseMapFlags {
             normal: bits & VariantKey::NORMAL_MAP != 0,
@@ -332,7 +338,7 @@ fn diffuse_transmission_algorithms_live_only_in_the_variant() {
         );
     }
     // 只有「因子 > 0」的变体才注入三处。
-    let key = VariantKey::new([0.0; 14], BaseMapFlags::default(), false)
+    let key = VariantKey::new([0.0; 15], BaseMapFlags::default(), false)
         .with_diffuse_transmission_fs(true);
     assert!(key.needs_variant(), "漫透射必须走变体路径");
     let src = generate_variant(key);
@@ -349,6 +355,69 @@ fn diffuse_transmission_algorithms_live_only_in_the_variant() {
     let off = generate_variant(VariantKey(0));
     assert!(!off.contains("dt_btdf"));
     assert!(!off.contains("env_irradiance(-n)"));
+}
+
+#[test]
+fn retroreflection_appears_only_in_the_factor_variant() {
+    // 主文件里只有一条锚点（`let rr_mix = ...pbr_extras7.y;`），naga 整段消掉。
+    for needle in [
+        "rr_tex",
+        "retro_dir",
+        "retro_spec",
+        "t_ext_retroreflection",
+        "env_radiance(retro",
+    ] {
+        assert!(
+            !BASE_SHADER.contains(needle),
+            "主 shader 里不该出现 {needle:?} —— 那会漂移无关资产"
+        );
+    }
+
+    // 只置算法位、不挂图：强度就是因子本身，镜面 IBL 换采样方向再 mix。
+    let key =
+        VariantKey::new([0.0; 15], BaseMapFlags::default(), false).with_retroreflection_fs(true);
+    assert!(key.needs_variant(), "回反射必须走变体路径");
+    let src = generate_variant(key);
+    assert!(src.contains("let retro_dir = mix(v, n, roughness * roughness);"));
+    assert!(
+        src.contains("let retro_spec = env_radiance(retro_dir, roughness) * (f0 * ab.x + ab.y);")
+    );
+    assert!(src.contains("specular_ibl = mix(specular_ibl, retro_spec, rr_mix);"));
+    // 门控留在片段里，因子 0 的路径仍是一分钱不算。
+    assert!(src.contains("if rr_mix > 0.0 {"));
+    // 不挂图时不该白采样一次。
+    assert!(!src.contains("rr_tex"));
+
+    // 挂了强度图：锚点被改写成「因子 × .r」。
+    let with_map = VariantKey::new(
+        {
+            let mut f = [0.0; 15];
+            f[14] = 1.0;
+            f
+        },
+        BaseMapFlags::default(),
+        false,
+    )
+    .with_retroreflection_fs(true);
+    let mapped = generate_variant(with_map);
+    assert!(
+        mapped.contains("let rr_tex = textureSample(t_ext_retroreflection, s_base_color,"),
+        "强度图必须真的被采样"
+    );
+    assert!(
+        mapped.contains(").r;"),
+        "通道必须是 .r —— 漫透射强度图用的是 .a，别串了"
+    );
+    assert!(
+        mapped.contains("let rr_mix = clamp(u_material.pbr_extras7.y * rr_tex, 0.0, 1.0);"),
+        "因子必须乘上图值"
+    );
+    assert!(mapped.contains("@group(1) @binding(28)\nvar t_ext_retroreflection: texture_2d<f32>;"));
+
+    // 位不置时一个字都不加（零迁移：不含该扩展的资产拿到的源码与接入前相同）。
+    let off = generate_variant(VariantKey(0));
+    assert!(!off.contains("retro_"));
+    assert!(!off.contains("rr_mix = clamp"));
 }
 
 #[test]

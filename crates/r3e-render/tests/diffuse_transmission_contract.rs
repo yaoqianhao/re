@@ -193,7 +193,7 @@ fn variant_slots_point_at_two_new_bindings() {
         "漫透射颜色图应占 binding 27"
     );
     // 新位必须进扩展掩码，否则 `needs_variant` 不会为它们建变体。
-    assert!(VARIANTS.contains("EXT_MASK: u32 = 0x3fff"));
+    assert!(VARIANTS.contains("EXT_MASK: u32 = 0x7fff"));
     assert!(VARIANTS.contains("DIFFUSE_TRANSMISSION: u32 = 1 << 12"));
     assert!(VARIANTS.contains("DIFFUSE_TRANSMISSION_COLOR: u32 = 1 << 13"));
 }

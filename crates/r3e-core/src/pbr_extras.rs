@@ -79,6 +79,14 @@ pub struct PbrExtras {
     /// KHR_materials_diffuse_transmission：`diffuseTransmissionColorFactor`（线性 RGB，
     /// 缺省白）。漫透射光被介质染成的颜色 —— 只调制透射项，不影响正面漫反射。
     pub diffuse_transmission_color: [f32; 3],
+    /// KHR_materials_retroreflection：`retroreflectionFactor`（0..1，缺省 0）。
+    ///
+    /// 反射方向与视线方向的关系被翻过来：普通镜面沿 `reflect(-v, n)` 采环境，
+    /// 回反射材料沿**接近视线**的方向采（光沿原路返回），于是迎面打光时整片发亮。
+    /// 与其它扩展不同，它没有单独的 uniform 组 —— `pbr_extras7` 里只有 x
+    /// （薄膜厚度下界）有含义，y/z/w 一直空着，正好放这一个标量，
+    /// `MaterialUniform` 因此不用再涨尺寸（涨一次要同步十几个布局断言）。
+    pub retroreflection: f32,
 }
 impl Default for PbrExtras {
     fn default() -> Self {
@@ -105,6 +113,7 @@ impl Default for PbrExtras {
             iridescence_thickness_min: 100.0,
             diffuse_transmission: 0.0,
             diffuse_transmission_color: [1.0, 1.0, 1.0],
+            retroreflection: 0.0,
         }
     }
 }
@@ -120,6 +129,7 @@ impl PbrExtras {
             && self.specular_factor <= 1.0
             && self.iridescence <= 0.0
             && self.diffuse_transmission <= 0.0
+            && self.retroreflection <= 0.0
     }
     pub fn pack(&self) -> PbrExtrasPacked {
         let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
@@ -164,7 +174,13 @@ impl PbrExtras {
                 c(self.iridescence_thickness, 0., 1e4),
                 0.0,
             ],
-            [c(self.iridescence_thickness_min, 0., 1e4), 0.0, 0.0, 0.0],
+            [
+                // y = 回反射强度（KHR_materials_retroreflection）。z / w 仍空。
+                c(self.iridescence_thickness_min, 0., 1e4),
+                c(self.retroreflection, 0., 1.),
+                0.0,
+                0.0,
+            ],
             [
                 // 漫透射：x = factor，yzw = 颜色因子。缺省 (0, 1, 1, 1)
                 // → 不参与混合，旧资产逐像素一致。

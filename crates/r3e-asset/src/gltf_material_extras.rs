@@ -20,6 +20,12 @@ pub(crate) fn apply_phase_b_extras(material: &gltf::Material<'_>, e: &mut PbrExt
             e.emissive_strength = v.max(0.0);
         }
     }
+    // B2：回反射强度。缺省 0 = 关闭；与其它扩展一样只在存在时覆盖。
+    if let Some(rr) = material.extension_value("KHR_materials_retroreflection") {
+        if let Some(v) = num(Some(rr), "retroreflectionFactor") {
+            e.retroreflection = v.clamp(0.0, 1.0);
+        }
+    }
     if let Some(an) = material.extension_value("KHR_materials_anisotropy") {
         if let Some(v) = num(Some(an), "anisotropyRotation") {
             e.anisotropy_rotation = v;

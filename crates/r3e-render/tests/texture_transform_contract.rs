@@ -12,7 +12,7 @@ const SHADER: &str = include_str!("../src/shader.wgsl");
 
 #[test]
 fn uniform_layout_keeps_hot_write_offsets() {
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1168);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1200);
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, channels),
         112,

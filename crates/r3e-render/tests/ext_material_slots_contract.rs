@@ -19,8 +19,8 @@ const LAYOUT_RS: &str = include_str!("../src/renderer/material_layout.rs");
 const VARIANTS_RS: &str = include_str!("../src/shader_variants.rs");
 
 /// 扩展贴图槽数（= 四组挂载标志的前 14 个分量 = `EXT_SLOTS` 长度）。
-const EXT_SLOTS: u32 = 14;
-/// 扩展贴图槽的 binding 起始号（14..=27）。
+const EXT_SLOTS: u32 = 15;
+/// 扩展贴图槽的 binding 起始号（14..=28）。
 const FIRST_EXT_BINDING: u32 = 14;
 
 #[test]
@@ -50,8 +50,8 @@ fn uniform_layout_appends_ext_flags_before_tex_uv() {
         560,
         "tex_uv 必须留在末尾"
     );
-    // 560 + 19 槽 × 2 × 16 字节 = 1168。
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1168);
+    // 560 + 19 槽 × 2 × 16 字节 = 1200。
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1200);
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn shader_struct_has_four_flag_groups_and_38_uv_slots() {
     assert!(SHADER.contains("ext_map_flags4: vec4<f32>,"));
     assert!(SHADER.contains("diffuse_transmission: vec4<f32>,"));
     assert!(
-        SHADER.contains("tex_uv: array<vec4<f32>, 38>,"),
+        SHADER.contains("tex_uv: array<vec4<f32>, 40>,"),
         "19 个槽位 × 2 个 vec4"
     );
     // 薄膜厚度下界必须与 pbr_extras6 分开带（mix 的两端）。
@@ -113,7 +113,7 @@ fn layout_covers_every_ext_binding() {
 
 #[test]
 fn variant_ext_slots_are_contiguous_bindings() {
-    // 变体生成器的 (bit, binding, name) 表：binding 必须从 14 连续排到 27，
+    // 变体生成器的 (bit, binding, name) 表：binding 必须从 14 连续排到 28，
     // 且每个都出现在 bind group 与 layout 覆盖范围内。
     // rustfmt 会把长条目拆成多行，比较时把空白全去掉。
     let compact: String = VARIANTS_RS.split_whitespace().collect();
@@ -132,6 +132,7 @@ fn variant_ext_slots_are_contiguous_bindings() {
         "CLEARCOAT_NORMAL",
         "DIFFUSE_TRANSMISSION",
         "DIFFUSE_TRANSMISSION_COLOR",
+        "RETROREFLECTION",
     ];
     assert_eq!(slots.len() as u32, EXT_SLOTS);
     for (i, bit_name) in slots.iter().enumerate() {
@@ -146,11 +147,12 @@ fn variant_ext_slots_are_contiguous_bindings() {
 
 #[test]
 fn ext_flag_bit_order_matches_uniform_groups() {
-    // 十二个扩展 bit 与 uniform 的三组标志必须同序：
-    // flags.xyzw = 0..3、flags2.xyzw = 4..7、flags3.xyzw = 8..11。
+    // 十五个扩展 bit 与 uniform 的四组标志必须同序：
+    // flags.xyzw = 0..3、flags2.xyzw = 4..7、flags3.xyzw = 8..11，
+    // flags4.xyz = 12..14。
     // 抓 material.rs 里组装 ext_flags 的那段，检查下标顺序。
     let idx = MATERIAL_RS
-        .find("let ext_flags: [f32; 14] = [")
+        .find("let ext_flags: [f32; 15] = [")
         .expect("找不到 ext_flags 组装");
     // 按字符取窗口：源码含中文注释，按字节切会切在多字节字符中间。
     let tail: String = MATERIAL_RS[idx..].chars().take(1000).collect();
@@ -169,6 +171,7 @@ fn ext_flag_bit_order_matches_uniform_groups() {
         "ext_cc_n_flag",
         "ext_dt_flag",
         "ext_dt_col_flag",
+        "ext_rr_flag",
     ];
     assert_eq!(order.len() as u32, EXT_SLOTS);
     let mut cursor = 0;
@@ -187,24 +190,29 @@ fn ext_flag_bit_order_matches_uniform_groups() {
         tail3.contains("ext_flags[10]") && tail3.contains("ext_flags[11]"),
         "flags3.zw 必须接 clearcoatRoughness / clearcoatNormal：{tail3}"
     );
-    // 第四组：xy 接漫透射的两张图，zw 保持 0（还没用到，留 0 才不会误采样）。
+    // 第四组：xy 接漫透射的两张图，z 接回反射强度图，w 仍留 0。
     let group4 = MATERIAL_RS
         .find("let ext_map_flags4 = ")
         .expect("找不到 flags4 组装");
     let tail4: String = MATERIAL_RS[group4..].chars().take(200).collect();
     assert!(
-        tail4.contains("ext_flags[12]") && tail4.contains("ext_flags[13]"),
-        "flags4.xy 必须接 diffuseTransmission 两张图：{tail4}"
+        tail4.contains("ext_flags[12]")
+            && tail4.contains("ext_flags[13]")
+            && tail4.contains("ext_flags[14]"),
+        "flags4.xyz 必须接 diffuseTransmission 两张图与 retroreflection：{tail4}"
     );
 }
 
 #[test]
-fn shader_variant_key_is_nineteen_bits() {
-    // 14 扩展 + 4 基础 + planar = 19 位，u32 才装得下；Debug 位宽也要对上。
+fn shader_variant_key_is_twenty_two_bits() {
+    // 15 扩展 + 4 基础 + planar + 2 个算法位 = 22 位，u32 才装得下；
+    // Debug 位宽也要对上（`{:022b}`）。
     assert!(
-        VARIANTS_RS.contains("EXT_MASK: u32 = 0x3fff"),
-        "扩展十四位的掩码"
+        VARIANTS_RS.contains("EXT_MASK: u32 = 0x7fff"),
+        "扩展十五位的掩码"
     );
-    assert!(VARIANTS_RS.contains("PLANAR: u32 = 1 << 18"));
+    assert!(VARIANTS_RS.contains("PLANAR: u32 = 1 << 19"));
+    assert!(VARIANTS_RS.contains("DIFFUSE_TRANSMISSION_FS: u32 = 1 << 20"));
+    assert!(VARIANTS_RS.contains("RETROREFLECTION_FS: u32 = 1 << 21"));
     assert!(VARIANTS_RS.contains("struct VariantKey(u32)"));
 }

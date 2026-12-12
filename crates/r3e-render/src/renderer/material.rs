@@ -459,13 +459,23 @@ impl MaterialCache {
             TextureColorSpace::Srgb,
             self.white.clone(),
         );
-        // 扩展贴图挂载标志：12 个槽位按 VariantKey 的 bit 序排列
+        // B2：`KHR_materials_retroreflection` 的强度图。`.r` 通道，线性数据图。
+        let (ext_rr_view, ext_rr_flag) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.ext_retroreflection_texture,
+            library,
+            TextureColorSpace::Linear,
+            self.white.clone(),
+        );
+        // 扩展贴图挂载标志：15 个槽位按 VariantKey 的 bit 序排列
         // （0..3 = transmission/thickness/anisotropy/clearcoat，
         //  4..7 = specular/specularColor/sheenColor/sheenRoughness，
-        //  8..11 = iridescence/iridescenceThickness/clearcoatRoughness/clearcoatNormal）。
+        //  8..11 = iridescence/iridescenceThickness/clearcoatRoughness/clearcoatNormal，
+        //  12..14 = diffuseTransmission/diffuseTransmissionColor/retroreflection）。
         // 着色器只认它来决定是否采样，所以「没图」必须写 0（否则会去采样我们垫的白图）。
         let f = |b: bool| if b { 1.0_f32 } else { 0.0 };
-        let ext_flags: [f32; 14] = [
+        let ext_flags: [f32; 15] = [
             f(ext_trans_flag),
             f(ext_thick_flag),
             f(ext_aniso_flag),
@@ -480,11 +490,12 @@ impl MaterialCache {
             f(ext_cc_n_flag),
             f(ext_dt_flag),
             f(ext_dt_col_flag),
+            f(ext_rr_flag),
         ];
         let ext_map_flags = [ext_flags[0], ext_flags[1], ext_flags[2], ext_flags[3]];
         let ext_map_flags2 = [ext_flags[4], ext_flags[5], ext_flags[6], ext_flags[7]];
         let ext_map_flags3 = [ext_flags[8], ext_flags[9], ext_flags[10], ext_flags[11]];
-        let ext_map_flags4 = [ext_flags[12], ext_flags[13], 0.0, 0.0];
+        let ext_map_flags4 = [ext_flags[12], ext_flags[13], ext_flags[14], 0.0];
         // 变体 key：只有扩展贴图真的挂上才建变体；无扩展走主 layout（零迁移）。
         let variant_key = crate::shader_variants::VariantKey::new(
             ext_flags,
@@ -504,6 +515,12 @@ impl MaterialCache {
             .unwrap_or(data.pbr_extras.diffuse_transmission)
             > 0.0;
         let variant_key = variant_key.with_diffuse_transmission_fs(dt_fs);
+        // B2：回反射的 fs 算法位，判据同样是「因子 > 0」，与贴图槽位无关。
+        let rr_fs = scene_material
+            .map(|m| m.pbr_extras().6[1])
+            .unwrap_or(data.pbr_extras.retroreflection)
+            > 0.0;
+        let variant_key = variant_key.with_retroreflection_fs(rr_fs);
         let is_variant = variant_key.needs_variant();
         let maps = PbrMapFlags {
             normal: normal_map,
@@ -675,6 +692,7 @@ impl MaterialCache {
             tex_entry(25, &ext_cc_n_view),
             tex_entry(26, &ext_dt_view),
             tex_entry(27, &ext_dt_col_view),
+            tex_entry(28, &ext_rr_view),
         ];
         // 只保留该变体 layout 声明的 binding（无扩展时 active_bindings=0..=14，
         // 15/16/17 被过滤掉，行为与改造前完全一致）。

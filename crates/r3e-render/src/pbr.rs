@@ -722,6 +722,7 @@ impl SceneMaterialKey {
             ext_clearcoat_normal_texture: None,
             ext_diffuse_transmission_texture: None,
             ext_diffuse_transmission_color_texture: None,
+            ext_retroreflection_texture: None,
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,
@@ -735,8 +736,7 @@ impl SceneMaterialKey {
             // 场景材质表第三槽固定为 metallicRoughness：挂了图就按合并图解释。
             roughness_is_packed: self.textures[2].is_some(),
             occlusion_texture: slot(self.textures[3]),
-            // AO 合并是路径相等的纯函数；键里已有 textures[2]/[3]，合并与独立
-            // 本就是不同的键，无需额外字段，这里按同一口径推导即可。
+            // AO 合并是路径相等的纯函数；键里已有 textures[2]/[3] —— 合并与独立本就不同键，无需额外字段。
             ao_is_packed: match (self.textures[2], self.textures[3]) {
                 (Some(mr), Some(ao)) => mr == ao,
                 _ => false,
