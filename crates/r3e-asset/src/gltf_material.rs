@@ -474,9 +474,41 @@ pub(super) fn import_materials(
         if matches!(material.alpha_mode(), gltf::material::AlphaMode::Mask) {
             info.alpha_cutoff = material.alpha_cutoff().unwrap_or(0.5).clamp(0.0, 1.0);
         }
+        // B2：`KHR_materials_pbrSpecularGlossiness` 在导入期转成 metal-rough。
+        // 必须放在最后：它会**覆盖** base_color / metallic / roughness 与
+        // base_color_texture / roughness_texture，而上面那些槽位是按
+        // `pbrMetallicRoughness` 登记的 —— 双写时规范要求以 SG 为准。
+        super::gltf_spec_gloss::apply(
+            &mut info,
+            &material,
+            document,
+            &mut textures,
+            buffers,
+            base_dir,
+        );
         materials.push(info);
     }
     (materials, textures)
+}
+
+/// B2：`gltf_spec_gloss` 的贴图登记入口。
+///
+/// 与 [`register_texture`] 只差去重方式：那边靠 `decoded`（本次导入内的
+/// `image_index → 贴图下标` 表），而兄弟模块拿不到那张表，改成在 `textures`
+/// 里按 `element_id` 线性查重。两者等价 —— `register_texture` 写进去的
+/// `element_id` 就是 image 下标，同一 image 在表里最多一条。
+pub(super) fn register_texture_for_spec_gloss(
+    textures: &mut Vec<TextureInfo>,
+    texture: gltf::texture::Texture<'_>,
+    buffers: &[Vec<u8>],
+    base_dir: &Path,
+) -> Option<u32> {
+    let image_index = texture.source().index() as u32;
+    if let Some(existing) = textures.iter().find(|t| t.element_id == image_index) {
+        return Some(existing.index);
+    }
+    let mut local = HashMap::new();
+    register_texture(textures, &mut local, Some(texture), buffers, base_dir)
 }
 
 /// 把一张 glTF 贴图登记进扁平表（已登记过则复用下标），解码失败返回 `None`。

@@ -786,6 +786,10 @@ use gltf_anim::import_animations;
 #[path = "gltf_material.rs"]
 mod gltf_material;
 use gltf_material::import_materials;
+// B2：`KHR_materials_pbrSpecularGlossiness` 导入期转换（与 `gltf_material` 同级，
+// 因为它要复用那边的贴图解码与登记）。
+#[path = "gltf_spec_gloss.rs"]
+mod gltf_spec_gloss;
 
 #[path = "gltf_glb.rs"]
 mod gltf_glb;

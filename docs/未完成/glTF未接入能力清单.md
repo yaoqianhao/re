@@ -346,8 +346,8 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~`KHR_materials_diffuse_transmission`~~ | 9 | 5 | 0 | **已完成（B1，2026-12-12）**：漫反射按 factor 换成背光侧辐照 + 背面 BtDF，两张图各占独立槽位。5 个模型（`DiffuseTransmissionPlant` / `Teacup` / `Test` / `MandarinOrange` / `AnimationPointerUVs`）的透光观感随之生效，详见 §A-5 | `pbr_extras.rs` + `gltf_material*.rs` + `shader.wgsl` + `shader_variants.rs` |
 | `KHR_materials_scatter` | 8 | 4 | 0 | 次表面散射（蜡、皮肤、大理石）无 | 全仓 0 命中 |
 | `KHR_node_visibility` | 6 | 3 | 2 | 节点级显隐不生效；**`CubeVisibility` / `LightVisibility` 把它写进 required**，被隐藏的节点照样渲染（详见 §A-3） | 全仓 0 命中 |
-| `KHR_materials_retroreflection` | 2 | 1 | 0 | 反光材料（路标、反光条）无 | 仅 `shader.wgsl:1106` 一句注释提到 Disney/Burley 漫反射的 retroreflection（`grep retroreflection` 可定位），与扩展无关 |
-| `KHR_materials_pbrSpecularGlossiness` | 2 | 1 | 1 | **材质错**（已废弃扩展，但仍被写进 required） | 全仓 0 命中 |
+| `KHR_materials_retroreflection` | 2 | 1 | 0 | 反光材料（路标、反光条）无 | 仅 `shader.wgsl:1106` 一句注释提到 Disney/Burley 漫反射的 retroreflection（`grep retroreflection` 可定位），与扩展无关；B2 处理中 |
+| ~~`KHR_materials_pbrSpecularGlossiness`~~ | 2 | 1 | 1 | **已完成（B2，2026-12-12）**：导入期转成 metal-rough（含两张贴图 CPU 合成），`SpecGlossVsMetalRough` 的 SG 半边不再渲染成白瓶，详见 §A-6 | `gltf_spec_gloss.rs` |
 | `KHR_meshopt_compression` | 4 | 3 | 3 | 该 5 个 meshopt 变体全部加载失败（§A-2）；**注意规范名就只有 `KHR_` 与 `EXT_` 两种前缀、语义相同** | 无 meshopt 依赖 |
 | `EXT_meshopt_compression` | 2 | 2 | 2 | 同上（`BrainStem` / `DragonAttenuation` 各有一个 `glTF-Meshopt-EXT/` 变体） | 无 meshopt 依赖 |
 | `KHR_texture_basisu` | 7 | 6 | 6 | **能加载，但贴图全缺**（批 0 起）：`source` 已提升到标准字段，KTX2 码流 `image` crate 解不了 → 几何完整、纹理缺失。旧版本写作「样本外」，是把「样本里没有」当成了「可以不看」。真解压见 B7 | 无 ktx2 依赖 |
@@ -552,6 +552,74 @@ R1 全量复验（`runs/20261212-131217`，双面修复 + 基线重冻后）：
 `KHR_materials_volume` 的厚度衰减耦合。参考实现按「模型缩放在三轴的模长平均」算等效厚度，
 本仓 fs 里没有模型缩放这个量；样本里也没有 volume + diffuseTransmission 的组合，
 先不猜这条公式，写在这里避免下次被当成已完成。
+
+## A-6. B2：`KHR_materials_pbrSpecularGlossiness` 导入期转换（2026-12-12）
+
+### 为什么是「导入期转换」而不是「shader 里跑两套 BRDF」
+
+`glTF-Sample-Renderer` 是**原生**支持：它在 `pbr.frag` 里留了
+`MATERIAL_SPECULARGLOSSINESS` 分支，自己算一套 specular-glossiness 光照。
+本仓不这么做 —— 全样本只有 `SpecGlossVsMetalRough` 用这个（已归档的）扩展，
+为它养第二套 BRDF 要新增槽位、变体、分支，收益不成比例。
+
+转换式（Khronos 规范线性空间，`0.04` 是介电 F0 基准）：
+
+| 量 | 公式 | 说明 |
+|---|---|---|
+| `cdiff` | `diffuse.rgb * (1 - max3(specular))` | 漫反射让位给镜面 |
+| `metallic` | `clamp((max3(specular) - 0.04) / 0.96, 0, 1)` | **不能省**：`specular = 1` 的纯金属 diffuse 本来就是 0，只扣不让会把光全丢掉 → 转成纯黑 |
+| `baseColor` | `cdiff + specular * metallic` | 金属那部分靠 baseColor 承载 F0 |
+| `roughness` | `clamp(1 - glossiness, 0.04, 1.0)` | `α = (1-glossiness)²` 与 `α = roughness²` 同构；0.04 下限与 Khronos 示例的 `clamp` 一致 |
+
+**踩过的坑**：第一版只写了 `cdiff`，漏了 `metallic`/`baseColor` 那一半。
+R1 里瓶子从「白色」变成「纯黑」—— 因为 specular 图里瓶身接近白、
+`1 - 1 = 0`，而真实语义是「金属，baseColor 取 specular」。补上金属项后
+SG 半边与 MR 对照组观感一致。
+
+### 贴图合成
+
+`diffuseTexture` 与 `specularGlossinessTexture` 是两张独立的图，而 metal-rough
+要的是「RGB=baseColor / A=alpha」与「G=roughness / B=metallic」两张合成图。
+逐像素在 CPU 上算，结果塞进 `TextureInfo::image` —— 渲染侧照旧走
+`MeshProvider::texture` 取图，**取图路径一行不改**。
+
+- 合成图 `has_file = false`、`filename = "<synthesized …>"`，便于 dump 时一眼认出；
+- `element_id` 用 `u32::MAX` 哨兵（真贴图是 image 下标）；
+- `baseColor` 图走 sRGB 编解码，`metallicRoughness` 图是线性数据（不编码）；
+- 合成后标量 factor 必须回到 `1.0`（glTF 规定 `metallic = factor * tex.b`），
+  否则会乘两次。
+
+### 落点
+
+- 新增 `crates/r3e-asset/src/gltf_spec_gloss.rs`（约 280 行）
+- `gltf_material.rs`：`import_materials` 末尾调用 `apply()`（放在最后 —— 它会覆盖
+  `base_color` / `metallic` / `roughness` / `base_color_texture` / `roughness_texture`，
+  双写时规范要求以 SG 为准）；新增 `register_texture_for_spec_gloss`
+- `gltf_import.rs`：`#[path] mod gltf_spec_gloss`
+- **`r3e-render` / `shader.wgsl` 一行未改** —— 这正是选导入期转换的收益
+
+### 验收
+
+- `crates/r3e-asset/tests/gltf_spec_gloss_import.rs`：4 条
+  - `spec_gloss_label_matches_its_metal_rough_twin`：SG 标签与美术手工配的 MR
+    标签**逐字段相等**（这是模型自带的对照组，比肉眼看像素硬得多）
+  - `bottle_textures_are_synthesized_into_two_new_images`：两张合成图、
+    尺寸随 diffuse、`has_file=false`、factor 回中性
+  - `roughness_comes_from_the_alpha_channel_of_the_spec_gloss_texture`：
+    粗糙度来自 SG 图 **A 通道**，金属度来自 `max3(RGB)` 的映射（逐像素核算）
+  - `assets_without_the_extension_keep_their_metal_rough_values`：零迁移锚点
+- R1（`runs/20261212-134616`）：`410 → 382 逐字节一致 / 0 容差内 / 15 超差 /
+  13 新增`。15 项超差 = 13 项 B1 漫透射 + **2 项 `SpecGlossVsMetalRough`**
+  （glTF / glTF-Binary，各 39.3k 坏点）。除这 7 个模型外**全部逐字节一致** ——
+  纯 asset 层改动，零 shader 迁移由构造成立。
+
+### 未做（样本无此组合）
+
+- 把 `specular` 偏离 0.04 的色相（RGB 三通道 vs 单个 metallic 标量）转成
+  `KHR_materials_specular` 补偿 —— 转换必然有损，这是它的上界；
+- `diffuseTexture` 缺 A 通道时的 alphaMode 推断（样本两张图都带 A=255）。
+
+---
 
 ## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
 
