@@ -1,0 +1,187 @@
+//! B 阶段扩展的**变体注入片段**（漫透射 / 回反射 / 顶点色 / 第二套 UV）。
+//!
+//! 为什么单独一个文件：每个扩展的注入都是「一段带长注释的字符串替换」，
+//! 堆在 `shader_variants.rs` 里会把那个文件推过 800 行门禁。这里的函数
+//! 只做纯文本变换（输入源码 → 输出源码），不认识 pipeline / layout，
+//! 所以拆出去不会有任何耦合成本。
+//!
+//! 共同约定：**主 shader 里一行算法都不留**。每个函数都先判自己的位，
+//! 位不置时原样返回 —— 不含该扩展的资产拿到的源码与接入前逐字节相同。
+
+use super::VariantKey;
+
+/// 把 `KHR_materials_diffuse_transmission` 的三段算法注入变体源码。
+///
+/// 三处落点与 `glTF-Sample-Renderer` 一一对应：
+///
+/// 1. `pbr.frag:522-535` 正面让位 —— `l_diffuse ×= (1 - factor)`；
+/// 2. `pbr.frag:369-377` IBL —— `mix(irr(n)·albedo, irr(-n)·colorFactor, factor)`；
+/// 3. `pbr.frag:522-535` 直接光的背面 BtDF，再按 `pbr.frag:637-644` 与
+///    镜面透射互斥（同挂时镜面优先，漫透射乘 `1 - transmissionFactor`）。
+///
+/// 为什么不在主文件里写成 `if dt_factor > 0.0`：fs 里多出一段算术，驱动的
+/// 指令重排会让**不含该扩展**的资产也出现 1 LSB 差（实测 2/921600 像素），
+/// 破坏「默认像素零迁移」。变体路径下主文件逐字节不动，这个保证由构造成立。
+pub(super) fn diffuse_transmission(src: &str, key: VariantKey) -> String {
+    if !key.has(VariantKey::DIFFUSE_TRANSMISSION_FS) {
+        return src.to_string();
+    }
+    let mut s = src.to_string();
+    // 1) 正面漫反射让位。放在 sheen 累加之前 —— sheen 是独立的叶，不该被透射吃掉。
+    s = s.replace(
+        "    var diffuse = kd * albedo / PI;\n",
+        "    var diffuse = kd * albedo / PI;\n    \
+         // 正面漫反射按 (1 - factor) 让出一部分能量给背面（`pbr.frag:523`）。\n    \
+         diffuse = diffuse * (1.0 - clamp(dt_factor, 0.0, 1.0));\n",
+    );
+    // 2) IBL：正面辐照换成背面辐照，再按 factor 混合。
+    //    背面辐照是解析 SH（`env_irradiance`），没有额外采样。
+    s = s.replace(
+        "        let diffuse_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;\n",
+        "        // 参考实现取 `getDiffuseLight(-n) * colorFactor`，本仓的漫反射项比它\n        \
+         // 多乘 `(1 - metallic) / PI`（能量归一），透射项按同一形式写才同量纲。\n        \
+         let front_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;\n        \
+         let dt_ibl = dt_color * (1.0 - metallic) * env_irradiance(-n) * diffuse_shape / PI;\n        \
+         let diffuse_ibl = mix(front_ibl, dt_ibl, clamp(dt_factor, 0.0, 1.0));\n",
+    );
+    // 3) 直接光的背面 BtDF。`-n` 就是「光穿过表面」的方向，写成 `n` 会
+    //    变成和正面漫反射同向，物理上等于什么都没做。
+    s = s.replace(
+        "    let lit = (diffuse + specular) * radiance * ndl * shadow\n",
+        "    // 光从背面来时（`dot(n, l) < 0`）主漫反射已经是 0，只能靠 BtDF 透过来。\n    \
+         var dt_btdf = vec3<f32>(0.0);\n    \
+         if dt_factor > 0.0 {\n        \
+         let back_ndl = clamp(dot(-n, l), 0.0, 1.0);\n        \
+         // 参考实现：`lightIntensity * diffuseNdotL * BRDF_lambertian(colorFactor)`。\n        \
+         // 阴影项参考实现没有（它没有阴影系统），本仓统一让直接光受影。\n        \
+         let btdf = kd * dt_color / PI * radiance * back_ndl * shadow;\n        \
+         // 镜面透射优先：两者同挂时漫透射乘 (1 - transmissionFactor)。\n        \
+         let dt_scale = clamp(dt_factor, 0.0, 1.0) * (1.0 - transmission_strength);\n        \
+         // 透射光从正面射出，受**正面透射率**约束而不是反射菲涅尔\n        \
+         // （`pbr.frag:630-635`）：正对背光时反射菲涅尔趋近 1，会把透射抹成 0。\n        \
+         let transmittance = vec3<f32>(1.0) - fresnel_schlick(ndv, dielectric_f0);\n        \
+         dt_btdf = btdf * dt_scale * transmittance;\n    \
+         }\n\n    \
+         let lit = (diffuse + specular) * radiance * ndl * shadow + dt_btdf\n",
+    );
+    s
+}
+
+/// 把 `KHR_materials_retroreflection` 的 IBL 替换注入变体源码。
+///
+/// 参考实现（`pbr.frag:423-443`）只动**镜面 IBL**，不动直接光：
+///
+/// ```glsl
+/// vec3 v_retro = normalize(reflect(-v, n));            // = 本仓的 reflect_dir
+/// vec3 f_specular_retro = getIBLRadianceGGX(n, v_retro, perceptualRoughness);
+/// f_metal_brdf_ibl = mix(f_metal_brdf_ibl, f_metal_brdf_retro, factor);
+/// f_dielectric_brdf_ibl = mix(f_dielectric_brdf_ibl, f_dielectric_brdf_retro, factor);
+/// ```
+///
+/// `getIBLRadianceGGX(n, v_retro, ·)` 内部再取 `reflect(-v_retro, n)`，两次反射
+/// 正好抵消回 `v` —— 也就是「沿视线方向采环境」，物理语义是光沿原路返回。
+/// 本仓的等价写法：把插值方向换成 `mix(v, n, r²)`（粗糙度拉向法线的做法与
+/// 正面一致），再用同一个 split-sum 系数 `ab`（`v → v_retro` 下 n·v 不变，
+/// 这是参考实现注释里点明的前提）。
+pub(super) fn retroreflection(src: &str, key: VariantKey) -> String {
+    if !key.has(VariantKey::RETROREFLECTION_FS) {
+        return src.to_string();
+    }
+    let mut s = src.to_string();
+    s = s.replace(
+        "        var specular_ibl = env_specular * (f0 * ab.x + ab.y);",
+        "        var specular_ibl = env_specular * (f0 * ab.x + ab.y);\n        \
+         // KHR_materials_retroreflection：光沿原路返回，等效于「沿视线采环境」。\n        \
+         // 只换采样方向、复用同一个 split-sum 系数 —— `v → v_retro` 下 n·v 不变。\n        \
+         if rr_mix > 0.0 {\n            \
+         let retro_dir = mix(v, n, roughness * roughness);\n            \
+         let retro_spec = env_radiance(retro_dir, roughness) * (f0 * ab.x + ab.y);\n            \
+         specular_ibl = mix(specular_ibl, retro_spec, rr_mix);\n        \
+         }",
+    );
+    s
+}
+
+/// B3：逐贴图槽选 `TEXCOORD_0` / `TEXCOORD_1`。
+///
+/// glTF 里 `texCoord` 是**逐贴图**属性（`baseColorTexture.texCoord`,
+/// `emissiveTexture.texCoord`, …），所以选择必须落到每个采样点上，不能整材质一刀切。
+/// 位图放在 `ext_map_flags4.w`（20 位，bit i = `UV_SLOT_i` 用第二套 UV）——
+/// 槽位号已经是 0..20 且与 `UV_SLOT_*` 常量同源，位图下标直接复用，不需要第二张表。
+///
+/// 换法只有一处形状：所有采样点的第一参都过 `slot_uv_pick`。
+/// 主文件里没有这个函数、也没有 `in.uv1`，所以没有 `TEXCOORD_1` 的资产
+/// 拿到的源码与改动前逐字节相同。
+pub(super) fn texcoord1(src: &str, key: VariantKey) -> String {
+    if !key.has(VariantKey::TEXCOORD_1_FS) {
+        return src.to_string();
+    }
+    let mut s = src.to_string();
+    // ① 顶点输入 + 顶点输出各加一段，vs 里透传。
+    s = s.replace(
+        "    @location(11) tangent: vec4<f32>,\n",
+        "    @location(11) tangent: vec4<f32>,\n    \
+         // B3：第二套 UV（glTF TEXCOORD_1）。\n    \
+         @location(13) uv1: vec2<f32>,\n",
+    );
+    s = s.replace(
+        "    @location(6) @interpolate(flat) instance_id: u32,\n};",
+        "    @location(6) @interpolate(flat) instance_id: u32,\n    \
+         // B3：第二套 UV 透传给片元着色器（逐槽按位图选）。\n    \
+         @location(7) uv1: vec2<f32>,\n};",
+    );
+    s = s.replace(
+        "    out.uv = in.uv;\n",
+        "    out.uv = in.uv;\n    out.uv1 = in.uv1;\n",
+    );
+    // ② 选择函数。放在 `vs_main` 之前（WGSL 不要求先定义后使用，但读起来顺）。
+    s = s.replace(
+        "@vertex\nfn vs_main(in: VsIn) -> VsOut {",
+        "/// B3：按 20 位位图选 UV 集，再交给原来的 `slot_uv` 做逐槽 texture transform。\n\
+         fn slot_uv_pick(uv0: vec2<f32>, uv1: vec2<f32>, mask: u32, slot: u32) -> vec2<f32> {\n    \
+         return slot_uv(select(uv0, uv1, ((mask >> slot) & 1u) == 1u), slot);\n\
+         }\n\n\
+         @vertex\nfn vs_main(in: VsIn) -> VsOut {",
+    );
+    // ③ 两个调用形状：基础贴图那五个共用 `uv_parallax`，扩展贴图全走 `in.uv`。
+    let mask = "u32(u_material.ext_map_flags4.w)";
+    s = s.replace(
+        "slot_uv(uv_parallax, ",
+        &format!("slot_uv_pick(uv_parallax, in.uv1, {mask}, "),
+    );
+    s = s.replace(
+        "slot_uv(in.uv, ",
+        &format!("slot_uv_pick(in.uv, in.uv1, {mask}, "),
+    );
+    s
+}
+
+/// B3：`COLOR_0` 乘进实例色。
+///
+/// 参考实现（`glTF-Sample-Renderer`）在 `pbr.frag` 里做
+/// `baseColor *= vColor`；本仓的 `albedo` 与 `surface_alpha` 都由**实例色**
+/// 参与（`in.color.rgb * base_color.rgb`），所以最省的等价写法是在顶点着色器
+/// 把两者乘在一起：`out.color = in.color * in.vcolor`。
+///
+/// 逐顶点乘再插值 与 先插值再乘 数学等价（实例色在一次 draw 内是常量），
+/// 而且**片元着色器一行都不用改** —— 顶点色只影响 alpha 时也照样生效，
+/// 因为 `surface_alpha = in.color.a * base_color.a` 已经在走同一个通道。
+pub(super) fn vertex_color(src: &str, key: VariantKey) -> String {
+    if !key.has(VariantKey::VERTEX_COLOR_FS) {
+        return src.to_string();
+    }
+    let mut s = src.to_string();
+    // ① 顶点输入：`@location(12)` 是 `Vertex::color`（布局里一直在，只是主 shader 不声明）。
+    s = s.replace(
+        "    @location(11) tangent: vec4<f32>,\n",
+        "    @location(11) tangent: vec4<f32>,\n    \
+         // B3：顶点色（glTF COLOR_0）。只在带非白顶点色的网格的变体里声明。\n    \
+         @location(12) vcolor: vec4<f32>,\n",
+    );
+    // ② 乘进去。锚点与 fs 的 `in.color` 用法同源，改一处即可覆盖 albedo 与 alpha。
+    s = s.replace(
+        "    out.color = in.color;\n",
+        "    out.color = in.color * in.vcolor;\n",
+    );
+    s
+}

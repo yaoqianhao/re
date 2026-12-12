@@ -24,6 +24,9 @@ pub(crate) struct DracoPrimitive {
     pub positions: Vec<[f32; 3]>,
     pub normals: Option<Vec<[f32; 3]>>,
     pub uvs: Option<Vec<[f32; 2]>>,
+    /// B3：第二套 UV / 顶点色（Draco 流里同名属性存在时才有）。
+    pub uvs1: Option<Vec<[f32; 2]>>,
+    pub colors: Option<Vec<[f32; 4]>>,
     pub joints: Option<Vec<[u16; 4]>>,
     pub weights: Option<Vec<[f32; 4]>>,
     pub indices: Vec<u32>,
@@ -215,6 +218,33 @@ pub(crate) fn decode(
         .map(|v| v.chunks_exact(2).map(|c| [c[0], c[1]]).collect::<Vec<_>>())
         .filter(|v| v.len() == count);
 
+    // B3：Draco 流里的属性名与 glTF 语义同名，第二套 UV / 顶点色照此取。
+    let uvs1 = attr_by_name(&mesh, ids, "TEXCOORD_1")
+        .map(|a| expand_f32(a, 2, false))
+        .transpose()?
+        .map(|v| v.chunks_exact(2).map(|c| [c[0], c[1]]).collect::<Vec<_>>())
+        .filter(|v| v.len() == count);
+
+    let colors = attr_by_name(&mesh, ids, "COLOR_0")
+        .map(|a| {
+            let comps = a.get_num_components().min(4);
+            // 归一化交给 Draco：UNORM 编码的颜色按满量程展开，
+            // 与 `gltf_quantization::read_colors` 的强制归一化同口径。
+            expand_f32(a, comps, true).map(|v| {
+                v.chunks_exact(comps)
+                    .map(|c| {
+                        let mut out = [1.0f32, 1.0, 1.0, 1.0];
+                        for (k, slot) in out.iter_mut().enumerate().take(comps) {
+                            *slot = c[k];
+                        }
+                        out
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+        .transpose()?
+        .filter(|v| v.len() == count);
+
     let joints = attr_by_name(&mesh, ids, "JOINTS_0")
         .map(|a| {
             let comps = a.get_num_components().min(4);
@@ -268,6 +298,8 @@ pub(crate) fn decode(
         positions,
         normals,
         uvs,
+        uvs1,
+        colors,
         joints,
         weights,
         indices,

@@ -521,57 +521,29 @@ fn import_mesh<'a>(
     let mut skinned = false;
     let mut missing_normals = false;
     let mut missing_uv = false;
+    // B3：这两项是**逐 primitive 可选**的，一个网格可能只有部分分段带 COLOR_0 /
+    // TEXCOORD_1。整网格只要有一处声明就导出整列数组（缺的分段用顶点缺省值填），
+    // 这样 `MeshAsset` 的两个数组要么全空（没有）要么与 positions 等长。
+    let mut has_colors = false;
+    let mut has_uv1 = false;
 
     for (prim_index, primitive) in mesh.primitives().enumerate() {
         let reader =
             primitive.reader(|buffer| buffers.get(buffer.index()).map(|bytes| bytes.as_slice()));
-        // 阶段 D3：Draco 把顶点搬进独立 bufferView 并清空 accessor 的 bufferView，
-        // reader 读不到任何字节。先在自有解码器里解出来，成功则整段跳过 reader 路径。
-        let draco = if crate::gltf_draco::is_draco(&primitive) {
-            let label = format!("{}#{prim_index}", mesh.name().unwrap_or("<unnamed>"));
-            match crate::gltf_draco::decode(document, &primitive, buffers, &label) {
-                Ok(decoded) => Some(decoded),
-                Err(err) => {
-                    log::warn!(
-                        "glTF: 网格 `{}` 第 {prim_index} 个 primitive 的 Draco 解码失败：{err}",
-                        mesh.name().unwrap_or("<unnamed>")
-                    );
-                    continue;
-                }
-            }
-        } else {
-            None
-        };
-        let (positions, normals, uvs, joints, weights, indices): crate::gltf_primitive::DecodedPrim = match draco {
-            Some(d) => (
-                d.positions,
-                d.normals,
-                d.uvs,
-                d.joints,
-                d.weights,
-                d.indices,
-            ),
-            None => {
-                // 量化感知的属性读取（KHR_mesh_quantization）在 gltf_primitive 里，
-                // 那里把「元素宽度不是 12 字节」的路径分流到自建解码 —— 直接喂给
-                // gltf 1.4 的 reader 会 `assert_eq!` 崩进程。
-                let attrs = crate::gltf_primitive::read_attributes(&primitive, &reader, buffers, f64);
-                if attrs.positions.is_empty() {
-                    log::warn!(
-                        "glTF: 网格 `{}` 第 {prim_index} 个 primitive 没有 POSITION，已跳过",
-                        mesh.name().unwrap_or("<unnamed>")
-                    );
-                    continue;
-                }
-                (
-                    attrs.positions,
-                    attrs.normals,
-                    attrs.uvs,
-                    attrs.joints,
-                    attrs.weights,
-                    attrs.indices,
-                )
-            }
+        // 阶段 D3 + B0 + B3：属性解码整块搬进 `gltf_primitive`（Draco / 量化 /
+        // float64 / COLOR_0 / TEXCOORD_1 四条分流的判断与日志都在那里）。
+        // 这里只认「解不出来就跳过这一段」这一个结论。
+        let Some((positions, normals, uvs, uvs1, colors, joints, weights, indices)) =
+            crate::gltf_primitive::decode_primitive(
+                document,
+                &primitive,
+                &reader,
+                buffers,
+                f64,
+                &format!("{}#{prim_index}", mesh.name().unwrap_or("<unnamed>")),
+            )
+        else {
+            continue;
         };
         if positions.is_empty() {
             continue;
@@ -604,6 +576,8 @@ fn import_mesh<'a>(
         if uvs.is_none() {
             missing_uv = true;
         }
+        has_colors |= colors.is_some();
+        has_uv1 |= uvs1.is_some();
 
         let base = data.vertices.len() as u32;
         // ---------- 扩展三十六：形变形状（morph target） ----------
@@ -654,6 +628,14 @@ fn import_mesh<'a>(
                     vertex.joints = *j;
                     vertex.weights = *w;
                 }
+            }
+            // B3：顶点色与第二套 UV。缺省值分别是「白」与 0，都是渲染上的恒等值，
+            // 所以没声明这两项属性的资产上传的顶点字节里不带任何可见差异。
+            if let Some(c) = colors.as_ref().and_then(|c| c.get(i).copied()) {
+                vertex.color = c;
+            }
+            if let Some(u1) = uvs1.as_ref().and_then(|u| u.get(i).copied()) {
+                vertex.uv1 = u1;
             }
             data.vertices.push(vertex);
         }
@@ -746,6 +728,17 @@ fn import_mesh<'a>(
         min = [0.0; 3];
         max = [0.0; 3];
     }
+    // B3：只有真声明过的才导出整列（否则留空，`MeshAsset` 侧即「没有这一项」）。
+    let colors_out: Vec<[f32; 4]> = if has_colors {
+        data.vertices.iter().map(|v| v.color).collect()
+    } else {
+        Vec::new()
+    };
+    let uvs1_out: Vec<[f32; 2]> = if has_uv1 {
+        data.vertices.iter().map(|v| v.uv1).collect()
+    } else {
+        Vec::new()
+    };
 
     Ok(MeshAsset {
         name: mesh
@@ -759,6 +752,8 @@ fn import_mesh<'a>(
         positions,
         normals,
         uvs: uv_out,
+        uvs1: uvs1_out,
+        colors: colors_out,
         indices: data.indices.clone(),
         primitive_mode: data.primitive_mode,
         instance_trs: Vec::new(),

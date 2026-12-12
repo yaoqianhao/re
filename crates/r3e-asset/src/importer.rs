@@ -255,6 +255,8 @@ mod tests {
             positions: positions.clone(),
             normals,
             uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            uvs1: Vec::new(),
+            colors: Vec::new(),
             indices,
             primitive_mode: 4,
             instance_trs: Vec::new(),

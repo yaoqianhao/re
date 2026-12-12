@@ -726,8 +726,9 @@ impl SceneMaterialKey {
             base_color: [1.0, 1.0, 1.0, 1.0],
             emissive_factor: [0.0, 0.0, 0.0],
             uv_rotation: 0.0,
-            // 场景材质键不含逐贴图变换（材质级 uv 走 `uv_transform`），槽位表恒等。
+            // 场景材质键无逐贴图变换（材质级 uv 走 `uv_transform`）；独立图片资产只有一条贴图。
             slot_uv: [r3e_core::UvTransform::IDENTITY; r3e_core::UV_SLOT_COUNT],
+            uv_set_mask: 0,
             metallic: params.metallic,
             roughness: params.roughness,
             base_color_texture: slot(self.textures[0]),
@@ -794,7 +795,6 @@ impl SceneMaterialKey {
         )
     }
 }
-
 #[cfg(test)]
 #[path = "pbr_tests.rs"]
 mod tests;

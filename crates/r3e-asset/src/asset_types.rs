@@ -48,6 +48,9 @@ pub struct MaterialInfo {
     ///
     /// 下标见 `r3e_core::uv_transform` 的 `UV_SLOT_*`；全部缺省恒等 → 零迁移。
     pub slot_uv: [r3e_core::UvTransform; r3e_core::UV_SLOT_COUNT],
+    /// B3：逐贴图槽「用第几套 UV」的位图（bit i = `UV_SLOT_i` 用 `TEXCOORD_1`）。
+    /// glTF 的 `texCoord` 是逐贴图属性，所以是位图而不是一个标量。
+    pub uv_set_mask: u32,
     pub metallic: f32,
     pub roughness: f32,
     pub textures: Vec<TextureInfo>,
@@ -135,6 +138,13 @@ pub struct MeshAsset {
     ///
     /// glTF 本身即此约定，原样保留；FBX 的 UV 原点在左下，导入时做 `v' = 1 - v`。
     pub uvs: Vec<[f32; 2]>,
+    /// 第二套 UV（B3）：glTF `TEXCOORD_1`。空 = 资产没有这一项。
+    ///
+    /// 保持「与 `positions` 等长」的空数组而不是 `Option<Vec<_>>`：消费方
+    /// （`to_mesh_data` / AIR 导出）只关心「有没有」，长度一致由导入侧保证。
+    pub uvs1: Vec<[f32; 2]>,
+    /// 顶点色（B3）：glTF `COLOR_0`，线性 RGBA。空 = 资产没有这一项。
+    pub colors: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
     /// glTF primitive mode（见 MeshData::primitive_mode）；非 glTF 来源恒为 4。
     pub primitive_mode: u8,
@@ -230,6 +240,19 @@ impl MeshAsset {
         };
         mesh.primitive_mode = self.primitive_mode;
         mesh.recompute_tangents();
+        // B3：顶点色与第二套 UV 直接盖到顶点上。两条 `from_arrays*` 出口不认这两项
+        // （它们的签名与所有调用方都保持原样），所以在这里补写 —— 只有真正带
+        // `COLOR_0` / `TEXCOORD_1` 的网格会命中，其余顶点的字段仍是缺省的恒等值。
+        if !self.colors.is_empty() || !self.uvs1.is_empty() {
+            for (i, v) in mesh.vertices.iter_mut().enumerate() {
+                if let Some(c) = self.colors.get(i) {
+                    v.color = *c;
+                }
+                if let Some(u1) = self.uvs1.get(i) {
+                    v.uv1 = *u1;
+                }
+            }
+        }
         // 形变目标（扩展三十六）：增量本就基于已换轴的基，直接整体搬运。
         // 空集时不写，保持 `MeshData::morph` 的默认值不变（旧路径逐字节一致）。
         if !self.morph.is_empty() {

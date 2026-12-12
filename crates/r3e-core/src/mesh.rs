@@ -23,6 +23,17 @@ pub const DEFAULT_TANGENT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 /// `tangent` 在扩展二十一加入（`xyz` = 切线，`w` = 手性 ±1），供法线贴图构造 TBN。
 /// 缺省值是 `(1, 0, 0, 1)`，即「未计算切线」；真正需要的网格由
 /// [`MeshData::recompute_tangents`] 从位置与 UV 现算（见 `crate::tangent`）。
+///
+/// B3 加入两段（`STRIDE` 72 → 96）：
+///
+/// * `color` —— glTF `COLOR_0`。缺省 **白** `(1,1,1,1)`，乘法恒等，
+///   所以没有 COLOR_0 的资产上传的是「不改变任何像素」的值；
+/// * `uv1` —— glTF `TEXCOORD_1`。缺省 `(0,0)`。哪张贴图用哪套 UV 由
+///   材质的 `uv_set_mask` 逐槽决定（见 `MaterialData::uv_set_mask`）。
+///
+/// 这两段**不进主着色器的输入声明**：主 `VsIn` 里没有 `@location(12/13)`，
+/// naga 会把顶点布局里多出来的属性当作「管线没用到」直接忽略，
+/// 因此不含这两项的资产代码与字节流都保持原样（零迁移由构造保证）。
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
 pub struct Vertex {
@@ -35,7 +46,14 @@ pub struct Vertex {
     pub weights: [f32; 4],
     /// 切线空间基：`xyz` = 切线方向，`w` = 手性（`bitangent = cross(N, T) * w`）。
     pub tangent: [f32; 4],
+    /// 顶点色（B3）：glTF `COLOR_0`，线性、RGBA。缺省白（乘法恒等）。
+    pub color: [f32; 4],
+    /// 第二套 UV（B3）：glTF `TEXCOORD_1`。缺省 0。
+    pub uv1: [f32; 2],
 }
+
+/// 缺省顶点色：白，且 alpha=1 —— 作为乘子时数学上恒等。
+pub const DEFAULT_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
 impl Default for Vertex {
     fn default() -> Self {
@@ -53,6 +71,8 @@ impl Vertex {
             joints: [0; 4],
             weights: [0.0; 4],
             tangent: DEFAULT_TANGENT,
+            color: DEFAULT_COLOR,
+            uv1: [0.0; 2],
         }
     }
 
@@ -71,6 +91,8 @@ impl Vertex {
             joints,
             weights,
             tangent: DEFAULT_TANGENT,
+            color: DEFAULT_COLOR,
+            uv1: [0.0; 2],
         }
     }
 
@@ -78,6 +100,23 @@ impl Vertex {
     pub const fn with_tangent(mut self, tangent: [f32; 4]) -> Self {
         self.tangent = tangent;
         self
+    }
+
+    /// 带上顶点色（B3：glTF `COLOR_0`）。
+    pub const fn with_color(mut self, color: [f32; 4]) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// 带上第二套 UV（B3：glTF `TEXCOORD_1`）。
+    pub const fn with_uv1(mut self, uv1: [f32; 2]) -> Self {
+        self.uv1 = uv1;
+        self
+    }
+
+    /// 顶点色是否是「白」—— 白即乘法恒等，可以整条顶点色路径省掉。
+    pub fn color_is_white(&self) -> bool {
+        self.color == DEFAULT_COLOR
     }
 
     /// 切线（`Vec3`）；手性见 [`Vertex::tangent_handedness`]。
@@ -207,6 +246,15 @@ impl MeshData {
 
     pub fn vertex_count(&self) -> usize {
         self.vertices.len()
+    }
+
+    /// 网格里是否有**非白**的顶点色（B3）。
+    ///
+    /// 判据刻意用「数据里存在非白」而不是「资产声明了 `COLOR_0`」：
+    /// 全白的顶点色乘上去逐位恒等，走主 pipeline 与走顶点色变体出图完全一样，
+    /// 少建一个变体是白赚的。反过来「声明了但没有一处非白」也永远不会渲错。
+    pub fn has_vertex_color(&self) -> bool {
+        self.vertices.iter().any(|v| !v.color_is_white())
     }
 
     /// 从位置与 UV 现算每顶点切线并写回（扩展二十一）。
@@ -361,6 +409,14 @@ pub struct MaterialData {
     /// `UV_SLOT_*` 常量一一对应。全部缺省恒等 → 着色器走直通分支，
     /// 旧资产采样坐标逐位不变（零迁移）。
     pub slot_uv: [crate::uv_transform::UvTransform; crate::uv_transform::UV_SLOT_COUNT],
+    /// B3：逐槽「用第几套 UV」的位图，bit `i` = 第 `i` 个 `UV_SLOT_*` 用 `TEXCOORD_1`。
+    ///
+    /// glTF 的 `texCoord` 是**逐贴图**属性（同一个材质的 baseColor 可能用 uv0、
+    /// emissive 用 uv1），所以只能存位图，不能整材质一刀切。20 个槽正好装进
+    /// 一个 f32 的整数位域（`< 2^24`，f32 精确表示），落在 `ext_map_flags4.w`。
+    ///
+    /// 为 0 表示全部用 `TEXCOORD_0` —— 也就是「没有这个功能」的旧资产。
+    pub uv_set_mask: u32,
     pub metallic: f32,
     pub roughness: f32,
     /// base color 贴图：`(资产, 该资产贴图表下标)`。
@@ -442,6 +498,7 @@ impl Default for MaterialData {
             uv_rotation: 0.0,
             slot_uv: [crate::uv_transform::UvTransform::IDENTITY;
                 crate::uv_transform::UV_SLOT_COUNT],
+            uv_set_mask: 0,
             metallic: 0.0,
             roughness: 0.6,
             base_color_texture: None,

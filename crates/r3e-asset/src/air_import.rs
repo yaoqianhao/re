@@ -777,6 +777,8 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
     let mut out = Vec::with_capacity(doc.materials.len());
     for material in &doc.materials {
         let mut info = MaterialInfo {
+            // B3：AIR 没有逐贴图 texCoord 通道，全部走 TEXCOORD_0。
+            uv_set_mask: 0,
             index: material.index,
             name: material.name.clone(),
             base_color: material.base_color,
@@ -857,6 +859,9 @@ fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
             positions: mesh.positions.clone(),
             normals: mesh.normals.clone(),
             uvs: mesh.uvs.clone(),
+            // B3：AIR 文件格式暂无 TEXCOORD_1 / COLOR_0 通道，空数组即「没有」。
+            uvs1: Vec::new(),
+            colors: Vec::new(),
             indices: mesh.indices.clone(),
             primitive_mode: 4,
             instance_trs: Vec::new(),

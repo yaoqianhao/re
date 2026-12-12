@@ -15,6 +15,8 @@ use r3e_render::MaterialUniform;
 
 const SHADER: &str = include_str!("../src/shader.wgsl");
 const VARIANTS: &str = include_str!("../src/shader_variants.rs");
+/// B1 起注入片段搬进独立文件（`shader_variants` 的行数门禁），算法锚点查这里。
+const INJECT: &str = include_str!("../src/shader_variants_inject.rs");
 
 fn find(needle: &str) -> usize {
     SHADER
@@ -88,15 +90,15 @@ fn ibl_uses_backfacing_irradiance_and_mixes_by_factor() {
     );
     // 正面项进 mix 前被改名成 front_ibl：mix 的两个输入必须同形同量纲。
     let front = find_in(
-        VARIANTS,
+        INJECT,
         "let front_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;",
     );
     let back = find_in(
-        VARIANTS,
+        INJECT,
         "let dt_ibl = dt_color * (1.0 - metallic) * env_irradiance(-n) * diffuse_shape / PI;",
     );
     let mixed = find_in(
-        VARIANTS,
+        INJECT,
         "let diffuse_ibl = mix(front_ibl, dt_ibl, clamp(dt_factor, 0.0, 1.0));",
     );
     assert!(
@@ -106,7 +108,7 @@ fn ibl_uses_backfacing_irradiance_and_mixes_by_factor() {
     assert!(back < mixed, "先取背面辐照，再 mix");
     // 背面 —— 少了这个负号，透射方向和正面完全一样，等于什么都没做。
     assert!(
-        VARIANTS.contains("env_irradiance(-n)"),
+        INJECT.contains("env_irradiance(-n)"),
         "必须取 -n 方向的辐照"
     );
 }
@@ -119,35 +121,35 @@ fn direct_light_gives_up_front_diffuse_and_adds_backface_btdf() {
     let sheen = find("diffuse = diffuse + sheen_tint_c * sh * u_material.pbr_extras2.y;");
     assert!(diffuse_decl < sheen, "sheen 累加必须在正面漫反射之后");
     assert!(
-        VARIANTS.contains("\"    var diffuse = kd * albedo / PI;\\n\""),
+        INJECT.contains("\"    var diffuse = kd * albedo / PI;\\n\""),
         "让位分支必须以 `var diffuse` 这一行为锚点插进去"
     );
-    assert!(VARIANTS.contains("diffuse = diffuse * (1.0 - clamp(dt_factor, 0.0, 1.0));"));
+    assert!(INJECT.contains("diffuse = diffuse * (1.0 - clamp(dt_factor, 0.0, 1.0));"));
 
     // BtDF 用 `clampedDot(-n, l)` 当入射角（光在背面时 `dot(n,l)` 为负）。
-    let back_ndl = find_in(VARIANTS, "let back_ndl = clamp(dot(-n, l), 0.0, 1.0);");
+    let back_ndl = find_in(INJECT, "let back_ndl = clamp(dot(-n, l), 0.0, 1.0);");
     let btdf = find_in(
-        VARIANTS,
+        INJECT,
         "let btdf = kd * dt_color / PI * radiance * back_ndl * shadow;",
     );
     assert!(back_ndl < btdf, "先算背面入射角再算 BtDF");
 
     // 能量守恒：正面让出 `(1-factor)`、背面补回 `factor`（乘以 scale）。
     assert!(
-        VARIANTS
+        INJECT
             .contains("let dt_scale = clamp(dt_factor, 0.0, 1.0) * (1.0 - transmission_strength);"),
         "漫透射必须与镜面透射互斥（镜面优先）"
     );
     // 透射光受正面透射率约束，不是反射菲涅尔（`pbr.frag:630-635` 的注释原文）。
     assert!(
-        VARIANTS
+        INJECT
             .contains("let transmittance = vec3<f32>(1.0) - fresnel_schlick(ndv, dielectric_f0);"),
         "透射率必须是 1 - F(ndv)，不能拿反射菲涅尔充数"
     );
 
     // BtDF 只加在直接光那一项上，不能混进自发光 / 环境项。
     assert!(
-        VARIANTS.contains("let lit = (diffuse + specular) * radiance * ndl * shadow + dt_btdf"),
+        INJECT.contains("let lit = (diffuse + specular) * radiance * ndl * shadow + dt_btdf"),
         "BtDF 必须作为直接光的一项加进 lit"
     );
     assert!(
@@ -224,7 +226,8 @@ fn variant_injection_multiplies_only_the_factor_lines() {
     // 算法位的注入必须排在贴图注入之后被调用：贴图注入会改写参数行，
     // 算法注入读的是改好的 `dt_factor` —— 顺序反了会读到未乘贴图的值。
     let tex_call = find_in(VARIANTS, "src = inject_ext_sampling(&src, key);");
-    let fs_call = find_in(VARIANTS, "src = inject_diffuse_transmission(&src, key);");
+    // B3 起注入函数搬到了 `shader_variants_inject` 模块（行数门禁），调用点带模块前缀。
+    let fs_call = find_in(VARIANTS, "src = inject::diffuse_transmission(&src, key);");
     assert!(
         tex_call < fs_call,
         "`inject_diffuse_transmission` 必须在 `inject_ext_sampling` 之后调用"

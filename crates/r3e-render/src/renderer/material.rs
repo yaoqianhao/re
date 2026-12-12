@@ -495,7 +495,17 @@ impl MaterialCache {
         let ext_map_flags = [ext_flags[0], ext_flags[1], ext_flags[2], ext_flags[3]];
         let ext_map_flags2 = [ext_flags[4], ext_flags[5], ext_flags[6], ext_flags[7]];
         let ext_map_flags3 = [ext_flags[8], ext_flags[9], ext_flags[10], ext_flags[11]];
-        let ext_map_flags4 = [ext_flags[12], ext_flags[13], ext_flags[14], 0.0];
+        // B3：`w` 借来存「逐槽 UV 集」位图（20 位，bit i = 第 i 槽用 TEXCOORD_1）。
+        // 与 ext 贴图标志同属「这材质怎么采样」的元数据，借同一组 vec4 省 16 字节
+        // （20 位整数在 f32 里精确可表示）。场景材质表（S4-A）只有一套 UV，逐贴图
+        // texCoord 只可能来自资产导入，故此处不查 `scene_material`。
+        let uv_set_mask = data.uv_set_mask;
+        let ext_map_flags4 = [
+            ext_flags[12],
+            ext_flags[13],
+            ext_flags[14],
+            uv_set_mask as f32,
+        ];
         // 变体 key：只有扩展贴图真的挂上才建变体；无扩展走主 layout（零迁移）。
         let variant_key = crate::shader_variants::VariantKey::new(
             ext_flags,
@@ -521,6 +531,10 @@ impl MaterialCache {
             .unwrap_or(data.pbr_extras.retroreflection)
             > 0.0;
         let variant_key = variant_key.with_retroreflection_fs(rr_fs);
+        // B3：任一贴图槽声明了 `texCoord: 1` 才需要第二套 UV 的变体。
+        // 判据在位图上而不是「是否有 TEXCOORD_1 顶点属性」：选谁由材质决定，
+        // 网格只负责把数据搬上来（没有就采到 0，那是资产自身的问题）。
+        let variant_key = variant_key.with_texcoord1_fs(uv_set_mask != 0);
         let is_variant = variant_key.needs_variant();
         let maps = PbrMapFlags {
             normal: normal_map,

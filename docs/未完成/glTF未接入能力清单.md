@@ -722,6 +722,156 @@ let rr_mix = u_material.pbr_extras7.y;   // naga 整段消掉
 
 ---
 
+## A-8. B3：`COLOR_0` + `TEXCOORD_1`（2026-12-12）
+
+这一批和前面几批性质不同：**B0~B2 都是「材质项 + 变体注入」，B3 动的是顶点布局本身**
+（`Vertex` 72 → 96 字节、8 个顶点属性），牵连上传、管线、导入、量化、Draco 五条路径。
+
+### 为什么 location 用 12 / 13，以及 16 格的硬上限
+
+原计划把两项放在 location 16 / 17，实测直接崩：
+
+```
+Vertex attribute location 16 must be less than limit 16
+```
+
+`max_vertex_attributes` 是 **16 格（location 0..15）**，不是「够大就行」。
+`VertexColorTest` 单模型的三个变体因此全部 `failed: screenshot`、产物 0 张。
+
+改用 **12 / 13**：这两格是**历史遗留的空位**。扩展三十六 / 三十九 / 四十一曾把形变权重
+按 `vec4` 分组走实例属性（第 `g` 组 = `12 + g`）、形状序号走 15；后来权重整体搬进
+`morph_weights` storage（按实例槽位索引），`InstanceRaw::ATTRIBUTES` 只剩 5..=10，
+`MORPH_WEIGHT_BASE_LOCATION` 这个常量也随之作废（本轮删除）。
+
+| location | 用途 | 来源 |
+|---|---|---|
+| 0 / 1 / 2 | position / normal / uv | `Vertex` 前 32 字节 |
+| 3 / 4 | joints / weights | P4 蒙皮 |
+| 5..=10 | 实例：model 四列 + 色 + 元数据 | `InstanceRaw`（另一个 buffer） |
+| 11 | tangent | 扩展二十一 |
+| **12 / 13** | **color / uv1** | **B3** |
+
+### 零迁移由「构造」保证，不是由「分支」
+
+主 `shader.wgsl` 的 `VsIn` **不声明** 12 / 13 —— 布局里有、管线用不到，naga 整段丢掉。
+于是不含这两项的资产拿到的顶点着色器与本改动前逐字节相同，差异为 0 是**结构性的**，
+不依赖「分支恰好没走到」。
+
+### 顶点色为什么不动片元着色器
+
+参考实现在 `pbr.frag` 做 `baseColor *= vColor`。本仓的 `albedo` 与 `surface_alpha`
+**都已经过实例色**：
+
+```wgsl
+var albedo = mdex_hue_rotate(in.color.rgb * u_material.base_color.rgb, dyn_tint_hue);
+var surface_alpha = in.color.a * u_material.base_color.a;
+```
+
+所以最省的等价写法是在顶点着色器把两者乘在一起：
+
+```wgsl
+out.color = in.color * in.vcolor;
+```
+
+逐顶点乘再插值 与 先插值再乘 数学等价（实例色在一次 draw 内是常量）。
+好处是**顶点色只影响 alpha 时也照样生效**（`surface_alpha` 走同一个通道），
+而 fs 一行不用改 —— 少一处可能与参考实现走偏的落点。
+
+### `texCoord` 是逐贴图属性，只能用位图
+
+glTF 里 `baseColorTexture.texCoord` 与 `emissiveTexture.texCoord` **可以不同**：
+同一份材质底色用 uv0、自发光用 uv1 是常见写法（`MultiUVTest` 正是如此）。
+所以「整材质切 uv1」是错的，选择必须落到**每个采样点**上。
+
+落法：`MaterialData.uv_set_mask` 是 20 位位图（bit i = `UV_SLOT_i` 用 uv1），
+复用 `ext_map_flags4.w` —— **20 位整数在 f32 里可精确表示**，不涨 uniform
+（`MaterialUniform` 已 1168 字节，B1 那轮就撑到位了）。着色器侧：
+
+```wgsl
+fn slot_uv_pick(uv0: vec2<f32>, uv1: vec2<f32>, mask: u32, slot: u32) -> vec2<f32> {
+    return slot_uv(select(uv0, uv1, ((mask >> slot) & 1u) == 1u), slot);
+}
+```
+
+内部仍然是原 `slot_uv`，所以 `KHR_texture_transform` 的逐槽 offset/scale/rotation 语义不受影响。
+**注入顺序有要求**：`texcoord1` 必须排在 `inject_ext_sampling` 之后，否则第 3 步注入的
+扩展贴图采样串（`slot_uv(in.uv, …)`）不会被一起改写。
+
+### 只带算法位的变体不裁贴图
+
+`material_bindings` 开头新增一条：
+
+```rust
+if key.0 & VariantKey::TRIM_MASK == 0 {
+    return (0..=14).collect(); // 只带算法位：不裁贴图
+}
+```
+
+`TRIM_MASK = EXT_MASK | 四张基础贴图 | PLANAR`。顶点色与第二套 UV **不挂任何贴图**，
+若按「没挂图就裁掉」处理，管线 layout 的形状会与按主 layout 建的 bind group 不兼容
+（wgpu 判为不同 layout 实例，直接报 binding 不匹配）。因此这两个位**刻意不参与裁剪**。
+
+### `COLOR_0` 归一化：整数一律除以满量程
+
+glTF 规范要求 u8/u16 的 `COLOR_0` 带 `normalized: true`，但导出器常漏写（`BoxVertexColors`
+就是一例）。照 `accessor.normalized` 走会拿到 0..255 的过曝色，整块反白。所以
+`gltf_quantization::read_colors` **对整数类型强制除以满量程**，与 POSITION 的
+「只有在 `normalized` 时才归一化」是**两条不同的规则**（位置靠节点缩放还原尺寸，
+擅自除 65535 会把模型缩成一粒沙）。
+
+`VEC3` 补 `A=1`（`VEC4` 原样）。三条分流（float64 / 量化 / reader）与 Draco 路径都读。
+
+### 解码入口收敛
+
+`DecodedPrim` 扩到 8 元组 `(positions, normals, uvs, uvs1, colors, joints, weights, indices)`，
+四条解码分流（Draco → float64 → 量化 → reader）整体搬进
+`gltf_primitive::decode_primitive`，`gltf_import.rs` 的解码块从 54 行压到 17 行。
+顺序有讲究：Draco 压缩流里没有 `COLOR_0` 之外的量化变体，但 float64 与量化的
+判断必须先于 reader —— reader 会把 5130 分量直接报错。
+
+### 验收
+
+**R1 全量**（`runs/20261212-152251`）：
+
+```
+总计 410 | 逐字节一致 336 | 容差内 0 | 超差 61 | 基线不可复现 0 | 新增 13 | 错误 0
+```
+
+与 B2（`runs/20261212-141948`，17 超差）相比：**新增 44 项超差，回退 0 项**。
+逐项核对，44 项**全部**落在带该能力的模型上，没有一个「不含 `COLOR_0` / `texCoord:1`
+却变了的」资产 —— 零迁移由构造成立（不是「恰好没走到分支」）：
+
+| 新增超差来源 | 模型 | 量级 |
+|---|---|---|
+| `COLOR_0` 顶点色 | `BoxVertexColors`(3) / `CompareBaseColor`(2) / `IridescentDishWithOlives`(4) / `ScatterPlant`(4) / `ScatterAnemone`(4) / `MeshoptCubeTest`(2) / `SheenWoodLeatherSofa`(2) / `VertexColorTest`(3) | 最大 `BoxVertexColors` **35.6%**（原本是灰色单色盒子，现在是彩色顶点色渐变） |
+| `TEXCOORD_1` 第二套 UV | `ChronographWatch`(6) / `SheenChair`(2) / `ChairDamaskPurplegold`(2) / `CarConcept`(4) / `MorphStressTest`(4) / `MultiUVTest`(2) | 最大 `SheenChair` **10.0%**（原本靠垫上有大片黑色斑块，现在干净） |
+
+三个抽样肉眼确认「变对了」：`BoxVertexColors` 灰→彩、`ChronographWatch` 表带从破碎错乱
+→ 干净编织纹、`SheenChair` 靠垫黑斑消失。
+
+| 项 | 结果 |
+|---|---|
+| `VertexColorTest`（3 变体） | 3 项超差，**0.32% / 最大差 50**；不是没生效，见下 |
+| `MultiUVTest`（3 变体） | 2 项超差 **5.77% / 最大差 172** + 1 项逐字节一致（`glTF-Embedded`）；画面从「镜像的警告文字」变成「彩面压绿色 glTF logo」，与官方参考一致 |
+| 契约测试 | `tests/gltf_vertex_color_uv1_import.rs`（4 条）+ `tests/vertex_color_texcoord1_contract.rs`（7 条）+ `shader_variants_tests` 真生成变体 1 条 |
+| 门禁 | `cargo test --workspace` 264 个测试二进制全绿、`clippy -D warnings` 干净、`lint-size` 通过（顺带把 `pbr.rs` / `material.rs` 压回 800）、`cargo xtask verify` 全绿 |
+
+**`VertexColorTest` 为什么只差 0.32%**：该模型底色纹理是**黑底 + 彩色对勾**
+（256×256 里 92% 像素为 `(0,0,0)`），`albedo` 乘上去之后顶点色只剩对勾那几格可见。
+用一次性探针把 `in.vcolor.r` 经 `VsOut` 传进片元做 `discard`（`> 0.7` 即丢弃），
+画面 13% 的像素消失 —— 顶点色确实进到了片元着色器，值是**真实数据**而不是常量。
+这条结论不能用「改常量颜色看画面变不变」验证（一开始就是这么试的，改了 `out.color`
+毫无变化，误判成没生效，绕了一圈）。
+
+### 未做 / 已知限制
+
+- 顶点色按 glTF 规范是**线性**值，直接乘进线性 albedo，不做 sRGB 解码（规范如此）；
+- `COLOR_0` 只有 4 分量（VEC3 补 1），没有「逐顶点 alpha 参与混合模式判定」的路径 ——
+  混合/不混合仍由材质 `alphaMode` 决定；
+- `texCoord > 1`（第三套及以上）warn 后按 uv1 处理：样本里没有，规范也只定义了 0/1 的语义。
+
+---
+
 ## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
 
 原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里
@@ -759,10 +909,12 @@ let rr_mix = u_material.pbr_extras7.y;   // naga 整段消掉
 | 项 | 变体 | 模型 | 状态 | 说明 |
 |---|---|---|---|---|
 | `KHR_texture_transform` | 41（17 required） | 20（9 required） | ✅ 静态 / ◐ 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位，B1 再扩到 19 个**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（B1 起 `array<vec4<f32>, 38>`，偏移 560，总长 **1168** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
-| `TEXCOORD_1` | — | **9** | ❌ | `Vertex` 只有一套 `uv`；`gltf_import.rs:559` 只 `read_tex_coords(0)`，`texCoord:1` 的贴图退回 UV0 采样。实测 **691 个 primitive 带 `TEXCOORD_1`、215 处 `texCoord:1`**（仅 `Avocado` / `CarConcept` 等 2 个模型在材质里真用了 `texCoord:1`）。<br>旧版本写「127 个模型」，是**把 `TEXCOORD_0` 的数量当成了 `TEXCOORD_1`** —— 22575 个 primitive 带 `TEXCOORD_0`（124 个模型），`TEXCOORD_1` 只有 9 个模型。<br>可见后果（`MultiUVTest`）：README 说「颜色来自 `TEXCOORD_0`、logo 来自 `TEXCOORD_1`」，资产为此准备了两张图 —— `uv0.png` 是低对比彩格，`uv1.png` 是一张 atlas，其中一格是绿色 glTF logo、**其余格子写满「Multiple UVs not supported in this viewer」**（作者故意让不认 UV1 的查看器自己把这句话显出来）。引擎忽略 `texCoord` 用 UV0 去采 `uv1.png`，正好落在文字格：截图里立方体每个面都是**镜像的白色警告文字**，而官方参考是彩面压绿 logo。
-| `COLOR_0` 顶点色 | — | **10** | ❌ | `Vertex` 无 color 字段；实测 **90 个 primitive 带 `COLOR_0`**。`BoxVertexColors` / `VertexColorTest` 能导入但顶点色被丢弃，渲染成单色（材质无贴图时只剩 baseColorFactor）。旧版本写「50 个模型」，实为按变体计的重复计数 |
+| `TEXCOORD_1` | — | **9** | ✅（B3） | `Vertex.uv1`（`[f32;2]`，stride 88）+ 逐贴图 `texCoord` 位图。`gltf_quantization::read_tex_coords(primitive, buffers, set)` 参数化，`Attributes.uvs1` 三条分流（f64 / 量化 / reader）都读；**选谁由材质决定**：`MaterialData.uv_set_mask` 是 20 位位图（bit i = `UV_SLOT_i` 用第二套），借 `ext_map_flags4.w` 传给着色器（20 位整数在 f32 里精确可表示，不涨 uniform），`gltf_material::note_uv_sets` 把 5 张基础贴图与 15 个扩展槽的 `texCoord` 全读进来（`> 1` 时 warn 并按 uv1 处理）。着色器侧所有采样点统一过 `slot_uv_pick(uv0, uv1, mask, slot)`，内部仍是原 `slot_uv`，所以 `KHR_texture_transform` 逐槽语义不变。<br>**可见后果（`MultiUVTest`）**：官方基线是「不认 UV1 的查看器自己显出的警告文字」（资产作者故意把 `uv1.png` 除一格 logo 外全写成「Multiple UVs not supported in this viewer」）；现在采到 uv1 的正确格子，立方体每个面是**彩面压绿色 glTF logo** —— R1 该模型 2 项超差 5.77%、1 项逐字节一致（`glTF-Embedded`），与官方参考图一致 |
+
+| `COLOR_0` 顶点色 | — | **10** | ✅（B3） | `Vertex.color`（`[f32;4]`，stride 72，缺省白 = 乘法恒等）；实测 **90 个 primitive 带 `COLOR_0`**。`gltf_quantization::read_colors` 对**整数类型强制除以满量程**（glTF 要求 `normalized: true` 但导出器常漏写，照 `accessor.normalized` 走会得到 0..255 的过曝色），VEC3 补 `A=1`。乘进管道的路径是**顶点着色器**：`out.color = in.color * in.vcolor`，`shader.wgsl` 一行没改（`albedo = in.color.rgb * base_color.rgb`、`surface_alpha = in.color.a * base_color.a` 本来就走实例色，逐顶点乘再插值与先插值再乘等价）。<br>**判据是「数据里存在非白顶点色」**（`MeshData::has_vertex_color`），不是「资产声明了 `COLOR_0`」—— 全白的顶点色乘上去逐位恒等，走主 pipeline 与走变体出图完全一样。<br>**`VertexColorTest` 的超差只有 0.32%** 不是没生效：该模型底色纹理是**黑底 + 彩色对勾**（92% 像素为黑），顶点色只影响对勾那几格；用探针把 `in.vcolor.r` 接进片元做 `discard` 可让 13% 的像素消失，已实测确认值真的送到 |
+
 | `TANGENT` | — | — | ✅ | `Vertex.tangent[4]`（`mesh.rs:37`）；导入出口 `to_mesh_data` 统一 `recompute_tangents()` 按 UV 补算（`asset_types.rs:226`），法线贴图 / 视差 / 清漆法线 / 各向异性共用同一套 `tangent_basis`。glTF 的 `TANGENT` 属性本身不读 —— 按 UV 重算结果等价且不依赖源文件是否带该属性；morph 形状的切线增量另走一条路径（`gltf_import.rs:610`） |
-| `KHR_mesh_quantization` | 10 | 7 | ✅（渲染所需属性全覆盖） | `gltf_quantization.rs`：POSITION / TEXCOORD / JOINTS / WEIGHTS / NORMAL / morph target 全部 raw 解码，经 `gltf_primitive::read_attributes` 分流。**只有 `accessor.normalized` 才归一化**（与参考实现 `accessor.js::dequantize` 同口径）：POSITION 靠节点缩放还原尺寸，擅自除 65535 会把模型缩成一粒沙。`TANGENT` 不需要——引擎按 UV 自算（见上一行）。`COLOR_0` 仍缺（顶点色整体未接） |
+| `KHR_mesh_quantization` | 10 | 7 | ✅（渲染所需属性全覆盖） | `gltf_quantization.rs`：POSITION / TEXCOORD / JOINTS / WEIGHTS / NORMAL / morph target 全部 raw 解码，经 `gltf_primitive::read_attributes` 分流。**只有 `accessor.normalized` 才归一化**（与参考实现 `accessor.js::dequantize` 同口径）：POSITION 靠节点缩放还原尺寸，擅自除 65535 会把模型缩成一粒沙。`TANGENT` 不需要——引擎按 UV 自算（见上一行）。`COLOR_0` 的整数归一化在 B3 单独走 `read_colors`（见上上行） |
 
 ---
 
@@ -807,7 +959,7 @@ let rr_mix = u_material.pbr_extras7.y;   // naga 整段消掉
 | ~~P1~~ | `KHR_lights_punctual` | **已完成（P1-C）** |
 | ~~P1~~ | **压缩变体的 panic 兜底**（basisu / quantization） | **已完成（批 0，2026-12-12）**：`repair_texture_sources` 提升 basisu 的贴图 source；量化属性走 raw 解码。16 个失败变体里 11 个能加载，剩下 5 个 meshopt 变体是**干净报错**（不再 panic），要出图得真解压（P3） |
 | ~~P2~~ | `KHR_materials_diffuse_transmission` | **已完成（B1，2026-12-12）**：5 模型、33 + 31 处贴图全部接上，见 §A-5 |
-| P2 | `COLOR_0` 顶点色 + `TEXCOORD_1` | **10 / 9 个模型**（旧版本写 50 / 127，是口径错误）；要改 `Vertex` 布局，属结构性改动。`MultiUVTest` 现在每个面都是镜像的「Multiple UVs not supported」警告文字（资产自带的 uv1 atlas 被 UV0 采到），是最扎眼的可见缺陷 |
+| ~~P2~~ | `COLOR_0` 顶点色 + `TEXCOORD_1` | **已完成（B3，2026-12-12）**：`Vertex` 72 → 96 字节、location 12/13、逐贴图 20 位位图，见 §A-8。`MultiUVTest` 从「每面都是镜像的警告文字」变成「彩面压绿色 glTF logo」 |
 | P2 | `KHR_node_visibility` | 3 模型、**2 required**；`CubeVisibility` 同时需要 `STEP` 插值，两件得一起做才看得对 |
 | P3 | `KHR_materials_variants`、`pbrSpecularGlossiness`、`meshopt` 解压、`basisu` 解压（KTX2）、`cameras`、`CUBICSPLINE`、`EXT_lights_image_based` | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 meshopt / ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩 |
 

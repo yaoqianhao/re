@@ -90,6 +90,8 @@ pub(super) fn import_materials(
             emissive_texture: None,
             uv_rotation: 0.0,
             slot_uv: [r3e_core::UvTransform::IDENTITY; r3e_core::UV_SLOT_COUNT],
+            // B3：逐贴图槽的 `texCoord` 位图，下面登记完贴图后统一填（见 `note_uv_sets`）。
+            uv_set_mask: 0,
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
             double_sided: material.double_sided(),
@@ -501,9 +503,162 @@ pub(super) fn import_materials(
             buffers,
             base_dir,
         );
+        // B3：逐贴图槽的 `texCoord`。放在最后 —— SG 转换会换掉 base / roughness 槽，
+        // 位图必须按**换完之后**的材质状态登记（不过 SG 版没有 texCoord 字段，
+        // 这一步实际不影响它）。
+        note_uv_sets(&mut info, &material);
         materials.push(info);
     }
     (materials, textures)
+}
+
+/// B3：把「哪张贴图用第几套 UV」记成位图（bit i = `UV_SLOT_i` 用 `TEXCOORD_1`）。
+///
+/// glTF 的 `texCoord` 是**逐贴图**属性：`MultiUVTest` 的 baseColor 用 uv0、
+/// emissive 用 uv1，两者在同一个材质里共存。位图下标直接复用 `UV_SLOT_*`
+/// 的编号（0..20），shader 侧 `slot_uv_pick(uv0, uv1, mask, slot)` 按同一个
+/// 编号取位，两侧不需要第二张对照表。
+///
+/// **已知未覆盖**：`KHR_texture_transform.texCoord`（用变换对象覆盖贴图自带的
+/// texCoord）—— 本仓的 gltf crate 1.4 不暴露该字段，样本里也没有这种组合。
+/// 用到时贴图会退回 uv0，属于「少接一种写法」，不会渲错成别的图案。
+fn note_uv_sets(info: &mut MaterialInfo, material: &gltf::Material<'_>) {
+    let pbr = material.pbr_metallic_roughness();
+    // 五张基础贴图的 texCoord 只能各自取 —— gltf 1.4 里 normal / occlusion
+    // 是带自己 `tex_coord()` 的包装类型，不共用一个 `Info`。
+    let base: [(usize, u32); 5] = [
+        (
+            r3e_core::UV_SLOT_BASE_COLOR,
+            pbr.base_color_texture().map(|t| t.tex_coord()).unwrap_or(0),
+        ),
+        (
+            r3e_core::UV_SLOT_METALLIC_ROUGHNESS,
+            pbr.metallic_roughness_texture()
+                .map(|t| t.tex_coord())
+                .unwrap_or(0),
+        ),
+        (
+            r3e_core::UV_SLOT_NORMAL,
+            material
+                .normal_texture()
+                .map(|t| t.tex_coord())
+                .unwrap_or(0),
+        ),
+        (
+            r3e_core::UV_SLOT_OCCLUSION,
+            material
+                .occlusion_texture()
+                .map(|t| t.tex_coord())
+                .unwrap_or(0),
+        ),
+        (
+            r3e_core::UV_SLOT_EMISSIVE,
+            material
+                .emissive_texture()
+                .map(|t| t.tex_coord())
+                .unwrap_or(0),
+        ),
+    ];
+    // 15 个扩展贴图槽：(槽位, 扩展名, JSON 键)。顺序来自各自的规范，
+    // 与 `MaterialInfo` 里那 15 个 `ext_*_texture` 字段一一对应。
+    let ext: [(usize, &str, &str); 15] = [
+        (
+            r3e_core::UV_SLOT_TRANSMISSION,
+            "KHR_materials_transmission",
+            "transmissionTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_THICKNESS,
+            "KHR_materials_volume",
+            "thicknessTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_ANISOTROPY,
+            "KHR_materials_anisotropy",
+            "anisotropyTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_CLEARCOAT,
+            "KHR_materials_clearcoat",
+            "clearcoatTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_CLEARCOAT_ROUGHNESS,
+            "KHR_materials_clearcoat",
+            "clearcoatRoughnessTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_CLEARCOAT_NORMAL,
+            "KHR_materials_clearcoat",
+            "clearcoatNormalTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_SPECULAR,
+            "KHR_materials_specular",
+            "specularTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_SPECULAR_COLOR,
+            "KHR_materials_specular",
+            "specularColorTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_SHEEN_COLOR,
+            "KHR_materials_sheen",
+            "sheenColorTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_SHEEN_ROUGHNESS,
+            "KHR_materials_sheen",
+            "sheenRoughnessTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_IRIDESCENCE,
+            "KHR_materials_iridescence",
+            "iridescenceTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_IRIDESCENCE_THICKNESS,
+            "KHR_materials_iridescence",
+            "iridescenceThicknessTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_DIFFUSE_TRANSMISSION,
+            "KHR_materials_diffuse_transmission",
+            "diffuseTransmissionTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_DIFFUSE_TRANSMISSION_COLOR,
+            "KHR_materials_diffuse_transmission",
+            "diffuseTransmissionColorTexture",
+        ),
+        (
+            r3e_core::UV_SLOT_RETROREFLECTION,
+            "KHR_materials_retroreflection",
+            "retroreflectionTexture",
+        ),
+    ];
+    let mut mark = |slot: usize, set: u32| {
+        if set > 0 {
+            // 只有两套顶点 UV；`texCoord: 2` 及以上的资产按 uv1 处理并提示。
+            if set > 1 {
+                log::warn!("glTF: 材质 `{}` 的贴图用了 TEXCOORD_{set}，本仓只有两套 UV，按 TEXCOORD_1 处理", info.name);
+            }
+            info.uv_set_mask |= 1 << slot;
+        }
+    };
+    for (slot, set) in base {
+        mark(slot, set);
+    }
+    for (slot, ext_name, key) in ext {
+        let set = material
+            .extension_value(ext_name)
+            .and_then(|v| v.get(key))
+            .and_then(|v| v.get("texCoord"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+        mark(slot, set);
+    }
 }
 
 /// B2：`gltf_spec_gloss` 的贴图登记入口。

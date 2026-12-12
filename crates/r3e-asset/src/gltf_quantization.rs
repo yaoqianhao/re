@@ -33,16 +33,60 @@ pub(crate) fn read_positions(
     )
 }
 
-/// 读取 TEXCOORD_0。`normalized` 时按规范归一化到 `[0,1]`。
+/// 读取 TEXCOORD_`set`。`normalized` 时按规范归一化到 `[0,1]`。
+///
+/// B3 把它参数化：`TEXCOORD_1` 与 `TEXCOORD_0` 共用同一条反量化路径
+/// （量化资产里第二套 UV 同样是 `UNSIGNED_SHORT` + 缩放）。
 pub(crate) fn read_tex_coords(
     primitive: &gltf::mesh::Primitive<'_>,
     buffers: &[Vec<u8>],
+    set: u32,
 ) -> Option<Vec<[f32; 2]>> {
-    let accessor = primitive.get(&Semantic::TexCoords(0))?;
+    let accessor = primitive.get(&Semantic::TexCoords(set))?;
     Some(
         read_components(&accessor, buffers)
             .iter()
             .map(|v| [v[0], v[1]])
+            .collect(),
+    )
+}
+
+/// 读取 `COLOR_0`（B3）。
+///
+/// 整数分量一律按规范归一化：glTF 要求 `COLOR_0` 的 `u8`/`u16` 必须带
+/// `normalized: true`，但确有导出器漏写这个标志 —— 那时若照搬原值，
+/// 0..255 会把整片顶点当成「白得发亮」，颜色差异全被冲掉。
+/// 所以这里对整数类型强制除以类型满量程，与 `read_colors` 的参考实现
+/// （`accessor.js::dequantize` 对 COLOR 的固定口径）一致。
+pub(crate) fn read_colors(
+    primitive: &gltf::mesh::Primitive<'_>,
+    buffers: &[Vec<u8>],
+) -> Option<Vec<[f32; 4]>> {
+    let accessor = primitive.get(&Semantic::Colors(0))?;
+    let raw = read_components(&accessor, buffers);
+    // `read_components` 只在 `normalized` 为真时归一化，漏写标志时仍是 0..满量程。
+    let scale = match (accessor.data_type(), accessor.normalized()) {
+        (DataType::U8, false) => 1.0 / 255.0,
+        (DataType::U16, false) => 1.0 / 65535.0,
+        _ => 1.0,
+    };
+    let dims = accessor.dimensions();
+    Some(
+        raw.iter()
+            .map(|v| {
+                // VEC3 的 alpha 按规范补 1.0（`COLOR_0` 的 A 缺省是完全不透明）。
+                let a = if dims == Dimensions::Vec3 {
+                    1.0
+                } else {
+                    v[3] * scale
+                };
+                [
+                    (v[0] * scale).clamp(0.0, 1.0),
+                    (v[1] * scale).clamp(0.0, 1.0),
+                    (v[2] * scale).clamp(0.0, 1.0),
+                    a.clamp(0.0, 1.0),
+                ]
+            })
             .collect(),
     )
 }

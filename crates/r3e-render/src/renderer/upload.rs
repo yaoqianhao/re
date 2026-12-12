@@ -224,5 +224,8 @@ pub(crate) fn upload_mesh(
         // 形变登记要往全局表里追加，只能由 `MeshCache::ensure` 在拿到 `&mut self`
         // 之后填，`upload_mesh` 这个自由函数不认识缓存。
         morph: None,
+        // B3：判据是「数据里存在非白顶点色」，不是「资产声明了 COLOR_0」——
+        // 全白的顶点色乘上去逐位恒等，走主 pipeline 与走变体出图完全一样。
+        vertex_color: data.has_vertex_color(),
     }
 }

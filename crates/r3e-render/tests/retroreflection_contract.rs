@@ -22,6 +22,8 @@ use r3e_render::MaterialUniform;
 
 const SHADER: &str = include_str!("../src/shader.wgsl");
 const VARIANTS: &str = include_str!("../src/shader_variants.rs");
+/// B3 起注入函数搬到这里（`shader_variants` 的行数门禁）。
+const INJECT: &str = include_str!("../src/shader_variants_inject.rs");
 const MATERIAL: &str = include_str!("../src/renderer/material.rs");
 
 fn find_in(src: &str, needle: &str) -> usize {
@@ -98,8 +100,9 @@ fn the_map_flag_rides_in_ext_map_flags4_z() {
         compact.contains("f(ext_rr_flag),"),
         "ext_flags 里必须有回反射标志"
     );
+    // flags4 = [12, 13, 14, w]，第三格就是回反射。第四格从 B3 起被逐槽 UV 位图占用。
     assert!(
-        compact.contains("letext_map_flags4=[ext_flags[12],ext_flags[13],ext_flags[14],0.0];"),
+        compact.contains("ext_flags[12],ext_flags[13],ext_flags[14],"),
         "回反射标志应落在 ext_map_flags4.z"
     );
     // 强度图是**线性数据图**（`.r` 乘因子），不是 sRGB 颜色图。
@@ -181,16 +184,13 @@ fn ibl_sample_direction_swaps_and_mixes_by_factor() {
     // 内部再反射一次回到 `v` —— 净效果是「沿视线采环境」，物理上光沿原路返回。
     // 本仓的等价写法：方向取 `mix(v, n, r²)`（粗糙度拉向法线，与正面同口径），
     // 系数复用同一个 split-sum `ab`（`v → v_retro` 下 n·v 不变）。
-    let dir = find_in(
-        VARIANTS,
-        "let retro_dir = mix(v, n, roughness * roughness);",
-    );
+    let dir = find_in(INJECT, "let retro_dir = mix(v, n, roughness * roughness);");
     let spec = find_in(
-        VARIANTS,
+        INJECT,
         "let retro_spec = env_radiance(retro_dir, roughness) * (f0 * ab.x + ab.y);",
     );
     let mix = find_in(
-        VARIANTS,
+        INJECT,
         "specular_ibl = mix(specular_ibl, retro_spec, rr_mix);",
     );
     assert!(dir < spec, "先定方向，再采辐照");
@@ -198,7 +198,7 @@ fn ibl_sample_direction_swaps_and_mixes_by_factor() {
 
     // 门控必须留在注入片段里（`if rr_mix > 0.0`），这样「挂了图但因子 0」
     // 的材质一分钱不算 —— 变体本身已经由因子决定要不要建，双保险。
-    assert!(VARIANTS.contains("if rr_mix > 0.0 {"));
+    assert!(INJECT.contains("if rr_mix > 0.0 {"));
 
     // 直接光一段都不许改：参考实现的注释明确「只影响 IBL」。
     assert!(
@@ -210,7 +210,7 @@ fn ibl_sample_direction_swaps_and_mixes_by_factor() {
     // 算法注入必须排在贴图注入之后：贴图注入会改写 `rr_mix`，
     // 算法读的是改好的（已乘 .r）值 —— 顺序反了等于丢掉强度图。
     let tex_call = find_in(VARIANTS, "src = inject_ext_sampling(&src, key);");
-    let fs_call = find_in(VARIANTS, "src = inject_retroreflection(&src, key);");
+    let fs_call = find_in(VARIANTS, "src = inject::retroreflection(&src, key);");
     assert!(
         tex_call < fs_call,
         "`inject_retroreflection` 必须在 `inject_ext_sampling` 之后调用"

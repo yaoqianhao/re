@@ -80,11 +80,30 @@ impl Renderer {
                 // 扩展贴图变体：按材质的 variant_key 切 pipeline。
                 // NONE → 主 pipeline（零迁移路径）；非 NONE → 预热好的变体 pipeline。
                 // group0/2/3 的 layout 与变体一致，无需重绑；只有 group1 换 bind group。
-                let want = if use_variants && material.variant_key.needs_variant() {
-                    Some(material.variant_key)
+                // B3：顶点色是**网格**属性，材质的 key 里没有它。draw 时把它 OR 上去，
+                // 变体的 bind group 集合不变（这两位不挂贴图），所以 bind group 照旧复用。
+                let vk = material.variant_key.with_vertex_color_fs(gpu.vertex_color);
+                let want = if use_variants && vk.needs_variant() {
+                    Some(vk)
                 } else {
                     None
                 };
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open("target/b3debug.log")
+                {
+                    use std::io::Write as _;
+                    let _ = writeln!(
+                        f,
+                        "draw vc={} use_variants={} vk={:024b} want={:?} keep_default={}",
+                        gpu.vertex_color,
+                        use_variants,
+                        vk.bits(),
+                        want.map(|k| k.bits()),
+                        keep_default_material
+                    );
+                }
                 // 双面不透明材质走 cull=None 管线；透明管线本身已 cull=None，无需再切。
                 // depth-only pass（keep_default_material）统一用默认材质，也不切双面。
                 //
@@ -127,6 +146,23 @@ impl Renderer {
                                 } else {
                                     self.variant_pipelines.get_pipeline(vk)
                                 };
+                                {
+                                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                                        .create(true)
+                                        .append(true)
+                                        .open("target/b3debug.log")
+                                    {
+                                        use std::io::Write as _;
+                                        let _ = writeln!(
+                                            f,
+                                            "pipe vk={:024b} transparent={} double={} hit={}",
+                                            vk.bits(),
+                                            transparent,
+                                            double_sided,
+                                            variant.is_some()
+                                        );
+                                    }
+                                }
                                 match variant {
                                     Some(p) => p,
                                     None => main_pipeline, // 未预热到则安全回退主 pipeline
@@ -156,6 +192,9 @@ impl Renderer {
     /// 收齐本帧要用到的材质并建好 bind group（默认材质也要有一份）。
     pub(crate) fn prepare_materials(&mut self, groups: &[DrawGroup]) {
         let mut keys: Vec<MaterialKey> = vec![MaterialKey::Default];
+        // B3：带非白顶点色的网格要额外一份「材质 key × 顶点色位」的变体 pipeline。
+        // 单独收集是因为预热循环只认材质缓存里的 key，网格位进不去。
+        let mut colored: Vec<MaterialKey> = Vec::new();
         for (key, _, surface, scene_material) in groups {
             let Some(gpu) = self.mesh_cache.get(*key) else {
                 continue;
@@ -169,6 +208,9 @@ impl Renderer {
                 };
                 if !keys.contains(&material) {
                     keys.push(material);
+                }
+                if gpu.vertex_color && !colored.contains(&material) {
+                    colored.push(material);
                 }
             }
         }
@@ -195,6 +237,27 @@ impl Renderer {
             let _ = self
                 .variant_pipelines
                 .transparent_pipeline(&self.device, vk, &layout);
+        }
+
+        // B3：顶点色变体。group1 必须用**该材质真正建 bind group 时用的那个
+        // layout 实例**（有变体用变体 layout，没有就用主 layout）——
+        // 换成结构相同的另一个实例，wgpu 仍会判为不兼容。
+        for key in colored {
+            let Some(material) = self.material_cache.get(key) else {
+                continue;
+            };
+            let base = material.variant_key;
+            let layout = if base.needs_variant() {
+                self.material_cache.variant_layout(base)
+            } else {
+                Some(&self.material_cache.layout)
+            };
+            let Some(layout) = layout.cloned() else {
+                continue;
+            };
+            let vk = base.with_vertex_color_fs(true);
+            // `get_or_create` 一次建齐主 / 半透明 / 双面三份，故一条路径足够。
+            let _ = self.variant_pipelines.pipeline(&self.device, vk, &layout);
         }
     }
 }

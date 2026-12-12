@@ -95,8 +95,37 @@ impl VariantKey {
     /// 由材质的 `retroreflectionFactor > 0` 决定 —— 因子可以不带贴图。
     pub(crate) const RETROREFLECTION_FS: u32 = 1 << 21;
 
+    /// B3：**顶点色的 vs 算法位**。由**网格**决定（`MeshData::has_vertex_color`），
+    /// 不是材质 —— 同一个材质可能被带色与不带色的网格同时使用。
+    ///
+    /// 变体里做的事只有一件：把 `out.color = in.color` 换成
+    /// `out.color = in.color * in.vcolor`。之所以必须走变体：主 vs 里多一条乘法
+    /// 会让**所有**资产的指令排布变化（B1 实测 1 LSB 漂移），而顶点色对
+    /// 没有 `COLOR_0` 的网格是纯恒等操作 —— 不值这个代价。
+    pub(crate) const VERTEX_COLOR_FS: u32 = 1 << 22;
+
+    /// B3：**第二套 UV 的 fs 算法位**。由材质的 `uv_set_mask != 0` 决定
+    /// （任一贴图槽声明了 `texCoord: 1`）。
+    ///
+    /// 变体里做三件事：给 `VsIn` 加 `@location(13) uv1`、给 `VsOut` 加
+    /// `@location(7) uv1` 并在 vs 里透传、把每个 `slot_uv(uv, slot)` 换成
+    /// `slot_uv_pick(uv, uv1, mask, slot)`（按 uniform 的 20 位位图逐槽选）。
+    /// 不含 `TEXCOORD_1` 的资产主文件里一个字都没有，故零迁移仍由构造成立。
+    pub(crate) const TEXCOORD_1_FS: u32 = 1 << 23;
+
     /// 扩展贴图位的掩码（bit 0..14）。
     pub(crate) const EXT_MASK: u32 = 0x7fff;
+
+    /// 「会让变体裁剪贴图」的全部位：扩展贴图 + 四张基础贴图 + planar。
+    ///
+    /// 只带算法位（顶点色 / 第二套 UV / 漫透射 / 回反射）的变体不裁贴图，
+    /// 见 [`material_bindings`] 顶部的说明。
+    pub(crate) const TRIM_MASK: u32 = Self::EXT_MASK
+        | Self::NORMAL_MAP
+        | Self::ROUGHNESS_MAP
+        | Self::OCCLUSION_MAP
+        | Self::EMISSIVE_MAP
+        | Self::PLANAR;
 
     // 基础贴图位（bit 15..18）
     pub(crate) const NORMAL_MAP: u32 = 1 << 15;
@@ -107,9 +136,9 @@ impl VariantKey {
     // planar 反射（bit 19，4 张 RTT 整体）
     pub(crate) const PLANAR: u32 = 1 << 19;
 
-    /// 全部位的掩码（22 bit）。只在测试里用来构造「全开」key，生产路径不需要。
+    /// 全部位的掩码（24 bit）。只在测试里用来构造「全开」key，生产路径不需要。
     #[cfg(test)]
-    pub(crate) const ALL_BITS: u32 = 0x3fffff;
+    pub(crate) const ALL_BITS: u32 = 0xffffff;
 
     // 注：t_env_cube / t_env_cube_array 在 shader 里由 probe_meta.x 互斥选择，
     // 但两者都常驻声明。理论上可各裁一份腾 1 槽，但裁剪需同步改 probe_specular
@@ -216,6 +245,27 @@ impl VariantKey {
         }
     }
 
+    /// B3：追加「网格带顶点色」这一位。同样在预算收敛之后加（没有 binding）。
+    ///
+    /// 这一位与材质无关，由**网格**决定：`pass.rs` 在 draw 前把它 OR 到材质的
+    /// 变体 key 上，`prepare_materials` 按「材质 key × 网格位」预热 pipeline。
+    pub(crate) fn with_vertex_color_fs(self, on: bool) -> Self {
+        if on {
+            Self(self.0 | Self::VERTEX_COLOR_FS)
+        } else {
+            self
+        }
+    }
+
+    /// B3：追加「材质里至少一个槽用 TEXCOORD_1」这一位。
+    pub(crate) fn with_texcoord1_fs(self, on: bool) -> Self {
+        if on {
+            Self(self.0 | Self::TEXCOORD_1_FS)
+        } else {
+            self
+        }
+    }
+
     pub(crate) fn bits(self) -> u32 {
         self.0
     }
@@ -233,12 +283,14 @@ impl VariantKey {
         self.0 & (Self::EXT_MASK & !Self::TRANSMISSION) != 0
             || self.has(Self::DIFFUSE_TRANSMISSION_FS)
             || self.has(Self::RETROREFLECTION_FS)
+            || self.has(Self::VERTEX_COLOR_FS)
+            || self.has(Self::TEXCOORD_1_FS)
     }
 }
 
 impl fmt::Debug for VariantKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "VariantKey({:022b})", self.0)
+        write!(f, "VariantKey({:024b})", self.0)
     }
 }
 
@@ -273,106 +325,24 @@ pub(crate) fn generate_variant(key: VariantKey) -> String {
 
     // 4. 漫透射的三段算法：整段只在「因子 > 0」的变体里出现，
     //    主文件一行都没有（零迁移的**唯一**可靠做法，见 §模块文档）。
-    src = inject_diffuse_transmission(&src, key);
+    src = inject::diffuse_transmission(&src, key);
 
     // 5. 回反射：把镜面 IBL 的采样方向从 `reflect(-v,n)` 换成视线侧。
     //    与第 4 步同理，只在「因子 > 0」的变体里出现。
-    src = inject_retroreflection(&src, key);
+    src = inject::retroreflection(&src, key);
+
+    // 6. B3 顶点色：把实例色那一行改成「实例色 × 顶点色」。
+    src = inject::vertex_color(&src, key);
+
+    // 7. B3 第二套 UV：必须排在最后 —— 第 3 步注入的扩展贴图采样串
+    //    （`slot_uv(in.uv, …)`）也要一起改成「逐槽选 UV 集」的版本。
+    src = inject::texcoord1(&src, key);
 
     src
 }
 
-/// 把 `KHR_materials_retroreflection` 的 IBL 替换注入变体源码。
-///
-/// 参考实现（`pbr.frag:423-443`）只动**镜面 IBL**，不动直接光：
-///
-/// ```glsl
-/// vec3 v_retro = normalize(reflect(-v, n));            // = 本仓的 reflect_dir
-/// vec3 f_specular_retro = getIBLRadianceGGX(n, v_retro, perceptualRoughness);
-/// f_metal_brdf_ibl = mix(f_metal_brdf_ibl, f_metal_brdf_retro, factor);
-/// f_dielectric_brdf_ibl = mix(f_dielectric_brdf_ibl, f_dielectric_brdf_retro, factor);
-/// ```
-///
-/// `getIBLRadianceGGX(n, v_retro, ·)` 内部再取 `reflect(-v_retro, n)`，两次反射
-/// 正好抵消回 `v` —— 也就是「沿视线方向采环境」，物理语义是光沿原路返回。
-/// 本仓的等价写法：把插值方向换成 `mix(v, n, r²)`（粗糙度拉向法线的做法与
-/// 正面一致），再用同一个 split-sum 系数 `ab`（`v → v_retro` 下 n·v 不变，
-/// 这是参考实现注释里点明的前提）。
-fn inject_retroreflection(src: &str, key: VariantKey) -> String {
-    if !key.has(VariantKey::RETROREFLECTION_FS) {
-        return src.to_string();
-    }
-    let mut s = src.to_string();
-    s = s.replace(
-        "        var specular_ibl = env_specular * (f0 * ab.x + ab.y);",
-        "        var specular_ibl = env_specular * (f0 * ab.x + ab.y);\n        \
-         // KHR_materials_retroreflection：光沿原路返回，等效于「沿视线采环境」。\n        \
-         // 只换采样方向、复用同一个 split-sum 系数 —— `v → v_retro` 下 n·v 不变。\n        \
-         if rr_mix > 0.0 {\n            \
-         let retro_dir = mix(v, n, roughness * roughness);\n            \
-         let retro_spec = env_radiance(retro_dir, roughness) * (f0 * ab.x + ab.y);\n            \
-         specular_ibl = mix(specular_ibl, retro_spec, rr_mix);\n        \
-         }",
-    );
-    s
-}
-
-/// 把 `KHR_materials_diffuse_transmission` 的三段算法注入变体源码。
-///
-/// 三处落点与 `glTF-Sample-Renderer` 一一对应：
-///
-/// 1. `pbr.frag:522-535` 正面让位 —— `l_diffuse ×= (1 - factor)`；
-/// 2. `pbr.frag:369-377` IBL —— `mix(irr(n)·albedo, irr(-n)·colorFactor, factor)`；
-/// 3. `pbr.frag:522-535` 直接光的背面 BtDF，再按 `pbr.frag:637-644` 与
-///    镜面透射互斥（同挂时镜面优先，漫透射乘 `1 - transmissionFactor`）。
-///
-/// 为什么不在主文件里写成 `if dt_factor > 0.0`：fs 里多出一段算术，驱动的
-/// 指令重排会让**不含该扩展**的资产也出现 1 LSB 差（实测 2/921600 像素），
-/// 破坏「默认像素零迁移」。变体路径下主文件逐字节不动，这个保证由构造成立。
-fn inject_diffuse_transmission(src: &str, key: VariantKey) -> String {
-    if !key.has(VariantKey::DIFFUSE_TRANSMISSION_FS) {
-        return src.to_string();
-    }
-    let mut s = src.to_string();
-    // 1) 正面漫反射让位。放在 sheen 累加之前 —— sheen 是独立的叶，不该被透射吃掉。
-    s = s.replace(
-        "    var diffuse = kd * albedo / PI;\n",
-        "    var diffuse = kd * albedo / PI;\n    \
-         // 正面漫反射按 (1 - factor) 让出一部分能量给背面（`pbr.frag:523`）。\n    \
-         diffuse = diffuse * (1.0 - clamp(dt_factor, 0.0, 1.0));\n",
-    );
-    // 2) IBL：正面辐照换成背面辐照，再按 factor 混合。
-    //    背面辐照是解析 SH（`env_irradiance`），没有额外采样。
-    s = s.replace(
-        "        let diffuse_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;\n",
-        "        // 参考实现取 `getDiffuseLight(-n) * colorFactor`，本仓的漫反射项比它\n        \
-         // 多乘 `(1 - metallic) / PI`（能量归一），透射项按同一形式写才同量纲。\n        \
-         let front_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;\n        \
-         let dt_ibl = dt_color * (1.0 - metallic) * env_irradiance(-n) * diffuse_shape / PI;\n        \
-         let diffuse_ibl = mix(front_ibl, dt_ibl, clamp(dt_factor, 0.0, 1.0));\n",
-    );
-    // 3) 直接光的背面 BtDF。`-n` 就是「光穿过表面」的方向，写成 `n` 会
-    //    变成和正面漫反射同向，物理上等于什么都没做。
-    s = s.replace(
-        "    let lit = (diffuse + specular) * radiance * ndl * shadow\n",
-        "    // 光从背面来时（`dot(n, l) < 0`）主漫反射已经是 0，只能靠 BtDF 透过来。\n    \
-         var dt_btdf = vec3<f32>(0.0);\n    \
-         if dt_factor > 0.0 {\n        \
-         let back_ndl = clamp(dot(-n, l), 0.0, 1.0);\n        \
-         // 参考实现：`lightIntensity * diffuseNdotL * BRDF_lambertian(colorFactor)`。\n        \
-         // 阴影项参考实现没有（它没有阴影系统），本仓统一让直接光受影。\n        \
-         let btdf = kd * dt_color / PI * radiance * back_ndl * shadow;\n        \
-         // 镜面透射优先：两者同挂时漫透射乘 (1 - transmissionFactor)。\n        \
-         let dt_scale = clamp(dt_factor, 0.0, 1.0) * (1.0 - transmission_strength);\n        \
-         // 透射光从正面射出，受**正面透射率**约束而不是反射菲涅尔\n        \
-         // （`pbr.frag:630-635`）：正对背光时反射菲涅尔趋近 1，会把透射抹成 0。\n        \
-         let transmittance = vec3<f32>(1.0) - fresnel_schlick(ndv, dielectric_f0);\n        \
-         dt_btdf = btdf * dt_scale * transmittance;\n    \
-         }\n\n    \
-         let lit = (diffuse + specular) * radiance * ndl * shadow + dt_btdf\n",
-    );
-    s
-}
+#[path = "shader_variants_inject.rs"]
+mod inject;
 
 /// group1 可用的 sampled texture 上限。
 ///
@@ -426,6 +396,19 @@ const EXT_SLOTS: &[(u32, u32, &str)] = &[
 ///
 /// 这是 layout 与 bind group 构造的**单一真源**：两者都按此列表过滤，保证一致。
 pub(crate) fn material_bindings(key: VariantKey) -> Vec<u32> {
+    // B3：只带**算法位**（顶点色 / 第二套 UV / 漫透射 / 回反射）的变体不做贴图裁剪。
+    //
+    // 两个理由，第二个是硬约束：
+    // 1. 这类变体的材质本来就没有扩展贴图可裁，裁掉基础贴图只会让
+    //    `neutralize_sampling_for_key` 把采样换成常量 —— 材质丢了贴图；
+    // 2. 它的 bind group 是按**主 layout**（0..=14）建的，这里若返回缩减集，
+    //    管线 layout 与 bind group 就不兼容，draw 时直接校验失败。
+    //
+    // 返回主 layout 的形状（0..=14）恰好等于「不裁」，源码与主 pipeline 一致，
+    // 只多出一段算法。
+    if key.0 & VariantKey::TRIM_MASK == 0 {
+        return (0..=14).collect();
+    }
     let mut b = vec![0, 1, 2, 6, 8, 9]; // 常驻
     if key.has(VariantKey::NORMAL_MAP) {
         b.push(3);

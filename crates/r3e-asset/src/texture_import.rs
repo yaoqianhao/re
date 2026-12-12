@@ -216,6 +216,7 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         emissive_factor: info.emissive_factor,
         uv_rotation: info.uv_rotation,
         slot_uv: info.slot_uv,
+        uv_set_mask: info.uv_set_mask,
         metallic: info.metallic,
         roughness: info.roughness,
         base_color_texture: info.base_color_texture.map(|t| (asset, t)),

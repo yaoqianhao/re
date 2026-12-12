@@ -735,7 +735,21 @@ pub fn vertices_of(mesh: &MeshAsset) -> Vec<Vertex> {
         .min(mesh.normals.len())
         .min(mesh.uvs.len());
     (0..count)
-        .map(|i| Vertex::new(mesh.positions[i], mesh.normals[i], mesh.uvs[i]))
+        .map(|i| {
+            let mut v = Vertex::new(mesh.positions[i], mesh.normals[i], mesh.uvs[i]);
+            // B3：与 `to_mesh_data` 同口径 —— 空数组即「资产没有这一项」。
+            if let Some(c) = mesh.colors.get(i) {
+                v.color = *c;
+            }
+            if let Some(u1) = mesh.uvs1.get(i) {
+                v.uv1 = *u1;
+            }
+            if let (Some(j), Some(w)) = (mesh.joints.get(i), mesh.weights.get(i)) {
+                v.joints = *j;
+                v.weights = *w;
+            }
+            v
+        })
         .collect()
 }
 

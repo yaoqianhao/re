@@ -22,16 +22,21 @@ fn base_shader_text_untouched() {
 // ---- VariantKey（22-bit 完整变体）----
 
 #[test]
-fn variant_key_bit_layout_is_twenty_two_bits() {
+fn variant_key_bit_layout_is_twenty_four_bits() {
     assert_eq!(VariantKey::NORMAL_MAP, 1 << 15);
     assert_eq!(VariantKey::PLANAR, 1 << 19);
-    // B1 / B2：算法位（漫透射、回反射）不占贴图槽，在 EXT_MASK 之外。
+    // B1 / B2 / B3：算法位（漫透射、回反射、顶点色、第二套 UV）不占贴图槽，
+    // 全部在 EXT_MASK 之外。
     assert_eq!(VariantKey::DIFFUSE_TRANSMISSION_FS, 1 << 20);
     assert_eq!(VariantKey::RETROREFLECTION_FS, 1 << 21);
+    assert_eq!(VariantKey::VERTEX_COLOR_FS, 1 << 22);
+    assert_eq!(VariantKey::TEXCOORD_1_FS, 1 << 23);
     assert_eq!(VariantKey::EXT_MASK, 0x7fff, "扩展贴图十五位必须连续");
     for fs_bit in [
         VariantKey::DIFFUSE_TRANSMISSION_FS,
         VariantKey::RETROREFLECTION_FS,
+        VariantKey::VERTEX_COLOR_FS,
+        VariantKey::TEXCOORD_1_FS,
     ] {
         assert_eq!(
             VariantKey::EXT_MASK & fs_bit,
@@ -39,7 +44,7 @@ fn variant_key_bit_layout_is_twenty_two_bits() {
             "算法位不在扩展贴图掩码里（否则会被当成贴图槽）"
         );
     }
-    assert_eq!(VariantKey::ALL_BITS, 0x3fffff, "二十二位刚好占满");
+    assert_eq!(VariantKey::ALL_BITS, 0xffffff, "二十四位刚好占满");
     // 十五个扩展位与 EXT_SLOTS 一一对应，且 binding 号连续 14..28。
     for (i, (bit, binding, _)) in EXT_SLOTS.iter().enumerate() {
         assert_eq!(*bit, 1 << i, "第 {i} 个扩展位的 bit 号错了");
@@ -89,8 +94,8 @@ fn variant_key_encodes_all_ext_bits() {
 fn representative_keys() -> Vec<u32> {
     let mut out: Vec<u32> = Vec::new();
     out.push(0);
-    // 单一位全扫（含 B1 的漫透射 fs 位）
-    for i in 0..20 {
+    // 单一位全扫（含 B1 漫透射 / B2 回反射 / B3 顶点色与第二套 UV 的算法位）
+    for i in 0..24 {
         out.push(1 << i);
     }
     // 扩展位两两组合（14*13/2 = 91）
@@ -112,6 +117,21 @@ fn representative_keys() -> Vec<u32> {
     ] {
         out.push(dt_fs | tex);
         out.push(dt_fs | tex | 0x3c000);
+    }
+    // B3：顶点色 / 第二套 UV 与真实材质组合（这两位的材质侧形态）
+    let vc = VariantKey::VERTEX_COLOR_FS;
+    let uv1 = VariantKey::TEXCOORD_1_FS;
+    for extra in [
+        0,
+        VariantKey::NORMAL_MAP,
+        VariantKey::EMISSIVE_MAP,
+        VariantKey::RETROREFLECTION,
+        VariantKey::DIFFUSE_TRANSMISSION_FS,
+    ] {
+        out.push(vc | extra);
+        out.push(uv1 | extra);
+        out.push(vc | uv1 | extra);
+        out.push(vc | uv1 | extra | 0x3c000);
     }
     // 全开
     out.push(VariantKey::ALL_BITS);
@@ -421,20 +441,113 @@ fn retroreflection_appears_only_in_the_factor_variant() {
 }
 
 #[test]
-fn variant_shader_declaration_count_matches_layout() {
-    // 生成的 shader 里 group1 的纹理声明数必须等于 layout 的纹理数：
-    // 少一个 → bind group 有多余 entry（wgpu 报错）；多一个 → 采样未声明变量。
+fn variant_shader_declarations_are_a_subset_of_the_layout() {
+    // 危险方向只有一个：**shader 声明了 layout 里没有的 binding**（wgpu 直接报错）。
+    // 反方向（layout 多几格）是允许的 —— 主 layout 就是「永远 0..=14」，
+    // 只带算法位的变体（B3 的顶点色 / 第二套 UV）刻意沿用主 layout 的形状，
+    // 否则它拿不到与材质 bind group 兼容的 layout（见 `material_bindings` 顶部）。
     for bits in representative_keys() {
         let key = VariantKey(bits);
         let src = generate_variant(key);
-        let declared = src
-            .lines()
-            .filter(|l| l.starts_with("var t_") && l.contains("texture_"))
-            .count();
-        assert_eq!(
-            declared,
-            sampled_texture_count(key),
-            "{bits:019b} 的声明数 {declared} 与 layout 纹理数不符"
+        let bindings = material_bindings(key);
+        for line in src.lines() {
+            if !(line.starts_with("var t_") && line.contains("texture_")) {
+                continue;
+            }
+            let level = line.find("texture_").map(|_| 0).unwrap_or_default();
+            let _ = level;
+            // 声明前缀里的 `@group(1) @binding(N)` 已被 `remove_declarations_for_key`
+            // 一并删掉了，只能按名字反查它在主文件里的 binding。
+            let name = line
+                .trim_start_matches("var ")
+                .split(':')
+                .next()
+                .unwrap_or_default();
+            let declared_binding = declared_binding_of(name)
+                .unwrap_or_else(|| panic!("{bits:024b} 里出现了未登记绑定的纹理 `{name}`"));
+            assert!(
+                bindings.contains(&declared_binding),
+                "{bits:024b} 的 `{name}`（binding {declared_binding}）不在 layout 里"
+            );
+        }
+    }
+}
+
+/// 纹理变量名 → group1 的 binding 号（与 `shader.wgsl` 的声明同源）。
+fn declared_binding_of(name: &str) -> Option<u32> {
+    let table: [(&str, u32); 12] = [
+        ("t_base_color", 1),
+        ("t_normal_map", 3),
+        ("t_roughness_map", 4),
+        ("t_occlusion_map", 5),
+        ("t_env_cube", 6),
+        ("t_emissive_map", 7),
+        ("t_env_cube_array", 9),
+        ("t_planar_0", 10),
+        ("t_planar_1", 11),
+        ("t_planar_2", 12),
+        ("t_planar_3", 13),
+        ("t_ext_transmission", 14),
+    ];
+    if let Some(hit) = table.iter().find(|(n, _)| *n == name) {
+        return Some(hit.1);
+    }
+    // 扩展贴图：binding 15..28，名字见 `EXT_SLOTS`。
+    if let Some(hit) = EXT_SLOTS.iter().find(|(_, _, n)| *n == name) {
+        return Some(hit.1);
+    }
+    None
+}
+
+#[test]
+fn vertex_color_and_texcoord1_appear_only_in_their_own_variants() {
+    // 主文件里一个锚点都没有相关痕迹：naga 把布局里多出来的 12/13 整段丢掉。
+    for needle in ["vcolor", "slot_uv_pick", "@location(12)", "@location(13)"] {
+        assert!(
+            !BASE_SHADER.contains(needle),
+            "主 shader 不该出现 {needle:?}"
         );
     }
+
+    // 顶点色：只加顶点输入、只改实例色那一行，片元着色器一行不动。
+    let vc = VariantKey::new([0.0; 15], BaseMapFlags::default(), false).with_vertex_color_fs(true);
+    assert!(vc.needs_variant(), "顶点色必须走变体路径");
+    let src = generate_variant(vc);
+    assert!(src.contains("@location(12) vcolor: vec4<f32>,"));
+    assert!(src.contains("out.color = in.color * in.vcolor;"));
+    assert!(!src.contains("out.color = in.color;\n"), "原行必须被换掉");
+    assert!(!src.contains("slot_uv_pick"), "顶点色不碰 UV");
+
+    // 第二套 UV：顶点输入 + 透传 + 采样点全换成按位图选。
+    let tc = VariantKey::new([0.0; 15], BaseMapFlags::default(), false).with_texcoord1_fs(true);
+    assert!(tc.needs_variant());
+    let src = generate_variant(tc);
+    assert!(src.contains("@location(13) uv1: vec2<f32>,"));
+    assert!(src.contains("@location(7) uv1: vec2<f32>,"));
+    assert!(src.contains("out.uv1 = in.uv1;"));
+    assert!(src.contains(
+        "fn slot_uv_pick(uv0: vec2<f32>, uv1: vec2<f32>, mask: u32, slot: u32) -> vec2<f32>"
+    ));
+    // 每一处采样都必须过 picker；主文件里的直连调用一个都不许剩。
+    assert!(!src.contains("slot_uv(in.uv, "), "扩展贴图槽也必须选套");
+    assert!(
+        !src.contains("slot_uv(uv_parallax, "),
+        "基础贴图五槽也必须选套"
+    );
+    assert!(!src.contains("vcolor"), "第二套 UV 不碰顶点色");
+
+    // 两位同时置：互不干扰。
+    let both = vc.with_texcoord1_fs(true);
+    let src = generate_variant(both);
+    assert!(src.contains("out.color = in.color * in.vcolor;"));
+    assert!(src.contains("out.uv1 = in.uv1;"));
+
+    // 不置位时源码退回主文件的形状。
+    let off = generate_variant(VariantKey(0));
+    assert!(!off.contains("vcolor") && !off.contains("uv1"));
+
+    // 只带算法位 → 不裁贴图，沿用主 layout 的 0..=14（否则 bind group 不兼容）。
+    assert_eq!(material_bindings(vc), (0..=14).collect::<Vec<_>>());
+    assert_eq!(material_bindings(tc), (0..=14).collect::<Vec<_>>());
+    assert_eq!(material_bindings(both), (0..=14).collect::<Vec<_>>());
 }

@@ -9,10 +9,6 @@ pub use r3e_core::{MORPH_SLOT_CAPACITY, MORPH_WEIGHT_GROUPS};
 
 pub use r3e_core::mesh::{MeshData as CoreMeshData, Vertex as CoreVertex};
 
-/// 实例属性中形变权重的**起始** location（扩展三十六取 12）：第 `g` 组占 `12 + g`，
-/// 扩展四十一到 14，形状槽序号接在其后（15 起，扩展四十二）。
-pub const MORPH_WEIGHT_BASE_LOCATION: u32 = 12;
-
 /// 形变权重在实例缓冲里的字节偏移：`model(64) + color(16) + 元数据(16)`。
 ///
 /// 扩展三十九把它提成常量，是因为权重从 1 组变成 N 组后，着色器侧的
@@ -35,20 +31,35 @@ pub const MORPH_SLOT_ATTR_WORDS: usize = 8;
 pub const MAX_MORPH_INSTANCES: usize = 4096;
 
 /// 顶点属性：0 = position(f32x3)、1 = normal(f32x3)、2 = uv(f32x2)、
-/// 3 = joints(u16x4)、4 = weights(f32x4)（P4 蒙皮）、11 = tangent(f32x4)（扩展二十一）。
+/// 3 = joints(u16x4)、4 = weights(f32x4)（P4 蒙皮）、11 = tangent(f32x4)（扩展二十一）、
+/// 12 = color(f32x4)、13 = uv1(f32x2)（B3）。
 ///
 /// 切线占用 location 11 而不是 5：5..=10 已被 `InstanceRaw` 的实例属性占用，
 /// 顶点与实例共用同一套 shader location 命名空间，重号会直接让管线校验失败。
-pub const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+///
+/// **12..=15 是历史遗留的空位**：扩展三十六 / 三十九 / 四十一曾经把形变权重按
+/// `vec4` 分组走实例属性（第 `g` 组 = `12 + g`）、形状序号走 15；后来权重整体
+/// 搬进 `morph_weights` storage（按实例槽位索引），`InstanceRaw::ATTRIBUTES` 只剩
+/// 5..=10，这四格就空下来了。B3 正好用 12 / 13，**不越 `max_vertex_attributes`
+/// 的 16 格上限**（实测 `location 16 must be less than limit 16` 会当场崩管线）。
+///
+/// **这两项永远在布局里，但主着色器不声明它们** —— wgpu 允许布局里存在管线
+/// 用不到的属性，naga 也只会把未声明的输入丢掉。于是「不含 COLOR_0 / TEXCOORD_1
+/// 的资产」拿到的顶点着色器与本改动前逐字节相同（零迁移由构造成立），
+/// 只有 `VERTEX_COLOR_FS` / `TEXCOORD_1_FS` 变体才会把它们读进来。
+pub const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
     0 => Float32x3,
     1 => Float32x3,
     2 => Float32x2,
     3 => Uint16x4,
     4 => Float32x4,
-    11 => Float32x4
+    11 => Float32x4,
+    12 => Float32x4,
+    13 => Float32x2
 ];
 
-/// 顶点缓冲布局（stride = 72 字节：pos12 + normal12 + uv8 + joints8 + weights16 + tangent16）。
+/// 顶点缓冲布局（stride = 96 字节：pos12 + normal12 + uv8 + joints8 + weights16
+/// + tangent16 + color16 + uv1 8）。
 pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
@@ -147,8 +158,8 @@ mod tests {
         let layout = vertex_layout();
         assert_eq!(layout.array_stride as usize, std::mem::size_of::<Vertex>());
         assert_eq!(
-            layout.array_stride, 72,
-            "pos12+normal12+uv8+joints8+weights16+tangent16"
+            layout.array_stride, 96,
+            "pos12+normal12+uv8+joints8+weights16+tangent16+color16+uv1 8"
         );
 
         let locs: Vec<u32> = layout
@@ -158,8 +169,8 @@ mod tests {
             .collect();
         assert_eq!(
             locs,
-            vec![0, 1, 2, 3, 4, 11],
-            "顶点属性位置不得与实例属性冲突"
+            vec![0, 1, 2, 3, 4, 11, 12, 13],
+            "顶点属性位置不得与实例属性（5..=10）冲突，也不得越过 16 格上限"
         );
 
         assert_eq!(layout.attributes[3].format, wgpu::VertexFormat::Uint16x4);
@@ -168,7 +179,7 @@ mod tests {
         assert_eq!(layout.attributes[4].offset, 40);
     }
 
-    /// 扩展二十一：切线在顶点布局末尾（offset 56），供法线贴图构造 TBN。
+    /// 扩展二十一：切线在顶点布局（offset 56），供法线贴图构造 TBN。
     #[test]
     fn vertex_layout_carries_tangent() {
         let layout = vertex_layout();
@@ -178,15 +189,39 @@ mod tests {
             .find(|a| a.shader_location == 11)
             .expect("切线属性缺失");
         assert_eq!(tangent.format, wgpu::VertexFormat::Float32x4);
-        assert_eq!(
-            tangent.offset, 56,
-            "切线紧跟 weights（40 + 16）之后，正好是结构体最后一个字段"
-        );
-        assert_eq!(
-            tangent.offset + 16,
-            layout.array_stride,
-            "切线必须填满 stride 末尾，不留悬空字节"
-        );
+        assert_eq!(tangent.offset, 56, "切线紧跟 weights（40 + 16）之后");
+    }
+
+    /// B3：顶点色与第二套 UV 接在末尾，且**不得与实例属性重号**。
+    #[test]
+    fn vertex_layout_carries_color_and_uv1() {
+        let layout = vertex_layout();
+        let at = |loc: u32| {
+            layout
+                .attributes
+                .iter()
+                .find(|a| a.shader_location == loc)
+                .unwrap_or_else(|| panic!("location {loc} 缺失"))
+        };
+        let color = at(12);
+        assert_eq!(color.format, wgpu::VertexFormat::Float32x4);
+        assert_eq!(color.offset, 72, "紧跟切线（56 + 16）");
+        let uv1 = at(13);
+        assert_eq!(uv1.format, wgpu::VertexFormat::Float32x2);
+        assert_eq!(uv1.offset, 88);
+        assert_eq!(uv1.offset + 8, layout.array_stride, "uv1 填满 stride 末尾");
+
+        // 实例属性的占用区间是 5..=10；12..=15 是形变权重搬去 storage 后空出来的。
+        for a in layout.attributes {
+            assert!(
+                !(5..=10).contains(&a.shader_location),
+                "location {} 与实例属性重号",
+                a.shader_location
+            );
+            // 设备上限 `max_vertex_attributes = 16`（location 0..15）：
+            // 越界会在 create_render_pipeline 当场报 Validation Error。
+            assert!(a.shader_location < 16, "location 越界");
+        }
     }
 
     /// 实例布局新增 `joint_base`（关节槽位起点），位置不能与顶点属性重号。

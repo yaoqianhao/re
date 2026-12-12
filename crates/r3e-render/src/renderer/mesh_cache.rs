@@ -17,6 +17,10 @@ pub struct GpuMesh {
     pub(crate) primitive_mode: u8,
     /// 扩展三十六：该网格在全局形变表里的位置（无形状为 `None`）。
     pub(crate) morph: Option<MeshMorph>,
+    /// B3：网格带**非白**顶点色（`COLOR_0`）。为真时该网格的每一条 draw
+    /// 都要额外 OR 上 `VariantKey::VERTEX_COLOR_FS`，走「把顶点色乘进实例色」
+    /// 的那条变体；为假时与改动前逐字节一致。
+    pub(crate) vertex_color: bool,
 }
 
 /// 一个网格在全局形变表（`MeshCache::morph_table`）里的登记信息。

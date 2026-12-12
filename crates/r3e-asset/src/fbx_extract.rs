@@ -104,6 +104,8 @@ pub(super) fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path
     }
 
     MaterialInfo {
+        // B3：FBX 的第二套 UV 暂不导入，全部走 TEXCOORD_0。
+        uv_set_mask: 0,
         index,
         name: mat.element.name.to_string(),
         base_color: [base.x as f32, base.y as f32, base.z as f32, base.w as f32],
@@ -549,6 +551,10 @@ pub(super) fn extract_mesh(
             positions,
             normals,
             uvs,
+            // B3：FBX 的顶点色（`LayerElementColor`）与第二套 UV 暂不导入，
+            // 空数组表示「没有」——顶点侧保持缺省的恒等值（白 / 0）。
+            uvs1: Vec::new(),
+            colors: Vec::new(),
             indices,
             primitive_mode: 4,
             instance_trs: Vec::new(),

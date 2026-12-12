@@ -317,6 +317,8 @@ impl SceneMaterialDecl {
             // 不表达逐贴图的 `KHR_texture_transform`，槽位表保持恒等。
             slot_uv: [crate::uv_transform::UvTransform::IDENTITY;
                 crate::uv_transform::UV_SLOT_COUNT],
+            // 场景材质表只有一套 UV（JSON 里没有逐贴图 texCoord）。
+            uv_set_mask: 0,
             metallic: self.metallic,
             roughness: self.roughness,
             base_color_texture: slot_handle(ids[0]),
