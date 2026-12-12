@@ -296,6 +296,30 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         meshes.push(asset);
     }
 
+    // ---- B8-a：`KHR_gaussian_splatting` ----
+    // 独立扫描一遍，**不动 `import_mesh`** —— 那些 primitive 的 `POSITION` 是标准语义，
+    // 已经在上面被当成点云导入了（规范要求的回退形态），所以这里只补一份带位姿的属性表。
+    // 零迁移由构造保证：没有这个扩展的资产 `collect` 恒返回空表，渲染侧不进入 splat 分支。
+    let mut splats: Vec<crate::SplatCloud> = Vec::new();
+    for node in document.nodes() {
+        let Some(mesh) = node.mesh() else {
+            continue;
+        };
+        let path = path_of
+            .get(&(node.index() as u32))
+            .cloned()
+            .unwrap_or_default();
+        splats.extend(crate::gltf_splat::collect(
+            ext_src.json(),
+            &document,
+            mesh.index(),
+            &mesh,
+            worlds[node.index()],
+            &path,
+            &buffers,
+        ));
+    }
+
     if meshes.is_empty() {
         log::warn!("glTF: `{display}` 不含任何网格");
     }
@@ -307,7 +331,8 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     }
 
     // ---- 交互 / 物理 / 形状 / float64 扩展 ----
-    let extensions = ext_src.collect();
+    let mut extensions = ext_src.collect();
+    extensions.splats = splats;
 
     // ---- 动画 ----
     let animations = import_animations(&document, &nodes, &buffers, &path_of);

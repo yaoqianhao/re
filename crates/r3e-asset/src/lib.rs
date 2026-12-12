@@ -50,6 +50,7 @@ pub(crate) mod gltf_physics;
 pub(crate) mod gltf_primitive;
 pub(crate) mod gltf_quantization;
 pub(crate) mod gltf_shapes;
+pub(crate) mod gltf_splat;
 pub(crate) mod gltf_strict_repair;
 pub(crate) mod gltf_uv_anim;
 pub(crate) mod gltf_variants;
@@ -160,6 +161,7 @@ pub use asset_types::PhysicsCollider;
 pub use asset_types::SoftChain;
 pub use asset_types::TextureInfo;
 pub use asset_types::{CameraAsset, CameraKind};
+pub use asset_types::{SplatCloud, SplatColorSpace, SPLAT_SH_TOTAL};
 /// 资产库：按  索引已导入的资产文件。
 #[derive(Debug, Default)]
 pub struct AssetLibrary {

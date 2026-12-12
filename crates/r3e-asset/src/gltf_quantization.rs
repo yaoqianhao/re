@@ -164,7 +164,12 @@ fn clamp_u16(v: f32) -> u16 {
 }
 
 /// 把 accessor 读成 `[f32; 4]`（缺的分量填 0）。读不出时返回空表。
-fn read_components(accessor: &gltf::Accessor<'_>, buffers: &[Vec<u8>]) -> Vec<[f32; 4]> {
+///
+/// B8：`gltf_splat` 复用这份解码读 `KHR_gaussian_splatting:` 前缀的属性 ——
+/// 那些语义在 `gltf` crate 里没有枚举值（`Semantic::checked` 判成 `Invalid`），
+/// 而且分量类型可以是 snorm8/16、unorm8/16，reader 按 f32 宽度迭代会崩。所以
+/// 只把可见性放宽到 crate 内，签名与行为一个字都没改。
+pub(crate) fn read_components(accessor: &gltf::Accessor<'_>, buffers: &[Vec<u8>]) -> Vec<[f32; 4]> {
     let Some(view) = accessor.view() else {
         return Vec::new();
     };

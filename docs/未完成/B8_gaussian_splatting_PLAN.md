@@ -1,7 +1,7 @@
 # B8 方案：`KHR_gaussian_splatting`（3D 高斯点云）
 
 > 日期：2026-12-12
-> 状态：**方案待拍板**（B7 已完成并提交 `318795b` / `22f71d8`）
+> 状态：**B8-a 已完成（2026-12-12）**；B8-b / B8-c 未开始
 > 上游规范：`KhronosGroup/glTF/extensions/2.0/Khronos/KHR_gaussian_splatting/README.md`
 > 相关文档：`全套glTF渲染对齐路线图.md`（B8 行）、`glTF未接入能力清单.md`
 
@@ -74,7 +74,9 @@ B8 与 B0–B7 有一个根本区别：**前七批都是「同一套渲染范式
 | 官方 Sample-Assets | 常见目录清单里也没有（`Scatter*` / `Splat` 只是名字像） |
 | 可依赖的像素基线 | **无** —— R1 在这件事上没有意义 |
 
-**结论：必须自建夹具。** 三档，逐步加严：
+**结论：必须自建夹具。** 五档，一次做完（**已拍板 2026-12-12**：`quantized` 与 `sh`
+是两条独立风险 —— 前者考属性反量化口径，后者考方向性颜色 —— 晚做只是把发现问题的
+时点推后，不省工作量）：
 
 | 夹具 | 内容 | 钉住什么 |
 |---|---|---|
@@ -125,6 +127,12 @@ compute + tile。
   实例缓冲。`n` 在夹具上是 1~2，真实资产（若将来有）在万级 —— 每帧 O(n log n) 加一次
   上传，在万级仍是毫秒量级，先这样。
 - **不做 radix sort**：规范只说「通常用 radix sort」，不是强制；等有真实资产量级再换。
+- **超量级降级：分桶，不是「不排序」**（**已拍板 2026-12-12**）。超过阈值时不退回
+  「不排序 + z 近似」——那等于把顺序相关性直接推翻，画面会出现整片错误遮挡，且看不出
+  是故意的。改为**等距分桶**：按距离把 splat 分进固定桶数（如 1024），桶内保持原序、
+  桶间从远到近依次绘制。这样仍然是 O(n)（计数 + 一遍重排），back-to-front 的**粗粒度
+  顺序完全保留**，只损失同一桶内（距离相近）的部分顺序 —— 而距离相近的 splat 在屏幕上
+  本来重叠面积就大、错序视觉损失最小。降级时打一条 warn 写明「已切分桶，桶内未排序」。
 - 排序键用**相机原点**（规范原文 "length of the vector from the splat to the camera origin"），
   不是到像平面的距离 —— 这两者在透视下不等价，写错了远景顺序会错。
 
@@ -149,36 +157,71 @@ compute + tile。
 
 ## 4. 导入方案
 
-### 4.1 为什么必须走原始 JSON
+### 4.1 为什么属性下标必须走原始 JSON
 
-`gltf` crate 1.4 的属性枚举里没有 `KHR_gaussian_splatting:*` 这些语义
-（与 `KHR_materials_variants`、`KHR_animation_pointer` 同一情况）。所以：
+`gltf` crate 1.4 的 `Semantic` 枚举里没有 `KHR_gaussian_splatting:*` 这些语义。
+实测（B8-a）三条结论：
 
-- 用现成的 `gltf_ext_json`（原始 `serde_json::Value`）读 primitive 的扩展对象；
-- 用 `gltf_quantization` 已有的 **raw accessor 解码**（snorm8/16、unorm8/16 都在里面）
-  按 accessor 下标直接读，
-- 复用一个 helper：`read_attribute_raw(pim_index, semantic) -> Vec<...>`，与
-  `gltf_variants::part()` 的取法一致。
+1. `Semantic::checked("KHR_gaussian_splatting:ROTATION")` 落进 `Checked::Invalid`
+   （它只认 `_` 前缀的 extras、`COLOR_n` / `TEXCOORD_n` / `JOINTS_n` / `WEIGHTS_n`）。
+2. `Primitive::get(&Semantic::Positions)` 是**纯 BTreeMap 查表**、只按
+   `Checked::Valid` 找，所以拿不到带前缀的属性，也**不会崩**（全仓没有
+   `Primitive::attributes()` 调用点 —— 那个 `key.as_ref().unwrap()` 会在
+   `Checked::Invalid` 上直接 panic，这条是**不能新增**的禁忌）。
+3. 所以属性下标一律从 `gltf_ext_json` 那份 `Value` 里按字符串取
+   （`meshes[m].primitives[p].attributes["KHR_gaussian_splatting:ROTATION"]`）。
+
+**方案原文说「扩展对象也必须走原始 JSON」，实施时发现不必**：`gltf-json` 的
+`extensions::mesh::Primitive` 有 `#[serde(flatten)] others: Map<String, Value>`，
+未知扩展原样留在 `primitive.extensions().others["KHR_gaussian_splatting"]` 里，
+就是一份 `serde_json::Value`。两者都行的场合选 JSON —— 因为属性下标本来就在那边，
+一个入口比两个入口少一类「读到不同副本」的错。
+
+**一个必须知道的副作用**：严格校验会因这些属性名报
+`meshes[0].primitives[0].attributes["<invalid semantic name>"]: Invalid value`。
+这不是数据坏了，是 crate 不认识这个名字，所以 `gltf_strict_repair` 的
+recoverable 判据必须加一条 `strict_err.contains("invalid semantic name")`
+（**收得很窄**：别的 `Invalid value` 照旧拒绝）。实测样本内 153 个模型
+**0 个**带未知语义，所以这条放宽对现有资产零影响。
 
 ### 4.2 数据落点
 
+**实施时改到 `AssetExtensions` 而不是 `AssetEntry`**：`AssetExtensions` 已经是
+`#[derive(Default)]`，FBX / AIR / 程序化路径全是 `AssetExtensions::default()`
+一行交白卷；挂在 `AssetEntry` 上则要改 6 个构造点。语义上也更对 —— 这就是一个扩展。
+
 ```rust
-// asset_types.rs 新增（不动 MeshAsset，避免污染三角形管线 → 零迁移）
+// asset_types.rs（不动 MeshAsset，避免污染三角形管线 → 零迁移）
+pub enum SplatColorSpace { SrgbRec709Display, LinRec709Display }
+pub const SPLAT_SH_TOTAL: usize = 16;
+
 pub struct SplatCloud {
     pub name: String,
     pub node_path: String,
-    pub positions: Vec<[f32; 3]>,   // 已过 geometry_to_world（与 mesh 同口径）
-    pub rotations: Vec<[f32; 4]>,   // 已归一到引擎坐标系（同 mirror_rotation）
-    pub scales: Vec<[f32; 3]>,      // 线性
-    pub opacities: Vec<f32>,        // 0..1
-    pub sh: Vec<Vec<[f32; 3]>>,     // 按阶打包，长度 1/4/9/16
-    pub sh_degree: u8,              // 0..3
+    pub count: usize,                 // 以下各表长度都等于它
+    pub positions: Vec<[f32; 3]>,     // 世界坐标（bake_transform(world) + to_engine_axes）
+    pub rotations: Vec<[f32; 4]>,     // world 旋转 ∘ 局部旋转，再过 Z 镜像
+    pub scales: Vec<[f32; 3]>,        // 局部 scale × world 缩放绝对值
+    pub opacities: Vec<f32>,          // 0..1
+    pub sh: Vec<[[f32; 3]; 16]>,      // 每 splat 固定 16 槽（0→3 阶），未定义槽为 0
+    pub sh_degree: u8,                // 0..3
     pub color_space: SplatColorSpace,
 }
-pub struct AssetEntry { ..., pub splats: Vec<SplatCloud> }   // 默认空
+pub struct AssetExtensions { ..., pub splats: Vec<SplatCloud> }   // 默认空
 ```
 
-`AssetEntry` 加字段是纯增量：现有资产该字段恒为空，渲染侧不进入 splat 分支 → 零迁移由构造保证。
+**每个 splat primitive 一条记录，不与 `MeshAsset` 合并**：一个 mesh 里可能只有部分
+primitive 带这个扩展，按 mesh 摊平会让索引错位。
+
+`AssetExtensions` 加字段是纯增量：现有资产该字段恒为空，渲染侧不进入 splat 分支
+→ 零迁移由构造保证。
+
+### 4.2.1 为什么 `import_mesh` 一行都没改
+
+`POSITION` 是**裸的标准语义**（不带前缀），所以 splat primitive 本来就会被
+`decode_primitive` 读出位置、按 `mode = 0` 走 `PointList` 管线画成点云 ——
+这正是规范要求的「不支持就用回退形态」。于是 B8-a 的可见交付**不需要写任何
+渲染代码**，只需在 `import_gltf` 的节点循环之后补一遍扫描（`gltf_splat::collect`）。
 
 ### 4.3 校验清单（导入期就要拒绝，不要留到渲染）
 
@@ -219,12 +262,27 @@ pub struct AssetEntry { ..., pub splats: Vec<SplatCloud> }   // 默认空
 
 | 步 | 内容 | 可独立验收 |
 |---|---|---|
-| **B8-a** | 夹具生成脚本 + `gltf_splat.rs` 导入 + 校验拒绝表 + 回退渲染（复用 `PointList`，每个 splat 画 1 像素） | 「导入对、位姿对、不崩」；6 条导入/拒绝契约 |
+| **B8-a** ✅ | 夹具生成脚本 + `gltf_splat.rs` 导入 + 校验拒绝表 + 回退渲染（复用 `PointList`，每个 splat 画 1 像素） | **已完成（2026-12-12）**：`scripts/gen_splat_fixtures.py` 生成 **14 个夹具**（5 个合法 + 1 个 `lin` 颜色空间 + 8 个拒绝）；`gltf_splat.rs` 628 行负责读属性 + 8 条校验；`AssetExtensions::splats` 落点；**`import_mesh` 一行未改**（`POSITION` 是标准语义，点云回退白拿）。判据 **16 条**（6 单元 + 10 集成）：五档逐值相等、`extensionsRequired` 能过、8 条违规各映射到自己的拒绝变体、零迁移、回退点云还在 |
 | **B8-b** | splat pass（实例化 quad + 片元高斯 + 3σ 截断）+ CPU 排序 + 预乘前向合成 | 投影几何 / 各向异性 / 排序 / 合成 4 组判据 |
 | **B8-c** | SH 1–3 阶方向性 + 两种 `colorSpace` | SH 方向性 + 颜色空间 2 条判据 |
 
 先 a 后 b 的理由：a 阶段就能把「属性读对、坐标系换对、违规拒绝」全部锁死，
 b 阶段只剩数学；反过来先写渲染，一旦图不对就分不清是数据错还是投影错。
+
+### B8-a 实施记录（三个坑，都是实测出来的）
+
+1. **`invalid semantic name` 会挡住严格校验。** 带前缀的属性名让 `Semantic::checked`
+   返回 `Checked::Invalid`，`gltf::Gltf::open` 直接失败：
+   `attributes["<invalid semantic name>"]: Invalid value`。这条错误串**不在**
+   `load_after_strict_failure` 的 recoverable 列表里，资产根本进不来。修法是给判据加
+   一条 `strict_err.contains("invalid semantic name")` —— 收得足够窄（别的
+   `Invalid value` 照旧拒绝），且样本内 153 个模型 **0 个**带未知语义，对现有资产零影响。
+2. **`Primitive::attributes()` 是雷。** 它在 `Checked::Invalid` 上 `unwrap()` panic。
+   本仓全仓 0 调用点，B8-a 也一个都没新增（属性下标全从 JSON 取）。这条要写进「不能新增」
+   的禁忌清单。
+3. **夹具的 scale 会被 `unorm8` 卡在 1/255 精度上。** `0.2 → 51/255` 恰好，`0.05 →
+   13/255 = 0.050980`；测试里写 `0.05` 就会差 1e-5。期望值表必须按**量化后的精确值**写，
+   而不是按脚本里那句 `splat(scale=(0.2, 0.05, 0.05))`。
 
 ---
 
@@ -232,9 +290,9 @@ b 阶段只剩数学；反过来先写渲染，一旦图不对就分不清是数
 
 | 编号 | 风险 | 判据/处置 |
 |---|---|---|
-| R1 | `gltf` crate 对未知 attribute 语义可能**直接报错**（不只是跳过） | B8-a 第一步就试 `Primitive::attributes()`；若报错，走 `gltf_strict_repair` 加一类可回退错误（与 `Unsupported extension` 同路） |
-| R2 | 扩展在 `extensionsRequired` 里导致严格校验失败 | 复用 `load_after_strict_failure`，把 `KHR_gaussian_splatting` 加进可回退白名单 |
-| R3 | 每帧 CPU 排序 + 上传在万级 splat 上掉帧 | 阈值：> 50k 时降级为「不排序 + 单 pass 靠 z 近似」（画面变差但可控），并打一条 warn |
+| R1 | `gltf` crate 对未知 attribute 语义可能**直接报错**（不只是跳过） | **已实测（B8-a）**：不是「跳过」也不是「panic」，而是**严格校验失败** —— `attributes["<invalid semantic name>"]: Invalid value`。处置：`gltf_strict_repair` 的 recoverable 判据加这一句（收得很窄），样本内 0 个资产带未知语义 → 零影响。另注：`Primitive::attributes()` 会在 `Checked::Invalid` 上 panic，本仓 0 调用点，**不能新增** |
+| R2 | 扩展在 `extensionsRequired` 里导致严格校验失败 | **已实测**：报 `Unsupported extension: KHR_gaussian_splatting`，落进已有的 `load_after_strict_failure` 分支，**白名单不用改**。判据 `required_extension_still_imports` 钉住 |
+| R3 | 每帧 CPU 排序 + 上传在万级 splat 上掉帧 | 超阈值时**降级为等距分桶**（1024 桶，桶间从远到近、桶内保持原序），仍 O(n) 且粗粒度 back-to-front 不丢；打 warn 注明「分桶，桶内未排序」。**不退回「不排序」，那会推翻顺序相关性**（拍板 2026-12-12） |
 | R4 | 极端拉伸时 `Σ'` 接近奇异，quad 尺寸爆掉 | 特征值钳到 `[1e-6, 1e4]`；quad 最大边钳到 2× 屏幕尺寸 |
 | R5 | 混合必须在 HDR 目标里做，但 HDR pass 已被 PBR 用完 | splat 单独一个 pass（清屏 + 只画 splat），本批**不支持**与三角形几何交织；写进「未做」 |
 | R6 | 零迁移被 `AssetEntry` 新字段破坏 | `splats` 默认空 + 渲染侧 `if !splats.is_empty()` 分支；判据是 §5 最后一行（R1 数字一个不变） |
@@ -269,9 +327,12 @@ b 阶段只剩数学；反过来先写渲染，一旦图不对就分不清是数
 
 ---
 
-## 10. 拍板项（待你确认）
+## 10. 拍板结论（2026-12-12 已定，可据此开工）
 
-1. **夹具范围**：先做 §2 五档里的前三个（single / pair / aniso），还是五档一起来？
-   （建议五档一起 —— `quantized` 与 `sh` 是两条独立的风险，晚做只是把发现问题的时点推后。）
-2. **排序量级阈值**（R3 的 50k）是否接受？真实资产我们没有参考量级，这个数字是拍的。
-3. **是否接受「splat 单独一个 pass、不与三角形几何交织」**（§8 第一条）作为本批边界。
+| # | 项 | 结论 |
+|---|---|---|
+| 1 | 夹具范围 | **五档一次做完**（single / pair / aniso / quantized / sh）。理由：`quantized` 与 `sh` 是两条独立风险，晚做只是把发现问题推后 |
+| 2 | 排序量级降级 | **优先分桶，不退回「不排序」**：超阈值切 1024 个等距桶，桶间远→近、桶内保持原序，仍 O(n)，粗粒度 back-to-front 完整保留；打 warn 注明「分桶，桶内未排序」。原始 50k 仍是拍的数，B8-b 写基准测实际耗时后可在 20k–50k 间调整 |
+| 3 | pass 边界 | **接受**「splat 单独一个 pass、不与三角形几何交织」，已写进 §8「明确未做」；回滚点即 B8-a 的点云回退形态 |
+
+> 三条都已落进正文（§2 / §3.3 / §7 R3 / §8），本节只作决议索引。

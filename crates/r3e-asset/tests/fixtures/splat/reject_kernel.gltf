@@ -1,0 +1,159 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "r3e scripts/gen_splat_fixtures.py"
+ },
+ "extensionsUsed": [
+  "KHR_gaussian_splatting"
+ ],
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "reject_kernel"
+  }
+ ],
+ "meshes": [
+  {
+   "name": "reject_kernel",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "KHR_gaussian_splatting:ROTATION": 1,
+      "KHR_gaussian_splatting:SCALE": 2,
+      "KHR_gaussian_splatting:OPACITY": 3,
+      "KHR_gaussian_splatting:SH_DEGREE_0_COEF_0": 4
+     },
+     "mode": 0,
+     "extensions": {
+      "KHR_gaussian_splatting": {
+       "kernel": "gaussian",
+       "colorSpace": "srgb_rec709_display"
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 1,
+   "type": "VEC3",
+   "min": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "max": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 1,
+   "type": "VEC4",
+   "min": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "max": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 1,
+   "type": "VEC3",
+   "min": [
+    0.1,
+    0.1,
+    0.1
+   ],
+   "max": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 1,
+   "type": "SCALAR",
+   "min": [
+    1.0
+   ],
+   "max": [
+    1.0
+   ]
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 1,
+   "type": "VEC3",
+   "min": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "max": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 12
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 12,
+   "byteLength": 16
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 28,
+   "byteLength": 12
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 40,
+   "byteLength": 4
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 44,
+   "byteLength": 12
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 56,
+   "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAP83MzD3NzMw9zczMPQAAgD8AAIA/AAAAAAAAAAA="
+  }
+ ]
+}

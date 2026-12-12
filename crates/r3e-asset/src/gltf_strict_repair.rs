@@ -174,6 +174,14 @@ pub(crate) fn open_after_strict_failure(
 ) -> Result<gltf::Gltf, String> {
     let recoverable = strict_err.contains("Unsupported extension")
         || strict_err.contains("missing field `node`")
+        // B8：`KHR_gaussian_splatting:ROTATION` 这类**带前缀的扩展属性语义**在
+        // gltf-json 的 `Semantic` 枚举里没有对应值，`Semantic::checked` 判成
+        // `Checked::Invalid`，严格校验于是报
+        // `attributes["<invalid semantic name>"]: Invalid value`。
+        // 这不是数据坏了，而是「crate 不认识这个名字」—— 本仓正是要自己读它们
+        // （见 `gltf_splat`），所以按可回退处理。
+        // 判据收得尽量窄：只认这一句，别的 `Invalid value`（真正的坏数据）照旧拒绝。
+        || strict_err.contains("invalid semantic name")
         || strict_err.contains("Missing data");
     if !recoverable {
         return Err(format!("glTF 解析失败: {strict_err}"));
