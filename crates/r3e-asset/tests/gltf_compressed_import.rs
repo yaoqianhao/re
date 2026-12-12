@@ -114,12 +114,19 @@ fn meshopt_variants_import_with_geometry() {
     }
 }
 
-/// basisu 变体：导入必须成功（贴图缺失），绝不能 panic。
+/// basisu 变体：导入必须成功，且贴图**真的解出来**（B7 后半）。
 ///
-/// 这条是 `Texture::source` unwrap 的回归闸门：只要 `repair_texture_sources`
-/// 哪天被删掉或漏掉 `KHR_texture_basisu`，这里立刻红。
+/// 注意这条判据变了两次：
+/// 1. 批 0 之前：`Texture::source` unwrap 直接 panic —— 那时只要求「不崩」；
+/// 2. 批 0 起：`repair_texture_sources` 把 `KHR_texture_basisu.source` 提升成标准
+///    `texture.source`，KTX2 无人能解，于是断言「贴图必须为空」；
+/// 3. **现在**：`gltf_ktx2` 用纯 Rust 的 `basisu` 转成 RGBA8，KTX2 贴图不再是空格子。
+///
+/// 所以原先的「`textures.is_empty()`」已经是**反的**：它会把正确行为判成回归。
+/// 现在的口径是「几何完整 + 贴图非空且尺寸合法」，并顺带钉住
+/// `repair_texture_sources` 没被删掉（删掉的话 `textures` 会因为读不到 source 又变空）。
 #[test]
-fn basisu_variants_import_without_textures() {
+fn basisu_variants_import_with_textures() {
     let cases = [
         ("FlightHelmet", "glTF-KTX-BasisU", "FlightHelmet.gltf"),
         (
@@ -147,9 +154,26 @@ fn basisu_variants_import_without_textures() {
             "{model}/{variant} 的几何是普通 glTF 数据，应当完整导入"
         );
         assert!(
-            entry.textures.is_empty(),
-            "{model}/{variant} 的贴图是 KTX2，本仓解不了，应当留空而不是伪造"
+            !entry.textures.is_empty(),
+            "{model}/{variant} 应当有贴图元素（source 提升没生效？）"
         );
+        let decoded = entry.textures.iter().filter(|t| t.image.is_some()).count();
+        assert!(
+            decoded * 2 > entry.textures.len(),
+            "{model}/{variant} 只有 {decoded}/{} 张贴图解出来了，KTX2 路径没接上",
+            entry.textures.len()
+        );
+        for (i, texture) in entry.textures.iter().enumerate() {
+            let Some(image) = texture.image.as_deref() else {
+                continue;
+            };
+            assert!(
+                image.is_valid(),
+                "{model}/{variant} 的第 {i} 张贴图尺寸 {0}x{1} 与字节数不自洽",
+                image.width,
+                image.height
+            );
+        }
         checked += 1;
     }
     if checked == 0 {

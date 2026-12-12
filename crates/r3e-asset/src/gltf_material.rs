@@ -535,6 +535,17 @@ fn decode_image(
             }
         }
     };
+    // `KHR_texture_basisu`：KTX2 容器 `image` crate 认不出来（它没有 ktx2 解码器），
+    // 所以按**魔数**先分流。这一条同时覆盖内嵌 bufferView（没有扩展名可看）与外部文件。
+    if crate::gltf_ktx2::is_ktx2(&bytes) {
+        return match crate::gltf_ktx2::decode(&bytes) {
+            Ok(image) => Some(image),
+            Err(err) => {
+                log::warn!("glTF: 贴图 KTX2 解码失败，该槽按缺省处理: {err}");
+                None
+            }
+        };
+    }
     let image = image::load_from_memory(&bytes).ok()?;
     let rgba = image.to_rgba8();
     Some(Arc::new(TextureImage::new(

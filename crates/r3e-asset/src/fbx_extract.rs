@@ -268,6 +268,16 @@ pub(crate) fn decode_image_bytes(
     if bytes.is_empty() {
         return None;
     }
+    // 独立贴图通道同样要能吃 `.ktx2`（B7 后半）：判据是魔数，不是扩展名。
+    if crate::gltf_ktx2::is_ktx2(bytes) {
+        return match crate::gltf_ktx2::decode(bytes) {
+            Ok(image) => Some(image),
+            Err(err) => {
+                log::warn!("贴图 KTX2 解码失败: {err}");
+                None
+            }
+        };
+    }
     let decoded = image::load_from_memory(bytes).or_else(|err| {
         let ext = name_hint
             .and_then(|name| std::path::Path::new(name).extension())

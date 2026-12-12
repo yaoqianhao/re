@@ -40,6 +40,7 @@ pub(crate) mod gltf_f64;
 pub mod gltf_import;
 pub(crate) mod gltf_instancing;
 pub(crate) mod gltf_interaction;
+pub(crate) mod gltf_ktx2;
 pub(crate) mod gltf_lights;
 pub(crate) mod gltf_material_extras;
 pub(crate) mod gltf_meshopt;

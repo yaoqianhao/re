@@ -351,7 +351,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~`KHR_materials_pbrSpecularGlossiness`~~ | 2 | 1 | 1 | **已完成（B2，2026-12-12）**：导入期转成 metal-rough（含两张贴图 CPU 合成），`SpecGlossVsMetalRough` 的 SG 半边不再渲染成白瓶，详见 §A-6 | `gltf_spec_gloss.rs` |
 | ~~`KHR_meshopt_compression`~~ | 4 | 3 | 3 | **已完成（B7 前半，2026-12-12）**：`gltf::Gltf::open` 之前把压缩 bufferView 解压回 fallback（虚拟 uri，不落盘），三种 mode + 四种滤镜全通；5 个原本加载失败的变体全部出图，详见 §A-13。**注意规范名就只有 `KHR_` 与 `EXT_` 两种前缀、语义相同** | `gltf_meshopt.rs` + `meshopt_vertex.rs` + `meshopt_index.rs` |
 | ~~`EXT_meshopt_compression`~~ | 2 | 2 | 2 | **已完成（同 §A-13，两种前缀共用一条代码路径）**（`BrainStem` / `DragonAttenuation` 各有一个 `glTF-Meshopt-EXT/` 变体） | 同上 |
-| `KHR_texture_basisu` | 7 | 6 | 6 | **能加载，但贴图全缺**（批 0 起）：`source` 已提升到标准字段，KTX2 码流 `image` crate 解不了 → 几何完整、纹理缺失。旧版本写作「样本外」，是把「样本里没有」当成了「可以不看」。真解压见 B7 | 无 ktx2 依赖 |
+| ~~`KHR_texture_basisu`~~ | 7 | 6 | 6 | **已完成（B7 后半，2026-12-12）**：`gltf_ktx2` 按**魔数**分流（内嵌 bufferView 与外部 `.ktx2` 同一分支），纯 Rust 的 `basisu` 把 KTX2 转成 RGBA8（UASTC 与 ETC1S 都能解），5 个变体从「贴图全缺」变成贴图正确，详见 §A-14 | `gltf_ktx2.rs` + `basisu`（纯 Rust，MSRV 1.73） |
 | `EXT_lights_image_based` | 1 | 1 | 0 | 环境探针（`EnvironmentTest/glTF-IBL`）自带的 IBL 立方体贴图不读，只用引擎自己的环境贴图 | 全仓 0 命中（旧版本完全漏列此扩展） |
 | `KHR_xmp_json_ld` / `KHR_xmp` | 4 / 2 | 2 / 1 | 0 | 元数据，仅影响资产信息展示 | 全仓 0 命中 |
 | ~~`KHR_mesh_quantization`~~ | 10 | 7 | 7 | **已完成（批 0）**：POSITION/TEXCOORD/JOINTS/WEIGHTS/morph 全部 raw 解码，见 §C | `gltf_quantization.rs` |
@@ -378,8 +378,8 @@ R1 全量跑 `runs/20261212-092123` 实测：**345 个变体 → 340 成功 / 5 
 它们的 bufferView 整个是 meshopt 码流、没有 fallback 数据，批 0 之后只能干净报错
 「没有可用的顶点或索引」。B7 前半在 `gltf::Gltf::open` **之前**把码流解压回 fallback
 （虚拟 uri `r3e-meshopt:<下标>`，不落盘不 base64），下游读取路径一行不改 —— 5 个变体现在
-全部出图，**345 个变体 0 加载失败**。仍未解决的是 `KHR_texture_basisu`（KTX2 码流，
-几何完整、贴图缺失），见 §A-13 与 P3。
+全部出图，**345 个变体 0 加载失败**。`KHR_texture_basisu` 的「贴图全缺」由 B7 后半解决
+（§A-14），本节的「失败清单」到此为空。
 
 > 基线口径：`snapshot/` 里没有这 13 项新增产物，本次比对把它们单列在「新增」，
 > **不是回归**。下一次 `--freeze-baseline` 会把它们收进基线。
@@ -1300,6 +1300,64 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 | 导入契约 | `tests/gltf_material_variants_import.rs`（3 条：鞋三变体各指一材质、未覆盖分段拿到全 `None` 而非空表、无扩展资产两张表都为空） |
 | 场景契约 | `tests/material_variants.rs`（6 条：登记不选、名字→序号、找不到不清空、无变体资产拒绝、清空回默认、重复登记保留首次） |
 | 绘制键解析 | `mesh_cache::variant_tests`（3 条：未选保默认、选中取该槽、越界回落不 panic） |
+| 装配 | `asset_scene_tests::asset_material_variants_are_registered_but_not_selected` |
+| 门禁 | `cargo test --workspace` / `clippy -D warnings` / `lint-size` / `doc-gate` / `cargo xtask verify` 全绿 |
+
+### 未做
+
+- **脚本 / UI 入口**：`Scene::select_material_variant` 已经可用，但没有对应的 rhai 命令，
+  也没有编辑器面板 —— 本轮只保证「渲染侧能换」，不碰脚本层；
+- **每实例变体**：如上，材质键在网格上，要支持得把材质键下移到实例缓冲（`InstanceRaw` 已有
+  材质索引位？没有——那是一次真正的结构改动）；
+- **变体 + 材质动画的组合**：`KHR_animation_pointer` 的材质侧轨道按 `(资产, 材质下标)` 绑定，
+  换变体后目标材质是另一个下标，轨道不会跟着换。样本里没有这种组合。
+
+---
+
+## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
+
+原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里
+`xyzw = transmission / thickness / anisotropy / clearcoat` 四个开关只有 `.x` 真被采样。
+**现已扩到 17 个独立 binding（14..30），17 个标志全部生效**，见 §P1-B / §P1-B-2 / §A-9。
+
+| 扩展 | 变体 | 模型 | 已接 | 未接 |
+|---|---|---|---|---|
+| `KHR_materials_transmission` | 85 | 37 | factor + `transmissionTexture` | — |
+| `KHR_materials_scatter`（B4） | 8 | 4 | `scatterStrengthFactor` + `scatterAnisotropy` + `multiscatterColorFactor`、**`scatterStrengthTexture`（.a）、`multiscatterColorTexture`（.rgb，sRGB）** | 体积模式的**真实扩散**（现用光学深度近似，见 §A-9） |
+| `KHR_materials_volume` | 57 | 26 | `thicknessFactor` 标量、`attenuationColor/Distance`、`dispersion`、**`thicknessTexture`（.g）** | — |
+| `KHR_materials_clearcoat` | 31 | 13 | `clearcoatFactor` + `clearcoatRoughnessFactor`、**`clearcoatTexture`（.r）、`clearcoatRoughnessTexture`（.g）、`clearcoatNormalTexture`（切线空间法线，只扰动清漆叶）** | — |
+| `KHR_materials_specular` | 20 | 10 | `specularFactor` + `specularColorFactor`、**`specularTexture`（.a）、`specularColorTexture`（.rgb）** | — |
+| `KHR_materials_sheen` | 19 | 10 | `sheenColorFactor` + `sheenRoughnessFactor`、**`sheenColorTexture`（.rgb）、`sheenRoughnessTexture`（.a）** | — |
+| `KHR_materials_iridescence` | 23 | 10 | `iridescenceFactor` + `iridescenceIor` + 厚度上下界、**`iridescenceTexture`（.r）、`iridescenceThicknessTexture`（.g 作 `mix(min,max,.g)` 的插值参数）** | — |
+| `KHR_materials_anisotropy` | 15 | 7 | `anisotropyStrength` + `anisotropyRotation`、**`anisotropyTexture` 的 `.rg` 方向 + `.b` 强度**、切线基取自导入期补算的 mesh `TANGENT` | — |
+| `KHR_materials_emissive_strength` | 17 | 6 | ✅ 完整（`gltf_material_extras.rs:18` → `pbr_extras4.z`） | — |
+| `KHR_materials_ior` | 33 | 17 | ✅ 完整（`gltf_import.rs:97`） | — |
+| `KHR_materials_dispersion` | 8 | 4 | ✅ 标量（`gltf_import.rs:152`） | — |
+
+> 旧路线图把 `emissive_strength` / `iridescence` / `specular` 标成 ❌，已过时，此处更正。
+> 加粗项为 P1-B / P1-B-2 新增。**B 类「贴图未接」缺口已清零**：七类扩展、12 个贴图槽
+> 全部落位，清漆的三张图、各向异性的 `.rg`/`.b`、虹彩的 `mix(min,max,.g)` 均按规范通道读取。
+>
+> 两条**曾经误记为缺口**、实际不是的事：
+> - `anisotropy` 贴图 `.rg` 给的是**切线空间内的二维旋转**，不是绝对世界方向 —— 这是规范的
+>   正式定义（方向随 UV 参数化走）。此前引擎用屏幕导数 `dpdx` 造切线，导致轴向随视角漂移；
+>   现已改为与法线贴图同源的 `tangent_basis(mesh TANGENT)`，两者不再各用一套基。
+> - 顶点 `TANGENT` 不是「没接」：`Vertex.tangent[4]` 一直在，导入出口统一 `recompute_tangents()`
+>   按 UV 补算（glTF 的 `TANGENT` 属性是可选输入，引擎不读它、自己算，见 §C）。
+
+---
+
+## C. 纹理坐标与顶点属性
+
+| 项 | 变体 | 模型 | 状态 | 说明 |
+|---|---|---|---|---|
+| `KHR_texture_transform` | 41（17 required） | 20（9 required） | ✅ 静态 + 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位，B1 再扩到 19 个，B4 再扩到 22 个**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（B4 起 `array<vec4<f32>, 44>`，偏移 592，总长 **1296** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；B5 后半补齐 `KHR_animation_pointer` 的逐贴图 offset / scale / rotation（按槽热写这 32 字节，不涨 uniform）；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`） |
+| `TEXCOORD_1` | — | **9** | ✅（B3） | `Vertex.uv1`（`[f32;2]`，stride 88）+ 逐贴图 `texCoord` 位图。`gltf_quantization::read_tex_coords(primitive, buffers, set)` 参数化，`Attributes.uvs1` 三条分流（f64 / 量化 / reader）都读；**选谁由材质决定**：`MaterialData.uv_set_mask` 是 22 位位图（bit i = `UV_SLOT_i` 用第二套），借 `ext_map_flags4.w` 传给着色器（20 位整数在 f32 里精确可表示，不涨 uniform），`gltf_material::note_uv_sets` 把 5 张基础贴图与 17 个扩展槽的 `texCoord` 全读进来（`> 1` 时 warn 并按 uv1 处理）。着色器侧所有采样点统一过 `slot_uv_pick(uv0, uv1, mask, slot)`，内部仍是原 `slot_uv`，所以 `KHR_texture_transform` 逐槽语义不变。<br>**可见后果（`MultiUVTest`）**：官方基线是「不认 UV1 的查看器自己显出的警告文字」（资产作者故意把 `uv1.png` 除一格 logo 外全写成「Multiple UVs not supported in this viewer」）；现在采到 uv1 的正确格子，立方体每个面是**彩面压绿色 glTF logo** —— R1 该模型 2 项超差 5.77%、1 项逐字节一致（`glTF-Embedded`），与官方参考图一致 |
+
+| `COLOR_0` 顶点色 | — | **10** | ✅（B3） | `Vertex.color`（`[f32;4]`，stride 72，缺省白 = 乘法恒等）；实测 **90 个 primitive 带 `COLOR_0`**。`gltf_quantization::read_colors` 对**整数类型强制除以满量程**（glTF 要求 `normalized: true` 但导出器常漏写，照 `accessor.normalized` 走会得到 0..255 的过曝色），VEC3 补 `A=1`。乘进管道的路径是**顶点着色器**：`out.color = in.color * in.vcolor`，`shader.wgsl` 一行没改（`albedo = in.color.rgb * base_color.rgb`、`surface_alpha = in.color.a * base_color.a` 本来就走实例色，逐顶点乘再插值与先插值再乘等价）。<br>**判据是「数据里存在非白顶点色」**（`MeshData::has_vertex_color`），不是「资产声明了 `COLOR_0`」—— 全白的顶点色乘上去逐位恒等，走主 pipeline 与走变体出图完全一样。<br>**`VertexColorTest` 的超差只有 0.32%** 不是没生效：该模型底色纹理是**黑底 + 彩色对勾**（92% 像素为黑），顶点色只影响对勾那几格；用探针把 `in.vcolor.r` 接进片元做 `discard` 可让 13% 的像素消失，已实测确认值真的送到 |
+
+| `TANGENT` | — | — | ✅ | `Vertex.tangent[4]`（`mesh.rs:37`）；导入出口 `to_mesh_data` 统一 `recompute_tangents()` 按 UV 补算（`asset_types.rs:226`），法线贴图 / 视差 / 清漆法线 / 各向异性共用同一套 `tangent_basis`。glTF 的 `TANGENT` 属性本身不读 —— 按 UV 重算结果等价且不依赖源文件是否带该属性；morph 形状的切线增量另走一条路径（`gltf_import.rs:610`） |
+| `KHR_mesh_quantization` | 10 | 7 | ✅（渲染所需属性全覆盖） | `gltf_quantization.rs`：POSITION / TEXCOORD / JOINTS / WEIGHTS / NORMAL / morph target 全部 raw 解码，经 `gltf_primitive::read_attributes` 分流。**只有 `accessor.normalized` 才归一化**（与参考实现 `accessor.js::dequantize` 同口径）：POSITION 靠节点缩放还原尺寸，擅自除 65535 会把模型缩成一粒沙。`TANGENT` 不需要——引擎按 UV 自算（见上一行）。`COLOR_0` 的整数归一化在 B3 单独走 `read_colors`（见上上行） |
 
 ---
 
@@ -1380,69 +1438,11 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 
 ### 明确没做
 
-- **KTX2（`KHR_texture_basisu`）**：7 个变体仍是「几何完整、贴图缺失」。B7 后半。
+- **KTX2**：由 B7 后半（§A-14）补齐，本节的 meshopt 工作到此收口。
 - **`EXT_meshopt_compression` 的 GLB 形态**：目前 GLB 里的 meshopt 显式拒绝
   （需要先改写 GLB 的 chunk 布局，样本里没有这种组合）。
 - **流式 / 零拷贝**：展开后在内存里多一份完整 fallback 缓冲（`BrainStem` ~1.3 MB），
   换取「下游一行不改」，对当前资产规模不是问题。
-| 装配 | `asset_scene_tests::asset_material_variants_are_registered_but_not_selected` |
-| 门禁 | `cargo test --workspace` / `clippy -D warnings` / `lint-size` / `doc-gate` / `cargo xtask verify` 全绿 |
-
-### 未做
-
-- **脚本 / UI 入口**：`Scene::select_material_variant` 已经可用，但没有对应的 rhai 命令，
-  也没有编辑器面板 —— 本轮只保证「渲染侧能换」，不碰脚本层；
-- **每实例变体**：如上，材质键在网格上，要支持得把材质键下移到实例缓冲（`InstanceRaw` 已有
-  材质索引位？没有——那是一次真正的结构改动）；
-- **变体 + 材质动画的组合**：`KHR_animation_pointer` 的材质侧轨道按 `(资产, 材质下标)` 绑定，
-  换变体后目标材质是另一个下标，轨道不会跟着换。样本里没有这种组合。
-
----
-
-## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
-
-原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里
-`xyzw = transmission / thickness / anisotropy / clearcoat` 四个开关只有 `.x` 真被采样。
-**现已扩到 17 个独立 binding（14..30），17 个标志全部生效**，见 §P1-B / §P1-B-2 / §A-9。
-
-| 扩展 | 变体 | 模型 | 已接 | 未接 |
-|---|---|---|---|---|
-| `KHR_materials_transmission` | 85 | 37 | factor + `transmissionTexture` | — |
-| `KHR_materials_scatter`（B4） | 8 | 4 | `scatterStrengthFactor` + `scatterAnisotropy` + `multiscatterColorFactor`、**`scatterStrengthTexture`（.a）、`multiscatterColorTexture`（.rgb，sRGB）** | 体积模式的**真实扩散**（现用光学深度近似，见 §A-9） |
-| `KHR_materials_volume` | 57 | 26 | `thicknessFactor` 标量、`attenuationColor/Distance`、`dispersion`、**`thicknessTexture`（.g）** | — |
-| `KHR_materials_clearcoat` | 31 | 13 | `clearcoatFactor` + `clearcoatRoughnessFactor`、**`clearcoatTexture`（.r）、`clearcoatRoughnessTexture`（.g）、`clearcoatNormalTexture`（切线空间法线，只扰动清漆叶）** | — |
-| `KHR_materials_specular` | 20 | 10 | `specularFactor` + `specularColorFactor`、**`specularTexture`（.a）、`specularColorTexture`（.rgb）** | — |
-| `KHR_materials_sheen` | 19 | 10 | `sheenColorFactor` + `sheenRoughnessFactor`、**`sheenColorTexture`（.rgb）、`sheenRoughnessTexture`（.a）** | — |
-| `KHR_materials_iridescence` | 23 | 10 | `iridescenceFactor` + `iridescenceIor` + 厚度上下界、**`iridescenceTexture`（.r）、`iridescenceThicknessTexture`（.g 作 `mix(min,max,.g)` 的插值参数）** | — |
-| `KHR_materials_anisotropy` | 15 | 7 | `anisotropyStrength` + `anisotropyRotation`、**`anisotropyTexture` 的 `.rg` 方向 + `.b` 强度**、切线基取自导入期补算的 mesh `TANGENT` | — |
-| `KHR_materials_emissive_strength` | 17 | 6 | ✅ 完整（`gltf_material_extras.rs:18` → `pbr_extras4.z`） | — |
-| `KHR_materials_ior` | 33 | 17 | ✅ 完整（`gltf_import.rs:97`） | — |
-| `KHR_materials_dispersion` | 8 | 4 | ✅ 标量（`gltf_import.rs:152`） | — |
-
-> 旧路线图把 `emissive_strength` / `iridescence` / `specular` 标成 ❌，已过时，此处更正。
-> 加粗项为 P1-B / P1-B-2 新增。**B 类「贴图未接」缺口已清零**：七类扩展、12 个贴图槽
-> 全部落位，清漆的三张图、各向异性的 `.rg`/`.b`、虹彩的 `mix(min,max,.g)` 均按规范通道读取。
->
-> 两条**曾经误记为缺口**、实际不是的事：
-> - `anisotropy` 贴图 `.rg` 给的是**切线空间内的二维旋转**，不是绝对世界方向 —— 这是规范的
->   正式定义（方向随 UV 参数化走）。此前引擎用屏幕导数 `dpdx` 造切线，导致轴向随视角漂移；
->   现已改为与法线贴图同源的 `tangent_basis(mesh TANGENT)`，两者不再各用一套基。
-> - 顶点 `TANGENT` 不是「没接」：`Vertex.tangent[4]` 一直在，导入出口统一 `recompute_tangents()`
->   按 UV 补算（glTF 的 `TANGENT` 属性是可选输入，引擎不读它、自己算，见 §C）。
-
----
-
-## C. 纹理坐标与顶点属性
-
-| 项 | 变体 | 模型 | 状态 | 说明 |
-|---|---|---|---|---|
-| `KHR_texture_transform` | 41（17 required） | 20（9 required） | ✅ 静态 + 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位，B1 再扩到 19 个，B4 再扩到 22 个**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（B4 起 `array<vec4<f32>, 44>`，偏移 592，总长 **1296** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；B5 后半补齐 `KHR_animation_pointer` 的逐贴图 offset / scale / rotation（按槽热写这 32 字节，不涨 uniform）；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`） |
-| `TEXCOORD_1` | — | **9** | ✅（B3） | `Vertex.uv1`（`[f32;2]`，stride 88）+ 逐贴图 `texCoord` 位图。`gltf_quantization::read_tex_coords(primitive, buffers, set)` 参数化，`Attributes.uvs1` 三条分流（f64 / 量化 / reader）都读；**选谁由材质决定**：`MaterialData.uv_set_mask` 是 22 位位图（bit i = `UV_SLOT_i` 用第二套），借 `ext_map_flags4.w` 传给着色器（20 位整数在 f32 里精确可表示，不涨 uniform），`gltf_material::note_uv_sets` 把 5 张基础贴图与 17 个扩展槽的 `texCoord` 全读进来（`> 1` 时 warn 并按 uv1 处理）。着色器侧所有采样点统一过 `slot_uv_pick(uv0, uv1, mask, slot)`，内部仍是原 `slot_uv`，所以 `KHR_texture_transform` 逐槽语义不变。<br>**可见后果（`MultiUVTest`）**：官方基线是「不认 UV1 的查看器自己显出的警告文字」（资产作者故意把 `uv1.png` 除一格 logo 外全写成「Multiple UVs not supported in this viewer」）；现在采到 uv1 的正确格子，立方体每个面是**彩面压绿色 glTF logo** —— R1 该模型 2 项超差 5.77%、1 项逐字节一致（`glTF-Embedded`），与官方参考图一致 |
-
-| `COLOR_0` 顶点色 | — | **10** | ✅（B3） | `Vertex.color`（`[f32;4]`，stride 72，缺省白 = 乘法恒等）；实测 **90 个 primitive 带 `COLOR_0`**。`gltf_quantization::read_colors` 对**整数类型强制除以满量程**（glTF 要求 `normalized: true` 但导出器常漏写，照 `accessor.normalized` 走会得到 0..255 的过曝色），VEC3 补 `A=1`。乘进管道的路径是**顶点着色器**：`out.color = in.color * in.vcolor`，`shader.wgsl` 一行没改（`albedo = in.color.rgb * base_color.rgb`、`surface_alpha = in.color.a * base_color.a` 本来就走实例色，逐顶点乘再插值与先插值再乘等价）。<br>**判据是「数据里存在非白顶点色」**（`MeshData::has_vertex_color`），不是「资产声明了 `COLOR_0`」—— 全白的顶点色乘上去逐位恒等，走主 pipeline 与走变体出图完全一样。<br>**`VertexColorTest` 的超差只有 0.32%** 不是没生效：该模型底色纹理是**黑底 + 彩色对勾**（92% 像素为黑），顶点色只影响对勾那几格；用探针把 `in.vcolor.r` 接进片元做 `discard` 可让 13% 的像素消失，已实测确认值真的送到 |
-
-| `TANGENT` | — | — | ✅ | `Vertex.tangent[4]`（`mesh.rs:37`）；导入出口 `to_mesh_data` 统一 `recompute_tangents()` 按 UV 补算（`asset_types.rs:226`），法线贴图 / 视差 / 清漆法线 / 各向异性共用同一套 `tangent_basis`。glTF 的 `TANGENT` 属性本身不读 —— 按 UV 重算结果等价且不依赖源文件是否带该属性；morph 形状的切线增量另走一条路径（`gltf_import.rs:610`） |
-| `KHR_mesh_quantization` | 10 | 7 | ✅（渲染所需属性全覆盖） | `gltf_quantization.rs`：POSITION / TEXCOORD / JOINTS / WEIGHTS / NORMAL / morph target 全部 raw 解码，经 `gltf_primitive::read_attributes` 分流。**只有 `accessor.normalized` 才归一化**（与参考实现 `accessor.js::dequantize` 同口径）：POSITION 靠节点缩放还原尺寸，擅自除 65535 会把模型缩成一粒沙。`TANGENT` 不需要——引擎按 UV 自算（见上一行）。`COLOR_0` 的整数归一化在 B3 单独走 `read_colors`（见上上行） |
 
 ---
 
@@ -1454,6 +1454,7 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 | `cameras` | 16 个模型（32 个变体） | ✅ 导入 + 登记，**不自动接管**（B6 后半） | `gltf_cameras.rs` 按 `nodes[].camera` 展开定义表 → `CameraAsset`（透视 / 正交双形态）；`asset_cameras.rs` 登记进 `Scene::asset_cameras`，**默认不改渲染相机**，启用要显式 `Scene::apply_asset_camera(name)`。正交**拒绝启用**（`xmag/ymag` 与 `yfov` 无换算关系）。详见 §A-11 |
 | `KHR_materials_variants` | 22 变体 / **7 模型** | ✅ 导入 + 登记 + 显式切换（B6 收尾） | 名字表 `AssetEntry::material_variants`，分段表 `MaterialPart::variant_materials`（长度恒等于变体数）；运行期 `Scene::material_variants` → 渲染侧 `GpuPart::material_for(selection)` 每帧查表，**不重建网格 / 不重建材质缓存**。默认不选，7 个资产的 R1 记录与改动前逐字相等。详见 §A-12 |
 | `EXT/KHR_meshopt_compression` | 5 个变体 / **3 模型** | ✅（B7 前半，2026-12-12） | 解压在 `gltf::Gltf::open` **之前**完成：压缩 bufferView 按声明偏移填回 fallback 缓冲、补虚拟 uri `r3e-meshopt:<下标>`，下游读取点一行不改。三种 mode 三个解码器（`ATTRIBUTES` 自写 v0+v1、`TRIANGLES` 用 `meshopt-rs`、`INDICES` 自写序列解码），四种滤镜（`QUATERNION` 与 `COLOR` 自写——`meshopt-rs` 的 QUATERNION 按无符号读分量，`w` 会恒为 0）。`MeshoptCubeTest` 的 60+ 个视图与官方 fallback **逐字节相等**。详见 §A-13 |
+| `KHR_texture_basisu` | 7 变体 / **6 模型** | ✅（B7 后半，2026-12-12） | `gltf_ktx2::is_ktx2` 按魔数分流，`basisu` 纯 Rust 转码到 RGBA8（UASTC + Zstd 与 ETC1S + BasisLZ 都能解）。只取 level 0、不做 gamma 变换、失败降级成空槽；`basis-universal*` / `ktx2-rw` 都是 C++ 绑定，`ktx2` 只有容器没有转码，所以依赖面只剩 `basisu` 一个。详见 §A-14 |
 | `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ◐ 材质侧全接，节点侧待 B6 | 每个变体 **108 条 pointer 通道**，构成与实测（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/{offset,rotation,scale}` **105 条 ✅**（B5 后半）：`gltf_uv_anim.rs` 按路径里的贴图名映射到 `UV_SLOT_*`，`AnimationPointerUVs` 103 条收敛成 **99 条逐槽轨道 / 19 个槽位**，`PotOfCoalsAnimationPointer` 2 条各转各的（法线 / 厚度）<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ✅**（B6 前半）：`gltf_visibility_anim.rs` 按 `/nodes/N` 寻址，布尔 accessor（`UNSIGNED_BYTE`）按 `!= 0` 判定，`Scene::visibility_anims` 逐帧 STEP 写回节点 / 灯的强度基线 |
 | 动画 `CUBICSPLINE` | 1 个模型（`InterpolationTest`） | ✅（B5，2026-12-12） | 切线只活在导入层：每个采样点 3 个值按 `(in, 顶点, out)` 切分，Hermite 求值（`m` 单位是「值/秒」，乘区间长度），四元数逐分量求值后归一化。`AnimKey` 装不下切线，所以**在原始区间内部加密**（每段 3 个内点，5 帧 → 17 帧），加密点同时进合并时间轴。详见 §A-10 |
 | 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ✅（B5 + B6 前半） | `AnimTrack.step` + `sample` 分支，区间**左闭右开**（写成闭区间会让整条轨道晚一帧跳变）；`InterpolationTest` 的 Step 片段已按参考语义出图。`CubeVisibility` / `LightVisibility` 的 STEP 走 `KHR_node_visibility` 的 pointer 通道，B6 前半接完（见 §A-3） |
@@ -1492,7 +1493,7 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 | ~~P2~~ | `COLOR_0` 顶点色 + `TEXCOORD_1` | **已完成（B3，2026-12-12）**：`Vertex` 72 → 96 字节、location 12/13、逐贴图 20 位位图，见 §A-8。`MultiUVTest` 从「每面都是镜像的警告文字」变成「彩面压绿色 glTF logo」 |
 | ~~P2~~ | `KHR_materials_scatter` | **已完成（B4，2026-12-12）**：薄壁模式按规范改表面 BSDF；体积模式用薄壁近似 + 光学深度权重，**不新增 pass**（零迁移由构造保证）。4 个模型，`ScatteringSkull` 从全黑变磨砂青玻璃，见 §A-9 |
 | P2 | `KHR_node_visibility` | 3 模型、**2 required**；`CubeVisibility` 同时需要 `STEP` 插值，两件得一起做才看得对 |
-| P3 | `basisu` 解压（KTX2）、`EXT_lights_image_based`、正交相机的引擎侧支持 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半，导入 + 登记，未做正交渲染）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换，未接脚本层）、**`meshopt` 解压（B7 前半，三种 mode + 四种滤镜，5 个变体全部出图）** |
+| P3 | `EXT_lights_image_based`、正交相机的引擎侧支持、KTX2 的 GPU 直传与 mip 链 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半，导入 + 登记，未做正交渲染）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换，未接脚本层）、**`meshopt` 解压（B7 前半，三种 mode + 四种滤镜，5 个变体全部出图）**、**`basisu`/KTX2 解压（B7 后半，UASTC 与 ETC1S 都解，贴图不再缺失）** |
 
 ---
 
@@ -1531,3 +1532,72 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 
 该现象与 `KHR_materials_diffuse_transmission` 缺失**无关**（那只影响透光观感，
 仍列在 §A 未接清单里）。
+
+---
+
+## A-14. B7 后半：`KHR_texture_basisu`（KTX2）（2026-12-12）
+
+批 0 起，这 5 个变体（`AnisotropyBarnLamp` / `ChronographWatch` / `FlightHelmet` /
+`StainedGlassLamp` / `CarConcept` 的 `glTF-KTX-BasisU*`）一直是「几何完整、贴图全缺」：
+`image` crate 没有 KTX2 解码器，而 KTX2 里的 ETC1S / UASTC 码流也不是任何标准 GPU 格式。
+本批把它们解到 RGBA8。60 个 `.ktx2` 文件实测是 **36 个 UASTC+Zstd、24 个 ETC1S+BasisLZ**，
+两条码流都要支持。
+
+### 依赖选择：只有一条满足「纯 Rust + MSRV 1.79」
+
+| 候选 | 结论 |
+|---|---|
+| `basis-universal` / `basis-universal-sys` / `basisu_c_sys` | 都是 C/C++ 绑定（`cc` / `bindgen`），违反仓内硬约束 |
+| `bevy_basisu_loader` / `ktx2-rw` | 内部同样包 `basis-universal-sys` |
+| `ktx2` crate | **只有容器解析**，没有转码；transcode 特性要靠 `basis-universal-sys` |
+| **`basisu` 0.1** | **纯 Rust**（UASTC / ETC1S / BasisLZ 全自写，Zstd 走 `ruzstd`），`rust-version = 1.73` ✓ |
+
+只用到它的一个出口：`transcode(0, TargetFormat::Rgba32, DecodeFlags::NONE)`。
+不走 GPU 目标格式（BC7/ETC/ASTC）是**有意的边界**：管线里的贴图最终都是 `TextureImage`
+（RGBA8），直接用压缩纹理要连带改 `TextureImage`、mip 生成、`image` 回退路径与渲染侧采样，
+是另一件事（见「明确没做」）。
+
+### 接入点：按魔数分流，一个分支覆盖两种来源
+
+`gltf_material::decode_image` 与 `fbx_extract::decode_image_bytes` 各加一个前置分支：
+
+```
+if bytes.starts_with(b"\xABKTX 20\xBB\r\n\x1A\n") { gltf_ktx2::decode(bytes) } else { image::load_from_memory(bytes) }
+```
+
+为什么判魔数而不是扩展名：`KHR_texture_basisu` 允许把 KTX2 **内嵌在 bufferView** 里
+（`CarConcept/GLB` 就是这样），此时根本没有文件名；外部 `.ktx2` 也可能被改名。
+魔数是唯一可靠信号，且「不是 KTX2」时零成本（12 字节比较）。
+
+### 三个取舍
+
+1. **只取 level 0**。KTX2 可以带完整 mip 链，但样本里 UASTC 那 36 个文件都只有 1 层，
+   而引擎的贴图接口不收 mip（`TextureImage` 只有一层）。要 mip 得先扩 `TextureImage`
+   与渲染侧采样，属独立工程。
+2. **不做 gamma 变换**。Basis 码流存的是**编码后**的值：sRGB 贴图转出来就是 sRGB 值，
+   与 `image` crate 解 PNG 得到的值域一致。在这里「顺手线性化」会让所有 KTX2 变体
+   比 PNG 变体暗一大截 —— 这是最容易犯而又最难归因的错。
+3. **失败降级成 `warn` + 空槽**，不 panic、不中断导入：贴图解不出来时模型照常出图
+   （走纯标量材质），与批 0 的口径一致 —— 宁可少一张贴图，不要整条资产失败。
+
+### 验收
+
+| 层 | 判据 | 结果 |
+|---|---|---|
+| 两种码流 | `gltf_ktx2::tests::两种码流都能解出非空像素`：ETC1S+BasisLZ（`band_occlusion`）与 UASTC+Zstd（`AnisotropyBarnLamp_basecolor`）都要出图，且**非纯黑像素 > 99%**（帧头错、码本没读对都会退化成全黑） | ✅ |
+| 与原图对账 | `gltf_ktx2::png_tests::ktx2_matches_sibling_png`：与**同模型的 PNG** 逐像素比。UASTC 容差 `max ≤ 24 / mean ≤ 1.0`（实测 20 / 0.48）；ETC1S 容差 `max ≤ 128 / mean ≤ 3.0`（实测 109 / 1.61）。两者容差不同不是拍脑袋：ETC1S 是低码率有损，细节纹理上单点差本就上百；而**通道互换或块错位会让平均值直接到几十**，所以平均值才是「整张图有没有解对」的判据 | ✅ |
+| 导入契约 | `gltf_compressed_import::basisu_variants_import_with_textures`：4 个变体（含 `CarConcept/GLB` 的内嵌 KTX2）几何完整 + **过半贴图真的解出** + 每张图 `is_valid()`。<br>这条**判据翻转过**：批 0 时它断言 `textures.is_empty()`（那时解不了，留空才对），现在反过来了 —— 留着旧断言等于把正确行为判成回归 | ✅ |
+| 像素 | R1 单模型：`AnisotropyBarnLamp` 2 一致 / 0 超差 / 1 新增；`FlightHelmet` 1 一致 / 0 超差 / 1 新增；`StainedGlassLamp` 2 一致 / 0 超差 / 1 新增；`ChronographWatch` 0 一致 / **6 超差（全是非 KTX2 变体的既有偏差 9.4835%/181 与 7.5233%/187，B6 时就是这两个数）** / 2 新增；`CarConcept` 0 一致 / **4 超差（既有 5.0749%/160）** / 2 新增（`GLB` 与 `glTF-KTX-BasisU-Draco`） | ✅ |
+
+> 「新增」= 这些变体此前抓不出图（贴图 `.source` 缺失），基线里没有它们。
+> `CarConcept` 的 `glTF-JPG` 首次跑出 12.3733%/254，**复跑回到 46782/5.0762%/160**
+> （与 B5 全量逐字相同）—— 抓图抖动，不是本批引入。
+
+### 明确没做
+
+- **GPU 压缩格式直传**：不转 RGBA8，直接把 BC7/ASTC 块上传给 GPU。省显存省 CPU，
+  但要改 `TextureImage`、mip 生成、渲染侧采样与回退路径，属独立工程。
+- **mip 链**：见上，只取 level 0。
+- **`.basis` 容器**：`KHR_texture_basisu` 规定用 KTX2；`basisu` 也支持 `.basis`，但样本里没有，
+  接入面就按 KTX2 魔数收口。
+- **UASTC HDR / XUASTC**：`basisu` 支持，但 glTF 贴图管线是 LDR RGBA8，样本也没有。
