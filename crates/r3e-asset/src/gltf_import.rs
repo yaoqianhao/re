@@ -541,34 +541,25 @@ fn import_mesh<'a>(
                 d.indices,
             ),
             None => {
-                let Some(positions) = reader.read_positions().map(|p| p.collect::<Vec<_>>()) else {
+                // 量化感知的属性读取（KHR_mesh_quantization）在 gltf_primitive 里，
+                // 那里把「元素宽度不是 12 字节」的路径分流到自建解码 —— 直接喂给
+                // gltf 1.4 的 reader 会 `assert_eq!` 崩进程。
+                let attrs = crate::gltf_primitive::read_attributes(&primitive, &reader, buffers);
+                if attrs.positions.is_empty() {
                     log::warn!(
                         "glTF: 网格 `{}` 第 {prim_index} 个 primitive 没有 POSITION，已跳过",
                         mesh.name().unwrap_or("<unnamed>")
                     );
                     continue;
-                };
-                // 阶段 D1：量化 NORMAL 走自定义解码（gltf crate 只接受 F32 会崩）。
-                let normals = crate::gltf_quantization::read_normals(
-                    &primitive,
-                    buffers,
-                    mesh.name().unwrap_or("<unnamed>"),
-                    prim_index,
-                );
-                let uvs = reader
-                    .read_tex_coords(0)
-                    .map(|t| t.into_f32().collect::<Vec<_>>());
-                let joints = reader
-                    .read_joints(0)
-                    .map(|j| j.into_u16().collect::<Vec<_>>());
-                let weights = reader
-                    .read_weights(0)
-                    .map(|w| w.into_f32().collect::<Vec<_>>());
-                let indices: Vec<u32> = match reader.read_indices() {
-                    Some(i) => i.into_u32().collect(),
-                    None => (0..positions.len() as u32).collect(),
-                };
-                (positions, normals, uvs, joints, weights, indices)
+                }
+                (
+                    attrs.positions,
+                    attrs.normals,
+                    attrs.uvs,
+                    attrs.joints,
+                    attrs.weights,
+                    attrs.indices,
+                )
             }
         };
         if positions.is_empty() {
@@ -610,10 +601,13 @@ fn import_mesh<'a>(
         let mut shape_tangents: Vec<Vec<[f32; 3]>> = Vec::new();
         // 扩展三十七：第三个通道就是 TANGENT 增量（glTF 规范里是 VEC3，没有手性分量）。
         // 只给了切线没给位置增量的形状在规范里没有意义，按「位置为空」丢掉整形状。
-        for (d_pos, d_nrm, d_tan) in reader.read_morph_targets() {
-            shape_positions.push(d_pos.map(|it| it.collect::<Vec<_>>()).unwrap_or_default());
-            shape_normals.push(d_nrm.map(|it| it.collect::<Vec<_>>()).unwrap_or_default());
-            shape_tangents.push(d_tan.map(|it| it.collect::<Vec<_>>()).unwrap_or_default());
+        // 量化资产的形变增量同样是整型 accessor，由 `read_morph_targets` 分流到自建解码。
+        for (shape_pos, shape_nrm, shape_tan) in
+            crate::gltf_primitive::read_morph_targets(&primitive, &reader, buffers)
+        {
+            shape_positions.push(shape_pos);
+            shape_normals.push(shape_nrm);
+            shape_tangents.push(shape_tan);
         }
         if !shape_positions.is_empty() {
             prim_morphs.push(MorphChunk {

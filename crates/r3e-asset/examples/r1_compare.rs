@@ -201,8 +201,7 @@ fn gif_frames(path: &Path) -> Result<Vec<RgbaFrame>, String> {
         let img = frame.into_buffer();
         let (w, h) = img.dimensions();
         out.push(
-            RgbaFrame::from_slice(w, h, img.as_raw())
-                .map_err(|e| format!("第 {i} 帧无效: {e}"))?,
+            RgbaFrame::from_slice(w, h, img.as_raw()).map_err(|e| format!("第 {i} 帧无效: {e}"))?,
         );
     }
     Ok(out)
@@ -210,7 +209,8 @@ fn gif_frames(path: &Path) -> Result<Vec<RgbaFrame>, String> {
 
 /// 把一个相对路径落成绝对路径（树根 + 相对段）。
 fn join(root: &Path, rel: &str) -> PathBuf {
-    rel.split('/').fold(root.to_path_buf(), |acc, seg| acc.join(seg))
+    rel.split('/')
+        .fold(root.to_path_buf(), |acc, seg| acc.join(seg))
 }
 
 /// 未通过项落盘差异图与明细；返回附加说明。
@@ -283,7 +283,8 @@ fn compare_one(
     let mut frames_count = 1usize;
     // 最差帧的基线帧，用于画差异图（PNG 就是整张图）。
     let base_worst_frame_img: Option<RgbaFrame> = if is_gif {
-        let (base_frames, actual_frames) = match (gif_frames(&base_path), gif_frames(&actual_path)) {
+        let (base_frames, actual_frames) = match (gif_frames(&base_path), gif_frames(&actual_path))
+        {
             (Ok(b), Ok(a)) => (b, a),
             (Err(e), _) => return empty("error", format!("基线 GIF 读取失败：{e}")),
             (_, Err(e)) => return empty("error", format!("实际 GIF 读取失败：{e}")),
@@ -438,7 +439,8 @@ fn write_markdown(report: &Report, path: &Path) {
             let bad_frames = if i.bad_frames.is_empty() {
                 String::from("-")
             } else {
-                let shown: Vec<String> = i.bad_frames.iter().take(6).map(|v| v.to_string()).collect();
+                let shown: Vec<String> =
+                    i.bad_frames.iter().take(6).map(|v| v.to_string()).collect();
                 let more = if i.bad_frames.len() > 6 {
                     format!(" 等 {} 帧", i.bad_frames.len())
                 } else {
@@ -454,7 +456,9 @@ fn write_markdown(report: &Report, path: &Path) {
                 pct(i.bad_ratio),
                 i.max_delta,
                 i.mean_delta,
-                i.frames.map(|f| f.to_string()).unwrap_or_else(|| "-".into()),
+                i.frames
+                    .map(|f| f.to_string())
+                    .unwrap_or_else(|| "-".into()),
                 bad_frames
             ));
         }
@@ -493,7 +497,10 @@ fn write_markdown(report: &Report, path: &Path) {
             ));
         }
         if unstable.len() > 60 {
-            md.push_str(&format!("\n其余 {} 项见 report.json。\n", unstable.len() - 60));
+            md.push_str(&format!(
+                "\n其余 {} 项见 report.json。\n",
+                unstable.len() - 60
+            ));
         }
         md.push('\n');
     }
@@ -504,7 +511,7 @@ fn write_markdown(report: &Report, path: &Path) {
         .iter()
         .filter(|i| i.status == "pass" && i.max_delta > 0)
         .collect();
-    pass.sort_by(|a, b| b.max_delta.cmp(&a.max_delta));
+    pass.sort_by_key(|i| std::cmp::Reverse(i.max_delta));
     md.push_str(&format!("## 容差内有差异（{}）\n\n", pass.len()));
     if pass.is_empty() {
         md.push_str("无。\n\n");
@@ -526,7 +533,8 @@ fn write_markdown(report: &Report, path: &Path) {
         md.push('\n');
     }
 
-    let mut new_items: Vec<&ItemResult> = report.items.iter().filter(|i| i.status == "new").collect();
+    let mut new_items: Vec<&ItemResult> =
+        report.items.iter().filter(|i| i.status == "new").collect();
     new_items.sort_by(|a, b| a.path.cmp(&b.path));
     md.push_str(&format!("## 本次新增（基线没有，{}）\n\n", new_items.len()));
     if new_items.is_empty() {
@@ -554,7 +562,11 @@ fn write_markdown(report: &Report, path: &Path) {
         md.push('\n');
     }
 
-    let mut errors: Vec<&ItemResult> = report.items.iter().filter(|i| i.status == "error").collect();
+    let mut errors: Vec<&ItemResult> = report
+        .items
+        .iter()
+        .filter(|i| i.status == "error")
+        .collect();
     errors.sort_by(|a, b| a.path.cmp(&b.path));
     md.push_str(&format!("## 读取错误（{}）\n\n", errors.len()));
     if errors.is_empty() {

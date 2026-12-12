@@ -256,6 +256,7 @@ fn failure_reason(dump: Option<&str>, err: &str) -> String {
 }
 
 /// 抓取单个模型 × 单格式变体的截图 / GIF，返回一条记录。
+#[allow(clippy::too_many_arguments)]
 fn capture_variant(
     root: &Path,
     models_dir: &Path,
@@ -339,9 +340,7 @@ fn capture_variant(
     let scene_path = frames_dir.join(format!("_scene_{label}.json"));
     if fs::write(
         &scene_path,
-        scene_json(
-            &label, asset_arg, cam, center, scale, skinned, static_anim,
-        ),
+        scene_json(&label, asset_arg, cam, center, scale, skinned, static_anim),
     )
     .is_err()
     {
@@ -417,7 +416,13 @@ fn capture_variant(
         if fs::write(
             &back_scene,
             scene_json(
-                model, asset_arg, back_cam, center, scale, skinned, static_anim,
+                model,
+                asset_arg,
+                back_cam,
+                center,
+                scale,
+                skinned,
+                static_anim,
             ),
         )
         .is_ok()

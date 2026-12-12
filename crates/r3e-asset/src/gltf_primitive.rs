@@ -44,3 +44,123 @@ pub(crate) type DecodedPrim = (
     Option<Vec<[f32; 4]>>,
     Vec<u32>,
 );
+
+/// 一个形变形状的三组增量：位置 / 法线 / 切线（都按顶点一一对应）。
+pub(crate) type MorphShape = (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>);
+
+/// 一个 primitive 的属性流，`KHR_mesh_quantization` 已解码。
+pub(crate) struct Attributes {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Option<Vec<[f32; 3]>>,
+    pub uvs: Option<Vec<[f32; 2]>>,
+    pub joints: Option<Vec<[u16; 4]>>,
+    pub weights: Option<Vec<[f32; 4]>>,
+    pub indices: Vec<u32>,
+}
+
+/// 读一个 primitive 的全部属性，**量化感知**。
+///
+/// gltf 1.4 的 reader 按 F32 的元素大小迭代 accessor：量化属性的元素宽度不是 12 字节，
+/// `accessor::util::Iter::new` 里的 `assert_eq!` 会当场 panic（合法资产直接崩进程）。
+/// 所以量化属性一律走 `gltf_quantization` 的 raw 解码；非量化仍走 reader ——
+/// 保留它对 sparse accessor 的展开能力。
+pub(crate) fn read_attributes<'a, 's, F>(
+    primitive: &gltf::mesh::Primitive<'a>,
+    reader: &gltf::mesh::Reader<'a, 's, F>,
+    buffers: &[Vec<u8>],
+) -> Attributes
+where
+    F: Clone + Fn(gltf::Buffer<'a>) -> Option<&'s [u8]>,
+{
+    let is_quantized = |sem: &gltf::mesh::Semantic| -> bool {
+        primitive
+            .get(sem)
+            .map(|a| a.data_type() != gltf::accessor::DataType::F32)
+            .unwrap_or(false)
+    };
+    let positions: Vec<[f32; 3]> = if is_quantized(&gltf::mesh::Semantic::Positions) {
+        crate::gltf_quantization::read_positions(primitive, buffers).unwrap_or_default()
+    } else {
+        reader
+            .read_positions()
+            .map(|p| p.collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    let normals = crate::gltf_quantization::read_normals(
+        primitive,
+        buffers,
+        "<primitive>",
+        usize::MAX, // 只用于日志，调用方不关心
+    );
+    let uvs: Option<Vec<[f32; 2]>> = if is_quantized(&gltf::mesh::Semantic::TexCoords(0)) {
+        crate::gltf_quantization::read_tex_coords(primitive, buffers)
+    } else {
+        reader
+            .read_tex_coords(0)
+            .map(|t| t.into_f32().collect::<Vec<_>>())
+    };
+    let joints: Option<Vec<[u16; 4]>> = if is_quantized(&gltf::mesh::Semantic::Joints(0)) {
+        crate::gltf_quantization::read_joints(primitive, buffers)
+    } else {
+        reader
+            .read_joints(0)
+            .map(|j| j.into_u16().collect::<Vec<_>>())
+    };
+    let weights: Option<Vec<[f32; 4]>> = if is_quantized(&gltf::mesh::Semantic::Weights(0)) {
+        crate::gltf_quantization::read_weights(primitive, buffers)
+    } else {
+        reader
+            .read_weights(0)
+            .map(|w| w.into_f32().collect::<Vec<_>>())
+    };
+    let indices: Vec<u32> = match reader.read_indices() {
+        Some(i) => i.into_u32().collect(),
+        None => (0..positions.len() as u32).collect(),
+    };
+    Attributes {
+        positions,
+        normals,
+        uvs,
+        joints,
+        weights,
+        indices,
+    }
+}
+
+/// 读 morph target 的位置 / 法线 / 切线增量，量化感知（理由同 `read_attributes`）。
+pub(crate) fn read_morph_targets<'a, 's, F>(
+    primitive: &gltf::mesh::Primitive<'a>,
+    reader: &gltf::mesh::Reader<'a, 's, F>,
+    buffers: &[Vec<u8>],
+) -> Vec<MorphShape>
+where
+    F: Clone + Fn(gltf::Buffer<'a>) -> Option<&'s [u8]>,
+{
+    let quantized = primitive.morph_targets().any(|t| {
+        t.positions()
+            .map(|a| a.data_type() != gltf::accessor::DataType::F32)
+            .unwrap_or(false)
+    });
+    if quantized {
+        return primitive
+            .morph_targets()
+            .map(|t| {
+                let read = |a: Option<gltf::Accessor<'_>>| {
+                    a.map(|acc| crate::gltf_quantization::read_vec3_of(&acc, buffers))
+                        .unwrap_or_default()
+                };
+                (read(t.positions()), read(t.normals()), read(t.tangents()))
+            })
+            .collect();
+    }
+    reader
+        .read_morph_targets()
+        .map(|(p, n, t)| {
+            (
+                p.map(|it| it.collect::<Vec<_>>()).unwrap_or_default(),
+                n.map(|it| it.collect::<Vec<_>>()).unwrap_or_default(),
+                t.map(|it| it.collect::<Vec<_>>()).unwrap_or_default(),
+            )
+        })
+        .collect()
+}

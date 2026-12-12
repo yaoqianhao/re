@@ -1,0 +1,136 @@
+# 全套 glTF 渲染对齐路线图
+
+> 日期：2026-12-12
+> 参考实现：`E:\re\glTF-Sample-Viewer`（Khronos 官方 Viewer，WebGL2）
+> 与其内嵌库 `glTF-Sample-Viewer\glTF-Sample-Renderer`（`source/Renderer/shaders/` 共
+> **3702 行 GLSL**，是本路线图的算法真源）。
+> 本仓对应实现：`crates/r3e-render/src/shader.wgsl`（1879 行）+ `shader_variants.rs`
+> + `crates/r3e-asset/src/gltf_*.rs`。
+> 目的：把参考实现覆盖的渲染技术逐项对齐，**每一批都能用 R1 像素回归验收**，
+> 不做「一次性大重写」。
+
+---
+
+## 0. 参考实现的技术清单（真源）
+
+| 文件 | 行数 | 内容 |
+|---|---|---|
+| `pbr.frag` | 924 | 主 PBR：IBL + 直接光 + 透射/体积/清漆/虹彩/丝绒/散射全套合成 |
+| `textures.glsl` | 466 | 逐槽位 UV（含 `KHR_texture_transform` / `texCoord`）+ 采样函数 |
+| `material_info.glsl` | 457 | 各扩展的因子/贴图读取，统一成 `MaterialInfo` |
+| `punctual.glsl` | 268 | 点/聚/方向光，含距离衰减窗函数、光锥 |
+| `tonemapping.glsl` | 269 | 多套色调映射（Khronos PBR Neutral / ACES / Filmic / Reinhard / Uncharted2） |
+| `specular_glossiness.frag` | 227 | `KHR_materials_pbrSpecularGlossiness` → 金属粗糙度转换 |
+| `brdf.glsl` | 213 | Lambert / GGX / Smith / Schlick / Charlie(sheen) / 各向异性 |
+| `ibl.glsl` | 165 | 漫反射辐照度 + 高光预滤波 + DFG LUT |
+| `scatter.frag` | 152 | `KHR_materials_scatter` 体积模式的屏幕空间前表面累积 pass |
+| `iridescence.glsl` | 100 | 薄膜干涉（Airy） |
+| `splat.frag` / `splat_composite.frag` | — | `KHR_gaussian_splatting` 光栅化与合成 |
+| `debug_shape/picking/wireframe` | — | 调试与拾取通道 |
+
+`source/Renderer/` 另有：`environment_renderer.js`（HDR 全景 → 立方体 + 漫反射/高光预滤波链）、
+`culling.js`（视锥剔除）、`shader_cache.js`（变体缓存）、`renderer.js`（通道编排：
+深度预 pass → 不透明 → 透射背景快照 → 半透明 → 后处理）。
+
+---
+
+## 1. 差距矩阵
+
+标记：✅ 已对齐 / ◐ 部分 / ❌ 缺。
+
+### 1.1 材质扩展（渲染侧）
+
+| 扩展 | 参考实现做法 | 本仓 | 缺口 |
+|---|---|---|---|
+| metallic-roughness | `getMetallicRoughnessInfo` | ✅ | — |
+| `KHR_materials_ior` | `getIorInfo` | ✅ | — |
+| `KHR_materials_specular` | `getSpecularInfo`（含 `specularWeight`） | ✅ | — |
+| `KHR_materials_clearcoat` | `getClearCoatInfo`（独立法线 + 粗糙度，独立高光叶） | ✅ | — |
+| `KHR_materials_sheen` | `getSheenInfo` + Charlie + `albedoSheenScaling` | ✅ | — |
+| `KHR_materials_iridescence` | `iridescence.glsl`（Airy）+ thin-film 三通道 | ✅ | 缺 `MATERIAL_IRIDESCENCE` 与 transmission 的耦合项（薄壁虹彩透射） |
+| `KHR_materials_anisotropy` | GGX 各向异性 (αt, αb) | ✅ | 切线基已统一；缺「各向异性 + 清漆」叠加时的 α 分离 |
+| `KHR_materials_transmission` | 背景快照 + 厚度/衰减 + `KHR_materials_dispersion` 三色折射 | ✅ | 缺 dispersion 的多波长拆分（当前是单一 IOR 偏移） |
+| `KHR_materials_volume` | `applyVolumeAttenuation` + 单次散射项 | ✅ | 缺「多散射近似」 |
+| **`KHR_materials_diffuse_transmission`** | `getDiffuseTransmissionInfo` + `pbr.frag:326-377 / 523-644` | ❌ | **完整缺失**。算法清楚：`(-n)` 方向的漫反射辐照 × colorFactor，按 factor 与普通 diffuse 混合；直接光用 `clampedDot(-n, l)` 的 BtDF，再按 `(1 - transmissionFactor)` 缩放入射光 |
+| **`KHR_materials_scatter`** | 薄壁模式（`thickness=0`）+ 体积模式（`scatter.frag` 前表面累积 + 屏幕空间 SSS） | ❌ | **完整缺失**。薄壁模式很轻（改 `thickness` 与 diffuse 项）；体积模式要新增一个 pass + 两张 RTT |
+| **`KHR_materials_retroreflection`** | `retroreflectionFactor` 调制漫反射的逆向增益 | ❌ | 缺：一行公式（把 `NdotL` 的漫反射改成「逆反射核 + 漫反射」混合） |
+| **`KHR_materials_pbrSpecularGlossiness`** | `specular_glossiness.frag` 的转换公式 | ❌ | 缺：导入期把 SG 转 MR（纯 CPU，最省事），渲染侧不用改 |
+| `KHR_materials_unlit` | 短路 | ✅ | — |
+
+### 1.2 顶点 / 纹理属性
+
+| 项 | 参考实现 | 本仓 | 缺口 |
+|---|---|---|---|
+| `TEXCOORD_1` + `texCoord` 覆盖 | `textures.glsl` 逐槽 `getXXXUV()` | ❌ | `Vertex` 只有一套 `uv`；9 个模型受影响，`MultiUVTest` 现在显示资产自带的警告文字 |
+| `COLOR_0` 顶点色 | `v_Color` 乘进 baseColor | ❌ | `Vertex` 无 color；10 个模型 |
+| `KHR_texture_transform` | 逐槽 offset/scale/rotation | ✅ | — |
+| `KHR_mesh_quantization` | 属性级反归一化 | ❌（会崩） | 只解法线；POSITION/TEXCOORD/JOINTS 撞 gltf crate 断言 |
+| `KHR_texture_basisu` / `KHR_meshopt_compression` | KTX2 / meshopt 解码 | ❌（会崩） | 无解码器；且 `texture.source()` unwrap panic |
+| morph targets | `animation.glsl` | ✅ | — |
+
+### 1.3 光照 / IBL / 后处理
+
+| 技术 | 参考实现 | 本仓 | 缺口 |
+|---|---|---|---|
+| 点/聚/方向光 | `punctual.glsl` | ✅ | — |
+| IBL（辐照度 + 预滤波 + DFG） | `ibl.glsl` + `environment_renderer.js` | ✅ | — |
+| 多套色调映射 | `tonemapping.glsl`（5 套） | ◐ | 已有 Khronos Neutral / ACES 一类；缺 Filmic / Uncharted2 / Reinhard 的严格移植（可选） |
+| 阴影 | 参考实现**没有**（只有 punctual 无阴影） | ✅ 超出 | 本仓有（点光立方 / 聚光锥） |
+| SSAO / 体积雾 / 上帝光 / froxel | 参考实现**没有** | ✅ 超出 | — |
+| Gaussian splatting | `splat.frag` | ❌ | `KHR_gaussian_splatting` 完全没接（新场景类型，工程量大） |
+
+### 1.4 场景语义（会影响「渲出来对不对」）
+
+| 项 | 参考实现 | 本仓 | 缺口 |
+|---|---|---|---|
+| `KHR_materials_variants` | 运行时切换 | ❌ | 7 个模型只显示默认变体 |
+| `KHR_node_visibility` | 节点可见性 + 动画 | ❌ | 3 模型 2 required，隐藏节点照渲 |
+| `cameras` | 场景相机可切换 | ❌ | 16 模型；只渲 mesh，相机被忽略 |
+| 动画 `STEP` / `CUBICSPLINE` | `animation.glsl` | ❌ | STEP 3 模型、CUBICSPLINE 1 模型 |
+| `KHR_animation_pointer` 全路径 | 逐贴图 UV + 可见性 + 灯光 | ◐ 1/108 | 只 baseColorFactor + 材质级 rotation |
+| `EXT_mesh_gpu_instancing` | ✅ | ✅ | — |
+| `EXT_texture_webp` | ✅ | ✅ | — |
+
+### 1.5 明确不做
+
+`KHR_interactivity`（行为图运行时）、`KHR_physics_rigid_bodies`（PhysX）、
+`KHR_implicit_shapes`、`KHR_node_hoverability` / `selectability`（UI 语义）、
+`KHR_accessor_float64`（WebGL 限制项，本仓也不支持 f64 GPU 属性）。
+这些与「渲染技术」无关，属运行时/交互/物理，另立项目。
+
+---
+
+## 2. 分批实施
+
+每批独立可验收：**契约测试 + R1 像素回归**（基线 `snapshot/`，容差与 L1 同源）。
+
+| 批 | 内容 | 为什么这个顺序 | 验收 |
+|---|---|---|---|
+| **B0** | panic 兜底（basisu source 提升）+ 量化 POSITION/TEXCOORD/JOINTS/WEIGHTS/morph 自建解码 | 唯一会崩的路径，先止血。「加载失败」比「渲得不像」严重 | **已完成（2026-12-12）**：345 变体 **340 成功 / 5 失败（全是 meshopt）**，panic 0；R1 397 项逐字节一致（零迁移）+ 13 项新增 → `crates/r3e-asset/tests/gltf_compressed_import.rs`（3 条） |
+| **B1** | `KHR_materials_diffuse_transmission`（含两张贴图） | 5 模型、33+31 处贴图，比 COLOR_0/TEXCOORD_1 总量还大；算法只在 fs 里加两项 | `DiffuseTransmissionTest` 四图对照；R1 新增 9 变体像素；零迁移（无该扩展的模型）|
+| **B2** | `KHR_materials_retroreflection` + `pbrSpecularGlossiness`（导入期转换） | 各 1 模型，改动极小，先清干净 | 各自单模型像素 + 转换等价性测试 |
+| **B3** | `COLOR_0` + `TEXCOORD_1`（`Vertex` 布局 + 逐槽 `texCoord`） | 结构性改动，牵连全管线；但一次改完 10+9 个模型 | `VertexColorTest` / `MultiUVTest` 对官方截图；全量零迁移 |
+| **B4** | `KHR_materials_scatter` 薄壁模式；体积模式（新增 SSS pass） | 薄壁只改材质项；体积要新 pass，拆两步 | 薄壁先验；体积用 `ScatteringSkull` / `ScatterTest` |
+| **B5** | 动画语义：`STEP` / `CUBICSPLINE` / pointer 全路径 | 影响 GIF 回归与 `AnimationPointerUVs` | GIF 逐帧比对；`CubeVisibility` 可见性动画 |
+| **B6** | `node_visibility` / `materials_variants` / `cameras` | 场景语义，改动集中在运行时 | 单模型像素 + 契约 |
+| **B7** | meshopt / KTX2 解码（纯 Rust） | 独立工程，需要引依赖或自写解码；B0 之后不再崩，可以最后做 | 5 + 7 个变体出图 |
+| **B8** | `KHR_gaussian_splatting` | 新渲染范式（点云光栅化 + 合成），自成一块 | 样本外，需自建测试资产 |
+
+---
+
+## 3. 与现有文档的关系
+
+- `docs/未完成/glTF未接入能力清单.md`：**能力状态与统计口径**的真源（本路线图不重复数字）。
+- 本文：**实施顺序与算法对照**的真源。
+- 两文冲突时以清单为准（它按实测扫描，逐项有代码证据）。
+
+---
+
+## 4. 实施纪律
+
+1. **真源优先**：材质数学照抄参考实现的公式与通道语义（`.r/.g/.b/.a` 不能猜），
+   WGSL 里保留一行注释指向 `material_info.glsl:行号`。
+2. **零迁移**：不含该扩展的资产必须逐字节不变；每批都要跑 R1 全量。
+3. **不单模型特判**：任何 `if model == "X"` 都算缺陷。
+4. **强制预算**：`SAMPLED_TEXTURE_BUDGET = 12`；新增槽位先算占用，超了就按既有降级顺序处理。
+5. **每批一个提交**，提交信息写清「对齐参考实现的哪一段」。

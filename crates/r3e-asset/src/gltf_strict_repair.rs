@@ -114,9 +114,19 @@ fn repair_pointer_targets(root: &mut Value) -> usize {
     repaired
 }
 
-/// 把 EXT_texture_webp 的 source 提升为标准 texture.source。
-/// image.mimeType 已是 image/webp，image::load_from_memory 会自动识别解码。
-fn repair_webp_sources(root: &mut Value) -> usize {
+/// 把「只放在扩展里」的贴图 source 提升为标准 `texture.source`。
+///
+/// 两种合法写法会让 gltf-json 严格校验报 `textures[N].source: Missing data`：
+/// - `EXT_texture_webp`：`image.mimeType` 已是 `image/webp`，`image` crate 直接解码；
+/// - `KHR_texture_basisu`：KTX2 码流本仓还解不了，但提升之后 `texture.source()`
+///   能正常返回，走 `decode_image` 失败返回 `None`（**贴图缺失**），
+///   而不是 `Texture::source` 内部 `Option::unwrap` 崩掉整个进程。
+///
+/// 不提升的后果是确定的：`gltf-1.4.1/src/texture.rs:177` panic，任何带 KTX2
+/// 贴图的资产都能让引擎直接死。
+fn repair_texture_sources(root: &mut Value) -> usize {
+    /// 扩展名 → 该扩展里放 source 的字段名（目前两种扩展同名）。
+    const EXT_SOURCE_KEYS: [&str; 2] = ["EXT_texture_webp", "KHR_texture_basisu"];
     let Some(textures) = root.get_mut("textures").and_then(|v| v.as_array_mut()) else {
         return 0;
     };
@@ -125,18 +135,19 @@ fn repair_webp_sources(root: &mut Value) -> usize {
         if tex.get("source").is_some() {
             continue; // 已有标准 source，不动
         }
-        let webp_source = tex
-            .get("extensions")
-            .and_then(|e| e.get("EXT_texture_webp"))
-            .and_then(|w| w.get("source"))
-            .and_then(|s| s.as_u64());
-        if let (Some(src), Some(obj)) = (webp_source, tex.as_object_mut()) {
+        let promoted = EXT_SOURCE_KEYS.iter().find_map(|ext| {
+            tex.get("extensions")
+                .and_then(|e| e.get(*ext))
+                .and_then(|w| w.get("source"))
+                .and_then(|s| s.as_u64())
+        });
+        if let (Some(src), Some(obj)) = (promoted, tex.as_object_mut()) {
             obj.insert("source".into(), Value::Number(src.into()));
             fixed += 1;
         }
     }
     if fixed > 0 {
-        log::info!("glTF: 提升 {fixed} 个 EXT_texture_webp source 为标准 texture.source");
+        log::info!("glTF: 提升 {fixed} 个扩展贴图 source 为标准 texture.source");
     }
     fixed
 }
@@ -152,14 +163,19 @@ pub(crate) fn load_after_strict_failure(
     if !recoverable {
         return Err(format!("glTF 解析失败: {strict_err}"));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("读取 glTF 文件失败: {e}"))?;
-    let bytes = if strict_err.contains("missing field `node`") {
-        map_json(&bytes, repair_pointer_targets)?.unwrap_or(bytes)
-    } else if strict_err.contains("EXT_texture_webp") || strict_err.contains("image/webp") {
-        map_json(&bytes, repair_webp_sources)?.unwrap_or(bytes)
-    } else {
-        bytes
-    };
+    let mut bytes = std::fs::read(path).map_err(|e| format!("读取 glTF 文件失败: {e}"))?;
+    // 两次修复互相独立、都幂等：先补 animation pointer 的占位 target，
+    // 再（无论哪种错误类型）尝试把扩展里的贴图 source 提升为标准字段。
+    // 后者必须在「Unsupported extension / Missing data」两类下都跑 ——
+    // 不跑就是 `Texture::source` 的 unwrap panic。
+    if strict_err.contains("missing field `node`") {
+        if let Some(fixed) = map_json(&bytes, repair_pointer_targets)? {
+            bytes = fixed;
+        }
+    }
+    if let Some(fixed) = map_json(&bytes, repair_texture_sources)? {
+        bytes = fixed;
+    }
     log::warn!("glTF: 严格校验失败（可回退），跳过校验并手动解析: {strict_err}");
     gltf::Gltf::from_slice_without_validation(&bytes)
         .map_err(|e| format!("glTF 解析失败（无校验回退）: {e}"))
