@@ -34,7 +34,7 @@ pub mod occlusion;
 pub mod pbr_extras;
 pub mod pick;
 pub mod planar;
-pub mod rotation_anim;
+pub mod uv_anim;
 
 pub use planar::{oblique_projection, reflection_matrix, reflection_normal, Vec4Plane};
 pub mod fluid_smoke;
@@ -195,7 +195,6 @@ pub use material_anim::{
     channel_bases, mdex_channel_cpu, mdex_triggered_time_cpu, mdex_wave_cpu, ChannelDecl,
     MaterialAnimations, WaveKind, CHANNEL_NAMES, WAVE_NAMES,
 };
-pub use rotation_anim::{RotationKey, RotationTrack};
 pub use scene::prefab::ERR_UNKNOWN_TEMPLATE;
 pub use scene_material::{
     normalize_material_ref, resolve_texture_path, PbrExtras, SceneMaterialDecl, ALPHA_CUTOFF_MAX,
@@ -245,6 +244,7 @@ pub use ui::{
     upsert, upsert_styled, Anchor, UiElement, UiEvent, UiEventKind, UiInteraction, UiKind, UiRect,
     UiUnit, UiUpsert, UiValue, DEFAULT_BORDER_WIDTH, MAX_UI_ELEMENTS, MAX_UI_EVENTS_PER_FRAME,
 };
+pub use uv_anim::{UvKey, UvTrack};
 pub use uv_transform::{
     UvTransform, UV_SLOT_ANISOTROPY, UV_SLOT_BASE_COLOR, UV_SLOT_CLEARCOAT,
     UV_SLOT_CLEARCOAT_NORMAL, UV_SLOT_CLEARCOAT_ROUGHNESS, UV_SLOT_COUNT,

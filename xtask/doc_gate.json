@@ -123,10 +123,10 @@
       "note": "材质动画登记总入口：写 Scene 材质动画表（与 register_color_anims 同类受控出口）"
     },
     {
-      "path": "crates/r3e-runtime/src/asset_rotation_anim.rs",
-      "needle": "pub(crate) fn register_rotation_anims(",
+      "path": "crates/r3e-runtime/src/asset_uv_anim.rs",
+      "needle": "pub(crate) fn register_uv_anims(",
       "count": 1,
-      "note": "UV 旋转动画登记：写 Scene::rotation_anims（受控出口）"
+      "note": "逐贴图 UV 动画登记：写 Scene::uv_anims（受控出口）"
     }
   ]
 }

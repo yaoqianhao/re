@@ -621,7 +621,7 @@ pub fn to_asset_entry(
         animations,
         morph_animations,
         color_animations: Vec::new(),
-        rotation_animations: Vec::new(),
+        uv_animations: Vec::new(),
         soft_chains,
         colliders,
         garment_groups,

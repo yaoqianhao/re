@@ -22,5 +22,5 @@ pub(crate) fn register_material_anims(
         .unwrap_or("asset")
         .to_string();
     crate::asset_color_anim::register_color_anims(scene, entry, mesh_nodes, &prefix, decl);
-    crate::asset_rotation_anim::register_rotation_anims(scene, entry.id, entry, &prefix, decl);
+    crate::asset_uv_anim::register_uv_anims(scene, entry.id, entry, &prefix, decl);
 }

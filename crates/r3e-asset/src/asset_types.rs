@@ -445,8 +445,9 @@ pub struct AssetEntry {
     /// KHR_animation_pointer 材质颜色轨道（baseColorFactor 关键帧）。
     /// 与节点动画分开，按材质下标寻址；为空表示资产无颜色动画。
     pub color_animations: Vec<r3e_core::ColorTrack>,
-    /// KHR_animation_pointer 纹理旋转轨道（KHR_texture_transform/rotation）。
-    pub rotation_animations: Vec<r3e_core::RotationTrack>,
+    /// KHR_animation_pointer → KHR_texture_transform 的**逐贴图** UV 动画轨道。
+    /// 一条轨道只作用于一个 `UV_SLOT_*`；三条通道（offset / rotation / scale）已合并。
+    pub uv_animations: Vec<r3e_core::UvTrack>,
     /// AIR v2：morph 权重动画（与节点 TRS 分开）。
     pub morph_animations: Vec<r3e_core::MorphClip>,
     /// AIR v2：软链（发束 / 裙摆 / 衣摆）。

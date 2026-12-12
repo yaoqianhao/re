@@ -565,11 +565,11 @@ impl ColorAnimInstance {
     }
 }
 
-/// KHR_texture_transform/rotation 动画实例（运行期播放状态）。
+/// 逐贴图 UV 变换动画实例（运行期播放状态）。
 #[derive(Debug, Clone)]
-pub struct RotationAnimInstance {
+pub struct UvAnimInstance {
     pub name: String,
-    pub track: std::sync::Arc<crate::rotation_anim::RotationTrack>,
+    pub track: std::sync::Arc<crate::uv_anim::UvTrack>,
     /// 使用该材质的网格所属资产 + 材质下标（用于渲染侧定位 uniform）。
     pub asset: crate::AssetId,
     pub material_index: u32,
@@ -579,7 +579,7 @@ pub struct RotationAnimInstance {
     pub playing: bool,
 }
 
-impl RotationAnimInstance {
+impl UvAnimInstance {
     pub fn advance(&mut self, dt: f32) {
         if !self.playing {
             return;

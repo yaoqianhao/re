@@ -77,8 +77,9 @@ DiffuseTransmissionPlant / DamagedHelmet / AlphaBlendModeTest 改动前后逐像
 - 契约测试 `texture_transform_contract.rs`（5 条，含字节偏移与 WGSL 公式断言）、
   `gltf_texture_transform.rs`（2 条，含六个槽位互不污染）。
 
-**仍未接**：`texCoord` 覆盖（要用 UV1，见 `TEXCOORD_1`）；`KHR_animation_pointer` 的
-逐贴图 offset/scale/rotation 动画（静态值已生效，动画仍只到材质级 rotation）。
+**仍未接**：`texCoord` 覆盖（要用 UV1，见 `TEXCOORD_1`）。
+（`KHR_animation_pointer` 的逐贴图 offset/scale/rotation 动画当时只到材质级
+rotation，已由 B5 后半补齐，见 §A-10。）
 
 > 槽位数此后随 P1-B 从 8 扩到 **15**、再随 P1-B-2 扩到 **17**；
 > `MaterialUniform` 从 736 依次扩到 992 / **1072** 字节。见下两节。
@@ -239,7 +240,7 @@ bind group 18..25、`MAX_MATERIAL_BINDING = 25`、变体 key 15 → **17 位**
 **零迁移再证一次**：L1 三个模型（ClearCoatCarPaint / TransmissionTest / Avocado）
 对新基线全部 `bad_ratio=0`；`cargo xtask verify` 全绿。
 
-**仍未接**：`texCoord` 覆盖（UV1）；`KHR_animation_pointer` 的逐贴图 UV 动画；
+**仍未接**：`texCoord` 覆盖（UV1）；
 清漆法线仍只在 `clearcoatNormalTexture` 存在时扰动清漆层，几何法线不做二次细节 —— 与规范一致，
 但本仓没有「清漆层自带独立 UV 集」的路径（与 `TEXCOORD_1` 同源缺口）。
 
@@ -1028,7 +1029,7 @@ bits |= Self::EXT_BITS[i];   // 不能用 1 << i
 
 ---
 
-## A-10. B5：动画采样语义 `STEP` / `CUBICSPLINE`（2026-12-12）
+## A-10. B5：动画采样语义 `STEP` / `CUBICSPLINE` / pointer 全路径（2026-12-12）
 
 两件事卡在同一个结构问题上：**关键帧表装不下插值语义** —— `AnimKey` 是
 `(time, TRS)`，既没有「保持到下一帧」的标志，也没有切线。
@@ -1075,9 +1076,45 @@ Hermite」与「被当线性」的判据，契约测试钉的就是它。
 `step = false` 且非 cubic 的轨道走的是原路径（同一份时间轴、同一份 slerp / lerp）。
 实测 `CommercialRefrigerator` 的 17 帧导入结果与改动前**逐位相同**（9 位小数逐行对比）。
 
+### 后半：pointer 的 `offset` / `scale` / 逐贴图 `rotation`
+
+前半把 `STEP` / `CUBICSPLINE` 做进了「一条轨道 = 一个节点」的通道语义里；pointer 那半
+的问题不在插值，而在**寻址**：一条 `/materials/3/normalTexture/…/rotation` 只该转
+**那一张**法线图，旧实现（`gltf_rotation_anim`）连「是哪张图」都没解析，把角度当
+**材质级**旋转施加到该材质的**全部**槽位 —— `AnimationPointerUVs` 里底色与金属粗糙度
+于是被一起转，看起来「动了」，但动错了对象。
+
+**导入**（`gltf_uv_anim.rs`，取代 `gltf_rotation_anim.rs`）：`UvTrack { material_index,
+slot, keys: Vec<UvKey> }`，`UvKey` 是一次采样拿到的**完整**变换 `(offset, rotation,
+scale)`。三条通道是三条独立 accessor、时间轴可以不同，所以在导入期就把时间轴**合并**
+（并集去重），每个时刻逐个分量求值；没有对应通道的分量回落到 `MaterialInfo.slot_uv`
+的静态值 —— 动画化的是属性本身（**替换**而非叠加），不回落的槽会被抹成 0 / 1。
+
+pointer 路径有个必须踩到的坑：`KHR_texture_transform` 挂在该贴图节点**自己的**
+`extensions` 对象里，路径是 `/materials/N/…/normalTexture/extensions/
+KHR_texture_transform/rotation`，取「`KHR_texture_transform` 的前一段」拿到的是字面量
+`extensions` —— 官方样例 103 条通道会**全部落空**。改为逐段找认识的贴图名，并先要求
+路径里真的出现 `/KHR_texture_transform/`（否则 `baseColorFactor` 这类非贴图 pointer 也
+会被认成槽 0）。`AnimationPointerUVs` 的 103 条通道因此收敛成 **99 条逐槽轨道 / 19 个
+槽位**（4 个 `metallicRoughnessTexture` 槽各带 offset + rotation 两条通道，合成一条）。
+
+**运行期**：`Scene::uv_anims` 逐帧采样，聚成 `material_uv_overrides`：
+`(资产, 材质) → Vec<(槽, UvKey)>`。一个材质可以有多槽同时动，所以值是**列表**；
+这层覆盖**每帧无条件清空**且必须在提前返回之前 —— 实例删光后还留着上一帧的值，
+渲染侧就会永远读到「最后一条实例的最后一帧」。
+
+**渲染**：完全不动布局。`MaterialUniform.tex_uv` 每槽 2 个 `vec4`（`(offset.xy,
+rotation, 启用)` + `(scale.xy, _, _)`），按 `TEX_UV_OFFSET(592) + slot*32` **热写这 32
+字节**即可，不重建 buffer、不重建 bind group、uniform 仍是 1296。第 4 个分量强制写
+1：静态恒等槽的挂载位是 0，动画若照抄 0 就等于什么都没写。
+
+外加一条「退场还原」：材质建缓存时把**会被动画的那些槽**的静态 `tex_uv` 抓一份
+（`GpuMaterial.uv_static`），轨道消失时写回静态值。缺了这一步，动画停掉之后槽会冻在
+最后一帧的偏移上 —— 比不接还难查（画面「停住了」而不是「不转了」）。
+
 ### 验收
 
-**R1 全量**（`runs/20261212-173002`）：
+**R1 全量（前半，`runs/20261212-173002`）**：
 
 ```text
 总计 410 | 逐字节一致 329 | 容差内 0 | 超差 68 | 基线不可复现 0 | 新增 13 | 错误 0
@@ -1095,15 +1132,44 @@ Hermite」与「被当线性」的判据，契约测试钉的就是它。
 | 项 | 结果 |
 |---|---|
 | 契约测试 | `tests/gltf_anim_interpolation_import.rs`（9 片段齐全、STEP 保持左值、Cubic 17 帧、s=0.25 处 0.15625、四元数归一化、无关资产无 step）+ `tests/anim_interpolation.rs`（区间内部 / 关键帧时刻 / 左闭右开 / 端点钳制 / `Default` 是线性） |
-| 门禁 | `cargo test --workspace` 全绿、`clippy -D warnings` 干净、`lint-size` 通过（`anim_blend.rs` 删掉未使用的 `track_span` 夹具抵消字段行数） |
+
+**R1 全量（后半，`runs/20261212-184732`）**：
+
+```text
+总计 410 | 逐字节一致 326 | 容差内 0 | 超差 71 | 基线不可复现 0 | 新增 13 | 缺失 0 | 错误 0
+```
+
+与前半（`329 / 68`）相比 **+4 项超差、-1 项（回退）**：
+
+| 变化 | 项 | 数据 |
+|---|---|---|
+| 新增超差 4 | `PotOfCoalsAnimationPointer` 的 2 变体 × {gif, png} | gif **6.07% / max 117**、png **1.31% / max 88**，差异整块落在**炭火**上（锅身与 `KHR` 字样逐像素不变） |
+| 回退 1 | `CommercialRefrigerator_glTF.gif` | 已知抓图抖动项（前半文档里记过一次），本轮反而回到一致 |
+
+`PotOfCoalsAnimationPointer` 那两条通道正是 `material#2` 的 `normalTexture` 与
+`thicknessTexture` 的 `rotation`。旧行为是「材质级」：角度同时施加到该材质**所有**槽位
+（连底色一起转），新行为只转这两张图 —— 差异出现在炭火上、锅身不动，正好是这条修正的
+签名。`AnimationPointerUVs` 的 4 项本来就在超差清单里，逐槽施加后比例从 gif 1.72% →
+**2.06%**、png 0.43% → **0.72%**（最大差仍是 207 / 209，同一批像素，只是偏移量变大）。
+
+> 该模型上「比例变大」符合预期而不是回归：它的方块是 `baseColorTexture` 的
+> offset / scale / rotation 演示（`Box001`–`Box003` = `material#10`–`#12`），旧实现
+> 只接了 rotation，offset / scale 通道被整条丢弃；现在按规范把三条都施加，方块上
+> 采样到的区域自然离旧基线更远。参考实现与这里还剩的差异主要来自**采样器环绕模式**
+> （我们 `ClampToEdge`、参考 `REPEAT`），`offset` 跑到 [-1, 1] 时前者把边缘拉成色块
+> —— 这属于贴图采样策略，不在 B5 范围内。
+
+| 项 | 结果 |
+|---|---|
+| 契约测试 | `tests/gltf_pointer_uv_import.rs`（103 条 → 99 条 / 19 槽、`specularTexture` 与 `specularColorTexture` 不串槽、同材质两槽各成一条、静态基线回落、三时间轴合并、`Box` 为零轨道）+ `tests/uv_anim_contract.rs`（覆盖表按槽聚两条、实例删光后清空、循环回卷、`TEX_UV_OFFSET` 与 `offset_of!` 一致、热写与 `with_slot_uv` 同一套字段顺序、退场还原）+ `gltf_uv_anim.rs` / `uv_anim.rs` 单测 |
+| 零迁移 | 无 pointer UV 通道的资产 `uv_animations` 为空表 → 不建实例、不热写、`tex_uv` 逐字节不变（R1 里除两个 pointer 模型外全部保持原状态） |
+| 门禁 | `cargo test --workspace` 全绿、`clippy -D warnings` 干净、`lint-size` 通过（`material.rs` 753 行） |
 
 ### 未做
 
-- `KHR_animation_pointer` 的 `offset` / `scale` 与**逐贴图** `rotation`
-  （`AnimationPointerUVs` 的 103 条通道）：现在 rotation 仍按**材质级**施加到该材质的
-  全部槽位。逐槽存储（`tex_uv` 每槽 2 个 vec4：`offset.xy / rotation / 启用` + `scale.xy`）
-  早就具备，缺的是导入侧「pointer 段 → `UV_SLOT_*`」映射与运行时逐槽写回。
-  这一步不需要再涨 uniform —— 热写已有槽位即可；
+- `KHR_animation_pointer` 的**节点侧**通道（`/nodes/N/extensions/
+  KHR_node_visibility/visible`，`CubeVisibility` / `LightVisibility` 各 1 条）随 B6 处理；
+  材质侧的 `offset` / `scale` / 逐贴图 `rotation` 已在后半接完；
 - `MorphTrack` 只有 `step`、没有 cubic：weights 的 CUBICSPLINE 样本里没有；
 - 同节点三通道插值方式**不同**（translation STEP + rotation LINEAR）时，
   `AnimTrack.step` 一个 bool 表达不了，按线性处理并 warn —— 规范允许，样本里没有。
@@ -1147,7 +1213,7 @@ Hermite」与「被当线性」的判据，契约测试钉的就是它。
 
 | 项 | 变体 | 模型 | 状态 | 说明 |
 |---|---|---|---|---|
-| `KHR_texture_transform` | 41（17 required） | 20（9 required） | ✅ 静态 / ◐ 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位，B1 再扩到 19 个，B4 再扩到 22 个**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（B4 起 `array<vec4<f32>, 44>`，偏移 592，总长 **1296** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`）；`KHR_animation_pointer` 的动态 offset/scale 仍只支持材质级 rotation |
+| `KHR_texture_transform` | 41（17 required） | 20（9 required） | ✅ 静态 + 动画 | **P1-A 完成静态部分，P1-B / P1-B-2 扩到 17 个槽位，B1 再扩到 19 个，B4 再扩到 22 个**：逐槽位 offset / scale / rotation 进 `MaterialUniform.tex_uv`（B4 起 `array<vec4<f32>, 44>`，偏移 592，总长 **1296** 字节），着色器按 `slot_uv(uv, UV_SLOT_*)` 算 UV；B5 后半补齐 `KHR_animation_pointer` 的逐贴图 offset / scale / rotation（按槽热写这 32 字节，不涨 uniform）；`texCoord` 覆盖（UV1）仍不支持（见 `TEXCOORD_1`） |
 | `TEXCOORD_1` | — | **9** | ✅（B3） | `Vertex.uv1`（`[f32;2]`，stride 88）+ 逐贴图 `texCoord` 位图。`gltf_quantization::read_tex_coords(primitive, buffers, set)` 参数化，`Attributes.uvs1` 三条分流（f64 / 量化 / reader）都读；**选谁由材质决定**：`MaterialData.uv_set_mask` 是 22 位位图（bit i = `UV_SLOT_i` 用第二套），借 `ext_map_flags4.w` 传给着色器（20 位整数在 f32 里精确可表示，不涨 uniform），`gltf_material::note_uv_sets` 把 5 张基础贴图与 17 个扩展槽的 `texCoord` 全读进来（`> 1` 时 warn 并按 uv1 处理）。着色器侧所有采样点统一过 `slot_uv_pick(uv0, uv1, mask, slot)`，内部仍是原 `slot_uv`，所以 `KHR_texture_transform` 逐槽语义不变。<br>**可见后果（`MultiUVTest`）**：官方基线是「不认 UV1 的查看器自己显出的警告文字」（资产作者故意把 `uv1.png` 除一格 logo 外全写成「Multiple UVs not supported in this viewer」）；现在采到 uv1 的正确格子，立方体每个面是**彩面压绿色 glTF logo** —— R1 该模型 2 项超差 5.77%、1 项逐字节一致（`glTF-Embedded`），与官方参考图一致 |
 
 | `COLOR_0` 顶点色 | — | **10** | ✅（B3） | `Vertex.color`（`[f32;4]`，stride 72，缺省白 = 乘法恒等）；实测 **90 个 primitive 带 `COLOR_0`**。`gltf_quantization::read_colors` 对**整数类型强制除以满量程**（glTF 要求 `normalized: true` 但导出器常漏写，照 `accessor.normalized` 走会得到 0..255 的过曝色），VEC3 补 `A=1`。乘进管道的路径是**顶点着色器**：`out.color = in.color * in.vcolor`，`shader.wgsl` 一行没改（`albedo = in.color.rgb * base_color.rgb`、`surface_alpha = in.color.a * base_color.a` 本来就走实例色，逐顶点乘再插值与先插值再乘等价）。<br>**判据是「数据里存在非白顶点色」**（`MeshData::has_vertex_color`），不是「资产声明了 `COLOR_0`」—— 全白的顶点色乘上去逐位恒等，走主 pipeline 与走变体出图完全一样。<br>**`VertexColorTest` 的超差只有 0.32%** 不是没生效：该模型底色纹理是**黑底 + 彩色对勾**（92% 像素为黑），顶点色只影响对勾那几格；用探针把 `in.vcolor.r` 接进片元做 `discard` 可让 13% 的像素消失，已实测确认值真的送到 |
@@ -1163,7 +1229,7 @@ Hermite」与「被当线性」的判据，契约测试钉的就是它。
 |---|---|---|---|
 | `alphaMode: BLEND` | 水面、玻璃、半透片 | ✅（P0） | `MaterialData.alpha_blend` → `MeshCache::mesh_declares_blend` → 半透明段；贴图 alpha 已由 `surface_alpha` 覆盖 |
 | `cameras` | 16 个模型（32 个变体） | ❌ | 实测 `Cameras.gltf` 只导入 1 个 mesh，相机完全被忽略（无相机节点、无 `scene.upsert_camera`） |
-| `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ◐ 真正按规范生效的只有 **1/108** | 每个变体 **108 条 pointer 通道**，构成实测如下（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/rotation` **37 条 ◐**：`gltf_rotation_anim.rs:37` 只做 `pointer.ends_with("/KHR_texture_transform/rotation")` 匹配，**不区分是哪张贴图**，结果当**材质级**旋转（`mdex_uv_transform`）施加到该材质的所有槽位 —— 规范要求只转那一张图<br>· `offset` **33 条 ❌**、`scale` **35 条 ❌**：完全没接<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ❌**<br>所以 `AnimationPointerUVs` 播起来是「全材质贴图一起转、且不缩放不位移」，与官方参考差得很远 |
+| `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ◐ 材质侧全接，节点侧待 B6 | 每个变体 **108 条 pointer 通道**，构成与实测（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/{offset,rotation,scale}` **105 条 ✅**（B5 后半）：`gltf_uv_anim.rs` 按路径里的贴图名映射到 `UV_SLOT_*`，`AnimationPointerUVs` 103 条收敛成 **99 条逐槽轨道 / 19 个槽位**，`PotOfCoalsAnimationPointer` 2 条各转各的（法线 / 厚度）<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ❌** —— 随 B6 |
 | 动画 `CUBICSPLINE` | 1 个模型（`InterpolationTest`） | ✅（B5，2026-12-12） | 切线只活在导入层：每个采样点 3 个值按 `(in, 顶点, out)` 切分，Hermite 求值（`m` 单位是「值/秒」，乘区间长度），四元数逐分量求值后归一化。`AnimKey` 装不下切线，所以**在原始区间内部加密**（每段 3 个内点，5 帧 → 17 帧），加密点同时进合并时间轴。详见 §A-10 |
 | 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ◐（B5：节点 TRS 已接） | `AnimTrack.step` + `sample` 分支，区间**左闭右开**（写成闭区间会让整条轨道晚一帧跳变）；`InterpolationTest` 的 Step 片段已按参考语义出图。`CubeVisibility` / `LightVisibility` 的 STEP 是 `KHR_node_visibility` 的 pointer 通道，随 B6 一起生效（见 §A-10） |
 | `sparse` accessor | 1 个模型 | ⚠ | 实测 `SimpleSparseAccessor` 可导入（走 gltf crate reader）；但量化/JSON 回退等**自建 raw 读取路径不覆盖 sparse**，未做等价性验证 |

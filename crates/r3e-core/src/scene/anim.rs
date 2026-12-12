@@ -26,12 +26,16 @@ impl Scene {
             ..
         } = self;
         anim_event_queue.clear();
+        // 逐贴图 UV 覆盖表同样**每帧无条件清空**，且必须在提前返回之前：
+        // 实例被删光之后，上一帧的覆盖不能继续留在表里，否则渲染侧永远读得到
+        // 「最后一条实例的最后一帧」，槽位再也回不到静态变换。
+        self.material_uv_overrides.clear();
         // 无节点动画时不能提前返回：morph / 颜色 / UV 旋转轨道可能仍独立存在
         // （如 KHR_animation_pointer-only 资产没有任何 TRS 片段）。
         if animations.is_empty()
             && self.morph_anims.is_empty()
             && self.color_anims.is_empty()
-            && self.rotation_anims.is_empty()
+            && self.uv_anims.is_empty()
         {
             return;
         }
@@ -238,15 +242,16 @@ impl Scene {
             }
         }
 
-        // KHR_texture_transform/rotation 动画：采样弧度写进材质覆盖表，
-        // 渲染侧每帧据此更新 uv_transform uniform。
-        if !self.rotation_anims.is_empty() {
-            self.material_uv_rotations.clear();
-            for inst in &mut self.rotation_anims {
+        // 逐贴图 UV 动画：采样结果按 (资产, 材质) 聚成上一段已清空的那张覆盖表，
+        // 渲染侧每帧按槽热写材质的 `tex_uv`（不重建 buffer / bind group）。
+        if !self.uv_anims.is_empty() {
+            for inst in &mut self.uv_anims {
                 inst.advance(dt);
-                if let Some(angle) = inst.track.sample(inst.time) {
-                    self.material_uv_rotations
-                        .insert((inst.asset, inst.material_index), angle);
+                if let Some(key) = inst.track.sample(inst.time) {
+                    self.material_uv_overrides
+                        .entry((inst.asset, inst.material_index))
+                        .or_default()
+                        .push((inst.track.slot, key));
                 }
             }
         }

@@ -20,6 +20,19 @@ mod material_ext_maps;
 /// 所以直接取 4（画质/成本的保守折中），无需运行时探测。
 const ANISOTROPY_CLAMP: u16 = 4;
 
+/// `MaterialUniform::tex_uv` 的字节偏移（B4 起 592，20 → 22 槽）。
+///
+/// 每槽占 2 个 `vec4`（32 字节）：`(offset.xy, rotation, 启用)` + `(scale.xy, _, _)`。
+/// 逐槽 UV 动画靠热写这 32 字节生效 —— **不重建 buffer、不涨 uniform**，
+/// 这也是 B5 后半不扩张布局的原因。
+const TEX_UV_OFFSET: u64 = 592;
+
+/// 单个贴图槽在 `tex_uv` 里占的字节数（两个 `vec4`）。
+const TEX_UV_SLOT_BYTES: u64 = 32;
+
+/// 一个被动画化过的槽的静态内容：`(槽位, head, tail)`。
+type UvSlotStatic = (u8, [f32; 4], [f32; 4]);
+
 /// 一个材质在 GPU 侧的状态。
 pub(crate) struct GpuMaterial {
     pub(crate) bind_group: wgpu::BindGroup,
@@ -31,8 +44,15 @@ pub(crate) struct GpuMaterial {
     pub(crate) channels: [[f32; 4]; 12],
     /// D5：当前 GPU 的触发时刻表（offset 304 起的 48B）。
     pub(crate) triggers: [f32; 12],
-    /// 当前 GPU 已写入的 uv 旋转（uniform offset 352 起 vec4 的 z 分量）。
-    pub(crate) uv_rotation: f32,
+    /// 当前 GPU 已写入的逐槽 UV 动画（每条 = 槽位 + 该时刻的完整变换）。
+    /// 命中缓存时与 Scene 给的覆盖比对，变化才按槽热写 `tex_uv`（每槽 32 字节）。
+    pub(crate) uv_anim: Vec<(u8, r3e_core::UvKey)>,
+    /// 被动画化过的槽在**静态材质**里的原始 `tex_uv`（head, tail）。
+    ///
+    /// 只存这些槽、不复制整块 704 字节——动画退场（实例被删 / 轨道消失）时要把
+    /// 槽写回静态值，否则画面会永远停在最后一帧的偏移上。槽集合由资产决定，
+    /// 建材质时按当时的覆盖列表播种一次即是全集。
+    pub(crate) uv_static: Vec<UvSlotStatic>,
     /// 双面材质：draw 时切到不写剔除的双面管线。
     pub(crate) double_sided: bool,
 }
@@ -64,9 +84,9 @@ pub(crate) struct MaterialCache {
     /// shader 里 planar_meta.x=0 保证不采样。
     pub(crate) planar_views: Vec<wgpu::TextureView>,
     pub(crate) materials: HashMap<MaterialKey, GpuMaterial>,
-    /// 运行期 UV 旋转覆盖（KHR_texture_transform/rotation 动画）。
-    /// 由 render_report 每帧从 Scene 同步；ensure 命中时写 uniform offset 352。
-    pub(crate) uv_rot_overrides: HashMap<(AssetId, u32), f32>,
+    /// 运行期逐槽 UV 动画覆盖（KHR_animation_pointer → KHR_texture_transform）。
+    /// 由 render_report 每帧从 Scene 同步；ensure 命中时按槽热写 `tex_uv`。
+    pub(crate) uv_overrides: HashMap<(AssetId, u32), Vec<(u8, r3e_core::UvKey)>>,
     /// 变体 material layout 缓存（只含该变体用到的 binding）。
     variant_layouts: HashMap<crate::shader_variants::VariantKey, wgpu::BindGroupLayout>,
     pub(crate) textures: HashMap<(AssetId, u32, TextureColorSpace), wgpu::TextureView>,
@@ -127,7 +147,7 @@ impl MaterialCache {
             fallback_env_cube_array,
             planar_views,
             materials: HashMap::new(),
-            uv_rot_overrides: HashMap::new(),
+            uv_overrides: HashMap::new(),
             variant_layouts: HashMap::new(),
             textures: HashMap::new(),
             max_texture_dim: 8192,
@@ -137,11 +157,61 @@ impl MaterialCache {
     }
 
     /// 每帧同步动画 UV 旋转覆盖；空表时清空，避免残留上一帧值。
-    pub(crate) fn sync_uv_rotations(&mut self, overrides: &HashMap<(AssetId, u32), f32>) {
-        self.uv_rot_overrides.clear();
-        for (k, v) in overrides {
-            self.uv_rot_overrides.insert(*k, *v);
+    pub(crate) fn sync_uv_overrides(
+        &mut self,
+        overrides: &HashMap<(AssetId, u32), Vec<(u8, r3e_core::UvKey)>>,
+    ) {
+        self.uv_overrides = overrides.clone();
+    }
+
+    /// 把一条 UV 动画覆盖写进材质的 `tex_uv` 区。
+    ///
+    /// 每槽 2 个 `vec4`（32 字节）：`(offset.xy, rotation, 启用)` + `(scale.xy, _, _)`。
+    /// **直接替换**静态值而不是叠加 —— 被动画化的是 `KHR_texture_transform` 的属性本身
+    /// （见 `KHR_animation_pointer` 的 pointer 语义），叠加会把样例里本来就有的静态
+    /// 旋转算两遍。第 4 个分量强制 1：动画一旦动到某槽，这个槽就必须参与 `slot_uv`。
+    ///
+    /// 没被这次覆盖到的已动画槽要写回 `static_uv`（创建时抓的静态值）。缺了这一步，
+    /// 轨道消失后槽会冻在最后一帧的偏移上 —— 比不接动画还难查（画面「停住了」）。
+    fn write_uv_anim(
+        queue: &wgpu::Queue,
+        buffer: &wgpu::Buffer,
+        static_uv: &[UvSlotStatic],
+        next: &[(u8, r3e_core::UvKey)],
+    ) {
+        for (slot, key) in next {
+            Self::write_uv_slot(
+                queue,
+                buffer,
+                *slot,
+                [key.offset[0], key.offset[1], key.rotation, 1.0],
+                [key.scale[0], key.scale[1], 0.0, 0.0],
+            );
         }
+        for (slot, head, tail) in static_uv {
+            if !next.iter().any(|(s, _)| s == slot) {
+                Self::write_uv_slot(queue, buffer, *slot, *head, *tail);
+            }
+        }
+    }
+
+    /// 热写一个槽的 32 字节。
+    fn write_uv_slot(
+        queue: &wgpu::Queue,
+        buffer: &wgpu::Buffer,
+        slot: u8,
+        head: [f32; 4],
+        tail: [f32; 4],
+    ) {
+        let mut bytes = [0u8; TEX_UV_SLOT_BYTES as usize];
+        for (i, v) in head.iter().chain(tail.iter()).enumerate() {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&v.to_ne_bytes());
+        }
+        queue.write_buffer(
+            buffer,
+            TEX_UV_OFFSET + slot as u64 * TEX_UV_SLOT_BYTES,
+            &bytes,
+        );
     }
 
     pub(crate) fn get(&self, key: MaterialKey) -> Option<&GpuMaterial> {
@@ -227,12 +297,17 @@ impl MaterialCache {
             MaterialKey::Scene(scene_key) => Some(scene_key.triggers()),
             _ => None,
         };
-        // UV 旋转动画覆盖：资产材质按 (asset,index) 查表；场景/默认材质不参与。
-        let new_uv_rot = match key {
+        // 逐槽 UV 动画覆盖：资产材质按 (asset,index) 查表；场景/默认材质不参与。
+        // 资产材质**恒返回 Some**（没覆盖时是空表）：空表才是「把槽写回静态值」的信号，
+        // 返回 None 会让退场后的槽冻在最后一帧。
+        let new_uv_anim = match key {
             MaterialKey::Asset { asset, index }
-            | MaterialKey::AssetSurface { asset, index, .. } => {
-                self.uv_rot_overrides.get(&(asset, index)).copied()
-            }
+            | MaterialKey::AssetSurface { asset, index, .. } => Some(
+                self.uv_overrides
+                    .get(&(asset, index))
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
             _ => None,
         };
         if let Some(existing) = self.materials.get_mut(&key) {
@@ -259,10 +334,10 @@ impl MaterialCache {
                     }
                 }
             }
-            if let Some(rot) = new_uv_rot {
-                if (existing.uv_rotation - rot).abs() > 1e-6 {
-                    queue.write_buffer(&existing._uniform, 360, &rot.to_ne_bytes());
-                    existing.uv_rotation = rot;
+            if let Some(anim) = new_uv_anim {
+                if existing.uv_anim != anim {
+                    Self::write_uv_anim(queue, &existing._uniform, &existing.uv_static, &anim);
+                    existing.uv_anim = anim;
                 }
             }
             return;
@@ -577,18 +652,39 @@ impl MaterialCache {
             entries: &entries,
         });
 
+        // 建材质时把「这一份材质哪些槽会被动画」的静态值抓下来（见 `uv_static` 字段）。
+        let uv_static: Vec<UvSlotStatic> = new_uv_anim
+            .as_ref()
+            .map(|anim| {
+                anim.iter()
+                    .map(|(slot, _)| {
+                        let i = 2 * *slot as usize;
+                        (*slot, uniform.tex_uv[i], uniform.tex_uv[i + 1])
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.materials.insert(
             key,
             GpuMaterial {
                 bind_group,
                 variant_key,
-                uv_rotation: uniform.uv_transform[2],
+                uv_anim: Vec::new(),
+                uv_static,
                 _uniform: buffer,
                 channels: new_channels.unwrap_or([[0.0; 4]; 12]),
                 triggers: new_triggers.unwrap_or([f32::MIN; 12]),
                 double_sided: data.double_sided,
             },
         );
+        // 首次建材质时也写一次：否则动画槽要等下一帧 ensure 命中才生效，
+        // 首帧会闪一下静态值。
+        if let Some(anim) = new_uv_anim {
+            if let Some(existing) = self.materials.get_mut(&key) {
+                Self::write_uv_anim(queue, &existing._uniform, &existing.uv_static, &anim);
+                existing.uv_anim = anim;
+            }
+        }
     }
 
     pub(crate) fn texture_view(

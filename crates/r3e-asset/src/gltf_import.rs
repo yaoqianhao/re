@@ -280,7 +280,8 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let animations = import_animations(&document, &nodes, &buffers, &path_of);
     let morph_animations = gltf_anim::import_morph_animations(&document, &node_mesh, &buffers);
     let color_animations = crate::gltf_color_anim::import_color_tracks(&document, &buffers);
-    let rotation_animations = import_rotation_tracks(&document, &buffers);
+    // 逐贴图 UV 动画要拿材质静态 `slot_uv` 当基线，所以放在 materials 之后、结构体之前算。
+    let uv_animations = import_uv_tracks(&document, &buffers, &materials);
     Ok(AssetEntry {
         id,
         source_path: display,
@@ -292,7 +293,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         animations,
         morph_animations,
         color_animations,
-        rotation_animations,
+        uv_animations,
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),
@@ -774,7 +775,7 @@ fn import_mesh<'a>(
 
 #[path = "gltf_anim.rs"]
 mod gltf_anim;
-use crate::gltf_rotation_anim::import_rotation_tracks;
+use crate::gltf_uv_anim::import_uv_tracks;
 use gltf_anim::import_animations;
 
 /// 骨骼表：关节顺序严格等于 `skin.joints()` 顺序（顶点里的 JOINT_0 就是这个下标）。
