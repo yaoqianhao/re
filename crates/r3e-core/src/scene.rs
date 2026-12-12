@@ -358,6 +358,10 @@ pub struct Scene {
     /// 节点可见性动画实例（KHR_animation_pointer → KHR_node_visibility/visible）。
     /// 逐帧采样写回 `Node::visible`（灯则写强度 0 / 基线）；不进场景文件 / state_hash。
     pub visibility_anims: Vec<crate::anim::VisibilityAnimInstance>,
+    /// 资产自带的相机清单（`cameras` 核心规范，B6）。**只存数据，不自动接管**渲染相机：
+    /// 相机节点没有几何，自动套用会改掉所有带相机资产的构图；启用走
+    /// [`Scene::apply_asset_camera`]。运行期表，不进场景文件 / state_hash。
+    pub asset_cameras: Vec<crate::camera::SceneCamera>,
     /// 运行期由 uv_anims 写回的 (资产, 材质下标) → 该材质各槽的 UV 变换。
     /// 一个材质可能同时有多槽在动（`AnimationPointerUVs` 就是），所以值是一个列表；
     /// 渲染侧每帧读取并按槽热写 `tex_uv`；不进场景文件 / state_hash。
@@ -481,6 +485,7 @@ impl Scene {
             color_anims: Vec::new(),
             uv_anims: Vec::new(),
             visibility_anims: Vec::new(),
+            asset_cameras: Vec::new(),
             material_uv_overrides: std::collections::HashMap::new(),
             texts: Vec::new(),
             text_enabled: true,
@@ -749,6 +754,7 @@ mod anim;
 mod anim_blendspace;
 mod anim_ik;
 mod anim_layer;
+mod camera_assets;
 mod hierarchy;
 mod io;
 mod morph;

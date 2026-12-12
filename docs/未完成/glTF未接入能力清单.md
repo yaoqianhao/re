@@ -1198,6 +1198,54 @@ rotation, 启用)` + `(scale.xy, _, _)`），按 `TEX_UV_OFFSET(592) + slot*32` 
 
 ---
 
+## A-11. B6 后半：`cameras` 核心规范（2026-12-12）
+
+`Cameras.gltf` 之前只导入 1 个 mesh、相机整份被丢掉。现在导入层把相机读出来，**但默认
+不接管渲染相机** —— 这是本批最核心的一条设计取舍。
+
+### 为什么「只登记不接管」
+
+glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来的一个取景建议」。
+16 个模型 / 32 个变体的 R1 基线全部是引擎自己的默认相机拍的；一旦导入即接管，
+这 32 项的像素**全部**要重冻，而收益只是「打开 `Cameras.gltf` 时视角正好对上」。
+所以链路拆成两段：导入 → 登记（零迁移），启用 → 显式一次调用。
+
+| 段 | 代码 | 行为 |
+|---|---|---|
+| 导入 | `gltf_cameras.rs`（94 行） | `cameras[]` 是定义表，真正的相机是「挂了 `camera` 的节点」，**按节点展开**（同一份定义被两个节点引用就是两台）；顺序 = 节点下标升序 |
+| 数据类型 | `asset_types.rs` `CameraKind` / `CameraAsset` | `Perspective{yfov_deg, aspect, znear, zfar}` / `Orthographic{xmag, ymag, znear, zfar}`；位置 + `direction`/`up`/`right` 三轴 |
+| 引擎侧 | `camera.rs` `SceneCamera` | `position` / `target`（由 `direction` 反算）/ `up` / `fov_deg` / `znear` / `zfar` / `aspect: Option<f32>` / `orthographic: Option<(f32,f32)>` |
+| 登记 | `scene/camera_assets.rs` | `register_asset_camera`（重名追加 `#N`：同一资产摆两次是两套取景）/ `asset_camera(name)` / `asset_camera_names()` |
+| 启用 | `Scene::apply_asset_camera(name)` | 换掉 `self.camera`，其余字段不动；**正交返回 `false` 并 warn** |
+
+### 三个坑
+
+1. **镜像方向反了会看不到东西**：glTF→引擎世界乘 `diag(1,1,-1)`，相机本地 -Z（glTF 约定，
+   与灯同一个固定朝向）在引擎空间变成 **+Z**。测试断言写的是 `direction[2] > 0.9` ——
+   第一版按直觉写成 `< -0.9`，相机直接朝背面。
+2. **`yfov` 是弧度**：引擎相机吃角度制，导入期就 `.to_degrees()` 换算掉，别让下游猜单位。
+   `aspect_ratio` 为 `None` 时**不锁死**成当前值，`apply_asset_camera` 里 `unwrap_or(self.camera.aspect)`
+   保留「跟随视口」语义。
+3. **正交相机不做近似**：`xmag/ymag` 与 `yfov` 之间没有任何换算关系，硬套出来「看起来像但
+   比例全错」，比直接不生效更难查 —— 所以数据照导（`orthographic` 字段留着），启用时拒绝。
+
+### 验收
+
+| 项 | 结果 |
+|---|---|
+| 契约测试 | `tests/gltf_cameras_import.rs`（`Cameras` 样例：透视 + 正交各一台、镜像后 `direction[2] > 0.9`、无名字退回节点路径 `node1`） |
+| 零迁移 | `asset_scene_tests::asset_cameras_are_registered_but_not_applied`：装配前后 `scene.camera` 的每个字段逐一相等，`asset_camera_names()` 里有名字，`apply_asset_camera` 之后才变 |
+| 门禁 | `cargo test --workspace` / `clippy -D warnings` / `lint-size`（`gltf_import.rs` 799 行）/ `doc-gate` / `cargo xtask verify` 全绿 |
+| 顺带清理 | `renderer/pass.rs` 两处遗留的 `target/b3debug.log` 调试写文件块（B3 排查顶点色时留下，会每帧往磁盘写一行） |
+
+### 未做
+
+- 正交相机的**引擎侧支持**：现在只有透视相机，`Camera` 结构里没有投影类型字段；
+  要做得先决定「正交也是 `Camera` 的一种」还是「新开一条投影分支」，属于独立工程；
+- 相机动画（pointer 打 `/cameras/N/…`）：样本里没有，`KHR_animation_pointer` 的相机侧通道未接。
+
+---
+
 ## B. 材质扩展：贴图接入情况（P1-B / P1-B-2 后）
 
 原共性根因是「扩展贴图槽只有 `t_ext_transmission` 一个」，`ext_map_flags` 里
@@ -1250,7 +1298,7 @@ rotation, 启用)` + `(scale.xy, _, _)`），按 `TEX_UV_OFFSET(592) + slot*32` 
 | 项 | 影响 | 状态 | 证据 |
 |---|---|---|---|
 | `alphaMode: BLEND` | 水面、玻璃、半透片 | ✅（P0） | `MaterialData.alpha_blend` → `MeshCache::mesh_declares_blend` → 半透明段；贴图 alpha 已由 `surface_alpha` 覆盖 |
-| `cameras` | 16 个模型（32 个变体） | ❌ | 实测 `Cameras.gltf` 只导入 1 个 mesh，相机完全被忽略（无相机节点、无 `scene.upsert_camera`） |
+| `cameras` | 16 个模型（32 个变体） | ✅ 导入 + 登记，**不自动接管**（B6 后半） | `gltf_cameras.rs` 按 `nodes[].camera` 展开定义表 → `CameraAsset`（透视 / 正交双形态）；`asset_cameras.rs` 登记进 `Scene::asset_cameras`，**默认不改渲染相机**，启用要显式 `Scene::apply_asset_camera(name)`。正交**拒绝启用**（`xmag/ymag` 与 `yfov` 无换算关系）。详见 §A-11 |
 | `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ◐ 材质侧全接，节点侧待 B6 | 每个变体 **108 条 pointer 通道**，构成与实测（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/{offset,rotation,scale}` **105 条 ✅**（B5 后半）：`gltf_uv_anim.rs` 按路径里的贴图名映射到 `UV_SLOT_*`，`AnimationPointerUVs` 103 条收敛成 **99 条逐槽轨道 / 19 个槽位**，`PotOfCoalsAnimationPointer` 2 条各转各的（法线 / 厚度）<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ✅**（B6 前半）：`gltf_visibility_anim.rs` 按 `/nodes/N` 寻址，布尔 accessor（`UNSIGNED_BYTE`）按 `!= 0` 判定，`Scene::visibility_anims` 逐帧 STEP 写回节点 / 灯的强度基线 |
 | 动画 `CUBICSPLINE` | 1 个模型（`InterpolationTest`） | ✅（B5，2026-12-12） | 切线只活在导入层：每个采样点 3 个值按 `(in, 顶点, out)` 切分，Hermite 求值（`m` 单位是「值/秒」，乘区间长度），四元数逐分量求值后归一化。`AnimKey` 装不下切线，所以**在原始区间内部加密**（每段 3 个内点，5 帧 → 17 帧），加密点同时进合并时间轴。详见 §A-10 |
 | 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ✅（B5 + B6 前半） | `AnimTrack.step` + `sample` 分支，区间**左闭右开**（写成闭区间会让整条轨道晚一帧跳变）；`InterpolationTest` 的 Step 片段已按参考语义出图。`CubeVisibility` / `LightVisibility` 的 STEP 走 `KHR_node_visibility` 的 pointer 通道，B6 前半接完（见 §A-3） |
@@ -1289,7 +1337,7 @@ rotation, 启用)` + `(scale.xy, _, _)`），按 `TEX_UV_OFFSET(592) + slot*32` 
 | ~~P2~~ | `COLOR_0` 顶点色 + `TEXCOORD_1` | **已完成（B3，2026-12-12）**：`Vertex` 72 → 96 字节、location 12/13、逐贴图 20 位位图，见 §A-8。`MultiUVTest` 从「每面都是镜像的警告文字」变成「彩面压绿色 glTF logo」 |
 | ~~P2~~ | `KHR_materials_scatter` | **已完成（B4，2026-12-12）**：薄壁模式按规范改表面 BSDF；体积模式用薄壁近似 + 光学深度权重，**不新增 pass**（零迁移由构造保证）。4 个模型，`ScatteringSkull` 从全黑变磨砂青玻璃，见 §A-9 |
 | P2 | `KHR_node_visibility` | 3 模型、**2 required**；`CubeVisibility` 同时需要 `STEP` 插值，两件得一起做才看得对 |
-| P3 | `KHR_materials_variants`、`pbrSpecularGlossiness`、`meshopt` 解压、`basisu` 解压（KTX2）、`cameras`、`CUBICSPLINE`、`EXT_lights_image_based` | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 meshopt / ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩 |
+| P3 | `KHR_materials_variants`、`meshopt` 解压、`basisu` 解压（KTX2）、`EXT_lights_image_based`、正交相机的引擎侧支持 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 meshopt / ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半，导入 + 登记，未做正交渲染） |
 
 ---
 

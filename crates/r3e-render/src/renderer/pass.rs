@@ -88,22 +88,6 @@ impl Renderer {
                 } else {
                     None
                 };
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open("target/b3debug.log")
-                {
-                    use std::io::Write as _;
-                    let _ = writeln!(
-                        f,
-                        "draw vc={} use_variants={} vk={:024b} want={:?} keep_default={}",
-                        gpu.vertex_color,
-                        use_variants,
-                        vk.bits(),
-                        want.map(|k| k.bits()),
-                        keep_default_material
-                    );
-                }
                 // 双面不透明材质走 cull=None 管线；透明管线本身已 cull=None，无需再切。
                 // depth-only pass（keep_default_material）统一用默认材质，也不切双面。
                 //
@@ -146,23 +130,6 @@ impl Renderer {
                                 } else {
                                     self.variant_pipelines.get_pipeline(vk)
                                 };
-                                {
-                                    if let Ok(mut f) = std::fs::OpenOptions::new()
-                                        .create(true)
-                                        .append(true)
-                                        .open("target/b3debug.log")
-                                    {
-                                        use std::io::Write as _;
-                                        let _ = writeln!(
-                                            f,
-                                            "pipe vk={:024b} transparent={} double={} hit={}",
-                                            vk.bits(),
-                                            transparent,
-                                            double_sided,
-                                            variant.is_some()
-                                        );
-                                    }
-                                }
                                 match variant {
                                     Some(p) => p,
                                     None => main_pipeline, // 未预热到则安全回退主 pipeline

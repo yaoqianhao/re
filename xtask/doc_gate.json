@@ -129,6 +129,12 @@
       "note": "逐贴图 UV 动画登记：写 Scene::uv_anims（受控出口）"
     },
     {
+      "path": "crates/r3e-runtime/src/asset_cameras.rs",
+      "needle": "pub(crate) fn spawn_asset_cameras(",
+      "count": 1,
+      "note": "资产相机登记：写 Scene::asset_cameras（受控出口，不改渲染相机）"
+    },
+    {
       "path": "crates/r3e-runtime/src/asset_visibility_anim.rs",
       "needle": "pub(crate) fn register_visibility_anims(",
       "count": 1,

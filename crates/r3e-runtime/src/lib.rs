@@ -16,6 +16,7 @@ mod asset_lights_tests;
 mod asset_material_anims;
 mod asset_scene;
 // 装配单测单独成文件：`asset_scene.rs` 已逼近 size_debt 阈值，测试不宜再塞回去。
+mod asset_cameras;
 #[cfg(test)]
 mod asset_scene_tests;
 mod asset_uv_anim;

@@ -297,6 +297,40 @@ pub struct NodeAsset {
     pub visible: bool,
 }
 
+/// glTF `cameras[]` 的投影参数。
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum CameraKind {
+    /// 透视相机。`yfov_deg` 已从弧度换算成角度；`aspect: None` 表示「跟随视口」。
+    Perspective {
+        yfov_deg: f32,
+        aspect: Option<f32>,
+        znear: f32,
+        zfar: Option<f32>,
+    },
+    /// 正交相机。引擎的 `Camera` 只有透视投影，这一档目前只导数据、不参与渲染。
+    Orthographic {
+        xmag: f32,
+        ymag: f32,
+        znear: f32,
+        zfar: f32,
+    },
+}
+
+/// 资产里的一个相机 = 一个挂了 `camera` 的节点。
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CameraAsset {
+    pub name: String,
+    /// 相机所在节点在 `AssetEntry::nodes` 里的下标。
+    pub node_index: u32,
+    pub kind: CameraKind,
+    /// 世界坐标（已换到引擎坐标系）。
+    pub position: [f32; 3],
+    /// 朝向（单位向量，沿 glTF 相机本地 -Z 经节点世界变换后的方向）。
+    pub direction: [f32; 3],
+    pub up: [f32; 3],
+    pub right: [f32; 3],
+}
+
 /// 资产内的一盏灯（P1-C：`KHR_lights_punctual`）。
 ///
 /// **一盏灯 = 一个挂了灯的节点**，不是扩展根部的 `lights[]` 条目：同一个灯定义可以被
@@ -448,6 +482,12 @@ pub struct AssetEntry {
     pub nodes: Vec<NodeAsset>,
     /// 场景灯（P1-C：`KHR_lights_punctual`）。空表示资产没有灯，装配时不会碰场景光照。
     pub lights: Vec<LightAsset>,
+    /// 核心规范的 `cameras`（B6）。空表示资产没有相机。
+    ///
+    /// 只导数据、**不自动接管**渲染相机：相机节点没有几何，自动套用会改掉所有带相机的
+    /// 资产的构图（16 个模型 / 32 个变体的像素基线）。启用由 `Scene::apply_asset_camera`
+    /// 显式发起。
+    pub cameras: Vec<CameraAsset>,
     /// 烘焙后的动画片段（P3 起）；为空表示该资产没有可播放的节点动画。
     pub animations: Vec<AnimClip>,
     /// KHR_animation_pointer 材质颜色轨道（baseColorFactor 关键帧）。

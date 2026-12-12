@@ -205,6 +205,12 @@ pub(crate) fn spawn_asset_nodes(
         if lit > 0 {
             log::info!("资产 `{path_str}` 装配了 {lit} 盏灯");
         }
+        // 相机只登记、不接管渲染相机（零迁移）。放在灯之后无所谓，但保持「先网格、
+        // 再灯、再相机」的读序，让人一眼看出三者都吃同一份 `spec` 摆放。
+        let cams = crate::asset_cameras::spawn_asset_cameras(scene, entry, spec, &path_str);
+        if cams > 0 {
+            log::info!("资产 `{path_str}` 登记了 {cams} 台相机（未自动接管渲染相机）");
+        }
         // 可见性动画要在灯落地**之后**注册：灯的强度基线取装配后（已 sanitized）的值。
         let default_decl = r3e_core::AnimDecl::default();
         crate::asset_visibility_anim::register_visibility_anims(

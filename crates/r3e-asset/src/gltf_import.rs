@@ -230,6 +230,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     // ---- 场景灯（P1-C）----
     // 放在节点世界矩阵之后：灯的位置/朝向就是节点世界变换作用于「本地 -Z」的结果。
     let lights = crate::gltf_lights::import_lights(&document, &worlds, &path_of);
+    let cameras = crate::gltf_cameras::import_cameras(&document, &worlds, &path_of);
 
     // ---- 材质与贴图 ----
     let (materials, textures) = import_materials(&document, &buffers, base_dir);
@@ -280,9 +281,8 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let animations = import_animations(&document, &nodes, &buffers, &path_of);
     let morph_animations = gltf_anim::import_morph_animations(&document, &node_mesh, &buffers);
     let color_animations = crate::gltf_color_anim::import_color_tracks(&document, &buffers);
-    // 逐贴图 UV 动画要拿材质静态 `slot_uv` 当基线，所以放在 materials 之后、结构体之前算。
+    // UV 动画要拿材质静态 `slot_uv` 当基线，所以必须在 materials 之后。
     let uv_animations = import_uv_tracks(&document, &buffers, &materials);
-    // 节点可见性动画：pointer 直接指到 `nodes/N`，不依赖材质表，所以放哪都行。
     let visibility_animations =
         crate::gltf_visibility_anim::import_visibility_tracks(&document, &buffers);
     Ok(AssetEntry {
@@ -293,6 +293,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         textures,
         nodes,
         lights,
+        cameras,
         animations,
         morph_animations,
         color_animations,

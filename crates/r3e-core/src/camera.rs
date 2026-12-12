@@ -112,3 +112,31 @@ impl Camera {
             );
     }
 }
+
+/// 资产自带的相机（`cameras` 核心规范，B6）。
+///
+/// 与 [`Camera`] 的区别是「一份可选用的取景清单」与「当前正在用的那台」：资产里可以
+/// 有好几台相机（`Cameras` 样例有透视 + 正交各一台），只有显式
+/// `Scene::apply_asset_camera` 才会接管渲染。
+///
+/// **不自动接管**是刻意的：glTF 的相机节点没有几何、也不参与着色，自动套用会凭空改掉
+/// 所有带相机资产的构图（样本里 16 个模型 / 32 个变体）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneCamera {
+    /// 场景内唯一名：`<资产 stem>/<相机名>`。
+    pub name: String,
+    pub asset: crate::AssetId,
+    /// 世界坐标（已按资产实例的摆放变换过）。
+    pub position: Vec3,
+    /// 视线落点（位置 + 朝向 × 1m）：与 `Camera::target` 同口径。
+    pub target: Vec3,
+    pub up: Vec3,
+    pub fov_deg: f32,
+    pub znear: f32,
+    pub zfar: f32,
+    /// `Some` = 相机自己声明了宽高比（glTF `aspectRatio`）；`None` = 跟随视口。
+    pub aspect: Option<f32>,
+    /// `Some((xmag, ymag))` = 正交相机。引擎的 [`Camera`] 只有透视投影，
+    /// 启用这类相机会被拒绝并告警，而不是悄悄按透视画出来。
+    pub orthographic: Option<(f32, f32)>,
+}

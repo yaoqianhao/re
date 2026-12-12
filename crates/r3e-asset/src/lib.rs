@@ -30,6 +30,7 @@ use thiserror::Error;
 pub mod air_import;
 pub mod extensions;
 pub(crate) mod gltf_axes;
+pub(crate) mod gltf_cameras;
 pub(crate) mod gltf_color_anim;
 pub(crate) mod gltf_data_uri;
 pub(crate) mod gltf_draco;
@@ -152,6 +153,7 @@ pub use asset_types::NodeAsset;
 pub use asset_types::PhysicsCollider;
 pub use asset_types::SoftChain;
 pub use asset_types::TextureInfo;
+pub use asset_types::{CameraAsset, CameraKind};
 /// 资产库：按  索引已导入的资产文件。
 #[derive(Debug, Default)]
 pub struct AssetLibrary {
@@ -504,6 +506,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         textures,
         nodes,
         lights: Vec::new(),
+        cameras: Vec::new(),
         animations,
         morph_animations: Vec::new(),
         color_animations: Vec::new(),

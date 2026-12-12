@@ -74,6 +74,7 @@ fn synthetic_quadruped(path: &str) -> AssetEntry {
             bone(2, "neck", Some(1)),
         ],
         lights: Vec::new(),
+        cameras: Vec::new(),
         animations: vec![
             single_track_clip("Arm_Dog|Walk_F_IP", 1.0),
             single_track_clip("Arm_Dog|Trot_F_IP", 0.83),
@@ -423,4 +424,65 @@ fn visibility_tracks_bind_to_mesh_node_and_light_key() {
         "实例名带节点下标：{}",
         inst.name
     );
+}
+
+#[test]
+fn asset_cameras_are_registered_but_not_applied() {
+    // `cameras` 核心规范：资产相机只进「可选用清单」，**不自动接管**渲染相机 ——
+    // 相机节点没有几何，自动套用会改掉所有带相机资产的构图（16 模型 / 32 变体）。
+    use r3e_asset::{CameraAsset, CameraKind};
+
+    let path = "models/cams.gltf";
+    let mut asset = synthetic_quadruped(path);
+    asset.animations.clear();
+    asset.nodes.clear();
+    asset.cameras = vec![CameraAsset {
+        name: "CamA".to_string(),
+        node_index: 0,
+        kind: CameraKind::Perspective {
+            yfov_deg: 40.0,
+            aspect: Some(1.0),
+            znear: 0.01,
+            zfar: Some(100.0),
+        },
+        position: [1.0, 2.0, 3.0],
+        direction: [0.0, 0.0, 1.0],
+        up: [0.0, 1.0, 0.0],
+        right: [1.0, 0.0, 0.0],
+    }];
+
+    let mut library = AssetLibrary::new();
+    library.insert(asset);
+    let mut scene = Scene::new();
+    let before = scene.camera;
+    let mut out: Vec<NodeId> = Vec::new();
+    let spec = AssetSpec {
+        path: PathBuf::from(path),
+        position: Some([10.0, 0.0, 0.0]),
+        rotation: None,
+        scale: None,
+        spawn: true,
+        anim: None,
+    };
+    spawn_asset_nodes(&mut scene, &library, &[spec], &mut out, false);
+
+    // 零迁移：装配完渲染相机一个字段都不能变。
+    assert_eq!(scene.camera.position, before.position);
+    assert_eq!(scene.camera.fov_deg, before.fov_deg);
+
+    let names = scene.asset_camera_names();
+    assert_eq!(names, vec!["cams/CamA".to_string()], "{names:?}");
+    let cam = scene.asset_camera("cams/CamA").expect("相机应已登记");
+    // 实例摆放 [10,0,0] 要叠到相机位置上（与网格 / 灯同一套 spec）。
+    assert_eq!(cam.position, glam::Vec3::new(11.0, 2.0, 3.0));
+    assert_eq!(
+        cam.target,
+        glam::Vec3::new(11.0, 2.0, 4.0),
+        "target = pos + 朝向"
+    );
+
+    // 显式启用才生效。
+    assert!(scene.apply_asset_camera("cams/CamA"));
+    assert_eq!(scene.camera.position, glam::Vec3::new(11.0, 2.0, 3.0));
+    assert!((scene.camera.fov_deg - 40.0).abs() < 1e-6);
 }

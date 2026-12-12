@@ -112,6 +112,7 @@ pub fn import_texture(
         textures: vec![info],
         nodes: Vec::new(),
         lights: Vec::new(),
+        cameras: Vec::new(),
         animations: Vec::new(),
         morph_animations: Vec::new(),
         color_animations: Vec::new(),
