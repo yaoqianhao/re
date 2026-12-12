@@ -56,6 +56,7 @@ fn bone(index: u32, name: &str, parent: Option<u32>) -> NodeAsset {
         rotation: [0.0, 0.0, 0.0, 1.0],
         scale: [1.0, 1.0, 1.0],
         mesh: None,
+        visible: true,
     }
 }
 
@@ -82,6 +83,7 @@ fn synthetic_quadruped(path: &str) -> AssetEntry {
         morph_animations: Vec::new(),
         color_animations: Vec::new(),
         uv_animations: Vec::new(),
+        visibility_animations: Vec::new(),
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),
@@ -256,5 +258,169 @@ fn measured_sole_uses_skinned_vertices_not_bone_tips() {
     assert!(
         crate::asset_scene::measured_sole(&positions, &joints, &weights, 0, -0.01).is_none(),
         "关节比脚底还低说明数据是脏的，必须拒绝而不是给负厚度"
+    );
+}
+
+/// 最小三顶点网格 —— 只为让 `spawn_asset_nodes` 走到「挂网格」那条分支。
+fn tri_mesh(name: &str, node_path: &str) -> r3e_asset::MeshAsset {
+    r3e_asset::MeshAsset {
+        name: name.to_string(),
+        node_path: node_path.to_string(),
+        positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        normals: vec![[0.0, 0.0, 1.0]; 3],
+        uvs: vec![[0.0, 0.0]; 3],
+        uvs1: Vec::new(),
+        colors: Vec::new(),
+        indices: vec![0, 1, 2],
+        primitive_mode: 4,
+        instance_trs: Vec::new(),
+        material_parts: Vec::new(),
+        aabb_min: [0.0, 0.0, 0.0],
+        aabb_max: [1.0, 1.0, 0.0],
+        node_local_matrix: r3e_core::Mat4::IDENTITY.to_cols_array_2d(),
+        source_path: "synthetic.gltf".to_string(),
+        joints: Vec::new(),
+        weights: Vec::new(),
+        skin: None,
+        morph: r3e_core::MorphSet::new(Vec::new()),
+        source_vertex_count: 3,
+        source_face_count: 1,
+        source_triangle_count: 1,
+    }
+}
+
+#[test]
+fn invisible_nodes_spawn_hidden_scene_meshes() {
+    // `KHR_node_visibility`：网格挂在节点上，节点不可见 ⇒ 装配出来的物件也要
+    // `visible: false`（渲染侧 `instancing.rs` 据此跳过，拾取 / 统计同理）。
+    // 这是「导入算了有效可见性」与「装配用上了」之间的接缝：漏了这一处，
+    // 导入侧的 `NodeAsset::visible` 就只是个没人读的字段。
+    let path = "models/visibility.gltf";
+    let mut asset = synthetic_quadruped(path);
+    asset.animations.clear();
+    asset.meshes = vec![
+        tri_mesh("Cube", "VisibleCube"),
+        tri_mesh("Cube", "HiddenCube"),
+    ];
+    asset.nodes = vec![
+        NodeAsset {
+            index: 0,
+            name: "VisibleCube".to_string(),
+            path: "VisibleCube".to_string(),
+            parent: None,
+            position: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            mesh: Some(0),
+            visible: true,
+        },
+        NodeAsset {
+            index: 1,
+            name: "HiddenCube".to_string(),
+            path: "HiddenCube".to_string(),
+            parent: None,
+            position: [2.0, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            mesh: Some(1),
+            visible: false,
+        },
+    ];
+
+    let mut library = AssetLibrary::new();
+    library.insert(asset);
+    let mut scene = Scene::new();
+    let mut out: Vec<NodeId> = Vec::new();
+    let spawned = spawn_asset_nodes(&mut scene, &library, &[spec(path)], &mut out, false);
+    assert_eq!(spawned, 2, "两个网格节点各出一个物件");
+
+    let hidden: Vec<String> = scene
+        .iter()
+        .filter(|n| !n.visible)
+        .map(|n| n.name.clone())
+        .collect();
+    assert_eq!(
+        hidden.len(),
+        1,
+        "只有 HiddenCube 那个物件该不可见：{hidden:?}"
+    );
+    assert!(
+        hidden[0].contains("HiddenCube"),
+        "不可见的应是 HiddenCube：{}",
+        hidden[0]
+    );
+}
+
+#[test]
+fn visibility_tracks_bind_to_mesh_node_and_light_key() {
+    // `KHR_node_visibility` 动画的注册口径：一个节点可能同时挂网格与灯
+    // （`CubeVisibility` 是网格、`LightVisibility` 是灯），注册时两条出口都要接上。
+    use r3e_asset::{LightAsset, LightAssetKind};
+    use r3e_core::visibility_anim::{VisibilityKey, VisibilityTrack};
+
+    let path = "models/animated_visibility.gltf";
+    let mut asset = synthetic_quadruped(path);
+    asset.animations.clear();
+    asset.meshes = vec![tri_mesh("Cube", "AnimatedVisibility")];
+    asset.nodes = vec![NodeAsset {
+        index: 5,
+        name: "AnimatedVisibility".to_string(),
+        path: "AnimatedVisibility".to_string(),
+        parent: None,
+        position: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0; 3],
+        mesh: Some(0),
+        visible: true,
+    }];
+    asset.lights = vec![LightAsset {
+        name: "A_Point".to_string(),
+        kind: LightAssetKind::Point,
+        color: [1.0; 3],
+        intensity: 25.0,
+        range: None,
+        inner_deg: 0.0,
+        outer_deg: 0.0,
+        position: [0.0, 1.0, 0.0],
+        direction: [0.0, -1.0, 0.0],
+        node_index: 5,
+    }];
+    asset.visibility_animations = vec![VisibilityTrack {
+        node_index: 5,
+        keys: vec![
+            VisibilityKey {
+                time: 0.0,
+                visible: true,
+            },
+            VisibilityKey {
+                time: 0.5,
+                visible: false,
+            },
+        ],
+    }];
+
+    let mut library = AssetLibrary::new();
+    library.insert(asset);
+    let mut scene = Scene::new();
+    let mut out: Vec<NodeId> = Vec::new();
+    let spawned = spawn_asset_nodes(&mut scene, &library, &[spec(path)], &mut out, false);
+    assert_eq!(spawned, 1, "一个网格节点");
+
+    assert_eq!(scene.visibility_anims.len(), 1, "一条轨道一个实例");
+    let inst = &scene.visibility_anims[0];
+    assert!(inst.node.is_some(), "网格出口要解析到场景节点");
+    assert!(
+        inst.light_key
+            .as_deref()
+            .is_some_and(|k| k.contains("A_Point")),
+        "灯出口要按装配 key 复原：{:?}",
+        inst.light_key
+    );
+    // 基线取装配后的强度（这里没被 `sanitized()` 夹过，仍是 25）。
+    assert!((inst.light_base - 25.0).abs() < 1e-4, "{}", inst.light_base);
+    assert!(
+        inst.name.contains("node#5"),
+        "实例名带节点下标：{}",
+        inst.name
     );
 }

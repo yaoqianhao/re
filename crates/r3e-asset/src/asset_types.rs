@@ -287,6 +287,14 @@ pub struct NodeAsset {
     pub scale: [f32; 3],
     /// 该节点自身挂的网格在 `AssetEntry::meshes` 里的下标。
     pub mesh: Option<u32>,
+    /// 节点的**有效可见性**：`KHR_node_visibility` 的 `visible` 与本节点所有祖先
+    /// 的可见性取与。
+    ///
+    /// 规范要求「节点不可见 ⇒ 其后代也不可见」，所以这里存的是**已经沿父链算过**
+    /// 的结果，而不是本节点自己的声明 —— 消费方（装配网格 / 装灯）不必再爬一遍
+    /// 父链，也就不会出现「某个出口忘了继承」这种半实现。
+    /// 缺省 `true`：没有该扩展的资产与原行为逐字节相同。
+    pub visible: bool,
 }
 
 /// 资产内的一盏灯（P1-C：`KHR_lights_punctual`）。
@@ -448,6 +456,9 @@ pub struct AssetEntry {
     /// KHR_animation_pointer → KHR_texture_transform 的**逐贴图** UV 动画轨道。
     /// 一条轨道只作用于一个 `UV_SLOT_*`；三条通道（offset / rotation / scale）已合并。
     pub uv_animations: Vec<r3e_core::UvTrack>,
+    /// `KHR_animation_pointer` → `KHR_node_visibility/visible` 的节点可见性轨道。
+    /// 一条轨道驱动一个节点（`node_index` = glTF 节点下标）；布尔值、STEP 语义。
+    pub visibility_animations: Vec<r3e_core::VisibilityTrack>,
     /// AIR v2：morph 权重动画（与节点 TRS 分开）。
     pub morph_animations: Vec<r3e_core::MorphClip>,
     /// AIR v2：软链（发束 / 裙摆 / 衣摆）。

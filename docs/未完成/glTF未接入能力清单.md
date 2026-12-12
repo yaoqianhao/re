@@ -346,7 +346,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~`KHR_materials_unlit`~~ | 12 | 6 | 3 | **已完成（P0）**：走 `pbr_extras6.w` 短路光照，见 §P0 | `gltf_material.rs` → `shader.wgsl` |
 | ~~`KHR_materials_diffuse_transmission`~~ | 9 | 5 | 0 | **已完成（B1，2026-12-12）**：漫反射按 factor 换成背光侧辐照 + 背面 BtDF，两张图各占独立槽位。5 个模型（`DiffuseTransmissionPlant` / `Teacup` / `Test` / `MandarinOrange` / `AnimationPointerUVs`）的透光观感随之生效，详见 §A-5 | `pbr_extras.rs` + `gltf_material*.rs` + `shader.wgsl` + `shader_variants.rs` |
 | ~~`KHR_materials_scatter`~~ | 8 | 4 | 0 | **已完成（B4，2026-12-12）**：薄壁模式按规范改写表面 BSDF（`mix(specular_btdf, scatter_bsdf, scatterStrength)`，前/后向按 `g` 分能量）；体积模式**不新增 pass**，用薄壁近似 + 光学深度权重 `1-exp(-thickness/σ_t)`。4 个模型（`ScatterTest` / `ScatterPlant` / `ScatteringSkull` / `ScatterAnemone`）的透光观感随之生效，详见 §A-9 | `pbr_extras.rs` + `gltf_material_ext_tex.rs` + `shader_variants_inject.rs` |
-| `KHR_node_visibility` | 6 | 3 | 2 | 节点级显隐不生效；**`CubeVisibility` / `LightVisibility` 把它写进 required**，被隐藏的节点照样渲染（详见 §A-3） | 全仓 0 命中 |
+| ~~`KHR_node_visibility`~~ | 6 | 3 | 2 | **已完成（B6 前半，2026-12-12）**：`NodeAsset::visible` 存沿父链算过的**有效**值，网格装配 / 灯装配 / 渲染三处各读一份；`KHR_animation_pointer` 的 `/nodes/N/…/visible` 通道按布尔 accessor 读入，逐帧 STEP 写回节点或灯的强度基线，详见 §A-3 | `gltf_node_visible.rs` + `gltf_visibility_anim.rs` + `asset_visibility_anim.rs` |
 | ~~`KHR_materials_retroreflection`~~ | 2 | 1 | 0 | **已完成（B2，2026-12-12）**：镜面 IBL 换采样方向再 mix（`.r` 通道强度图），`TrafficCone` 的锥面反光圈生效，详见 §A-7 | `shader_variants.rs` |
 | ~~`KHR_materials_pbrSpecularGlossiness`~~ | 2 | 1 | 1 | **已完成（B2，2026-12-12）**：导入期转成 metal-rough（含两张贴图 CPU 合成），`SpecGlossVsMetalRough` 的 SG 半边不再渲染成白瓶，详见 §A-6 | `gltf_spec_gloss.rs` |
 | `KHR_meshopt_compression` | 4 | 3 | 3 | 该 5 个 meshopt 变体全部加载失败（§A-2）；**注意规范名就只有 `KHR_` 与 `EXT_` 两种前缀、语义相同** | 无 meshopt 依赖 |
@@ -379,19 +379,41 @@ R1 全量跑 `runs/20261212-092123` 实测：**345 个变体 → 340 成功 / 5 
 > 基线口径：`snapshot/` 里没有这 13 项新增产物，本次比对把它们单列在「新增」，
 > **不是回归**。下一次 `--freeze-baseline` 会把它们收进基线。
 
-### A-3. `KHR_node_visibility`：靠「跳过校验」蒙过去，不是靠剥离 required
+### A-3. `KHR_node_visibility`（B6 前半，2026-12-12 已接）
 
-旧版本的说法（「`strict_repair` 剥掉必需项」）不准确。实际链路是：
+**旧账**：旧版本的说法（「`strict_repair` 剥掉必需项」）不准确。实际链路是
 `gltf` crate 严格校验报 `Unsupported extension: KHR_node_visibility` →
 `load_after_strict_failure` 命中 `Unsupported extension` 分支 → **不修 JSON，直接
-`from_slice_without_validation`** → 解析成功，但 `visible: false` 的数据没有任何消费方，
-于是隐藏节点照旧进场景。
+`from_slice_without_validation`** → 解析成功，但 `visible: false` 的数据没有消费方，
+隐藏节点照旧进场景。
 
-`NodeVisibilityTest`（10 个节点带扩展）视觉上看不出问题，是因为它的隐藏节点本来就
-不可见或与可见节点重叠；`CubeVisibility` / `LightVisibility` 则一眼看出 —— 该隐藏的立方体
-/ 灯全在。要修不是补一条 repair，而是接 `node.extensions.KHR_node_visibility.visible`
-到节点的可见标志（同时补 `KHR_animation_pointer` 的
-`/nodes/N/extensions/KHR_node_visibility/visible` 通道）。
+**静态部分**（`gltf_node_visible.rs`）：`NodeAsset::visible` 存的是**沿父链算过**的
+**有效**可见性，而不是本节点自己的那一行 —— 规范原文「节点不可见 ⇒ 其后代不可见」。
+`NodeVisibilityTest` 的节点 10 就是这条的分界：自己声明 `visible: true`，但 8 → 9 两代
+祖先都不可见，有效值必须是 `false`；「只看自己那一行」的实现会把它当成可见的。
+反过来节点 4 的扩展是**空对象**（`visible` 未定义），缺省 `true`，不能把「有扩展但没
+字段」读成 false。三个消费方直接读这份有效值：
+
+| 消费方 | 落点 | 行为 |
+|---|---|---|
+| 网格 | `asset_scene::spawn_asset_nodes` | 装配成 `visible: Some(有效值)`，渲染（`instancing.rs` 首行 `if !node.visible`）、拾取（`pick.rs`）、统计（`query.rs`）三处本来就读它 |
+| 灯 | `asset_lights::spawn_asset_lights` | 节点不可见 ⇒ **不装配**这盏灯（`LightVisibility` 的 `InvisibleLight` 连同两层后代共 3 盏） |
+| 资产数据 | `NodeAsset::visible` | AIR / FBX 路径一律 `true`（它们没有该扩展，零迁移） |
+
+**动画部分**（`visibility_anim.rs` + `gltf_visibility_anim.rs` + `asset_visibility_anim.rs`）：
+`CubeVisibility` / `LightVisibility` 各一条 `/nodes/5/extensions/KHR_node_visibility/visible`
+通道（11 帧、0.5s 一翻、`STEP`）。拆开看有三个坑：
+
+1. **寻址**是 `/nodes/N`，不能像贴图那样反查槽位；要求路径**以该属性结尾**
+   （`…/KHR_node_visibility/visible`），否则将来同扩展加 `castShadow` 会被误认成可见性；
+2. **取值**是布尔 accessor（`UNSIGNED_BYTE`），复用 UV 那条只认 `F32` 的读取器会
+   整条读成空表；判据按 `!= 0`，容忍导出器写成 `0/255`；
+3. **灯没有独立可见性字段**：场景灯用**强度 0 / 基线**表达「不亮」，基线取**装配后**
+   那盏灯的强度（已过 `sanitized()`），否则隐藏再恢复会跳回资产原值。
+
+运行期 `Scene::visibility_anims` 逐帧 STEP 采样（取不晚于 `t` 的最后一帧，边界即翻转），
+写回 `Node::visible` 或灯的强度。实例的相位跟着 `AnimDecl` 走 —— 抓图工具的
+`anim: { time, play: false }` 靠这一条钉住相位，写死「从 0 一直播」的话 GIF 里根本看不到翻转。
 
 
 ---
@@ -435,7 +457,7 @@ R1 像素结论可依托**，验收只能是自建夹具 —— 任何「样本�
    没接到 `r3e-doc` 的写入口，所以图里的 `pointer/set` 目前改不到真场景。
 3. **拾取未过滤**：`hoverable` / `selectable` 没接进射线拾取与选中，
    `first_hoverable` 只是把语义做成了可调用的函数。
-4. **`KHR_node_visibility` 仍未接**（见 §A-3）—— 它不属于这五项，别混算。
+4. `KHR_node_visibility` **已接**（B6 前半，见 §A-3）—— 它不属于这五项，别混算。
 
 ---
 
@@ -1229,9 +1251,9 @@ rotation, 启用)` + `(scale.xy, _, _)`），按 `TEX_UV_OFFSET(592) + slot*32` 
 |---|---|---|---|
 | `alphaMode: BLEND` | 水面、玻璃、半透片 | ✅（P0） | `MaterialData.alpha_blend` → `MeshCache::mesh_declares_blend` → 半透明段；贴图 alpha 已由 `surface_alpha` 覆盖 |
 | `cameras` | 16 个模型（32 个变体） | ❌ | 实测 `Cameras.gltf` 只导入 1 个 mesh，相机完全被忽略（无相机节点、无 `scene.upsert_camera`） |
-| `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ◐ 材质侧全接，节点侧待 B6 | 每个变体 **108 条 pointer 通道**，构成与实测（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/{offset,rotation,scale}` **105 条 ✅**（B5 后半）：`gltf_uv_anim.rs` 按路径里的贴图名映射到 `UV_SLOT_*`，`AnimationPointerUVs` 103 条收敛成 **99 条逐槽轨道 / 19 个槽位**，`PotOfCoalsAnimationPointer` 2 条各转各的（法线 / 厚度）<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ❌** —— 随 B6 |
+| `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ◐ 材质侧全接，节点侧待 B6 | 每个变体 **108 条 pointer 通道**，构成与实测（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/{offset,rotation,scale}` **105 条 ✅**（B5 后半）：`gltf_uv_anim.rs` 按路径里的贴图名映射到 `UV_SLOT_*`，`AnimationPointerUVs` 103 条收敛成 **99 条逐槽轨道 / 19 个槽位**，`PotOfCoalsAnimationPointer` 2 条各转各的（法线 / 厚度）<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ✅**（B6 前半）：`gltf_visibility_anim.rs` 按 `/nodes/N` 寻址，布尔 accessor（`UNSIGNED_BYTE`）按 `!= 0` 判定，`Scene::visibility_anims` 逐帧 STEP 写回节点 / 灯的强度基线 |
 | 动画 `CUBICSPLINE` | 1 个模型（`InterpolationTest`） | ✅（B5，2026-12-12） | 切线只活在导入层：每个采样点 3 个值按 `(in, 顶点, out)` 切分，Hermite 求值（`m` 单位是「值/秒」，乘区间长度），四元数逐分量求值后归一化。`AnimKey` 装不下切线，所以**在原始区间内部加密**（每段 3 个内点，5 帧 → 17 帧），加密点同时进合并时间轴。详见 §A-10 |
-| 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ◐（B5：节点 TRS 已接） | `AnimTrack.step` + `sample` 分支，区间**左闭右开**（写成闭区间会让整条轨道晚一帧跳变）；`InterpolationTest` 的 Step 片段已按参考语义出图。`CubeVisibility` / `LightVisibility` 的 STEP 是 `KHR_node_visibility` 的 pointer 通道，随 B6 一起生效（见 §A-10） |
+| 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ✅（B5 + B6 前半） | `AnimTrack.step` + `sample` 分支，区间**左闭右开**（写成闭区间会让整条轨道晚一帧跳变）；`InterpolationTest` 的 Step 片段已按参考语义出图。`CubeVisibility` / `LightVisibility` 的 STEP 走 `KHR_node_visibility` 的 pointer 通道，B6 前半接完（见 §A-3） |
 | `sparse` accessor | 1 个模型 | ⚠ | 实测 `SimpleSparseAccessor` 可导入（走 gltf crate reader）；但量化/JSON 回退等**自建 raw 读取路径不覆盖 sparse**，未做等价性验证 |
 | morph targets | 4 个模型（`AnimatedMorphCube` / `MorphPrimitivesTest` / `MorphStressTest` / `SimpleMorph`） | ✅ | `gltf_import.rs:435` `assemble_morph`（调用点 683） |
 | skinning | 8 个模型 | ✅ | `shader.wgsl` `u_joints` |

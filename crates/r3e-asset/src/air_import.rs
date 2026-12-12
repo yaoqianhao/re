@@ -622,6 +622,7 @@ pub fn to_asset_entry(
         morph_animations,
         color_animations: Vec::new(),
         uv_animations: Vec::new(),
+        visibility_animations: Vec::new(),
         soft_chains,
         colliders,
         garment_groups,
@@ -927,6 +928,8 @@ fn convert_nodes(doc: &AirDoc) -> Vec<NodeAsset> {
             rotation: node.rotation,
             scale: node.scale,
             mesh: node.mesh,
+            // AIR 没有可见性概念（`AssetEntry` 的默认值），一律可见。
+            visible: true,
         })
         .collect()
 }

@@ -594,3 +594,44 @@ impl UvAnimInstance {
         }
     }
 }
+
+/// `KHR_node_visibility` 的动画驱动（`KHR_animation_pointer` → `visible`）。
+///
+/// 一个节点可能同时挂着**网格**与**灯**（`LightVisibility` 的 `AnimatedVisibility`
+/// 就是灯；`CubeVisibility` 的是网格），所以这里留两个出口而不是一个：
+///
+/// - `node`：命中场景物件 → 直接翻 `Node::visible`，渲染 / 拾取 / 统计都跟着走；
+/// - `light_key`：命中场景灯 → 用强度表达「不亮」。`LocalLight` 没有独立可见性
+///   字段（加一个要牵动二十多处构造点，渲染侧还得再过滤一次），而强度 0 在
+///   uniform 里本来就是「不贡献」，且灯表的按辐亮度排序会把它排到最后 —— 语义等价。
+#[derive(Debug, Clone)]
+pub struct VisibilityAnimInstance {
+    pub name: String,
+    pub track: std::sync::Arc<crate::visibility_anim::VisibilityTrack>,
+    /// 被驱动的场景物件（按资产节点路径解析；该节点没有网格时为 `None`）。
+    pub node: Option<crate::NodeId>,
+    /// 被驱动的场景灯 key（该节点挂了 `KHR_lights_punctual` 时才填）。
+    pub light_key: Option<String>,
+    /// 灯「亮着」时的强度基线：不可见写 0，恢复时写回它。
+    pub light_base: f32,
+    pub time: f32,
+    pub speed: f32,
+    pub looping: bool,
+    pub playing: bool,
+}
+
+impl VisibilityAnimInstance {
+    pub fn advance(&mut self, dt: f32) {
+        if !self.playing {
+            return;
+        }
+        self.time += dt * self.speed;
+        let duration = self.track.duration().max(1e-4);
+        if self.looping {
+            self.time = self.time.rem_euclid(duration);
+        } else if self.time >= duration {
+            self.time = duration;
+            self.playing = false;
+        }
+    }
+}

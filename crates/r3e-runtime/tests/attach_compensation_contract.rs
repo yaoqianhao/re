@@ -54,7 +54,15 @@ fn attach_refreshes_world_cache_first() {
     let start = SCENE
         .find("plan_unskinned_attach")
         .expect("asset_scene 里应调用挂载计划");
-    let window = &SCENE[start.saturating_sub(400)..start];
+    // 按**字符边界**往回取 400 字节窗口：源码里全是中文注释，直接 `start - 400`
+    // 会切在一个多字节字符中间（`str` 索引会 panic），窗口内容也跟着不可预期。
+    let head = &SCENE[..start];
+    let from = head
+        .char_indices()
+        .rev()
+        .find(|(i, _)| start - i >= 400)
+        .map_or(0, |(i, _)| i);
+    let window = &SCENE[from..start];
     assert!(
         window.contains("update_world_transforms"),
         "算补偿矩阵前必须先 `update_world_transforms()` 刷新世界矩阵缓存"

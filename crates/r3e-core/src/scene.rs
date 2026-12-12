@@ -355,6 +355,9 @@ pub struct Scene {
     pub color_anims: Vec<crate::anim::ColorAnimInstance>,
     /// 逐贴图 UV 动画实例（KHR_animation_pointer → KHR_texture_transform）。
     pub uv_anims: Vec<crate::anim::UvAnimInstance>,
+    /// 节点可见性动画实例（KHR_animation_pointer → KHR_node_visibility/visible）。
+    /// 逐帧采样写回 `Node::visible`（灯则写强度 0 / 基线）；不进场景文件 / state_hash。
+    pub visibility_anims: Vec<crate::anim::VisibilityAnimInstance>,
     /// 运行期由 uv_anims 写回的 (资产, 材质下标) → 该材质各槽的 UV 变换。
     /// 一个材质可能同时有多槽在动（`AnimationPointerUVs` 就是），所以值是一个列表；
     /// 渲染侧每帧读取并按槽热写 `tex_uv`；不进场景文件 / state_hash。
@@ -477,6 +480,7 @@ impl Scene {
             morph_anims: Vec::new(),
             color_anims: Vec::new(),
             uv_anims: Vec::new(),
+            visibility_anims: Vec::new(),
             material_uv_overrides: std::collections::HashMap::new(),
             texts: Vec::new(),
             text_enabled: true,

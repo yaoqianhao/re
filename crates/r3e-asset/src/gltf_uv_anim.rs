@@ -81,7 +81,10 @@ fn material_index(pointer: &str) -> Option<u32> {
 }
 
 /// 通道 extras 里的 pointer 字符串。
-fn pointer_from_extras(ch: &gltf::animation::Channel<'_>) -> Option<String> {
+///
+/// `gltf_strict_repair` 在校验失败后把 pointer 抄进 channel 的 extras
+/// （`_r3e_color_pointer`），三条 pointer 轨道共用这一处读取。
+pub(super) fn pointer_from_extras(ch: &gltf::animation::Channel<'_>) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(ch.extras().as_ref()?.get()).ok()?;
     value
         .get("_r3e_color_pointer")?
@@ -131,6 +134,14 @@ fn read_vec(acc: gltf::Accessor<'_>, buffers: &[Vec<u8>]) -> Vec<Vec<f32>> {
         );
     }
     out
+}
+
+/// 时间轴（`sampler.input`）的 f32 标量列；可见性轨道共用。
+pub(super) fn read_scalar_f32(acc: gltf::Accessor<'_>, buffers: &[Vec<u8>]) -> Vec<f32> {
+    read_vec(acc, buffers)
+        .into_iter()
+        .filter_map(|v| v.first().copied())
+        .collect()
 }
 
 /// 单条通道：时间 + 值（offset / scale 是 vec2，rotation 是标量）。

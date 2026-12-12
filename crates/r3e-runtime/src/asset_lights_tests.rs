@@ -78,6 +78,7 @@ fn entry(lights: Vec<LightAsset>) -> AssetEntry {
         morph_animations: Vec::new(),
         color_animations: Vec::new(),
         uv_animations: Vec::new(),
+        visibility_animations: Vec::new(),
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),
@@ -217,4 +218,48 @@ fn candela_above_legacy_cap_survives() {
         "强度必须原值落地，实际 {}",
         scene.lights[0].intensity
     );
+}
+
+#[test]
+fn lights_on_invisible_nodes_are_not_spawned() {
+    // `KHR_node_visibility`：灯挂在节点上，节点不可见（含沿父链继承）⇒ 不装配。
+    // `LightVisibility` 就是三个节点挂同一盏灯、其中一条链全藏着的形状。
+    use r3e_asset::NodeAsset;
+
+    let mut scene = Scene::new();
+    let node = |index: u32, name: &str, visible: bool| NodeAsset {
+        index,
+        name: name.to_string(),
+        path: name.to_string(),
+        parent: None,
+        position: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0; 3],
+        mesh: None,
+        visible,
+    };
+    let mut asset = entry(vec![
+        point("hidden_a", [1.0, 1.0, 1.0], 10.0),
+        point("visible", [2.0, 2.0, 2.0], 20.0),
+        point("hidden_b", [3.0, 3.0, 3.0], 30.0),
+    ]);
+    asset.nodes = vec![
+        node(0, "hidden_a", false),
+        node(1, "visible", true),
+        node(2, "hidden_b", false),
+    ];
+    asset.lights[0].node_index = 0;
+    asset.lights[1].node_index = 1;
+    asset.lights[2].node_index = 2;
+
+    let n = spawn_asset_lights(&mut scene, &asset, &spec(), PATH);
+    assert_eq!(n, 1, "只有可见节点上的那盏灯该落地");
+    assert_eq!(scene.lights.len(), 1);
+    assert!(
+        scene.lights[0].key.contains("visible"),
+        "key = {}",
+        scene.lights[0].key
+    );
+    // 强度也不能被隐藏灯污染（两盏隐藏灯分别是 10 / 30）。
+    assert!((scene.lights[0].intensity - 20.0).abs() < 1e-4);
 }

@@ -35,6 +35,7 @@ pub mod pbr_extras;
 pub mod pick;
 pub mod planar;
 pub mod uv_anim;
+pub mod visibility_anim;
 
 pub use planar::{oblique_projection, reflection_matrix, reflection_normal, Vec4Plane};
 pub mod fluid_smoke;
@@ -254,6 +255,7 @@ pub use uv_transform::{
     UV_SLOT_SCATTER_STRENGTH, UV_SLOT_SHEEN_COLOR, UV_SLOT_SHEEN_ROUGHNESS, UV_SLOT_SPECULAR,
     UV_SLOT_SPECULAR_COLOR, UV_SLOT_THICKNESS, UV_SLOT_TRANSMISSION,
 };
+pub use visibility_anim::{VisibilityKey, VisibilityTrack};
 
 /// 单元测试的落盘暂存目录：GNU 链接的测试可执行文件在本机可能被拒绝创建
 /// 系统 Temp 目录（os error 5），因此统一走 `target/` 下的暂存目录。

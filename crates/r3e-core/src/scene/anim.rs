@@ -36,6 +36,7 @@ impl Scene {
             && self.morph_anims.is_empty()
             && self.color_anims.is_empty()
             && self.uv_anims.is_empty()
+            && self.visibility_anims.is_empty()
         {
             return;
         }
@@ -252,6 +253,36 @@ impl Scene {
                         .entry((inst.asset, inst.material_index))
                         .or_default()
                         .push((inst.track.slot, key));
+                }
+            }
+        }
+
+        // KHR_node_visibility 动画：布尔通道、STEP 语义。命中网格物件就翻它的
+        // `visible`；命中的节点挂着灯（`LightVisibility`）则把灯强度在 0 / 基线之间拨
+        // —— 场景灯没有独立可见性字段，强度 0 在 uniform 里等价于「不贡献」。
+        if !self.visibility_anims.is_empty() {
+            let mut node_writes: Vec<(crate::NodeId, bool)> = Vec::new();
+            let mut light_writes: Vec<(String, f32)> = Vec::new();
+            for inst in &mut self.visibility_anims {
+                inst.advance(dt);
+                let Some(visible) = inst.track.sample(inst.time) else {
+                    continue;
+                };
+                if let Some(node) = inst.node {
+                    node_writes.push((node, visible));
+                }
+                if let Some(key) = inst.light_key.clone() {
+                    light_writes.push((key, if visible { inst.light_base } else { 0.0 }));
+                }
+            }
+            for (node, visible) in node_writes {
+                if let Some(n) = self.nodes.get_mut(&node) {
+                    n.visible = visible;
+                }
+            }
+            for (key, intensity) in light_writes {
+                if let Some(l) = self.lights.iter_mut().find(|l| l.key == key) {
+                    l.intensity = intensity;
                 }
             }
         }

@@ -21,6 +21,9 @@ pub(super) fn extract_nodes(scene: &ufbx::Scene, node_mesh: &HashMap<u32, u32>) 
                 .parent
                 .as_ref()
                 .and_then(|p| index_of.get(&p.element.element_id).copied()),
+            // FBX 的节点显隐不进引擎场景图（`Visibility` 属性在 ufbx 里也不是
+            // 逐节点的强语义），一律按可见处理。
+            visible: true,
             position: [
                 lt.translation.x as f32,
                 lt.translation.y as f32,

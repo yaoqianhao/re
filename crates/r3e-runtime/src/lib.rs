@@ -19,6 +19,7 @@ mod asset_scene;
 #[cfg(test)]
 mod asset_scene_tests;
 mod asset_uv_anim;
+mod asset_visibility_anim;
 pub mod capture;
 pub mod cli;
 pub mod nav_ops;

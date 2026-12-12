@@ -175,7 +175,15 @@ pub(crate) fn spawn_asset_nodes(
                     scale: Some(sc),
                     color: Some(color),
                     parent: None,
-                    visible: Some(true),
+                    // `KHR_node_visibility`：这个网格所属 glTF 节点的**有效**可见性
+                    // （已沿父链算过，见 `NodeAsset::visible`）。缺省 true，旧资产不变。
+                    visible: Some(
+                        entry
+                            .nodes
+                            .iter()
+                            .find(|n| n.mesh == Some(index as u32))
+                            .is_none_or(|n| n.visible),
+                    ),
                     physics: None,
                     material: None,
                     ..ObjectDesc::default()
@@ -197,6 +205,16 @@ pub(crate) fn spawn_asset_nodes(
         if lit > 0 {
             log::info!("资产 `{path_str}` 装配了 {lit} 盏灯");
         }
+        // 可见性动画要在灯落地**之后**注册：灯的强度基线取装配后（已 sanitized）的值。
+        let default_decl = r3e_core::AnimDecl::default();
+        crate::asset_visibility_anim::register_visibility_anims(
+            scene,
+            entry,
+            spec,
+            &path_str,
+            &mesh_nodes,
+            spec.anim.as_ref().unwrap_or(&default_decl),
+        );
 
         // 有节点树时建骨架（动画片段顺带登记）；纯静态资产不额外造节点
         if !entry.nodes.is_empty() && (!entry.animations.is_empty() || !entry.skins.is_empty()) {

@@ -36,7 +36,29 @@ pub(crate) fn spawn_asset_lights(
     let mut directional_taken = false;
     let mut overflow = 0usize;
 
+    // `KHR_node_visibility`：灯挂在节点上，节点（或它的任一祖先）不可见 ⇒ 这盏灯
+    // 根本不该进场景。`LightVisibility` 就是靠这条：三个节点挂同一盏灯，其中
+    // `InvisibleLight` 连同它的两层后代全藏着，只有另外两盏该亮。
+    let invisible: Vec<&LightAsset> = entry
+        .lights
+        .iter()
+        .filter(|l| {
+            !entry
+                .nodes
+                .get(l.node_index as usize)
+                .is_none_or(|n| n.visible)
+        })
+        .collect();
+    if !invisible.is_empty() {
+        log::info!(
+            "资产 `{path_str}`：{} 盏灯所在节点被 `KHR_node_visibility` 隐藏，不装配",
+            invisible.len()
+        );
+    }
     for light in &entry.lights {
+        if invisible.iter().any(|l| std::ptr::eq(*l, light)) {
+            continue;
+        }
         match light.kind {
             LightAssetKind::Directional => {
                 if directional_taken {
@@ -137,7 +159,7 @@ fn spec_rotation(spec: &AssetSpec) -> Mat3 {
 ///
 /// 3 位（毫米级）足够区分「同一资产摆在不同位置」，又能在热重载重复装配时得到**同一个**
 /// key —— 这正是 `upsert` 语义要的「同 key 覆盖，不累积」。
-fn instance_tag(spec: &AssetSpec) -> String {
+pub(crate) fn instance_tag(spec: &AssetSpec) -> String {
     let p = spec.position.unwrap_or([0.0; 3]);
     format!("{:.3},{:.3},{:.3}", p[0], p[1], p[2])
 }

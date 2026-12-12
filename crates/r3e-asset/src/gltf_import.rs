@@ -282,6 +282,9 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let color_animations = crate::gltf_color_anim::import_color_tracks(&document, &buffers);
     // 逐贴图 UV 动画要拿材质静态 `slot_uv` 当基线，所以放在 materials 之后、结构体之前算。
     let uv_animations = import_uv_tracks(&document, &buffers, &materials);
+    // 节点可见性动画：pointer 直接指到 `nodes/N`，不依赖材质表，所以放哪都行。
+    let visibility_animations =
+        crate::gltf_visibility_anim::import_visibility_tracks(&document, &buffers);
     Ok(AssetEntry {
         id,
         source_path: display,
@@ -294,6 +297,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         morph_animations,
         color_animations,
         uv_animations,
+        visibility_animations,
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),
@@ -354,8 +358,12 @@ fn build_nodes(document: &gltf::Document, parents: &[Option<usize>]) -> Vec<Node
             rotation: mirror_rotation(r),
             scale: s,
             mesh: None,
+            // 先填本节点自己的声明，父链继承在下面统一算（父节点下标一定先于子节点处理）。
+            visible: crate::gltf_node_visible::node_visible_self(&node),
         });
     }
+    // `KHR_node_visibility`：不可见会传给后代，继承规则见该模块文档。
+    crate::gltf_node_visible::inherit_visibility(&mut nodes, parents);
 
     let mut paths: Vec<Option<String>> = vec![None; nodes.len()];
     for i in 0..nodes.len() {
