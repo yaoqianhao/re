@@ -23,6 +23,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # 只依赖 decoder + core，不引入 encoder，编译时间与二进制体积都可控。
 draco-oxide-decoder = "0.1.0-alpha.12"
 draco-oxide-core = "0.1.0-alpha.12"
+# B7：EXT/KHR_meshopt_compression 的纯 Rust 解码（同样不使用 C 绑定）。
+# 只用它的解码面（顶点 / 索引 / 反滤镜），不引 encoder，也不开 experimental。
+meshopt-rs = "0.1.2"
 log.workspace = true
 thiserror.workspace = true
 # AIR 落盘格式（插件 air.rs / air_bin.rs 定义）的读取：

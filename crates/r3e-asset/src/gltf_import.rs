@@ -169,13 +169,36 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     {
         gltf_glb::check_integrity(path)?;
     }
-    // gltf crate 1.4 不认识 KHR_materials_clearcoat/sheen/anisotropy 等扩展，
-    let gltf = match gltf::Gltf::open(path) {
-        Ok(g) => g,
-        Err(strict_err) => {
-            crate::gltf_strict_repair::load_after_strict_failure(path, &strict_err.to_string())
-                .map_err(|e| load_error(path, e))?
+    // B7：meshopt 压缩的 bufferView 先展开成普通 view（详见 `gltf_meshopt` 的模块注释）。
+    // 只有真的用了这个扩展才走展开分支：其余资产的解析路径与之前逐字节相同。
+    let meshopt = match crate::gltf_meshopt::expand(path) {
+        Ok(expanded) => expanded,
+        Err(e) => {
+            log::warn!("glTF: meshopt 展开失败（{e}），退回未压缩解析");
+            None
         }
+    };
+    // gltf crate 1.4 不认识 KHR_materials_clearcoat/sheen/anisotropy 等扩展，
+    let gltf = match &meshopt {
+        // 展开后的字节同样可能撞严格校验的扩展白名单（meshopt 样本一律 `extensionsRequired`
+        // 里写着 `KHR_mesh_quantization`，而 gltf-json 的登记表里没有它 —— 我们其实支持，
+        // 见 `gltf_quantization`），所以走与非展开分支**同一套**「修好再免校验解析」流程。
+        Some(expanded) => match gltf::Gltf::from_slice(&expanded.bytes) {
+            Ok(g) => g,
+            Err(strict_err) => crate::gltf_strict_repair::open_after_strict_failure(
+                expanded.bytes.clone(),
+                path,
+                &strict_err.to_string(),
+            )
+            .map_err(|e| load_error(path, e))?,
+        },
+        None => match gltf::Gltf::open(path) {
+            Ok(g) => g,
+            Err(strict_err) => {
+                crate::gltf_strict_repair::load_after_strict_failure(path, &strict_err.to_string())
+                    .map_err(|e| load_error(path, e))?
+            }
+        },
     };
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let display = path.display().to_string();
@@ -184,6 +207,13 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     // ---- 缓冲区 ----
     let mut buffers: Vec<Vec<u8>> = Vec::new();
     for buffer in gltf.buffers() {
+        // meshopt 展开出来的 fallback 缓冲：内容是解压得到的，不落盘也不 base64。
+        if let gltf::buffer::Source::Uri(uri) = buffer.source() {
+            if let Some(bytes) = meshopt.as_ref().and_then(|e| e.virtual_buffers.get(uri)) {
+                buffers.push(bytes.clone());
+                continue;
+            }
+        }
         let bytes = match buffer.source() {
             gltf::buffer::Source::Bin => gltf.blob.clone().unwrap_or_default(),
             gltf::buffer::Source::Uri(uri) if uri.starts_with("data:") => {

@@ -157,13 +157,27 @@ pub(crate) fn load_after_strict_failure(
     path: &std::path::Path,
     strict_err: &str,
 ) -> Result<gltf::Gltf, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("读取 glTF 文件失败: {e}"))?;
+    open_after_strict_failure(bytes, path, strict_err)
+}
+
+/// 同上，但字节已经捧在手里。
+///
+/// **为什么需要这一版**：meshopt 展开出来的 glTF 只存在于内存里（fallback 缓冲是解压
+/// 结果，带 `r3e-meshopt:<下标>` 虚拟 uri，不落盘），没法交给按路径读取的版本；
+/// 而它同样可能撞 `extensionsRequired` 白名单（`KHR_mesh_quantization` 本仓支持、
+/// gltf-json 没登记），所以必须复用同一套修复流程，不能另起一条捷径。
+pub(crate) fn open_after_strict_failure(
+    mut bytes: Vec<u8>,
+    path: &std::path::Path,
+    strict_err: &str,
+) -> Result<gltf::Gltf, String> {
     let recoverable = strict_err.contains("Unsupported extension")
         || strict_err.contains("missing field `node`")
         || strict_err.contains("Missing data");
     if !recoverable {
         return Err(format!("glTF 解析失败: {strict_err}"));
     }
-    let mut bytes = std::fs::read(path).map_err(|e| format!("读取 glTF 文件失败: {e}"))?;
     // 两次修复互相独立、都幂等：先补 animation pointer 的占位 target，
     // 再（无论哪种错误类型）尝试把扩展里的贴图 source 提升为标准字段。
     // 后者必须在「Unsupported extension / Missing data」两类下都跑 ——
@@ -176,7 +190,10 @@ pub(crate) fn load_after_strict_failure(
     if let Some(fixed) = map_json(&bytes, repair_texture_sources)? {
         bytes = fixed;
     }
-    log::warn!("glTF: 严格校验失败（可回退），跳过校验并手动解析: {strict_err}");
+    log::warn!(
+        "glTF: {} 严格校验失败（可回退），跳过校验并手动解析: {strict_err}",
+        path.display()
+    );
     gltf::Gltf::from_slice_without_validation(&bytes)
         .map_err(|e| format!("glTF 解析失败（无校验回退）: {e}"))
 }

@@ -349,16 +349,18 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~`KHR_node_visibility`~~ | 6 | 3 | 2 | **已完成（B6 前半，2026-12-12）**：`NodeAsset::visible` 存沿父链算过的**有效**值，网格装配 / 灯装配 / 渲染三处各读一份；`KHR_animation_pointer` 的 `/nodes/N/…/visible` 通道按布尔 accessor 读入，逐帧 STEP 写回节点或灯的强度基线，详见 §A-3 | `gltf_node_visible.rs` + `gltf_visibility_anim.rs` + `asset_visibility_anim.rs` |
 | ~~`KHR_materials_retroreflection`~~ | 2 | 1 | 0 | **已完成（B2，2026-12-12）**：镜面 IBL 换采样方向再 mix（`.r` 通道强度图），`TrafficCone` 的锥面反光圈生效，详见 §A-7 | `shader_variants.rs` |
 | ~~`KHR_materials_pbrSpecularGlossiness`~~ | 2 | 1 | 1 | **已完成（B2，2026-12-12）**：导入期转成 metal-rough（含两张贴图 CPU 合成），`SpecGlossVsMetalRough` 的 SG 半边不再渲染成白瓶，详见 §A-6 | `gltf_spec_gloss.rs` |
-| `KHR_meshopt_compression` | 4 | 3 | 3 | 该 5 个 meshopt 变体全部加载失败（§A-2）；**注意规范名就只有 `KHR_` 与 `EXT_` 两种前缀、语义相同** | 无 meshopt 依赖 |
-| `EXT_meshopt_compression` | 2 | 2 | 2 | 同上（`BrainStem` / `DragonAttenuation` 各有一个 `glTF-Meshopt-EXT/` 变体） | 无 meshopt 依赖 |
+| ~~`KHR_meshopt_compression`~~ | 4 | 3 | 3 | **已完成（B7 前半，2026-12-12）**：`gltf::Gltf::open` 之前把压缩 bufferView 解压回 fallback（虚拟 uri，不落盘），三种 mode + 四种滤镜全通；5 个原本加载失败的变体全部出图，详见 §A-13。**注意规范名就只有 `KHR_` 与 `EXT_` 两种前缀、语义相同** | `gltf_meshopt.rs` + `meshopt_vertex.rs` + `meshopt_index.rs` |
+| ~~`EXT_meshopt_compression`~~ | 2 | 2 | 2 | **已完成（同 §A-13，两种前缀共用一条代码路径）**（`BrainStem` / `DragonAttenuation` 各有一个 `glTF-Meshopt-EXT/` 变体） | 同上 |
 | `KHR_texture_basisu` | 7 | 6 | 6 | **能加载，但贴图全缺**（批 0 起）：`source` 已提升到标准字段，KTX2 码流 `image` crate 解不了 → 几何完整、纹理缺失。旧版本写作「样本外」，是把「样本里没有」当成了「可以不看」。真解压见 B7 | 无 ktx2 依赖 |
 | `EXT_lights_image_based` | 1 | 1 | 0 | 环境探针（`EnvironmentTest/glTF-IBL`）自带的 IBL 立方体贴图不读，只用引擎自己的环境贴图 | 全仓 0 命中（旧版本完全漏列此扩展） |
 | `KHR_xmp_json_ld` / `KHR_xmp` | 4 / 2 | 2 / 1 | 0 | 元数据，仅影响资产信息展示 | 全仓 0 命中 |
 | ~~`KHR_mesh_quantization`~~ | 10 | 7 | 7 | **已完成（批 0）**：POSITION/TEXCOORD/JOINTS/WEIGHTS/morph 全部 raw 解码，见 §C | `gltf_quantization.rs` |
 
-依赖侧证据：`Cargo.toml` / 各 crate 里搜 `draco|meshopt|basisu|ktx2`，除 `draco-oxide-*` 外全部为空。
+依赖侧证据：`Cargo.toml` / 各 crate 里搜 `draco|meshopt|basisu|ktx2`，只有
+`draco-oxide-*`（P0）与 `meshopt-rs`（B7，仅用于 `TRIANGLES` 索引流与三个滤镜；
+顶点流与 `INDICES` 序列是自写的，见 §A-13），`basisu|ktx2` 仍为空。
 
-### A-2. 加载失败清单（2026-12-12 批 0 之后：5 个变体 / 1 类）
+### A-2. 加载失败清单（2026-12-12 B7 前半之后：**0 个变体**）
 
 R1 全量跑 `runs/20261212-092123` 实测：**345 个变体 → 340 成功 / 5 失败**，成功率 98.6%；
 410 个产物里 397 项与基线逐字节一致（零迁移）、13 项新增（就是下面「已修好」那批）。
@@ -371,10 +373,13 @@ R1 全量跑 `runs/20261212-092123` 实测：**345 个变体 → 340 成功 / 5 
 | `KHR_mesh_quantization` 量化 POSITION（4） | `AnimatedMorphCube` `Avocado` `Duck` `Lantern` | `gltf_quantization` 新增 POSITION/TEXCOORD/JOINTS/WEIGHTS 与 morph target 的 raw 解码，经 `gltf_primitive::read_attributes` 分流；**只有 `normalized` 才归一化** |
 | `KTX`+Draco 混压（2） | `ABeautifulGame/…KTX-ETC1S-Draco` `CarConcept/…KTX-BasisU-Draco` | 同第一条 —— 之前的「Draco 解码失败」实际是贴图侧 unwrap 先炸 |
 
-**仍然失败的（5 个变体）**：`BrainStem`（`glTF-Meshopt` / `glTF-Meshopt-EXT`）、
+**B7 前半修掉的（5 个变体，最后一类）**：`BrainStem`（`glTF-Meshopt` / `glTF-Meshopt-EXT`）、
 `DragonAttenuation`（同两变体）、`MeshoptCubeTest` 的 `glTF-Meshopt`。
-它们的 bufferView 整个是 meshopt 码流，没有 fallback 数据 → 所有 primitive 跳过 →
-**干净报错「没有可用的顶点或索引」，不再 panic**。要出图必须真解压（B7）。
+它们的 bufferView 整个是 meshopt 码流、没有 fallback 数据，批 0 之后只能干净报错
+「没有可用的顶点或索引」。B7 前半在 `gltf::Gltf::open` **之前**把码流解压回 fallback
+（虚拟 uri `r3e-meshopt:<下标>`，不落盘不 base64），下游读取路径一行不改 —— 5 个变体现在
+全部出图，**345 个变体 0 加载失败**。仍未解决的是 `KHR_texture_basisu`（KTX2 码流，
+几何完整、贴图缺失），见 §A-13 与 P3。
 
 > 基线口径：`snapshot/` 里没有这 13 项新增产物，本次比对把它们单列在「新增」，
 > **不是回归**。下一次 `--freeze-baseline` 会把它们收进基线。
@@ -1280,7 +1285,7 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 | `MaterialsVariantsShoe` | 2 变体逐字节一致 |
 | `GlamVelvetSofa` | 2 变体逐字节一致 |
 | `StainedGlassLamp` | 2 变体一致 + 1 新增（KTX 变体） |
-| `DragonAttenuation` | 2 一致 + 2 加载失败（meshopt，§A-2 既有） |
+| `DragonAttenuation` | 2 变体逐字节一致；另 2 个 meshopt 变体当时加载失败，**B7 前半之后已出图**（§A-13） |
 | `SheenChair` | 9.986% / max 197 —— **改动前就是这两个数**（丝绒半球高光偏差，B2 起既有） |
 | `ChronographWatch` | gif 9.484% / png 7.523% —— 同上，改动前逐字相同 |
 | `CarConcept` | 5.075% / max 160 —— 同上，改动前逐字相同 |
@@ -1295,6 +1300,91 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 | 导入契约 | `tests/gltf_material_variants_import.rs`（3 条：鞋三变体各指一材质、未覆盖分段拿到全 `None` 而非空表、无扩展资产两张表都为空） |
 | 场景契约 | `tests/material_variants.rs`（6 条：登记不选、名字→序号、找不到不清空、无变体资产拒绝、清空回默认、重复登记保留首次） |
 | 绘制键解析 | `mesh_cache::variant_tests`（3 条：未选保默认、选中取该槽、越界回落不 panic） |
+
+---
+
+## A-13. B7 前半：`EXT/KHR_meshopt_compression`（2026-12-12）
+
+5 个变体（`BrainStem` 两种前缀、`DragonAttenuation` 两种前缀、`MeshoptCubeTest` 的
+`glTF-Meshopt`）的**整个 bufferView 都是 meshopt 码流**，没有 fallback 数据。
+批 0 之后它们是「干净报错」，本批把它们做成能出图。
+
+### 为什么是「展开 JSON 再解析」而不是加读取分支
+
+meshopt 的压缩单位是 `bufferView`，而 `accessor` 的 `byteOffset` 是**相对 fallback 视图**的。
+如果改成在 `gltf_primitive` / `gltf_anim` / 索引读取处各自判断「这个视图压缩了」，
+要改 **7 处以上**读取点，且每一处都得重复「虚拟视图 + 偏移」的逻辑，漏一处就是静默错位。
+
+所以做在**解析之前**：`gltf_meshopt::expand` 读原始 JSON，把每个带扩展的 bufferView 解压后
+按它声明的 `byteOffset` 填回 fallback 缓冲，再序列化回字节交给 `gltf::Gltf::from_slice`。
+fallback 缓冲补一条**虚拟 uri** `r3e-meshopt:<下标>`，由导入器的缓冲加载段取走 ——
+**不落盘、不 base64、不进 GLB**。下游（primitive / 动画 / 索引 / 蒙皮）一行不改。
+
+> 判据：没有该扩展的资产 `expand` 返回 `None`，走原 `gltf::Gltf::open` 路径。
+> 零迁移由「返回 `None`」这个构造性事实保证，不是靠像素比对赌出来的。
+
+### 三种 mode = 三个解码器，混用一定报 `InvalidHeader`
+
+| mode | 头 | 上游函数 | 我们的落点 |
+|---|---|---|---|
+| `ATTRIBUTES` | `0xA0` | `meshopt_decodeVertexBuffer` | `meshopt_vertex.rs`（自写，v0 + v1） |
+| `TRIANGLES` | `0xE0` | `meshopt_decodeIndexBuffer` | `meshopt-rs::index::buffer` |
+| `INDICES` | `0xD0` | `meshopt_decodeIndexSequence` | `meshopt_index.rs`（自写） |
+
+`INDICES` 是**索引序列**（不保证三角形闭合），把它的流喂给 `decodeIndexBuffer` 会因为
+头部字节不符直接 `InvalidHeader`；反过来也不行。
+
+### 为什么顶点解码要自己写
+
+| 候选 | 问题 |
+|---|---|
+| `meshopt-rs` 0.1.2 | **只支持 v0 顶点流**，样本里全是 v1（头 `0xA1`），返回 `UnsupportedVersion` |
+| `meshopt-pure` 1.3.0 | 支持 v1，但 `rust-version = 1.88`，越过本仓 MSRV 1.79 |
+| 自写 | 按上游 `vertexcodec.cpp` 逐句搬，v0/v1 都能覆盖；`meshopt-rs` 仍留着做 `TRIANGLES` 与三个滤镜 |
+
+v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通道：`3` = 原样、
+`2` = 全零、其余选位宽表），位宽表从 `{0,2,4,8}` 扩成 `{0,1,2,4,8}`
+（`ctrl==1` 用 `{1,2,4,8}`，`ctrl==0` 用 `{0,1,2,4}`），流尾部还多 `vertex_size/4` 字节
+**通道表**（0 = 8 位差值、1 = 16 位差值、2 = 32 位异或 + 旋转）。
+
+### 四个坑（每个都真实拦过一次）
+
+1. **位编码的头部位与转义位是两个独立游标**。上游是 `byte = *data++`（每组固定 2/4/8 字节头）
+   与 `data_var`（转义字节顺序取）**两个**指针；写成「一个游标逐位推流」会让第一组多吃掉
+   几个字节，后面整块错位。这条错误的表现是「每个顶点第 9 字节开始歪」。
+2. **`bits == 1` 的两字节各自位反转、且从高位起取**。这是 v1 唯一新增的窗口，等价于上游的
+   `enc = byte >> (8-bits)` 再 `byte <<= bits`，照「逐位读 MSB」写会差一位。
+3. **`deltas` 里第 `j` 个字节要取 lane `k + j`**，不是 lane `0`。四条 lane 是
+   `transposed + count * j`，k 循环里线性递进；全读 lane 0 会让 u16/u32 通道只有最低字节是对的。
+4. **`meshopt-rs` 的 `QUATERNION` 反滤镜把分量当 `u16` 读**。`BrainStem` 的旋转轨是
+   归一化 i16 + `QUATERNION` 滤镜，负分量（如 `-222`）变成 `65314`，
+   `w = sqrt(2·sf² − x² − y² − z²)` 随即恒为 0 —— **几何全对、包围盒全对、三角形数全对，
+   只有骨骼塌成一团**。这条是本批最贵的坑：包围盒判据完全看不见它，靠「四元数模长必须为 1」
+   才抓到。现在 `decode_quat` 按上游 `decodeFilterQuat` 自己写（`OCTAHEDRAL` 用的是 i8/i16，没问题）。
+
+### 验收
+
+| 层 | 判据 | 结果 |
+|---|---|---|
+| 逐字节 | `MeshoptCubeTest/glTF` 自带**未压缩 fallback 文件**，`cube_test_matches_fallback_file_per_view` 校验 60+ 个压缩视图，**每个字节相等**（覆盖 ATTRIBUTES × {NONE, OCTAHEDRAL 8/16, QUATERNION, EXPONENTIAL, COLOR 8/16}、TRIANGLES/INDICES × 步长 2/4、v0 与 v1） | ✅ |
+| v0 交叉 | `v0_vertex_streams_match_meshopt_rs`：同一批 v0 顶点流与 `meshopt-rs` 逐字节相等（自写解码器的独立对照） | ✅ |
+| 模长 | `quaternion_filtered_streams_stay_unit_length`：全部四元数模长偏差 < 2e-3（符号错的判据） | ✅ |
+| 拓扑 | `brain_stem_matches_its_uncompressed_variant` / `dragon_attenuation_matches_its_uncompressed_variant`：三角形数一致、包围盒误差 < 1e-3（顶点数不同是 gltfpack 去重/重排的**合法**结果） | ✅ |
+| 动画语义 | `brain_stem_animation_survives_meshopt`：同一 wall-clock 时刻采样，两侧共有的节点四元数 `|dot| > 0.98`（两变体帧率不同，1309 vs 1048，只比插值结果） | ✅ |
+| 零迁移 | `assets_without_meshopt_are_untouched`：不带扩展的资产 `expand` 返回 `None` | ✅ |
+| 像素 | R1 单模型：`BrainStem` 8 一致 / **0 超差** / 4 新增；`DragonAttenuation` 2 一致 / 0 超差 / 2 新增；`MeshoptCubeTest` 0 一致 / 2 超差（`28295 / 1.0234% / max 51` 与 `7745 / 0.8404% / max 51`，与 B5 全量**逐字相同**，既有偏差）/ 2 新增 | ✅ |
+
+> 「新增」= 基线里本来没有这些产物（它们此前加载失败），不是回归。
+> `BrainStem` 的 meshopt 变体渲染后与 glTF 变体几乎一致，差别只在 gltfpack 合并了 10 个
+> primitive（draw 59 → 49）与 30fps 重采样。
+
+### 明确没做
+
+- **KTX2（`KHR_texture_basisu`）**：7 个变体仍是「几何完整、贴图缺失」。B7 后半。
+- **`EXT_meshopt_compression` 的 GLB 形态**：目前 GLB 里的 meshopt 显式拒绝
+  （需要先改写 GLB 的 chunk 布局，样本里没有这种组合）。
+- **流式 / 零拷贝**：展开后在内存里多一份完整 fallback 缓冲（`BrainStem` ~1.3 MB），
+  换取「下游一行不改」，对当前资产规模不是问题。
 | 装配 | `asset_scene_tests::asset_material_variants_are_registered_but_not_selected` |
 | 门禁 | `cargo test --workspace` / `clippy -D warnings` / `lint-size` / `doc-gate` / `cargo xtask verify` 全绿 |
 
@@ -1363,6 +1453,7 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 | `alphaMode: BLEND` | 水面、玻璃、半透片 | ✅（P0） | `MaterialData.alpha_blend` → `MeshCache::mesh_declares_blend` → 半透明段；贴图 alpha 已由 `surface_alpha` 覆盖 |
 | `cameras` | 16 个模型（32 个变体） | ✅ 导入 + 登记，**不自动接管**（B6 后半） | `gltf_cameras.rs` 按 `nodes[].camera` 展开定义表 → `CameraAsset`（透视 / 正交双形态）；`asset_cameras.rs` 登记进 `Scene::asset_cameras`，**默认不改渲染相机**，启用要显式 `Scene::apply_asset_camera(name)`。正交**拒绝启用**（`xmag/ymag` 与 `yfov` 无换算关系）。详见 §A-11 |
 | `KHR_materials_variants` | 22 变体 / **7 模型** | ✅ 导入 + 登记 + 显式切换（B6 收尾） | 名字表 `AssetEntry::material_variants`，分段表 `MaterialPart::variant_materials`（长度恒等于变体数）；运行期 `Scene::material_variants` → 渲染侧 `GpuPart::material_for(selection)` 每帧查表，**不重建网格 / 不重建材质缓存**。默认不选，7 个资产的 R1 记录与改动前逐字相等。详见 §A-12 |
+| `EXT/KHR_meshopt_compression` | 5 个变体 / **3 模型** | ✅（B7 前半，2026-12-12） | 解压在 `gltf::Gltf::open` **之前**完成：压缩 bufferView 按声明偏移填回 fallback 缓冲、补虚拟 uri `r3e-meshopt:<下标>`，下游读取点一行不改。三种 mode 三个解码器（`ATTRIBUTES` 自写 v0+v1、`TRIANGLES` 用 `meshopt-rs`、`INDICES` 自写序列解码），四种滤镜（`QUATERNION` 与 `COLOR` 自写——`meshopt-rs` 的 QUATERNION 按无符号读分量，`w` 会恒为 0）。`MeshoptCubeTest` 的 60+ 个视图与官方 fallback **逐字节相等**。详见 §A-13 |
 | `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ◐ 材质侧全接，节点侧待 B6 | 每个变体 **108 条 pointer 通道**，构成与实测（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/{offset,rotation,scale}` **105 条 ✅**（B5 后半）：`gltf_uv_anim.rs` 按路径里的贴图名映射到 `UV_SLOT_*`，`AnimationPointerUVs` 103 条收敛成 **99 条逐槽轨道 / 19 个槽位**，`PotOfCoalsAnimationPointer` 2 条各转各的（法线 / 厚度）<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ✅**（B6 前半）：`gltf_visibility_anim.rs` 按 `/nodes/N` 寻址，布尔 accessor（`UNSIGNED_BYTE`）按 `!= 0` 判定，`Scene::visibility_anims` 逐帧 STEP 写回节点 / 灯的强度基线 |
 | 动画 `CUBICSPLINE` | 1 个模型（`InterpolationTest`） | ✅（B5，2026-12-12） | 切线只活在导入层：每个采样点 3 个值按 `(in, 顶点, out)` 切分，Hermite 求值（`m` 单位是「值/秒」，乘区间长度），四元数逐分量求值后归一化。`AnimKey` 装不下切线，所以**在原始区间内部加密**（每段 3 个内点，5 帧 → 17 帧），加密点同时进合并时间轴。详见 §A-10 |
 | 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ✅（B5 + B6 前半） | `AnimTrack.step` + `sample` 分支，区间**左闭右开**（写成闭区间会让整条轨道晚一帧跳变）；`InterpolationTest` 的 Step 片段已按参考语义出图。`CubeVisibility` / `LightVisibility` 的 STEP 走 `KHR_node_visibility` 的 pointer 通道，B6 前半接完（见 §A-3） |
@@ -1401,7 +1492,7 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 | ~~P2~~ | `COLOR_0` 顶点色 + `TEXCOORD_1` | **已完成（B3，2026-12-12）**：`Vertex` 72 → 96 字节、location 12/13、逐贴图 20 位位图，见 §A-8。`MultiUVTest` 从「每面都是镜像的警告文字」变成「彩面压绿色 glTF logo」 |
 | ~~P2~~ | `KHR_materials_scatter` | **已完成（B4，2026-12-12）**：薄壁模式按规范改表面 BSDF；体积模式用薄壁近似 + 光学深度权重，**不新增 pass**（零迁移由构造保证）。4 个模型，`ScatteringSkull` 从全黑变磨砂青玻璃，见 §A-9 |
 | P2 | `KHR_node_visibility` | 3 模型、**2 required**；`CubeVisibility` 同时需要 `STEP` 插值，两件得一起做才看得对 |
-| P3 | `meshopt` 解压、`basisu` 解压（KTX2）、`EXT_lights_image_based`、正交相机的引擎侧支持 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 meshopt / ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半，导入 + 登记，未做正交渲染）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换，未接脚本层） |
+| P3 | `basisu` 解压（KTX2）、`EXT_lights_image_based`、正交相机的引擎侧支持 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半，导入 + 登记，未做正交渲染）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换，未接脚本层）、**`meshopt` 解压（B7 前半，三种 mode + 四种滤镜，5 个变体全部出图）** |
 
 ---
 

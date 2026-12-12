@@ -74,9 +74,13 @@ fn quantized_variants_import_with_full_vertices() {
     }
 }
 
-/// meshopt 变体：允许失败，但必须是 `Err`（不是 panic、也不是空网格伪装成功）。
+/// meshopt 变体（B7 前半已落地）：必须**导入成功且几何非空**。
+///
+/// 这条原来是「允许失败，但必须是 `Err`」的反向守卫 —— 那时 `EXT/KHR_meshopt_compression`
+/// 还没接，失败信息点明「没有可用的顶点或索引」。现在解压链已补齐，同一批资产反过来
+/// 成了「一字节都不许少」的正向闸门：顶点/索引为空说明展开没生效。
 #[test]
-fn meshopt_variants_fail_cleanly() {
+fn meshopt_variants_import_with_geometry() {
     let cases = [
         ("BrainStem", "glTF-Meshopt", "BrainStem.gltf"),
         ("MeshoptCubeTest", "glTF-Meshopt", "MeshoptCubeTest.gltf"),
@@ -91,12 +95,17 @@ fn meshopt_variants_fail_cleanly() {
         let Some(result) = load(model, variant, file) else {
             continue;
         };
-        let err = result.err().unwrap_or_else(|| {
-            panic!("{model}/{variant} 的 bufferView 是 meshopt 压缩的，不应被当成有效几何")
-        });
+        let entry =
+            result.unwrap_or_else(|e| panic!("{model}/{variant} 应当能导入，实际失败: {e}"));
+        let vertices: usize = entry.meshes.iter().map(|m| m.positions.len()).sum();
+        let triangles: usize = entry.meshes.iter().map(|m| m.indices.len() / 3).sum();
         assert!(
-            err.contains("没有可用的顶点或索引"),
-            "{model}/{variant} 的失败信息应当点明空几何，实际：{err}"
+            vertices > 0,
+            "{model}/{variant} 解压后顶点数为 0，展开没生效"
+        );
+        assert!(
+            triangles > 0,
+            "{model}/{variant} 解压后三角形数为 0，展开没生效"
         );
         checked += 1;
     }
