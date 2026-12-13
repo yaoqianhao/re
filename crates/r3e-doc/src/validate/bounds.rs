@@ -204,6 +204,16 @@ fn check_scene_globals(scene: &Scene, out: &mut Vec<Issue>) {
             "相机位置 / 目标 / 视角含 NaN / Inf",
         ));
     }
+    // 正交：半宽 / 半高必须是有限正数，否则投影矩阵退化成一条线（整屏一个像素）
+    if let r3e_core::Projection::Orthographic { xmag, ymag } = cam.projection {
+        if !(xmag.is_finite() && ymag.is_finite()) || xmag <= 0.0 || ymag <= 0.0 {
+            out.push(Issue::error(
+                "camera.ortho.invalid_magnification",
+                "camera.ortho",
+                "正交相机的 xmag / ymag 必须是有限正数",
+            ));
+        }
+    }
     if scene.physics.enabled == Some(true) {
         if let Some(g) = scene.physics.gravity {
             if !g.iter().all(|v| v.is_finite()) {

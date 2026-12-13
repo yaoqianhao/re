@@ -1249,7 +1249,7 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 | 数据类型 | `asset_types.rs` `CameraKind` / `CameraAsset` | `Perspective{yfov_deg, aspect, znear, zfar}` / `Orthographic{xmag, ymag, znear, zfar}`；位置 + `direction`/`up`/`right` 三轴 |
 | 引擎侧 | `camera.rs` `SceneCamera` | `position` / `target`（由 `direction` 反算）/ `up` / `fov_deg` / `znear` / `zfar` / `aspect: Option<f32>` / `orthographic: Option<(f32,f32)>` |
 | 登记 | `scene/camera_assets.rs` | `register_asset_camera`（重名追加 `#N`：同一资产摆两次是两套取景）/ `asset_camera(name)` / `asset_camera_names()` |
-| 启用 | `Scene::apply_asset_camera(name)` | 换掉 `self.camera`，其余字段不动；**正交返回 `false` 并 warn** |
+| 启用 | `Scene::apply_asset_camera(name)` | 换掉 `self.camera`，其余字段不动；透视落 `Projection::Perspective`，正交落 `Projection::Orthographic{xmag,ymag}`（2026-12-13 补齐，见下） |
 
 ### 三个坑
 
@@ -1259,8 +1259,9 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 2. **`yfov` 是弧度**：引擎相机吃角度制，导入期就 `.to_degrees()` 换算掉，别让下游猜单位。
    `aspect_ratio` 为 `None` 时**不锁死**成当前值，`apply_asset_camera` 里 `unwrap_or(self.camera.aspect)`
    保留「跟随视口」语义。
-3. **正交相机不做近似**：`xmag/ymag` 与 `yfov` 之间没有任何换算关系，硬套出来「看起来像但
-   比例全错」，比直接不生效更难查 —— 所以数据照导（`orthographic` 字段留着），启用时拒绝。
+3. **正交相机不做近似**（B6 当时的决定）：`xmag/ymag` 与 `yfov` 之间没有任何换算关系，
+   硬套出来「看起来像但比例全错」，比直接不生效更难查 —— 所以数据照导、启用时拒绝。
+   **2026-12-13 已改为真做正交**（不再换算，而是给 `Camera` 加投影类型）：
 
 ### 验收
 
@@ -1273,9 +1274,27 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 
 ### 未做
 
-- 正交相机的**引擎侧支持**：现在只有透视相机，`Camera` 结构里没有投影类型字段；
-  要做得先决定「正交也是 `Camera` 的一种」还是「新开一条投影分支」，属于独立工程；
 - 相机动画（pointer 打 `/cameras/N/…`）：样本里没有，`KHR_animation_pointer` 的相机侧通道未接。
+
+### 正交相机的引擎侧支持（2026-12-13 补齐）
+
+`Camera` 加 `Projection` 枚举（`Perspective` 缺省 / `Orthographic{xmag, ymag}`）。**缺省值
+选透视是为了零迁移**：所有既有 `Camera` 字面量不写这个字段就还是原来的投影，不新增分支
+就不会改像素。改动面是「凡是靠 `fov_deg` 反推视锥宽度的地方都要认两种投影」：
+
+| 落点 | 透视 | 正交 |
+|---|---|---|
+| `Camera::projection` | `directx::perspective`（原式不动） | `directx::orthographic(-xmag..xmag, -ymag..ymag, near, far)`；`near/far` 退化先兜底（glam 在 `glam-assert` 下会 panic） |
+| `frustum_slice_corners`（方向光阴影拟合） | `h = tan(yfov/2)·aspect·d` | `h = xmag`（与深度无关，矩形切片） |
+| `ndc_ray`（拾取） | 原点取相机位置 | **原点必须取近平面点**：正交下所有像素方向相同，用相机位置当起点等于把屏幕位置丢掉 |
+| `splat::project_covariance` | `∂(ndc)/∂z ≠ 0` 的完整雅可比 | 常数对角雅可比（无 1/z、无 z 项）→ 同尺寸 splat 不随距离缩小 |
+| 场景文件 / 哈希 | 不写 `ortho` 段、不混哈希 | `ortho: [xmag, ymag]` + 哈希混入 3 个值 |
+| 平面反射 / 环境探针 | 继承主相机投影 | 平面反射继承；**立方体探针永远是 90° 透视**（环境图是「从一点往四面八方看」） |
+
+判据：`crates/r3e-core/tests/orthographic_camera.rs` 6 条（NDC 与深度无关 + 透视对照 /
+阴影切片矩形 + 透视梯形对照 / 射线平行且原点逐像素偏移 + 透视对照 / splat 半宽解析值
+12 px + 透视对照 / 场景 roundtrip）＋ `state_hash` / `validate` 各一条。
+**R1 零迁移**：样本里没有任何场景用正交相机（`Cameras` 模型只渲 mesh）。实测全量 `20261213-123000`：418 项产物**逐字节一致 418**、零超差、零新增。
 
 ---
 
@@ -1479,7 +1498,7 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 | 项 | 影响 | 状态 | 证据 |
 |---|---|---|---|
 | `alphaMode: BLEND` | 水面、玻璃、半透片 | ✅（P0） | `MaterialData.alpha_blend` → `MeshCache::mesh_declares_blend` → 半透明段；贴图 alpha 已由 `surface_alpha` 覆盖 |
-| `cameras` | 16 个模型（32 个变体） | ✅ 导入 + 登记，**不自动接管**（B6 后半） | `gltf_cameras.rs` 按 `nodes[].camera` 展开定义表 → `CameraAsset`（透视 / 正交双形态）；`asset_cameras.rs` 登记进 `Scene::asset_cameras`，**默认不改渲染相机**，启用要显式 `Scene::apply_asset_camera(name)`。正交**拒绝启用**（`xmag/ymag` 与 `yfov` 无换算关系）。详见 §A-11 |
+| `cameras` | 16 个模型（32 个变体） | ✅ 导入 + 登记 + 两种投影都能启用（B6 后半 / 2026-12-13 补正交） | `gltf_cameras.rs` 按 `nodes[].camera` 展开定义表 → `CameraAsset`（透视 / 正交双形态）；`asset_cameras.rs` 登记进 `Scene::asset_cameras`，**默认不改渲染相机**，启用要显式 `Scene::apply_asset_camera(name)`。正交按 `Projection::Orthographic{xmag,ymag}` 原样落地，不做 `yfov` 换算。详见 §A-11 |
 | `KHR_materials_variants` | 22 变体 / **7 模型** | ✅ 导入 + 登记 + 显式切换（B6 收尾） | 名字表 `AssetEntry::material_variants`，分段表 `MaterialPart::variant_materials`（长度恒等于变体数）；运行期 `Scene::material_variants` → 渲染侧 `GpuPart::material_for(selection)` 每帧查表，**不重建网格 / 不重建材质缓存**。默认不选，7 个资产的 R1 记录与改动前逐字相等。详见 §A-12 |
 | `EXT/KHR_meshopt_compression` | 5 个变体 / **3 模型** | ✅（B7 前半，2026-12-12） | 解压在 `gltf::Gltf::open` **之前**完成：压缩 bufferView 按声明偏移填回 fallback 缓冲、补虚拟 uri `r3e-meshopt:<下标>`，下游读取点一行不改。三种 mode 三个解码器（`ATTRIBUTES` 自写 v0+v1、`TRIANGLES` 用 `meshopt-rs`、`INDICES` 自写序列解码），四种滤镜（`QUATERNION` 与 `COLOR` 自写——`meshopt-rs` 的 QUATERNION 按无符号读分量，`w` 会恒为 0）。`MeshoptCubeTest` 的 60+ 个视图与官方 fallback **逐字节相等**。详见 §A-13 |
 | `KHR_texture_basisu` | 7 变体 / **6 模型** | ✅（B7 后半，2026-12-12） | `gltf_ktx2::is_ktx2` 按魔数分流，`basisu` 纯 Rust 转码到 RGBA8（UASTC + Zstd 与 ETC1S + BasisLZ 都能解）。只取 level 0、不做 gamma 变换、失败降级成空槽；`basis-universal*` / `ktx2-rw` 都是 C++ 绑定，`ktx2` 只有容器没有转码，所以依赖面只剩 `basisu` 一个。详见 §A-14 |
@@ -1527,7 +1546,7 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 | ~~P2~~ | `KHR_node_visibility` | **已完成（B6 前半，2026-12-12）**：3 模型、2 required；静态部分沿父链折成有效值，动画部分按 pointer 的 `/nodes/N/…/visible` 逐帧 STEP 写回，灯用「强度 0 / 基线」表达不亮。与 `STEP` 插值一起做的，见 §A-3 |
 | ~~P2~~ | `KHR_materials_variants` | **已完成（B6 收尾，2026-12-12）**：导入期读变体名表 + 每个分段的映射，运行期按名字/序号显式切换，**不重建网格 / 不重建材质**；默认不选，7 个资产 R1 与改动前逐字相等，见 §A-12 |
 | ~~P4~~ | `KHR_gaussian_splatting` | **已完成 a/b/c（2026-12-12 / 12-13）**：样本内 **0 个资产**，所以它**对非 splat 产物一个像素都不影响** —— 收尾后的全量重冻得到 418 项、复跑 **418/418 逐字节一致**（方案 §13）。做它的理由是**换渲染范式**（点云光栅化 + 顺序相关合成），与补一个材质扩展不是一个量级。导入 + 渲染 + SH 1–3 阶 + 两种 `colorSpace` 全部落地（§A-15 / §A-16），验收靠自建夹具与跨实现对账而非 R1 |
-| P3 | `EXT_lights_image_based`、正交相机的引擎侧支持、KTX2 的 GPU 直传与 mip 链 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半，导入 + 登记，未做正交渲染）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换，未接脚本层）、**`meshopt` 解压（B7 前半，三种 mode + 四种滤镜，5 个变体全部出图）**、**`basisu`/KTX2 解压（B7 后半，UASTC 与 ETC1S 都解，贴图不再缺失）** |
+| P3 | `EXT_lights_image_based`、KTX2 的 GPU 直传与 mip 链 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半导入 + 登记；**正交相机的引擎侧 2026-12-13 已补**）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换，未接脚本层）、**`meshopt` 解压（B7 前半，三种 mode + 四种滤镜，5 个变体全部出图）**、**`basisu`/KTX2 解压（B7 后半，UASTC 与 ETC1S 都解，贴图不再缺失）** |
 
 ---
 

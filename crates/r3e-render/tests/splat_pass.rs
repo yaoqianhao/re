@@ -103,7 +103,9 @@ fn render_groups(device: &wgpu::Device, queue: &wgpu::Queue, groups: &[SplatGrou
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-    let mut pass = SplatPass::new(device);
+    // overlay 的目标就是判据要读回的那张 HDR 纹理：生产环境传 `config.format`
+    // （surface / 截图离屏），判据里没有 surface，用同一张 HDR 代替即可。
+    let mut pass = SplatPass::new(device, HDR_FORMAT);
     pass.prepare(device, queue, (WIDTH, HEIGHT), groups);
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {

@@ -8,7 +8,7 @@
     "rpc": 92,
     "script_only": 344,
     "domains": 18,
-    "invariants": 47
+    "invariants": 48
   },
   "domains": [
     "scene",
@@ -5417,6 +5417,11 @@
     },
     {
       "code": "camera.non_finite",
+      "layer": "bounds",
+      "severity": "error"
+    },
+    {
+      "code": "camera.ortho.invalid_magnification",
       "layer": "bounds",
       "severity": "error"
     },

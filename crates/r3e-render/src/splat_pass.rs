@@ -1,13 +1,15 @@
-//! splat 的 GPU 侧（`KHR_gaussian_splatting`，B8）：两条管线 + 一张自己的目标。
+//! splat 的 GPU 侧（`KHR_gaussian_splatting`，B8）：三条管线 + 两张自己的目标。
 //!
-//! 为什么单独一个文件：这里是「声明空间里合成 → 解码 over 到 HDR」的落地，
+//! 为什么单独一个文件：这里是「声明空间里合成 → 解码 → 显示域 over」的落地，
 //! 与 `splat.rs` 的纯 CPU 收集逻辑没有共享状态；拆开两边都离 800 行门禁有余量。
 //!
-//! 三个必须记住的点：
+//! 四个必须记住的点：
 //! 1. splat 目标**每组清零一次**：`Load` 会把上一个颜色空间的结果带进来；
-//! 2. HDR 侧必须是 `Load`：同帧已经画好的三角形不能被抹掉；
+//! 2. 显示域目标**本帧第一次写时清零**，其余组 `Load` 累加（组间顺序见方案 §12.3）；
 //! 3. resolve 用**动态偏移**区分两种颜色空间：`queue.write_buffer` 是全帧一次性的，
-//!    两组的 uniform 若共用一个偏移，后写的那份会覆盖先写的。
+//!    两组的 uniform 若共用一个偏移，后写的那份会覆盖先写的；
+//! 4. 最后的 over 发生在 composite **之后**（A-1）：splat 是显示域图层，
+//!    场景的 exposure / tonemap 不该乘到它头上（见 `splat_overlay.wgsl`）。
 
 use bytemuck::{Pod, Zeroable};
 use r3e_core::splat::SplatColorSpace;
@@ -65,7 +67,7 @@ pub struct SplatPass {
     pipeline: wgpu::RenderPipeline,
     view_buffer: wgpu::Buffer,
     view_group: wgpu::BindGroup,
-    /// 把 splat 目标解码成线性并 over 到 HDR。
+    /// 把 splat 目标解码成线性并 over 到显示域目标。
     resolve_pipeline: wgpu::RenderPipeline,
     resolve_layout: wgpu::BindGroupLayout,
     resolve_uniform: wgpu::Buffer,
@@ -73,6 +75,16 @@ pub struct SplatPass {
     /// splat 自己的目标（与视口同尺寸）；`Load` 语义与主通道无关。
     target: wgpu::Texture,
     target_view: wgpu::TextureView,
+    /// 显示域目标：解码后、**未经场景曝光 / 色调映射**的预乘颜色（线性、钳到 [0,1]）。
+    ///
+    /// 为什么不直接写进场景 HDR：splat 是 display-referred 的，场景的 exposure /
+    /// tonemap 是给三维几何用的；混在一起就再也分不出「哪些像素该被曝光乘」。
+    display: wgpu::Texture,
+    display_view: wgpu::TextureView,
+    /// composite **之后**把显示域 splat over 到最终 LDR 视图。
+    overlay_pipeline: wgpu::RenderPipeline,
+    overlay_layout: wgpu::BindGroupLayout,
+    overlay_group: wgpu::BindGroup,
     size: (u32, u32),
     instances: wgpu::Buffer,
     capacity: usize,
@@ -80,7 +92,7 @@ pub struct SplatPass {
 }
 
 impl SplatPass {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splat-view-uniform"),
             size: std::mem::size_of::<SplatViewUniform>() as u64,
@@ -249,6 +261,46 @@ impl SplatPass {
             ],
         });
 
+        // ---- overlay：composite 之后把显示域 splat over 到最终视图 ----
+        //
+        // 这一步是 A-1 的落点：splat 的颜色已经在声明空间里合成、解码、钳到 [0,1]，
+        // 到这里它是一张**显示域的图层**（跟 UI 同性质）。放到 composite 之后就
+        // 意味着场景的 exposure / tonemap 一个都不会乘到它头上 —— 规范允许最终 C
+        // 被 clamp 或 tonemap，这里选 clamp，且是「在声明空间里」钳的。
+        let overlay_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("splat-overlay-layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let overlay_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("splat-overlay"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("splat_overlay.wgsl").into()),
+        });
+        let overlay_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("splat-overlay-pipeline-layout"),
+                bind_group_layouts: &[Some(&overlay_layout)],
+                immediate_size: 0,
+            });
+        // 目标格式必须由调用方给：composite 的目标是 surface / 截图的离屏视图，
+        // 两者共用 `config.format`，不能在 pass 里猜。
+        let overlay_pipeline = overlay_render_pipeline(
+            device,
+            &overlay_pipeline_layout,
+            &overlay_shader,
+            target_format,
+        );
+        let (display, display_view) = Self::target_texture(device, (1, 1));
+        let overlay_group = Self::overlay_group(device, &overlay_layout, &display_view);
+
         let instances = Self::instance_buffer(device, 1);
         Self {
             pipeline,
@@ -260,11 +312,31 @@ impl SplatPass {
             resolve_group,
             target,
             target_view,
+            display,
+            display_view,
+            overlay_pipeline,
+            overlay_layout,
+            overlay_group,
             size: (1, 1),
             instances,
             capacity: 1,
             runs: Vec::new(),
         }
+    }
+
+    fn overlay_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        source: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("splat-overlay-group"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(source),
+            }],
+        })
     }
 
     fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -315,6 +387,11 @@ impl SplatPass {
             let (texture, view) = Self::target_texture(device, size);
             self.target = texture;
             self.target_view = view;
+            let (display, display_view) = Self::target_texture(device, size);
+            self.display = display;
+            self.display_view = display_view;
+            self.overlay_group =
+                Self::overlay_group(device, &self.overlay_layout, &self.display_view);
             self.size = size;
             self.resolve_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("splat-resolve-group"),
@@ -381,13 +458,19 @@ impl SplatPass {
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
     }
 
-    /// 每组两个 pass：先在声明空间里合成，再解码 over 到 HDR。
+    /// 每组两个 pass：先在声明空间里合成（`target`），再解码进**显示域目标**
+    /// （`display`）；最后一步把显示域结果 over 到调用方给的视图上。
+    ///
+    /// 为什么不是「解码后直接 over 到场景 HDR」：那样 splat 会被 composite 的
+    /// 曝光与色调映射一起乘掉，而规范说的是 splat 的颜色值本身就是**显示空间的
+    /// 最终值**（`colorSpace` 只有 `*_display` 两种）。这里把「显示域」做成一张
+    /// 独立图层，等 composite 画完再叠 —— 色值不受场景曝光影响，语义上也与 UI 同层。
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
         if self.runs.is_empty() {
             return;
         }
         let stride = std::mem::size_of::<SplatInstance>() as u64;
-        for run in &self.runs {
+        for (index, run) in self.runs.iter().enumerate() {
             {
                 // 目标清零：本组只画自己的 splat。`Load` 会读到上一组的结果，
                 // 那等于把两个颜色空间混在同一张图上。
@@ -413,15 +496,21 @@ impl SplatPass {
                 pass.draw(0..6, 0..run.count);
             }
             {
-                // HDR 侧用 `Load`：本帧已经画好的三角形不能被抹掉
+                // 显示域侧：第一组清零（本帧的图层从这里开始），后续组用 `Load`
+                // 把各自的结果 over 上去 —— 跨颜色空间的组间顺序仍不保证（见方案 §12.3）。
+                let load = if index == 0 {
+                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                } else {
+                    wgpu::LoadOp::Load
+                };
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("r3e-splat-resolve"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view,
+                        view: &self.display_view,
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
+                            load,
                             store: wgpu::StoreOp::Store,
                         },
                     })],
@@ -439,6 +528,29 @@ impl SplatPass {
                 pass.draw(0..3, 0..1);
             }
         }
+        {
+            // 显示域图层 over 到最终视图：`Load` 保住已经画好的场景（含色调映射），
+            // 预乘 over 让 splat 的 alpha 成为「盖住多少背景」。
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("r3e-splat-overlay"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.overlay_pipeline);
+            pass.set_bind_group(0, &self.overlay_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
     }
 
     /// 本帧将画的 splat 条数（0 = 本帧 `encode` 不产生任何命令）。
@@ -453,6 +565,49 @@ impl SplatPass {
     pub fn target(&self) -> &wgpu::Texture {
         &self.target
     }
+
+    /// 显示域目标（解码后、未经场景曝光 / 色调映射的预乘颜色）。
+    pub fn display(&self) -> &wgpu::Texture {
+        &self.display
+    }
+}
+
+/// 显示域叠加用的全屏管线。
+fn overlay_render_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("splat-overlay-pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_fullscreen"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_overlay"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(premultiplied_blend()),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// 预乘前向合成：`src = One, dst = OneMinusSrcAlpha`。
@@ -498,17 +653,21 @@ impl crate::renderer::Renderer {
             return;
         }
         if self.splat_pass.is_none() {
-            self.splat_pass = Some(SplatPass::new(&self.device));
+            self.splat_pass = Some(SplatPass::new(&self.device, self.config.format));
         }
         if let Some(pass) = &mut self.splat_pass {
             pass.prepare(&self.device, &self.queue, self.size, &batch.groups);
         }
     }
 
-    /// 把本帧的 splat 画进 HDR。没有 splat 时零命令。
-    pub(crate) fn encode_splats(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// 把本帧的 splat 叠到最终视图上。没有 splat 时零命令。
+    pub(crate) fn encode_splats(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+    ) {
         if let Some(pass) = &self.splat_pass {
-            pass.encode(encoder, self.postfx.hdr_view());
+            pass.encode(encoder, view);
         }
     }
 }
@@ -531,6 +690,17 @@ mod tests {
     #[test]
     fn resolve_shader_validates() {
         let module = naga::front::wgsl::parse_str(include_str!("splat_resolve.wgsl")).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+
+    #[test]
+    fn overlay_shader_validates() {
+        let module = naga::front::wgsl::parse_str(include_str!("splat_overlay.wgsl")).unwrap();
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),

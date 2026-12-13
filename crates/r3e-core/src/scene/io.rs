@@ -1,6 +1,7 @@
 //! 场景文件的加载、保存与往返投影（含节点描述回写）。
 
 use super::*;
+use crate::camera::Projection;
 
 impl Scene {
     pub fn from_json_str(src: &str) -> Result<Self, String> {
@@ -36,6 +37,10 @@ impl Scene {
                 if up.length_squared() > 1e-8 {
                     scene.camera.up = up.normalize();
                 }
+            }
+            // 正交段只有两个数；缺省保持 `Scene::new()` 的透视投影
+            if let Some([xmag, ymag]) = cam.ortho {
+                scene.camera.projection = Projection::orthographic(xmag, ymag);
             }
         }
         if let Some(l) = file.light {
@@ -198,6 +203,11 @@ impl Scene {
                     Some(self.camera.up.to_array())
                 } else {
                     None
+                },
+                // 透视不写这一段：旧场景 roundtrip 不该凭空长出 ortho 字段
+                ortho: match self.camera.projection {
+                    Projection::Orthographic { xmag, ymag } => Some([xmag, ymag]),
+                    Projection::Perspective => None,
                 },
             }),
             light: Some(self.light_desc()),

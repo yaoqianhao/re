@@ -345,6 +345,19 @@
             "null"
           ]
         },
+        "ortho": {
+          "description": "正交投影的半宽 / 半高（`(xmag, ymag)`）。省略 = 透视。\n\n不省略才写、写的是**正好两个数**：旧场景文件里没有这一段，roundtrip 后\n也不会凭空长出来，保证 golden 不漂移。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "position": {
           "items": {
             "format": "float",

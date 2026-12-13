@@ -112,6 +112,13 @@ fn every_covered_field_changes_hash() {
             Box::new(|s: &mut Scene| s.background = Vec4::ONE),
         ),
         ("camera", Box::new(|s: &mut Scene| s.camera.fov_deg += 1.0)),
+        (
+            // 位置 / 朝向 / fov 全同、只换投影方式：画面完全不同，哈希必须跟着变
+            "camera.projection",
+            Box::new(|s: &mut Scene| {
+                s.camera.projection = r3e_core::Projection::orthographic(2.0, 1.5)
+            }),
+        ),
         ("light", Box::new(|s: &mut Scene| s.light.intensity += 1.0)),
         (
             "environment",

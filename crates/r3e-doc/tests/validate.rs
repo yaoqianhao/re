@@ -236,6 +236,18 @@ fn non_finite_camera_is_error() {
 }
 
 #[test]
+fn degenerate_ortho_magnification_is_error() {
+    let mut doc = doc_with_node();
+    doc.write(|s| {
+        s.camera.projection = r3e_core::Projection::Orthographic {
+            xmag: 0.0,
+            ymag: 1.0,
+        }
+    });
+    assert_error(&doc, "camera.ortho.invalid_magnification");
+}
+
+#[test]
 fn non_finite_node_transform_is_error() {
     let mut doc = doc_with_node();
     let id = id_of(&doc, "cube");

@@ -82,7 +82,7 @@ pub use anim_event_fire::{AnimEventQueue, FiredEvent, ANIM_EVENT_FRAME_CAP};
 // M2：只导出**数据声明**，运行期提取 / 累积 / 剥离路径已整段删除（方案 §4.2）。
 pub use anim_root_motion::{is_ignored_at_runtime, RootMotionDecl, DEFAULT_ROOT_SCALE};
 pub use blend_space::{BlendDim, BlendSample, BlendSpace, MAX_BLEND_SAMPLES};
-pub use camera::Camera;
+pub use camera::{Camera, Projection};
 pub use character::{
     CharacterSpec, CharacterSpecError, CHARACTER_MAX_HEIGHT, CHARACTER_MAX_RADIUS,
     CHARACTER_MAX_SLOPE_DEG, CHARACTER_MAX_SNAP_DISTANCE, CHARACTER_MAX_STEP_HEIGHT,

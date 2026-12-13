@@ -228,6 +228,8 @@ impl PlanarReflectionPass {
                 znear: main_camera.znear.max(0.1),
                 zfar: main_camera.zfar.min(100.0), // 收紧远平面，避免深度精度不足
                 aspect: 1.0,
+                // 镜像只改位置 / 朝向，投影方式跟着主相机走（正交下倒影仍是正交）。
+                projection: main_camera.projection,
             };
             // obliqueness：近裁剪面贴合反射平面，剔除平面下方几何污染。
             // core::planar::oblique_projection 用 DirectX [0,1] 的 Lengyel 形式，
@@ -387,6 +389,7 @@ impl Renderer {
                 znear: scene.camera.znear,
                 zfar: scene.camera.zfar.min(100.0),
                 aspect: 1.0, // RTT 是正方形，必须与 encode 同口径
+                projection: scene.camera.projection,
             };
             let plane = Vec4Plane::from_normal_distance(r.normal, r.distance);
             let vp = oblique_projection(rc.projection(), rc.view(), plane) * rc.view();

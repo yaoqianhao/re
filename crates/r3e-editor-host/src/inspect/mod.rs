@@ -444,6 +444,14 @@ fn vec3_json(value: Vec3) -> Value {
 /// （引擎不需要把它们写回场景文件），所以这里手写摘要，而不是硬要上游加 `Serialize`
 /// ——检视层不该为了自己的输出格式去改核心 crate 的公开契约。
 fn camera_json(camera: &r3e_core::Camera) -> Value {
+    let projection = match camera.projection {
+        r3e_core::Projection::Perspective => json!({ "kind": "perspective" }),
+        r3e_core::Projection::Orthographic { xmag, ymag } => json!({
+            "kind": "orthographic",
+            "xmag": round(xmag),
+            "ymag": round(ymag),
+        }),
+    };
     json!({
         "position": vec3_json(camera.position),
         "target": vec3_json(camera.target),
@@ -452,6 +460,7 @@ fn camera_json(camera: &r3e_core::Camera) -> Value {
         "znear": round(camera.znear),
         "zfar": round(camera.zfar),
         "aspect": round(camera.aspect),
+        "projection": projection,
     })
 }
 

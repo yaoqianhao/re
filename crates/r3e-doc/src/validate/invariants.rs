@@ -114,6 +114,11 @@ pub const ISSUE_CODES: &[IssueCode] = &[
         severity: Severity::Error,
     },
     IssueCode {
+        code: "camera.ortho.invalid_magnification",
+        layer: "bounds",
+        severity: Severity::Error,
+    },
+    IssueCode {
         code: "physics.gravity.non_finite",
         layer: "bounds",
         severity: Severity::Error,

@@ -126,6 +126,7 @@ mod tests {
             znear: 0.05,
             zfar: 100.0,
             aspect: 1.0,
+            projection: crate::camera::Projection::Perspective,
         };
         let r = reflection_matrix([0.0, 1.0, 0.0], 0.0);
         let mp = r * Vec3::new(0.0, 2.5, 6.0).extend(1.0);
@@ -139,6 +140,7 @@ mod tests {
             znear: cam.znear,
             zfar: cam.zfar,
             aspect: 1.0,
+            projection: cam.projection,
         };
         let view = rc.view();
         let proj = oblique_projection(
@@ -171,6 +173,7 @@ mod tests {
             znear: 0.1,
             zfar: 100.0,
             aspect: 1.0,
+            projection: crate::camera::Projection::Perspective,
         };
         let proj = cam.projection();
         let view = Mat4::IDENTITY;

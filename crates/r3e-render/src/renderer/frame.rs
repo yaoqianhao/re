@@ -602,9 +602,6 @@ impl Renderer {
             &postfx_settings.edge,
         );
         self.stats.edge = self.edge_pass.stats();
-        // B8-b：splat 在 3D 链路最末端写 HDR —— splat 是 display-referred 的，
-        // 不该被雾 / 遮蔽 / 描边改写；随后与三角形一起进 composite 色调映射。
-        self.encode_splats(&mut encoder);
         self.postfx.bind_ao(&self.device, ao_key, ao_view);
         self.postfx.render(
             &self.device,
@@ -614,6 +611,13 @@ impl Renderer {
             &postfx_settings,
         );
         self.stats.postfx = self.postfx.stats();
+        // B8-b / A-1：splat 在 composite **之后**才叠上去。
+        //
+        // 它不是「场景里的一块亮面」，而是显示域图层：`colorSpace` 只有
+        // `srgb_rec709_display` / `lin_rec709_display`，值本身就是屏幕上该有的读数。
+        // 所以既不该被雾 / 遮蔽 / 描边改写，也不该被本帧的 exposure / tonemap 乘一遍
+        // —— 那样同一个 splat 在换曝光时会变暗变亮，而它的颜色是数据给定的。
+        self.encode_splats(&mut encoder, view);
 
         // M1 文字渲染：主通道画完后叠加屏幕空间文本。
         let texts = if scene.text_enabled {

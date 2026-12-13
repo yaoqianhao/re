@@ -4,7 +4,7 @@
 //! 这样做的理由见 [`crate::camera::SceneCamera`] 的文档：相机节点没有几何，自动套用会
 //! 凭空改掉所有带相机资产的构图。
 
-use crate::camera::SceneCamera;
+use crate::camera::{Projection, SceneCamera};
 use crate::{Camera, Scene};
 
 impl Scene {
@@ -35,19 +35,16 @@ impl Scene {
         self.asset_cameras.iter().find(|c| c.name == name)
     }
 
-    /// 把某台资产相机接管为渲染相机。名字不存在 / 是正交相机时返回 `false`。
+    /// 把某台资产相机接管为渲染相机。名字不存在时返回 `false`。
     ///
-    /// 正交界**显式拒绝**而不是近似成透视：`xmag/ymag` 与 `yfov` 没有任何换算关系，
-    /// 硬套会让画面「看起来像但比例全错」，比直接不生效更难查。
+    /// 透视与正交都接：正交直接落到 [`Projection::Orthographic`]，**不做
+    /// `xmag/ymag → yfov` 的换算** —— 两者没有对应关系，硬换会让画面
+    /// 「看起来像但比例全错」，比不生效更难查。
     pub fn apply_asset_camera(&mut self, name: &str) -> bool {
         let Some(cam) = self.asset_cameras.iter().find(|c| c.name == name) else {
             log::warn!("场景里没有相机 `{name}`");
             return false;
         };
-        if cam.orthographic.is_some() {
-            log::warn!("相机 `{name}` 是正交投影，引擎只支持透视，未启用");
-            return false;
-        }
         self.camera = Camera {
             position: cam.position,
             target: cam.target,
@@ -58,6 +55,10 @@ impl Scene {
             // 相机自己声明了 `aspectRatio` 就用它；`None` 时保留当前视口比例，
             // 免得把「跟随视口」实现成锁死 16:9。
             aspect: cam.aspect.unwrap_or(self.camera.aspect),
+            projection: match cam.orthographic {
+                Some((xmag, ymag)) => Projection::orthographic(xmag, ymag),
+                None => Projection::Perspective,
+            },
         };
         true
     }
@@ -97,14 +98,17 @@ mod tests {
     }
 
     #[test]
-    fn orthographic_is_refused_not_approximated() {
+    fn orthographic_is_taken_over_without_conversion() {
         let mut scene = Scene::new();
-        scene.register_asset_camera(cam("Cameras/Ortho", Some((1.0, 1.0))));
-        let before = scene.camera;
-        assert!(!scene.apply_asset_camera("Cameras/Ortho"));
+        scene.register_asset_camera(cam("Cameras/Ortho", Some((2.0, 1.5))));
+        assert!(scene.apply_asset_camera("Cameras/Ortho"));
         assert_eq!(
-            scene.camera.position, before.position,
-            "拒绝时不能改动当前相机（半改比不改更难查）"
+            scene.camera.projection,
+            Projection::Orthographic {
+                xmag: 2.0,
+                ymag: 1.5
+            },
+            "xmag/ymag 必须原样落地，不能换成 yfov"
         );
     }
 

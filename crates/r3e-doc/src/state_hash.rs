@@ -289,6 +289,17 @@ fn mix_camera(h: &mut u64, c: &Camera) {
     mix_f32(h, c.znear);
     mix_f32(h, c.zfar);
     mix_f32(h, c.aspect);
+    // 投影方式：两台位置朝向完全相同的相机，一透视一正交画出的画面不同，
+    // 不混进来哈希就会把两份不同的文档判成同一份。
+    //
+    // **透视这一支刻意什么都不混**：注释里那张「覆盖表」之外的任何新增都会让
+    // 全部既有场景的哈希漂移，而 `legacy_scene_state_hash_unchanged_by_event_tracks`
+    // 用 6 个金标钉着这件事。正交多混 3 个值就足以与透视区分，不必给透视加标签。
+    if let r3e_core::Projection::Orthographic { xmag, ymag } = c.projection {
+        mix_u64(h, 1);
+        mix_f32(h, xmag);
+        mix_f32(h, ymag);
+    }
 }
 
 fn mix_cascade(h: &mut u64, c: &CascadeSettings) {

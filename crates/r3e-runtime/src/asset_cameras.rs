@@ -35,8 +35,8 @@ pub(crate) fn spawn_asset_cameras(
         let direction = normalize_or(rot * Vec3::from_array(cam.direction), Vec3::NEG_Z);
         let up = normalize_or(rot * Vec3::from_array(cam.up), Vec3::Y);
 
-        // 透视以外的一律只登记数据：正交相机引擎画不出来，套上去只会让取景「看着像但
-        // 比例全错」，所以 `orthographic: Some` 会在 `apply_asset_camera` 里被拒绝。
+        // 两种投影都登记完整参数：透视带 `yfov_deg`，正交带 `(xmag, ymag)`。
+        // 接管时各取各的（见 `Scene::apply_asset_camera`），不做互相换算。
         let (fov_deg, znear, zfar, aspect, ortho) = match cam.kind {
             CameraKind::Perspective {
                 yfov_deg,

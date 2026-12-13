@@ -281,6 +281,9 @@ impl ProbeCapturePass {
                 znear: 0.05,
                 zfar: 1000.0,
                 aspect: 1.0,
+                // 立方体捕获永远是 90° 透视：环境图是「从一点向四面八方看」，
+                // 与主相机是不是正交无关（正交主相机下沿用这里的透视才是对的）。
+                projection: r3e_core::Projection::Perspective,
             };
             let mut uniform = *base;
             uniform.view_proj = cam.view_projection().to_cols_array_2d();

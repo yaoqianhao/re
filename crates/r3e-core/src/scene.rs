@@ -47,6 +47,12 @@ pub struct CameraDesc {
     /// 否则 lookAt 退化、画面旋转成任意角度（Z-up 人形模型会躺倒）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up: Option<[f32; 3]>,
+    /// 正交投影的半宽 / 半高（`(xmag, ymag)`）。省略 = 透视。
+    ///
+    /// 不省略才写、写的是**正好两个数**：旧场景文件里没有这一段，roundtrip 后
+    /// 也不会凭空长出来，保证 golden 不漂移。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ortho: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]

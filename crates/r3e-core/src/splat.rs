@@ -309,6 +309,10 @@ pub fn covariance(rotation: Quat, scale: Vec3) -> Mat3 {
 ///
 /// 返回 `None` 表示这个 splat 不该画：落在相机后方（或正好在光心），
 /// 或者投影退化到没有面积。
+///
+/// 透视与正交都支持（由 `proj` 的 w 行自动分辨，调用方不必打标）：透视走
+/// `ndc = p·xyz/(-z)` 的完整雅可比，正交走常数对角雅可比 —— 后者意味着
+/// **同尺寸的 splat 在正交下不随距离缩小**，与光栅化出来的三角形一致。
 pub fn project_covariance(
     view: &Mat4,
     proj: &Mat4,
@@ -340,9 +344,21 @@ pub fn project_covariance(
     if !(p00.is_finite() && p11.is_finite() && p00 > 0.0 && p11 > 0.0) {
         return None;
     }
-    let inv_neg_z = 1.0 / -z;
-    let row_x = Vec3::new(p00 * inv_neg_z, 0.0, p00 * view_pos.x / (z * z));
-    let row_y = Vec3::new(0.0, p11 * inv_neg_z, p11 * view_pos.y / (z * z));
+    // 投影类型由 **w 行**判定，不靠调用方打标：透视的 w 行是 `(0,0,-1,0)`
+    // （`w_axis.w == 0`），正交是仿射投影（`w_axis.w == 1`）。判据对两种矩阵都精确。
+    //
+    // 正交下没有透视除法，也就没有 `∂/∂z` 那一项：`ndc = (p00·x, p11·y)`，
+    // 雅可比是常数对角阵 —— splat 的屏幕尺寸与它在多远处无关，这正是正交的定义。
+    let orthographic = proj.w_axis.w > 0.5;
+    let (row_x, row_y) = if orthographic {
+        (Vec3::new(p00, 0.0, 0.0), Vec3::new(0.0, p11, 0.0))
+    } else {
+        let inv_neg_z = 1.0 / -z;
+        (
+            Vec3::new(p00 * inv_neg_z, 0.0, p00 * view_pos.x / (z * z)),
+            Vec3::new(0.0, p11 * inv_neg_z, p11 * view_pos.y / (z * z)),
+        )
+    };
 
     // 2×2 二次型：Σ_ndc[i][j] = row_i · Σ_view · row_j
     let ndc_00 = row_x.dot(cov_view * row_x);
@@ -374,8 +390,17 @@ pub fn project_covariance(
         [1.0 / lambda_max, 0.0, 0.0]
     };
 
-    let ndc_x = p00 * view_pos.x * inv_neg_z;
-    let ndc_y = p11 * view_pos.y * inv_neg_z;
+    // NDC 中心：透视要除 -z，正交不用（同一套 row 已经包含了这一点）
+    let ndc_x = if orthographic {
+        p00 * view_pos.x
+    } else {
+        p00 * view_pos.x / -z
+    };
+    let ndc_y = if orthographic {
+        p11 * view_pos.y
+    } else {
+        p11 * view_pos.y / -z
+    };
     Some(SplatScreen {
         center: [(ndc_x * 0.5 + 0.5) * width, (0.5 - ndc_y * 0.5) * height],
         half_extent,

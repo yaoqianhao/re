@@ -168,52 +168,10 @@ impl CascadeSettings {
 /// 一台相机的可见子视锥的 8 个世界角点（先近平面 4 个，再远平面 4 个）。
 ///
 /// 顺序：近平面 (-x,-y) (+x,-y) (+x,+y) (-x,+y)，远平面同序。
+/// 实现在 [`Camera::frustum_corners`]：角点由「相机基 + 投影类型」决定，
+/// 与灯光无关；放在这边只是历史原因（方向光阴影最早需要它）。
 pub fn frustum_slice_corners(camera: &Camera, near: f32, far: f32) -> [Vec3; 8] {
-    // 近远平面夹到合法区间：near 必须是正数，far 不得小于 near
-    let near = if near.is_finite() && near > 1e-4 {
-        near
-    } else {
-        1e-3
-    };
-    let far = if far.is_finite() && far > near {
-        far
-    } else {
-        near + 1.0
-    };
-    // 相机基：与 `Camera::view` 同一套 look_at 约定（-z 为前）
-    let view = camera.view();
-    let inv = view.inverse();
-    let right = inv.x_axis.truncate().normalize_or_zero();
-    let up = inv.y_axis.truncate().normalize_or_zero();
-    let forward = -inv.z_axis.truncate().normalize_or_zero();
-    let right = if right.length_squared() > 0.5 {
-        right
-    } else {
-        Vec3::X
-    };
-    let up = if up.length_squared() > 0.5 {
-        up
-    } else {
-        Vec3::Y
-    };
-    let forward = if forward.length_squared() > 0.5 {
-        forward
-    } else {
-        Vec3::NEG_Z
-    };
-    let tan_half_v = (camera.fov_deg.clamp(1.0, 179.0) * 0.5).to_radians().tan();
-    let tan_half_h = tan_half_v * camera.aspect.max(1e-4);
-    let mut out = [Vec3::ZERO; 8];
-    for (i, d) in [near, far].into_iter().enumerate() {
-        let center = camera.position + forward * d;
-        let hx = right * (tan_half_h * d);
-        let hy = up * (tan_half_v * d);
-        out[i * 4] = center - hx - hy;
-        out[i * 4 + 1] = center + hx - hy;
-        out[i * 4 + 2] = center + hx + hy;
-        out[i * 4 + 3] = center - hx + hy;
-    }
-    out
+    camera.frustum_corners(near, far)
 }
 
 /// 级联切分点（沿相机深度的距离，单调递增，长度 = 级数 + 1，首元素是 `znear`）。

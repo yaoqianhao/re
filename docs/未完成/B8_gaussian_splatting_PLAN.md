@@ -494,11 +494,41 @@ transformation matrix"，并注明「通常用 Wigner-D 矩阵」。但每一阶
 
 ### 12.6 明确未做（B8-c 新增）
 
-- **`lin_rec709_display` 的色调映射口径**：规范只说最终 `C` "MUST be either clamped or
-  tonemapped in an implementation-specific manner"。我们走的是主链路的 composite 色调映射，
-  与三角形共用一条曲线；splat 的 image state 是 display-referred，所以严格说它**不该**
-  被场景曝光影响 —— 本批没做独立的色调映射分支。
 - **跨组顺序**：见 12.3。
+
+---
+
+## 12.7 A-1：`lin_rec709_display` 的独立映射（2026-12-13 已做）
+
+**问题**：规范只说最终 `C` "MUST be either clamped or tonemapped in an implementation-specific
+manner"。B8-c 把 splat 解码成线性后写进**场景 HDR**，与三角形共用 composite 的曝光与
+色调映射 —— 于是同一份 splat 数据在 `exposure = +2 EV` 时会跟着变亮，`tonemap = ACES`
+时会被压一次。而 `colorSpace` 的两种取值都是**显示空间**的读数：splat 的颜色是资产给定的
+「屏幕上该有多亮」，不是场景辐亮度，本就不该进这条曲线。
+
+**做法**：把显示域做成一张独立图层，`composite` 画完再叠。
+
+| 步 | 之前（B8-c） | 现在（A-1） |
+|---|---|---|
+| 合成 | `target`（声明空间）→ resolve → **场景 HDR** | `target`（声明空间）→ resolve → **`display` 目标**（解码后、钳到 [0,1] 的预乘色） |
+| 叠加 | 由 composite 一起色调映射 | composite **之后**，`splat_overlay.wgsl` 用 (One, OneMinusSrcAlpha) over 到最终视图 |
+| 受谁影响 | 曝光 / 色调映射 / 泛光 | 都不受（显示域即最终读数） |
+
+**代价（写清以便将来判读）**：
+
+1. splat 不再参与泛光 —— 泛光是按场景辐亮度算的，对显示域内容套用本来就不成立；
+2. splat 不再被 FXAA 处理（它在 FXAA 之后）—— 高斯核本身就是软的，影响可忽略；
+3. 叠加发生在 `postfx.render` 之后、文本 / UI 之前，所以层次仍是「场景 → splat → 文本 → UI」。
+
+**判据**（`crates/r3e-render/tests/splat_display_domain.rs`）：
+- 真跑 `PostFxPass` 三档（0 EV / +2 EV / +2 EV + ACES），splat 像素逐 LSB 不变；
+- 同一帧的背景像素**必须**变（否则「不变」只是因为 composite 没生效）；
+- 分辨力：按旧顺序算出来的值差 > 0.2（`tonemap(expose(c, 2.0), mode)`）；
+- 结构守卫：`frame.rs` 里 `encode_splats(` 必须出现在 `postfx.render(` 之后，
+  且 `splat_pass.rs` 不许再出现 `postfx.hdr_view()`。
+
+**R1 影响**：零，且已实测。样本里没有任何 splat 资产，改完跑全量 `20261213-123000`：
+345 变体 / 418 产物 / **逐字节一致 418** / 超差 0 / 新增 0 / 缺失 0 / 错误 0。
 
 ---
 
