@@ -1,7 +1,8 @@
 # B8 方案：`KHR_gaussian_splatting`（3D 高斯点云）
 
 > 日期：2026-12-12（方案 / B8-a）/ 12-13（B8-b / B8-c）
-> 状态：**B8-a / B8-b / B8-c 全部完成**（B8 收尾）
+> 状态：**B8-a / B8-b / B8-c 全部完成**（B8 收尾）；12-13 又补了 R1 基线恢复与零迁移的
+> 全量实证（§13），此前「R1 对本批不可用」的说法已在 §1 / §2 / §5 精确化
 > 上游规范：`KhronosGroup/glTF/extensions/2.0/Khronos/KHR_gaussian_splatting/README.md`
 > 相关文档：`全套glTF渲染对齐路线图.md`（B8 行）、`glTF未接入能力清单.md`
 
