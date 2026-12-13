@@ -618,6 +618,10 @@ fn main() {
             progress,
         )
     });
+    // 临时序列帧目录到这儿就没用了：GIF 已合成，逐帧 PNG 与逐帧场景都已删。
+    // 留着的话，比对会把它下面的残留 PNG 当成「新增项」——目录名虽然被 r1_compare
+    // 的 walk 跳过，但基线与实测两侧都扫，靠排除不如干脆不落盘。
+    let _ = fs::remove_dir_all(&frames_dir);
     // 无变体模型补 skipped 记录
     for model in &models {
         if discover_variants(&models_dir.join(model)).is_empty() {

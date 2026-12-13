@@ -155,17 +155,25 @@ print(f"生成文件 {len(generated)} 个，清单已写入 {listing.resolve()}"
 PY
 
 # 清理中间产物：_frames 是逐帧 PNG（GIF 已合成）、场景 JSON 只在抓图时有意义。
-# 留在树里会让比对把它们当成新增项。
-rm -rf "$RUN/R1/_frames"
+# 留在树里会让比对把它们当成新增项。_frames 由 r1_capture 自己收尾删除，这里只兜底。
+[[ -d "$RUN/R1/_frames" ]] && rmdir "$RUN/R1/_frames" 2>/dev/null
 find "$RUN/R1" -name '_scene*.json' -delete || true
 
 if [[ "$FREEZE" -eq 1 ]]; then
     echo "=== 冻结为新基线 → $SHOT/snapshot ==="
-    rm -rf "$SHOT/snapshot"
+    # 不用 rm -rf 覆盖：①部分环境把批量删除拦成「待确认」，脚本会中途停住；
+    # ②上一版基线本身值得留一版——多视图换成另一种口径时，能拿它对照「到底改了哪些图」。
+    # 所以旧基线改名成 snapshot.prev-<stamp>，只留一代，更早的由人工确认后清理。
+    if [[ -d "$SHOT/snapshot" ]]; then
+        PREV="$SHOT/snapshot.prev-$STAMP"
+        [[ -e "$PREV" ]] && PREV="$PREV.$(date +%s)"
+        mv "$SHOT/snapshot" "$PREV"
+        echo "旧基线保留为：$PREV（确认无误后可手动删除）"
+    fi
     mkdir -p "$SHOT/snapshot"
     cp -r "$RUN/R1/." "$SHOT/snapshot/"
     rm -f "$SHOT/snapshot/_manifest.json"
-    echo "基线已更新：$(find "$SHOT/snapshot" -type f | wc -l) 个文件"
+    echo "基线已更新：$(find "$SHOT/snapshot" -type f | wc -l) 个文件（$(du -sh "$SHOT/snapshot" | cut -f1)）"
 fi
 
 if [[ "$DO_COMPARE" -eq 1 && ! -d "$SHOT/snapshot" ]]; then
