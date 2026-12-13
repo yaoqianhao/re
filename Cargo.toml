@@ -97,6 +97,14 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+# `ufbx` 是 1.18 MB 的单个 C 文件，cc-rs 会带 `-Z7` 编它。本机（MSVC 14.44 + 28 核）
+# 上这条编译在 cargo 的 build script 里稳定报
+#   D8050: cannot execute c1.dll: failed to get command line into debug records
+# 而**同一条命令**手工执行是成功的，差别只在父进程。`-Z7` 正是“把命令行写进调试记录”
+# 那条路，去掉它编译就正常；C 依赖的调试信息本来也用不上（Rust 侧符号不受影响）。
+[profile.dev.package.ufbx]
+debug = false
+
 # 插件以单个 exe 分发（ai_ide 直接 spawn 它），release 按「瘦二进制」调：
 # 去掉符号、跨 crate 内联，换来更小的包和更快的冷启动。
 [profile.release]

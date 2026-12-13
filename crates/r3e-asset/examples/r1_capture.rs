@@ -103,9 +103,20 @@ fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, Stri
     // 并行抓帧时同一进程内多个线程同时调用，文件名必须唯一（不能用 PID）。
     static LOG_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = LOG_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = std::env::temp_dir().join(format!("r3e_r1_{}_{seq}.log", std::process::id()));
+    let name = format!("r3e_r1_{}_{seq}.log", std::process::id());
+    let mut tmp = std::env::temp_dir().join(&name);
     let _ = fs::remove_file(&tmp);
-    let log_file = fs::File::create(&tmp).map_err(|e| format!("建临时日志失败: {e}"))?;
+    // 临时日志优先放系统 TEMP；受限环境（TEMP 只读 / 被策略拒绝写）退到当前目录。
+    // 这条退路不是洁癖：建不出日志时**每个视图**都会记成「dump-asset 失败」，
+    // 而真因（写不了临时文件）只在 note 里露一次，排查会绕远路。
+    let log_file = match fs::File::create(&tmp) {
+        Ok(f) => f,
+        Err(_) => {
+            tmp = std::env::current_dir().unwrap_or_default().join(&name);
+            let _ = fs::remove_file(&tmp);
+            fs::File::create(&tmp).map_err(|e| format!("建临时日志失败: {e}"))?
+        }
+    };
     let err_file = log_file
         .try_clone()
         .map_err(|e| format!("克隆日志句柄失败: {e}"))?;

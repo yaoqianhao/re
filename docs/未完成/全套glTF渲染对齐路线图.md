@@ -124,8 +124,13 @@
 **状态：B0–B8 九批全部完成（2026-12-12 ~ 12-13），本路线图的 B 系列到此收尾。**
 
 每批独立可验收：**契约测试 + R1 像素回归**（基线 `snapshot/`，容差与 L1 同源）。
-基线已于 2026-12-13 全量重冻为 **418 项**（345 PNG + 73 GIF），复跑 418/418 逐字节一致 ——
-下表各批记录里出现的 397 / 410 是**当时**的基线与产物规模，不是笔误。
+基线在 2026-12-13 重冻过两次：先是加了 `normalTexture.scale` / `occlusionTexture.strength`
+之后的 **418 项**（345 PNG + 73 GIF），随后截图口径改成**五视图**（front/iso/top/side/back）
+再冻成 **1662 项**（1597 PNG + 65 GIF），复跑 1662/1662 逐字节一致 ——
+下表各批记录里出现的 397 / 410 / 418 是**当时**的基线与产物规模，不是笔误。
+（GIF 从 73 降到 65 不是丢功能：`AnimatedTriangle` / `LightVisibility` / `SimpleMorph` /
+`SimpleSkin` 这 4 个模型的 5 视图里只有 `back` 出图，逐帧序列被判「画面无内容」而没合成 GIF，
+见 §5.5。）
 
 | 批 | 内容 | 为什么这个顺序 | 验收 |
 |---|---|---|---|
@@ -176,7 +181,8 @@
 | `KHR_animation_pointer` 的灯光强度 | **已接（2026-12-13）**：`lights/N/intensity` → `IntensityTrack`（STEP / LINEAR / CUBICSPLINE 加密），运行时按**灯定义**展开到所有引用它的节点；与可见性正确组合（可见 → 曲线值，不可见 → 0） | 灯**颜色**动画（`lights/N/color`）没接，样本内也无用例 |
 | `KHR_materials_variants` | **脚本入口已接（2026-12-13）**：`material_variants` / `select_material_variant` / `select_material_variant_index` / `clear_material_variant` / `selected_material_variant`，按资产路径寻址 | 协议 / RPC 层仍没有对应方法（编辑器侧要改变体还得靠场景重载） |
 | `normalTexture.scale` / `occlusionTexture.strength` | **已接（2026-12-13）**：两个**标量包装器属性**此前根本没读过（不在任何清单里，属于漏项）。法线按 `normalize(vec3(n.xy·s, n.z))` 缩放切线 XY；AO 按 `mix(1.0, tex.r, strength)` —— **`strength = 0` 是「完全不遮蔽」的合法值**，不能被当成「未声明」。载体是 uniform 新增的 `surface_scale`（x = scale、y = strength，缺省 **1.0**） | — （`clearcoatNormalTexture.scale` 同样没读，但样本内 0 用例） |
-| 逐贴图采样器（`samplers[]` 的 `wrapS/wrapT/magFilter/minFilter`） | **未接**：全链路硬编码两个采样器（`ClampToEdge` 一个、平铺用 `Repeat` 一个），`TextureInfo` 里没有对应字段 | **这是独立的下一批**：13 个模型声明非 `REPEAT` 环绕、18 个模型的 filter 与缺省不同（`NEAREST` / 无 mip / 最近 mip 级）。改它要把 `s_uv` 这个单一采样器绑定按贴图槽拆开（shader 20+ 处采样点 + bind group 布局 + 贴图缓存键都要动），迁移面比上面两项加起来还大，混在一起会让「哪一项导致迁移」不可归因 |
+| 逐贴图采样器（`samplers[]` 的 `wrapS/wrapT/magFilter/minFilter`） | **未接**：全链路硬编码两个采样器（`ClampToEdge` 一个、平铺用 `Repeat` 一个），`TextureInfo` 里没有对应字段 | **这是独立的下一批**：13 个模型 / **28 个变体**声明非 `REPEAT` 环绕，18 个模型 / **49 个变体**的 filter 与缺省不同（其中 7 个模型把 mipmap 关掉了：`NEAREST` 或 `LINEAR`）。改它要把 `s_uv` 这个单一采样器绑定按贴图槽拆开（shader 20+ 处采样点 + bind group 布局 + 贴图缓存键都要动），迁移面比上面两项加起来还大，混在一起会让「哪一项导致迁移」不可归因 |
+| `KHR_texture_transform.texCoord` | 参考实现里 `transform.texCoord` **覆盖**贴图槽自己的 `texCoord` | **未读**：只读 `offset/rotation/scale`（`uv_transform_of` / `uv_transform_of_json`），逐槽 UV 选择仍只认 `textureInfo.texCoord` | 样本里 46 处带 `texCoord`（6 个文件），**值全是 0**、与缺省一致，所以当前**零像素影响** —— 属「漏项但无样本可验」，接的时候也没有迁移面 |
 
 > 2026-12-13 消掉七条：`lin_rec709_display` 的独立映射（A-1，splat 改为 composite
 > **之后**叠加的显示域图层，曝光 / 色调映射不再乘到它头上）、`cameras` 的正交相机
@@ -214,3 +220,10 @@
 - `AnimatedMorphCube_glTF.gif` 第 5 帧在满载并发下偶发不同（4 次测量 3 次一致，
   其余 11 帧逐字节相同）。已排除 `--fixed-dt`，指向 `parallel = min(核数,4)` 的负载竞争；
   见 `B8_gaussian_splatting_PLAN.md` §13.4。
+
+### 5.5 五视图口径带来的两处取舍（2026-12-13 复核）
+
+| 现象 | 原因 | 要不要补 |
+|---|---|---|
+| GIF 73 → **65**：`AnimatedTriangle` / `LightVisibility` / `SimpleMorph` / `SimpleSkin` 这 4 个模型的 GIF 没了 | 它们是**单面/薄片**资产，5 个固定视图里只有 `back` 出图；GIF 走逐帧序列，帧内容同样过不了「非空」判据，记成「动画序列帧抓取失败」 | 想要的话得给 GIF 单开一条「不判非空、只判文件存在」的路径。现在按「宁缺不错」处理 —— 这 4 个资产在旧基线里的 GIF 本也是零星几帧，信息量低 |
+| 128 处「缺视图」占位（1597 而非 1725 张） | 同上：`AnisotropyDiscTest/side`、`Unicode❤♻Test` 的 front/iso/top/side 等，背面剔除后画面全空，抓图阶段就删掉了 | 不补。占位是数据事实，`r1_contact_sheet.py` 会画成 `(缺 xxx)` 而不是当成 bug |
