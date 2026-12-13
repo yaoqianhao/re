@@ -354,3 +354,8 @@ mod local_light_script_tests;
 #[cfg(test)]
 #[path = "scene_binding_tests.rs"]
 mod scene_binding_tests;
+
+/// 材质变体的脚本入口（`KHR_materials_variants`）：按资产路径列出 / 选择 / 清除。
+#[cfg(test)]
+#[path = "variants_script_tests.rs"]
+mod variants_script_tests;

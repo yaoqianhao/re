@@ -312,6 +312,7 @@ mod shadow;
 mod terrain;
 mod text;
 mod ui;
+mod variants;
 
 /// 把全部脚本 API 注册到 `engine` 上。
 ///
@@ -340,6 +341,7 @@ pub fn bind_all(engine: &mut Engine, ctx: &ScriptContext) {
     scene_flow::register(engine, ctx);
     particle::register(engine, ctx);
     material::register(engine, ctx);
+    variants::register(engine, ctx);
 }
 
 /// 解析带单位的 UI 数值："24px" / "50%" / "12"（默认像素）。

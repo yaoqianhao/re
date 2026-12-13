@@ -17,7 +17,7 @@ use r3e_core::postfx::{expose, tonemap, PostFxSettings, TonemapMode};
 use r3e_core::splat::{project_splat, SplatColorSpace, SplatScreen};
 use r3e_core::{Camera, Quat, Vec3};
 use r3e_render::postfx::PostFxPass;
-use r3e_render::splat::{SplatGroup, SplatPass};
+use r3e_render::splat::{SplatPass, SplatSegment};
 
 const WIDTH: u32 = 96;
 const HEIGHT: u32 = 96;
@@ -101,8 +101,8 @@ fn frame_with(
         device,
         queue,
         (WIDTH, HEIGHT),
-        &[SplatGroup {
-            // 线性组：resolve 只做一次恒等搬运，读回值就是 `SPLAT_GRAY`
+        &[SplatSegment {
+            // 线性段：resolve 只做一次恒等搬运，读回值就是 `SPLAT_GRAY`
             color_space: SplatColorSpace::LinRec709Display,
             screens: vec![centered_splat()],
         }],

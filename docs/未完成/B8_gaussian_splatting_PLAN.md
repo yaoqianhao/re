@@ -457,12 +457,26 @@ B8-b 的做法是「逐 splat 先 `srgb_to_linear`，再在线性 HDR 里合成�
 槽步长 256 是 `min_uniform_buffer_offset_alignment` 的下限，用 `const _: () = assert!(..)`
 在编译期钉住。
 
-### 12.3 混合色空间：分组，且组间顺序不保证
+### 12.3 混合色空间：切连续段，段间顺序正确（2026-12-13 修订）
 
-一张目标只有一个空间语义，所以按 `colorSpace` 分组、每组「清零 → 画 → resolve」。
-组内顺序严格远→近（先整体排序再分组，拿到的就是正确序列的子序列）；
-**跨组不保证顺序** —— 两个不同训练的 splat 资产在同一场景里互相重叠才会碰到，
-写进未做清单，统计里用 `SplatStats::color_groups` 摆出来（>1 就是撞上了）。
+一张目标只有一个空间语义，所以必须跨空间分段。但**怎么分**决定了顺序对不对：
+
+- **B8-c 的做法（已废弃）**：按 `colorSpace` 归并成两组，组内正确、组间是「先 Lin 后 Srgb」
+  这种与深度无关的固定次序。两个空间在深度上交错时，中间的 splat 会盖住最近的。
+- **现在的做法**：按全局远→近序列切成**同 `colorSpace` 的连续段**（AB A 就是三段）。
+  段内仍在声明空间里合成；段间按段的先后 over 到显示域目标，而段的先后**就是**全局顺序。
+
+为什么这样就够了：预乘 over（Porter–Duff）满足**结合律**，
+`A over (B over C) = (A over B) over C`。所以「每段各算一次、段间按顺序累加」与
+「全部数据一次算完」结果相同 —— 段内拿到的子序列是全局顺序的子序列，两头都正确。
+
+段数有上限 `MAX_SPLAT_SEGMENTS = 64`：两种空间在两团完全重叠的 splat 上高频交替时，
+段数会线性膨胀到条数级别，而每段两个 render pass。超限就并回「每空间一段」，
+并把 `SplatStats::cross_space` 标成 `Grouped` —— **降级是可观测的**，不是沉默的近似
+（`Single` / `Segmented` / `Grouped` 三态；`SplatStats::segments` 同时报出段数）。
+
+`SplatStats::passes` 也跟着改成真实的 pass 数（`segments * 2 + 1`，空表时 0），
+原来那个「有 splat 就是 1」的读数在分段之后已经没有意义。
 
 ### 12.4 SH：旋转系数等价于反向旋转求值方向
 
@@ -484,17 +498,22 @@ transformation matrix"，并注明「通常用 Wigner-D 矩阵」。但每一阶
 | 层 | 条数 | 关键几条 |
 |---|---|---|
 | `r3e-core::splat_tests` | 19（新增 6，替换 1） | 轴向上的解析取值（`+z` 时 `2z²−x²−y²=2`、`+x` 时 m=0 项反号）、`degree` 之外全 0、`0.5 ± 0.4886` 的正负两侧、**Z 镜像**（漏了会「从背面看亮」）、节点绕 y 转 90° 后 `m=0` 项失效、零四元数回退单位旋转、`[0,1]` 钳制 |
-| `r3e-render/tests/splat_collect.rs` | 7（新增 2） | 相机换到 −z 侧颜色必须从 0.9886 翻到 0.0114；两种 `colorSpace` 必须分成两组 |
-| `r3e-render/tests/splat_pass.rs` | 4（新增 1） | `srgb_blends_before_decoding`：同一份数据两种空间的读数差 > 0.1，且 sRGB 读数离「先解码后混合」的值 > 0.1 |
+| `r3e-render/tests/splat_collect.rs` | 9（新增 2） | 相机换到 −z 侧颜色必须从 0.9886 翻到 0.0114；两种 `colorSpace` 在深度上交错时必须切成三段（`[Lin, Srgb, Lin]`、`cross_space == Segmented`）；128 条高频交替时超 `MAX_SPLAT_SEGMENTS` → 并成 2 段且 `cross_space == Grouped`、各段内半边单调不减 |
+| `r3e-render/tests/splat_pass.rs` | 5（新增 1） | `srgb_blends_before_decoding`：同一份数据两种空间的读数差 > 0.1，且 sRGB 读数离「先解码后混合」的值 > 0.1；`nearer_splat_wins_across_color_spaces`：三段 `Lin/Srgb/Lin` 各 α≈1，中心读数必须 ≈ `0.25`（最近的 Lin），与「按空间归并」会得到的 `0.0331` 差 > 0.15 |
 | `r3e-asset/tests/gltf_splat_import.rs` | 11（新增 1） | `splat_sh3.gltf` 的 5 个方向颜色 vs **Python 的独立实现**（两边零共享，错法不会一样） |
 
 > 特意不用纯黑 / 纯白做 `srgb_blends_before_decoding` 的输入：`0` 与 `1` 是 sRGB 曲线的
 > **不动点**，用端点会让「先解码」与「后解码」算出同一个数，判据就没有分辨力了。
 > 用 `0.05 / 0.95` 才能把两种实现拉开 0.16。
 
-### 12.6 明确未做（B8-c 新增）
+### 12.6 明确未做
 
-- **跨组顺序**：见 12.3。
+**无。** B8-c 当初在这里只挂了一条「跨组顺序，见 12.3」，2026-12-13 已按切连续段收口
+（12.3）；同日 A-1 又把 `lin_rec709_display` 的独立映射补完（12.7）。本方案至此可以归档。
+
+仍在的近似不是「没做」，而是**写在 §12.3 与 §A-15「已知限制」里的口径边界**：
+splat 不与三角形几何交织、不吃雾 / 遮蔽 / 描边、同一 splat 资产摆两份只画一份 ——
+三条都是「换了渲染范式」的必然结果，不是欠账。
 
 ---
 

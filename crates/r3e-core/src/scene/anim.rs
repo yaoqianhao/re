@@ -37,6 +37,7 @@ impl Scene {
             && self.color_anims.is_empty()
             && self.uv_anims.is_empty()
             && self.visibility_anims.is_empty()
+            && self.intensity_anims.is_empty()
         {
             return;
         }
@@ -257,10 +258,28 @@ impl Scene {
             }
         }
 
+        // 灯强度动画（`KHR_animation_pointer` → `lights/*/intensity`）：标量曲线，
+        // 直接写灯强度。**必须排在可见性之前** —— 可见性那路要把「当前强度」当成
+        // 亮着时的基线（见下），先算强度才能让两条通道正确组合：不可见 → 0，
+        // 可见 → 本帧曲线的值（而不是装配时的静态基线，否则一闪烁就会跳回原值）。
+        let mut intensity_writes: std::collections::HashMap<String, f32> =
+            std::collections::HashMap::new();
+        if !self.intensity_anims.is_empty() {
+            for inst in &mut self.intensity_anims {
+                inst.advance(dt);
+                let Some(intensity) = inst.track.sample(inst.time) else {
+                    continue;
+                };
+                for key in &inst.light_keys {
+                    intensity_writes.insert(key.clone(), intensity);
+                }
+            }
+        }
+
         // KHR_node_visibility 动画：布尔通道、STEP 语义。命中网格物件就翻它的
         // `visible`；命中的节点挂着灯（`LightVisibility`）则把灯强度在 0 / 基线之间拨
         // —— 场景灯没有独立可见性字段，强度 0 在 uniform 里等价于「不贡献」。
-        if !self.visibility_anims.is_empty() {
+        if !self.visibility_anims.is_empty() || !intensity_writes.is_empty() {
             let mut node_writes: Vec<(crate::NodeId, bool)> = Vec::new();
             let mut light_writes: Vec<(String, f32)> = Vec::new();
             for inst in &mut self.visibility_anims {
@@ -272,12 +291,23 @@ impl Scene {
                     node_writes.push((node, visible));
                 }
                 if let Some(key) = inst.light_key.clone() {
-                    light_writes.push((key, if visible { inst.light_base } else { 0.0 }));
+                    // 亮着时用「本帧强度曲线」的值；没有曲线才回落到装配基线。
+                    let base = intensity_writes
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(inst.light_base);
+                    light_writes.push((key, if visible { base } else { 0.0 }));
                 }
             }
             for (node, visible) in node_writes {
                 if let Some(n) = self.nodes.get_mut(&node) {
                     n.visible = visible;
+                }
+            }
+            // 强度曲线的灯若**没有**可见性轨道，直接写（上面的循环只管了有轨道的那些）
+            for (key, intensity) in &intensity_writes {
+                if !light_writes.iter().any(|(k, _)| k == key) {
+                    light_writes.push((key.clone(), *intensity));
                 }
             }
             for (key, intensity) in light_writes {

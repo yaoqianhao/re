@@ -351,7 +351,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 |---|---|---|---|---|---|
 | ~~`KHR_lights_punctual`~~ | 30 | 15 | 7 | **已完成（P1-C）**：点光/聚光进场景局部光源表、方向光进主光，见 §P1-C | `gltf_lights.rs` + `asset_lights.rs` |
 | ~~`KHR_draco_mesh_compression`~~ | 18 | 18 | 18 | **已完成（P0）**：16/16 个 `glTF-Draco/` 变体导入通过，见 §P0（另 2 个是 `KTX-*-Draco` 混压变体，见 §A-2） | `gltf_draco.rs` + `draco-oxide-decoder`（纯 Rust） |
-| ~~`KHR_materials_variants`~~ | 22 | 7 | 0 | **已完成（B6 收尾，2026-12-12）**：导入期把变体名表 + 每个分段的「变体 → 材质下标」摊平带出，运行期 `Scene::select_material_variant(name)` 显式切换。**默认不选**，7 个资产的 R1 记录与改动前逐字相等，详见 §A-12 | `gltf_variants.rs` + `scene/material_variants.rs` + `GpuPart::material_for` |
+| ~~`KHR_materials_variants`~~ | 22 | 7 | 0 | **已完成（B6 收尾，2026-12-12）**：导入期把变体名表 + 每个分段的「变体 → 材质下标」摊平带出，运行期 `Scene::select_material_variant(name)` 显式切换。**默认不选**，7 个资产的 R1 记录与改动前逐字相等，详见 §A-12；脚本层 5 个函数于 2026-12-13 补齐（§A-17.2） | `gltf_variants.rs` + `scene/material_variants.rs` + `api/variants.rs` + `GpuPart::material_for` |
 | ~~`KHR_materials_unlit`~~ | 12 | 6 | 3 | **已完成（P0）**：走 `pbr_extras6.w` 短路光照，见 §P0 | `gltf_material.rs` → `shader.wgsl` |
 | ~~`KHR_materials_diffuse_transmission`~~ | 9 | 5 | 0 | **已完成（B1，2026-12-12）**：漫反射按 factor 换成背光侧辐照 + 背面 BtDF，两张图各占独立槽位。5 个模型（`DiffuseTransmissionPlant` / `Teacup` / `Test` / `MandarinOrange` / `AnimationPointerUVs`）的透光观感随之生效，详见 §A-5 | `pbr_extras.rs` + `gltf_material*.rs` + `shader.wgsl` + `shader_variants.rs` |
 | ~~`KHR_materials_scatter`~~ | 8 | 4 | 0 | **已完成（B4，2026-12-12）**：薄壁模式按规范改写表面 BSDF（`mix(specular_btdf, scatter_bsdf, scatterStrength)`，前/后向按 `g` 分能量）；体积模式**不新增 pass**，用薄壁近似 + 光学深度权重 `1-exp(-thickness/σ_t)`。4 个模型（`ScatterTest` / `ScatterPlant` / `ScatteringSkull` / `ScatterAnemone`）的透光观感随之生效，详见 §A-9 | `pbr_extras.rs` + `gltf_material_ext_tex.rs` + `shader_variants_inject.rs` |
@@ -361,7 +361,7 @@ glTF 里没有「这盏灯要不要投影」的信息，替作者打开只会凭
 | ~~`KHR_meshopt_compression`~~ | 4 | 3 | 3 | **已完成（B7 前半，2026-12-12）**：`gltf::Gltf::open` 之前把压缩 bufferView 解压回 fallback（虚拟 uri，不落盘），三种 mode + 四种滤镜全通；5 个原本加载失败的变体全部出图，详见 §A-13。**注意规范名就只有 `KHR_` 与 `EXT_` 两种前缀、语义相同** | `gltf_meshopt.rs` + `meshopt_vertex.rs` + `meshopt_index.rs` |
 | ~~`EXT_meshopt_compression`~~ | 2 | 2 | 2 | **已完成（同 §A-13，两种前缀共用一条代码路径）**（`BrainStem` / `DragonAttenuation` 各有一个 `glTF-Meshopt-EXT/` 变体） | 同上 |
 | ~~`KHR_texture_basisu`~~ | 7 | 6 | 6 | **已完成（B7 后半，2026-12-12）**：`gltf_ktx2` 按**魔数**分流（内嵌 bufferView 与外部 `.ktx2` 同一分支），纯 Rust 的 `basisu` 把 KTX2 转成 RGBA8（UASTC 与 ETC1S 都能解），5 个变体从「贴图全缺」变成贴图正确，详见 §A-14 | `gltf_ktx2.rs` + `basisu`（纯 Rust，MSRV 1.73） |
-| ~~`KHR_gaussian_splatting`~~ | **0** | **0** | 0 | **导入（B8-a）、渲染（B8-b）、SH 1–3 阶与颜色空间（B8-c）全部完成（2026-12-12 / 12-13）**：样本内 153 个模型 `grep gaussian` **0 命中**，官方 Sample-Assets 目录也没有任何 splat 资产 —— 这是**唯一一个零样本**的扩展，R1 对「splat 画对了没有」完全不可用，验收换成「自建夹具 + 数值判据」（**15 个夹具 + 51 条判据**，其中 5 个 SH 方向的期望值由 Python 侧独立实现给出）；对「零迁移」R1 仍可用，收尾后已补全量实证（**418/418 逐字节一致**，见 `B8_gaussian_splatting_PLAN.md` §13）。`gltf_splat.rs` 从原始 JSON 读带前缀的属性下标（`gltf` crate 的 `Semantic` 枚举没有这些名字）+ 8 条校验；落点 `AssetExtensions::splats`，**默认空 → 零迁移由构造保证**。渲染侧 `r3e_core::splat` 做全部投影数学（`Σ = L·R·diag(s²)·Rᵀ·Lᵀ` → 透视雅可比 → 像素 2×2 逆协方差 → 3σ 半边），`splat.wgsl` 只做 quad + 高斯 + `w < exp(-4.5)` 丢弃 + 预乘合成，**quad 尺寸与丢弃阈值同源**；`splat_resolve.wgsl` 负责「先混合、后解码」。取数经 `MeshProvider::mesh_splats`（返回切片、默认 `&[]`，热路径零分配）。未做两条边界见方案 §12.6。详见 §A-15 / §A-16 | `gltf_splat.rs` + `scripts/gen_splat_fixtures.py` + `tests/gltf_splat_import.rs` + `splat.rs` / `splat.wgsl` + `tests/splat_pass.rs` |
+| ~~`KHR_gaussian_splatting`~~ | **0** | **0** | 0 | **导入（B8-a）、渲染（B8-b）、SH 1–3 阶与颜色空间（B8-c）全部完成（2026-12-12 / 12-13）**：样本内 153 个模型 `grep gaussian` **0 命中**，官方 Sample-Assets 目录也没有任何 splat 资产 —— 这是**唯一一个零样本**的扩展，R1 对「splat 画对了没有」完全不可用，验收换成「自建夹具 + 数值判据」（**15 个夹具 + 54 条判据**，其中 5 个 SH 方向的期望值由 Python 侧独立实现给出）；对「零迁移」R1 仍可用，收尾后已补全量实证（**418/418 逐字节一致**，见 `B8_gaussian_splatting_PLAN.md` §13）。`gltf_splat.rs` 从原始 JSON 读带前缀的属性下标（`gltf` crate 的 `Semantic` 枚举没有这些名字）+ 8 条校验；落点 `AssetExtensions::splats`，**默认空 → 零迁移由构造保证**。渲染侧 `r3e_core::splat` 做全部投影数学（`Σ = L·R·diag(s²)·Rᵀ·Lᵀ` → 透视雅可比 → 像素 2×2 逆协方差 → 3σ 半边），`splat.wgsl` 只做 quad + 高斯 + `w < exp(-4.5)` 丢弃 + 预乘合成，**quad 尺寸与丢弃阈值同源**；`splat_resolve.wgsl` 负责「先混合、后解码」。取数经 `MeshProvider::mesh_splats`（返回切片、默认 `&[]`，热路径零分配）。**B8 已无剩余边界**（§12.6 清空：跨组顺序见 12.3、独立色调映射见 12.7），方案可归档。详见 §A-15 / §A-16 | `gltf_splat.rs` + `scripts/gen_splat_fixtures.py` + `tests/gltf_splat_import.rs` + `splat.rs` / `splat.wgsl` + `tests/splat_pass.rs` |
 | `EXT_lights_image_based` | 1 | 1 | 0 | 环境探针（`EnvironmentTest/glTF-IBL`）自带的 IBL 立方体贴图不读，只用引擎自己的环境贴图 | 全仓 0 命中（旧版本完全漏列此扩展） |
 | `KHR_xmp_json_ld` / `KHR_xmp` | 4 / 2 | 2 / 1 | 0 | 元数据，仅影响资产信息展示 | 全仓 0 命中 |
 | ~~`KHR_mesh_quantization`~~ | 10 | 7 | 7 | **已完成（批 0）**：POSITION/TEXCOORD/JOINTS/WEIGHTS/morph 全部 raw 解码，见 §C | `gltf_quantization.rs` |
@@ -1352,8 +1352,8 @@ glTF 的相机节点没有几何、不参与着色，它就是「作者摆出来
 
 ### 未做
 
-- **脚本 / UI 入口**：`Scene::select_material_variant` 已经可用，但没有对应的 rhai 命令，
-  也没有编辑器面板 —— 本轮只保证「渲染侧能换」，不碰脚本层；
+- ~~**脚本 / UI 入口**~~：**脚本层已接（2026-12-13，§A-17.2）** —— 5 个 rhai 函数，
+  名字 / 序号两种选择方式都保留「失败不改选择」的语义。**UI 面板仍未做**；
 - **每实例变体**：如上，材质键在网格上，要支持得把材质键下移到实例缓冲（`InstanceRaw` 已有
   材质索引位？没有——那是一次真正的结构改动）；
 - **变体 + 材质动画的组合**：`KHR_animation_pointer` 的材质侧轨道按 `(资产, 材质下标)` 绑定，
@@ -1499,10 +1499,10 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 |---|---|---|---|
 | `alphaMode: BLEND` | 水面、玻璃、半透片 | ✅（P0） | `MaterialData.alpha_blend` → `MeshCache::mesh_declares_blend` → 半透明段；贴图 alpha 已由 `surface_alpha` 覆盖 |
 | `cameras` | 16 个模型（32 个变体） | ✅ 导入 + 登记 + 两种投影都能启用（B6 后半 / 2026-12-13 补正交） | `gltf_cameras.rs` 按 `nodes[].camera` 展开定义表 → `CameraAsset`（透视 / 正交双形态）；`asset_cameras.rs` 登记进 `Scene::asset_cameras`，**默认不改渲染相机**，启用要显式 `Scene::apply_asset_camera(name)`。正交按 `Projection::Orthographic{xmag,ymag}` 原样落地，不做 `yfov` 换算。详见 §A-11 |
-| `KHR_materials_variants` | 22 变体 / **7 模型** | ✅ 导入 + 登记 + 显式切换（B6 收尾） | 名字表 `AssetEntry::material_variants`，分段表 `MaterialPart::variant_materials`（长度恒等于变体数）；运行期 `Scene::material_variants` → 渲染侧 `GpuPart::material_for(selection)` 每帧查表，**不重建网格 / 不重建材质缓存**。默认不选，7 个资产的 R1 记录与改动前逐字相等。详见 §A-12 |
+| `KHR_materials_variants` | 22 变体 / **7 模型** | ✅ 导入 + 登记 + 显式切换 + **脚本入口（2026-12-13）** | 名字表 `AssetEntry::material_variants`，分段表 `MaterialPart::variant_materials`（长度恒等于变体数）；运行期 `Scene::material_variants` → 渲染侧 `GpuPart::material_for(selection)` 每帧查表，**不重建网格 / 不重建材质缓存**。脚本层 5 个函数（`material_variants` / `select_material_variant{,_index}` / `clear_material_variant` / `selected_material_variant`），路径走 `AssetId::from_path` 归一化。默认不选，7 个资产的 R1 记录与改动前逐字相等。详见 §A-12 / §A-17.2 |
 | `EXT/KHR_meshopt_compression` | 5 个变体 / **3 模型** | ✅（B7 前半，2026-12-12） | 解压在 `gltf::Gltf::open` **之前**完成：压缩 bufferView 按声明偏移填回 fallback 缓冲、补虚拟 uri `r3e-meshopt:<下标>`，下游读取点一行不改。三种 mode 三个解码器（`ATTRIBUTES` 自写 v0+v1、`TRIANGLES` 用 `meshopt-rs`、`INDICES` 自写序列解码），四种滤镜（`QUATERNION` 与 `COLOR` 自写——`meshopt-rs` 的 QUATERNION 按无符号读分量，`w` 会恒为 0）。`MeshoptCubeTest` 的 60+ 个视图与官方 fallback **逐字节相等**。详见 §A-13 |
 | `KHR_texture_basisu` | 7 变体 / **6 模型** | ✅（B7 后半，2026-12-12） | `gltf_ktx2::is_ktx2` 按魔数分流，`basisu` 纯 Rust 转码到 RGBA8（UASTC + Zstd 与 ETC1S + BasisLZ 都能解）。只取 level 0、不做 gamma 变换、失败降级成空槽；`basis-universal*` / `ktx2-rw` 都是 C++ 绑定，`ktx2` 只有容器没有转码，所以依赖面只剩 `basisu` 一个。详见 §A-14 |
-| `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ✅ **108 / 108 全覆盖**（B5 后半 + B6 前半） | 每个变体 **108 条 pointer 通道**，构成与实测（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/{offset,rotation,scale}` **105 条 ✅**（B5 后半）：`gltf_uv_anim.rs` 按路径里的贴图名映射到 `UV_SLOT_*`，`AnimationPointerUVs` 103 条收敛成 **99 条逐槽轨道 / 19 个槽位**，`PotOfCoalsAnimationPointer` 2 条各转各的（法线 / 厚度）<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ✅**（B6 前半）：`gltf_visibility_anim.rs` 按 `/nodes/N` 寻址，布尔 accessor（`UNSIGNED_BYTE`）按 `!= 0` 判定，`Scene::visibility_anims` 逐帧 STEP 写回节点 / 灯的强度基线 |
+| `KHR_animation_pointer` 覆盖度 | 10 变体 / **5 模型** | ✅ **108 / 108 全覆盖**（B5 后半 + B6 前半） | 每个变体 **108 条 pointer 通道**，构成与实测（`AnimationPointerUVs` 103 + `AnimatedColorsCube` 1 + `PotOfCoalsAnimationPointer` 2 + `CubeVisibility` 1 + `LightVisibility` 1）：<br>· `baseColorFactor` **1 条 ✅**（`gltf_color_anim.rs:85`）<br>· `/…/KHR_texture_transform/{offset,rotation,scale}` **105 条 ✅**（B5 后半）：`gltf_uv_anim.rs` 按路径里的贴图名映射到 `UV_SLOT_*`，`AnimationPointerUVs` 103 条收敛成 **99 条逐槽轨道 / 19 个槽位**，`PotOfCoalsAnimationPointer` 2 条各转各的（法线 / 厚度）<br>· `/nodes/N/extensions/KHR_node_visibility/visible` **2 条 ✅**（B6 前半）：`gltf_visibility_anim.rs` 按 `/nodes/N` 寻址，布尔 accessor（`UNSIGNED_BYTE`）按 `!= 0` 判定，`Scene::visibility_anims` 逐帧 STEP 写回节点 / 灯的强度基线<br>· `/extensions/KHR_lights_punctual/lights/N/intensity` **样本内 0 条**，**已接（2026-12-13，样本外）**：见下方「灯强度动画」 |
 | 动画 `CUBICSPLINE` | 1 个模型（`InterpolationTest`） | ✅（B5，2026-12-12） | 切线只活在导入层：每个采样点 3 个值按 `(in, 顶点, out)` 切分，Hermite 求值（`m` 单位是「值/秒」，乘区间长度），四元数逐分量求值后归一化。`AnimKey` 装不下切线，所以**在原始区间内部加密**（每段 3 个内点，5 帧 → 17 帧），加密点同时进合并时间轴。详见 §A-10 |
 | 动画 `STEP` | 3 个模型（`CubeVisibility` / `InterpolationTest` / `LightVisibility`） | ✅（B5 + B6 前半） | `AnimTrack.step` + `sample` 分支，区间**左闭右开**（写成闭区间会让整条轨道晚一帧跳变）；`InterpolationTest` 的 Step 片段已按参考语义出图。`CubeVisibility` / `LightVisibility` 的 STEP 走 `KHR_node_visibility` 的 pointer 通道，B6 前半接完（见 §A-3） |
 | `sparse` accessor | 1 个模型 | ⚠ | 实测 `SimpleSparseAccessor` 可导入（走 gltf crate reader）；但量化/JSON 回退等**自建 raw 读取路径不覆盖 sparse**，未做等价性验证 |
@@ -1510,7 +1510,7 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 | skinning | 8 个模型 | ✅ | `shader.wgsl` `u_joints` |
 | `EXT_mesh_gpu_instancing` | 2 变体 / **1 模型**（`SimpleInstancing`） | ✅ | `gltf_instancing.rs`（阶段 C3），旧路线图标 ◐ 已过时 |
 | `EXT_texture_webp` | 5 变体 / **4 模型** | ✅ | `gltf_strict_repair.rs:117` 提升 source + `image` 开 webp |
-| `KHR_gaussian_splatting` | **0 资产**（样本内一个都没有） | ✅ **B8-a / B8-b / B8-c 全部完成（2026-12-12 / 12-13）** | 唯一零样本项：153 个模型 `grep gaussian` 0 命中，官方 Sample-Assets 目录也没有 splat。`gltf_splat.rs`（628 行）从原始 JSON 读带前缀属性 + 8 条校验（kernel / projection / sorting / colorSpace / SH 阶数 / mode / 负 scale / opacity 越界 / 非单位四元数），产出 `AssetExtensions::splats`（默认空）。渲染侧是**独立 splat pass**（实例化 quad + 片元高斯 + 3σ 截断 + 预乘前向合成，`LoadOp::Load` 写 HDR、无深度附件），投影与 SH 求值全在 `r3e_core::splat` 的 CPU 侧，合成顺序按规范「先混合、后解码」（独立目标 + resolve）。判据 **51 条**（导入 11 + 核心 19 + 收集 7 + headless GPU 4 + 着色器/布局 10），夹具 15 个，见 §A-15 / §A-16 与 `B8_gaussian_splatting_PLAN.md` |
+| `KHR_gaussian_splatting` | **0 资产**（样本内一个都没有） | ✅ **B8-a / B8-b / B8-c 全部完成（2026-12-12 / 12-13）** | 唯一零样本项：153 个模型 `grep gaussian` 0 命中，官方 Sample-Assets 目录也没有 splat。`gltf_splat.rs`（628 行）从原始 JSON 读带前缀属性 + 8 条校验（kernel / projection / sorting / colorSpace / SH 阶数 / mode / 负 scale / opacity 越界 / 非单位四元数），产出 `AssetExtensions::splats`（默认空）。渲染侧是**独立 splat pass**（实例化 quad + 片元高斯 + 3σ 截断 + 预乘前向合成，`LoadOp::Load` 写 HDR、无深度附件），投影与 SH 求值全在 `r3e_core::splat` 的 CPU 侧，合成顺序按规范「先混合、后解码」（独立目标 + resolve）。判据 **54 条**（导入 11 + 核心 19 + 收集 9 + headless GPU 5 + 着色器/布局 10），夹具 15 个，见 §A-15 / §A-16 与 `B8_gaussian_splatting_PLAN.md` |
 
 ---
 
@@ -1522,7 +1522,7 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 |---|---|---|
 | ~~`KHR_lights_punctual`~~ | **已接（P1-C）**：导入层读扩展、运行时装配进自有方向光/点光系统 | 不再是错位项 |
 | ~~`KHR_texture_transform`~~ | **已接（P1-A）**：glTF 导入层逐贴图槽位读扩展，场景材质侧的 `uv_scale` / `uv_offset` / `uv_rotation`（`scene_material.rs:252-259`）仍只服务脚本 API | 不再是错位项 |
-| `KHR_materials_variants` | 本仓 `variants` 指地形 / patch 变体 | 材质变体扩展完全没接 |
+| ~~`KHR_materials_variants`~~ | 本仓 `variants` 指地形 / patch 变体（**已接：B6 收尾 + 2026-12-13 脚本入口**，见 §A-12 / §A-17.2） | 不再是错位项 |
 
 ---
 
@@ -1544,9 +1544,9 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 | ~~P2~~ | `COLOR_0` 顶点色 + `TEXCOORD_1` | **已完成（B3，2026-12-12）**：`Vertex` 72 → 96 字节、location 12/13、逐贴图 20 位位图，见 §A-8。`MultiUVTest` 从「每面都是镜像的警告文字」变成「彩面压绿色 glTF logo」 |
 | ~~P2~~ | `KHR_materials_scatter` | **已完成（B4，2026-12-12）**：薄壁模式按规范改表面 BSDF；体积模式用薄壁近似 + 光学深度权重，**不新增 pass**（零迁移由构造保证）。4 个模型，`ScatteringSkull` 从全黑变磨砂青玻璃，见 §A-9 |
 | ~~P2~~ | `KHR_node_visibility` | **已完成（B6 前半，2026-12-12）**：3 模型、2 required；静态部分沿父链折成有效值，动画部分按 pointer 的 `/nodes/N/…/visible` 逐帧 STEP 写回，灯用「强度 0 / 基线」表达不亮。与 `STEP` 插值一起做的，见 §A-3 |
-| ~~P2~~ | `KHR_materials_variants` | **已完成（B6 收尾，2026-12-12）**：导入期读变体名表 + 每个分段的映射，运行期按名字/序号显式切换，**不重建网格 / 不重建材质**；默认不选，7 个资产 R1 与改动前逐字相等，见 §A-12 |
+| ~~P2~~ | `KHR_materials_variants` | **已完成（B6 收尾，2026-12-12）**：导入期读变体名表 + 每个分段的映射，运行期按名字/序号显式切换，**不重建网格 / 不重建材质**；默认不选，7 个资产 R1 与改动前逐字相等。**脚本入口 2026-12-13 补齐**（5 个 rhai 函数，见 §A-17.2），见 §A-12 |
 | ~~P4~~ | `KHR_gaussian_splatting` | **已完成 a/b/c（2026-12-12 / 12-13）**：样本内 **0 个资产**，所以它**对非 splat 产物一个像素都不影响** —— 收尾后的全量重冻得到 418 项、复跑 **418/418 逐字节一致**（方案 §13）。做它的理由是**换渲染范式**（点云光栅化 + 顺序相关合成），与补一个材质扩展不是一个量级。导入 + 渲染 + SH 1–3 阶 + 两种 `colorSpace` 全部落地（§A-15 / §A-16），验收靠自建夹具与跨实现对账而非 R1 |
-| P3 | `EXT_lights_image_based`、KTX2 的 GPU 直传与 mip 链 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半导入 + 登记；**正交相机的引擎侧 2026-12-13 已补**）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换，未接脚本层）、**`meshopt` 解压（B7 前半，三种 mode + 四种滤镜，5 个变体全部出图）**、**`basisu`/KTX2 解压（B7 后半，UASTC 与 ETC1S 都解，贴图不再缺失）** |
+| P3 | `EXT_lights_image_based`、KTX2 的 GPU 直传与 mip 链 | 用例少、已废弃，或属「压缩格式解码」这一整块工程（要引 Rust 的 ktx2 解码器）；注意 panic 兜底（P1）与「真正解压」是两件事，前者只是不崩。**已落地从本行移出**：`pbrSpecularGlossiness`（B2）、`CUBICSPLINE`（B5）、`cameras`（B6 后半导入 + 登记；**正交相机的引擎侧 2026-12-13 已补**）、`KHR_materials_variants`（B6 收尾，导入 + 登记 + 显式切换；**脚本层 2026-12-13 已接**）、**`meshopt` 解压（B7 前半，三种 mode + 四种滤镜，5 个变体全部出图）**、**`basisu`/KTX2 解压（B7 后半，UASTC 与 ETC1S 都解，贴图不再缺失）**、**灯强度动画（2026-12-13，样本外，§A-17.1）** |
 
 ---
 
@@ -1554,7 +1554,7 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 
 | 文档 | 建议 |
 |---|---|
-| `B8_gaussian_splatting_PLAN.md` | **活跃**：B8 的方案与实施记录（§1–§13）。B8 虽已收尾，但两条边界（`lin_rec709_display` 的独立色调映射、跨颜色空间的组间顺序）仍挂在此文，做完才能归档 |
+| `B8_gaussian_splatting_PLAN.md` | **可归档（2026-12-13）**：B8 的方案与实施记录（§1–§13）。§12.6 的两条边界（跨组顺序 → 切连续段、`lin_rec709_display` → 独立显示域）都已落地，结论已并入 §A-15 / §A-16 / §A-17 |
 | `全套glTF渲染对齐路线图.md` | **活跃**：B 系列的顺序与算法对照真源。B0–B8 已全部收尾，§5 收拢了「之后还剩什么」 |
 | `glTF-Sample-Renderer能力差距与路线图.md` | **已被本文取代**；其中 6 项状态过时（emissive_strength / iridescence / specular / mesh_quantization / webp / animation_pointer / EXT_mesh_gpu_instancing） |
 | `PotOfCoals_官方截图与Viewer渲染对比分析.md`、`锅口遮挡渲染核心_问题诊断与方案.md` | **部分闭环，暂不归档**：煤炭不可见已修（`0e62d3d`，资产材质的 transmission 也进半透明段）；但锅口仍黑 —— 折射采样的 snapshot 里该处本就没有煤炭几何，是绘制顺序问题；单面铜锅内壁的暗边也还在。两文记录的「后续待对齐项」仍然有效 |
@@ -1724,8 +1724,8 @@ if bytes.starts_with(b"\xABKTX 20\xBB\r\n\x1A\n") { gltf_ktx2::decode(bytes) } e
   因为 splat 是 display-referred、不走 PBR 光照也不进深度缓冲。
 - **同一 splat 资产在场景里放两份只画一份**：世界变换已在导入时烘进位置，
   渲染侧按 `MeshRef` 去重。要支持「摆放两次」得把烘进去的节点变换拆出来。
-- **跨颜色空间的组间顺序**：按 `colorSpace` 分组绘制（一张目标只能有一个空间语义），
-  组内严格远→近，**组间不保证**（见 §A-16）。
+- ~~**跨颜色空间的组间顺序**~~：**已收口（2026-12-13）**。改成「按全局远→近切连续段」，
+  段内同 `colorSpace`、段间按段序 over，靠 over 的结合律与「一次算完」等价（见 §A-16.6）。
 
 ### A-15.1 B8-c 补上的两件事（2026-12-13）
 
@@ -1807,9 +1807,134 @@ splat 目标（Rgba16Float，与视口同尺寸）
 
 ### 16.5 剩余边界
 
-- **`lin_rec709_display` 没有独立的色调映射**：规范只说最终 `C` "MUST be either clamped or
-  tonemapped in an implementation-specific manner"，我们共用主链路的 composite 曲线。
-  严格说 splat 是 display-referred、不该被场景曝光影响，这条留作后续。
-- **跨颜色空间的组间顺序不保证**：一张目标只有一个空间语义，只能分组画；
-  组内严格远→近。统计里 `SplatStats::color_groups > 1` 就是撞上了。
-- 其余边界见 §A-15「已知限制」。
+B8-c 当时留了两条，现在**都收口了**：
+
+- ~~**`lin_rec709_display` 没有独立的色调映射**~~：**已做（同日 A-1）** —— 显示域做成独立
+  图层，`composite` 画完之后再由 `splat_overlay.wgsl` over 到最终视图，曝光 / ACES /
+  泛光都不再影响 splat。代价（不参与泛光、在 FXAA 之后）与判据见方案 §12.7。
+- ~~**跨颜色空间的组间顺序不保证**~~：**已收口（同日）**，见 §A-16.6。
+
+仍在的三条口径边界（不与三角形交织、不吃雾 / 遮蔽 / 描边、同资产摆两份只画一份）见
+§A-15「已知限制」—— 它们是「换了渲染范式」的必然结果，不是欠账。
+
+### 16.6 跨 `colorSpace` 的组间顺序：切连续段（2026-12-13）
+
+§16.5 那条「组内严格远→近、组间不保证」是本批最后一条边界。它的来源是「一张渲染目标
+只能有一个空间语义」，所以只能按 `colorSpace` 归并成两组建模 —— 组内顺序对，**组间
+顺序是与深度无关的固定次序**。两个空间的 splat 深度交错时（Lin z=−4 / Srgb z=−2 / Lin z=0），
+第 0 段（Lin）里的远 splat 会盖住第 1 段（Srgb）里的近 splat。
+
+**解法不是「必须一次画完」，而是「段序必须等于全局深度序」**：把已经排好的全局
+远→近序列在**空间变化处**切开，得到 `Lin, Srgb, Lin` 这样的连续段；段内在声明空间里
+做预乘前向合成，段间按段序 over。预乘 Porter–Duff over 满足结合律
+
+```
+A over (B over C) = (A over B) over C
+```
+
+所以「切三段各画各的、段间 over」与「一次算完」是**同一个函数**，段内与段间两头都正确，
+且不增加任何 GPU 数学（还是那条 `src = One, dst = OneMinusSrcAlpha`）。AB A 这种
+高频交替只是多两段，不是多一套逻辑。
+
+| 项 | 做法 |
+|---|---|
+| 分组 | `collect_splats` 只在**空间变化处**开新段（`segments.last_mut()` 的空间比对），段内单调性由全局排序保住 |
+| 段序 | `encode` 里第一段 `Clear`、其余 `Load`，段序即全局远→近序 |
+| 上限 | `MAX_SPLAT_SEGMENTS = 64`（每段 2 个 render pass，交替越频繁线性膨胀） |
+| 降级 | 超限并回「每空间一段」，并进去的是全局序的后继子序列，段内仍单调 |
+| 可观测 | `SplatStats::cross_space: CrossSpaceOrder` 三态 `Single / Segmented / Grouped`；`segments` 字段给出真实段数 |
+| 语义修正 | `SplatStats::passes` 从「有 splat 就是 1」改成真实 pass 数 `segments * 2 + 1`（空表 0） |
+
+**判据 3 条**（B8 合计 51 → **54** 条）：
+
+| 层 | 条数 | 关键几条 |
+|---|---|---|
+| `r3e-render/tests/splat_collect.rs` | +2（5 → 7，另含 B8-c 的 2 条共 9） | `interleaved_color_spaces_become_three_segments`：Lin z=0 / Srgb z=−2 / Lin z=−4 切出三段、空间序列 `[Lin, Srgb, Lin]`、`cross_space == Segmented`；`too_many_segments_falls_back_to_grouping`：两团各 64 条交替深度 → 128 条归并成 2 段、`cross_space == Grouped`、各段内半边单调不减 |
+| `r3e-render/tests/splat_pass.rs` | +1（4 → 5） | `nearer_splat_wins_across_color_spaces`：三层 `Lin/Srgb/Lin` 各 α≈1 三段绘制，中心读数必须 ≈ `0.25`（最近的 Lin），并与「按空间归并」会得到的 `srgb_to_linear(0.2) ≈ 0.0331` 差 > 0.15；角上仍是清屏值 |
+
+> 判据特意选在**颜色差会被空间语义放大**的位置：`0.25` 与 `0.0331` 差了一个数量级，
+> 一旦有人把切段退回成归并，读数会立刻塌到后者。两个值都不是端点（1.0 / 0.0），
+> 不会像 sRGB 不动点那样两边算出同一个数。
+
+---
+
+## A-17. 样本外的两条收尾：灯强度动画 + 变体脚本入口（2026-12-13）
+
+这一节的两项都**不在样本里**（`grep` 结果为 0），所以 R1 的 418 项产物一个字节都不该动。
+它们的价值在于「表达力」而不是「出图对齐」：一条补齐 `KHR_animation_pointer` 的标量通道，
+另一条把已经能用的运行期能力推到脚本层。
+
+### 17.1 灯强度：`/extensions/KHR_lights_punctual/lights/N/intensity`
+
+此前灯只有「亮 / 灭」两态（`KHR_node_visibility/visible` 写回强度 0 或基线），
+「逐渐变亮 / 闪烁 / 脉冲」这类**标量曲线**表达不了。
+
+| 段 | 落点 | 内容 |
+|---|---|---|
+| 核心 | `r3e-core/src/intensity_anim.rs` | `IntensityKey{time, intensity}` + `IntensityTrack{light_index, step, keys}`；`sample(t)` 只认 STEP / 线性两种模式，首末钳制，**负值 `.max(0.0)`** |
+| 导入 | `r3e-asset/src/gltf_intensity_anim.rs` | `strip_prefix("/extensions/KHR_lights_punctual/lights/")` + `strip_suffix("/intensity")` 取 `N`；`BTreeMap<u32, IntensityTrack>` 汇总，单关键帧跳过 |
+| 资产 | `LightAsset::light_index` | 灯在 `lights[]` 里的**定义下标**，与 `node_index` 是两个坐标系（一盏定义可被多个节点引用） |
+| 运行期 | `asset_intensity_anim.rs` | 按 `light_index` 找出引用该定义的所有灯，拼 key `{路径}@{tag}#{name}`，**只在 `scene.lights` 里真有这个 key 时才登记**；`keys.is_empty()` 计入 `dangling` 并 warn |
+| 每帧 | `Scene::intensity_anims` | `IntensityAnimInstance{name, track, light_keys, time, speed, looping, playing}`，相位 / 播放走 `AnimDecl`（与颜色 / UV / 可见性同口径） |
+
+**四个决定**：
+
+1. **按「灯定义」寻址，不按节点**。pointer 的 `N` 是扩展根部 `lights[]` 的下标；一个定义
+   被多个节点引用是合法的（`LightVisibility` 就把一盏灯挂到三个节点上）。所以资产侧存
+   `light_index`，运行时再展开成「所有引用它的场景灯 key」—— 反过来按节点寻址会漏掉两个。
+2. **强度先算，可见性再乘**。两条 pointer 通道作用于同一盏灯时，可见的那一帧必须取
+   **本帧曲线值**而不是装配时的静态基线，否则每闪一次强度就跳回原值，曲线被打断：
+
+   ```rust
+   let base = intensity_writes.get(&key).copied().unwrap_or(inst.light_base);
+   light_writes.push((key, if visible { base } else { 0.0 }));
+   ```
+
+   顺序反了不是「差一点」，而是只能读到上一帧的曲线值（一帧延迟 + 回卷不连续）。
+3. **`CUBICSPLINE` 加密后走线性**。切线装不进 `IntensityKey`（一时刻一值），导入期按区间
+   Hermite 加密成密集关键帧（`CUBIC_SUBDIV = 4`，与 B5 节点动画同值），末帧补齐；
+   运行时不必认识 Hermite。判据钉住「首末仍严格等于顶点值、整条单调」，加密不许改轮廓。
+4. **负强度钳到 0**。负值在渲染里等于**反向着色**，比「暗」错误得多；钳在采样里而不是
+   导入里，是因为脚本也可能直接构造轨道。
+
+**判据 11 条**：
+
+| 层 | 条数 | 关键几条 |
+|---|---|---|
+| `r3e-core::intensity_anim`（单元） | 3 | STEP 取左侧、线性插值、负值钳 0 |
+| `r3e-core/tests/light_intensity_anim.rs` | 4 | 一条轨道驱动共享定义的两盏灯（0.5 s 处都是 3.0）、STEP 保持到下一关键帧（判据里 `looping = false`：循环是 `advance` 的语义不是采样的语义）、**可见性乘的是曲线值而不是静态基线**（静态 25.0 vs 曲线 0.8 / 3.6，顺序反了读数会跳到 25）、无轨道时灯不动 |
+| `r3e-asset/tests/gltf_light_intensity_anim.rs` | 4 | 线性轨道落对定义（`light_index == 0`、`sample(0.25) ≈ 1.25`）、STEP 保留、CUBICSPLINE 加密后仍是 9 帧且首末为顶点值、`/color` 不进强度轨道 |
+
+### 17.2 变体脚本入口：五个 rhai 函数
+
+§A-12 的「未做」第一条是「没有对应的 rhai 命令」。本轮补上，`Scene` 侧一行不改：
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `material_variants(path)` | `Array` | 名字表，顺序即导入顺序 |
+| `select_material_variant(path, name)` | `bool` | 名字找不到 → `false` 且**保持原选择** |
+| `select_material_variant_index(path, index)` | `bool` | 越界 → `false` 且不改选择 |
+| `clear_material_variant(path)` | `bool` | 已经是「未选」时返回 `false`（不是幂等成功） |
+| `selected_material_variant(path)` | `String` | 未选时为空串 |
+
+全部走 `AssetId::from_path` 归一化（小写、正斜杠、去 `./` 前缀），所以脚本写
+`Models/Shoe.gltf` 与 `models/shoe.gltf` 命中同一份表；空参数一律 `false` / 空串。
+
+**判据 4 条**（`variants_script_tests.rs`）：名字表顺序 + `./MODELS/...` 归一化命中 +
+未选读回空串 → 选中后 `selected_material_variant == Some(1)` 且名字回读 `"beach"`；
+未知名字不清空选择；越界不改选择、清除后回 `None`、再清返回 `false`；无变体资产读空表。
+
+**仍没做的**：
+
+- **编辑器 UI 面板**：只到脚本层，面板没做；
+- **每实例变体**：材质键在 `GpuPart` 上，作用域仍是整个资产（§A-12 坑 2）；
+- **变体 + 材质动画的组合**：换变体后 pointer 轨道不会跟着换材质下标（§A-12 未做第 3 条）。
+
+### 17.3 门禁与零迁移
+
+| 项 | 结果 |
+|---|---|
+| `doc-gate` 规则 2 | `register_intensity_anims` / `register_pointer_anims` 是 `pub(crate) fn` 且吃 `&mut Scene`，登记进 `xtask/doc_gate.json` 的 `rule2_exceptions`（后者注明「只转发，自身不写场景字段」） |
+| `doc-gate` 规则 7 | `r3e-script` 实测写点 152 → **156**（+3 真写点 +1 测试夹具），`M1_PLAN.md` 台账同步，合计 265 → **269** |
+| `lint-size` | `r3e-asset/src/lib.rs` / `asset_scene.rs` 都压到 **800** 行；`air_import.rs` 1237 → **1236**，`size_debt.json` 同步收紧 |
+| 零迁移 | 样本内既没有 splat 资产、也没有 `/intensity` 通道、也没有脚本切变体，418 项产物逐字节不变 |

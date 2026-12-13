@@ -86,6 +86,7 @@ fn synthetic_quadruped(path: &str) -> AssetEntry {
         color_animations: Vec::new(),
         uv_animations: Vec::new(),
         visibility_animations: Vec::new(),
+        intensity_animations: Vec::new(),
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),
@@ -386,6 +387,7 @@ fn visibility_tracks_bind_to_mesh_node_and_light_key() {
         position: [0.0, 1.0, 0.0],
         direction: [0.0, -1.0, 0.0],
         node_index: 5,
+        light_index: 0,
     }];
     asset.visibility_animations = vec![VisibilityTrack {
         node_index: 5,
@@ -424,6 +426,100 @@ fn visibility_tracks_bind_to_mesh_node_and_light_key() {
         inst.name.contains("node#5"),
         "实例名带节点下标：{}",
         inst.name
+    );
+}
+
+#[test]
+fn intensity_track_binds_to_every_lamp_that_shares_the_definition() {
+    // 一条强度轨道挂在**灯定义**上：同一个 `lights[0]` 被两个节点引用时，
+    // 场景里两盏灯必须一起被驱动（漏掉一个就是「三盏灯只有一盏在闪」）。
+    use r3e_asset::{LightAsset, LightAssetKind};
+    use r3e_core::intensity_anim::{IntensityKey, IntensityTrack};
+
+    let path = "models/lamp_intensity.gltf";
+    let mut asset = synthetic_quadruped(path);
+    asset.animations.clear();
+    asset.meshes.clear();
+    asset.nodes = vec![
+        NodeAsset {
+            index: 0,
+            name: "lampA".to_string(),
+            path: "lampA".to_string(),
+            parent: None,
+            position: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            mesh: None,
+            visible: true,
+        },
+        NodeAsset {
+            index: 1,
+            name: "lampB".to_string(),
+            path: "lampB".to_string(),
+            parent: None,
+            position: [1.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            mesh: None,
+            visible: true,
+        },
+    ];
+    let lamp = |name: &str, node: u32| LightAsset {
+        name: name.to_string(),
+        kind: LightAssetKind::Point,
+        color: [1.0; 3],
+        intensity: 10.0,
+        range: None,
+        inner_deg: 0.0,
+        outer_deg: 0.0,
+        position: [0.0, 1.0, 0.0],
+        direction: [0.0, -1.0, 0.0],
+        node_index: node,
+        light_index: 0, // 两盏灯引用**同一个**定义
+    };
+    asset.lights = vec![lamp("A_Point", 0), lamp("B_Point", 1)];
+    asset.intensity_animations = vec![IntensityTrack {
+        light_index: 0,
+        step: false,
+        keys: vec![
+            IntensityKey {
+                time: 0.0,
+                intensity: 0.0,
+            },
+            IntensityKey {
+                time: 1.0,
+                intensity: 4.0,
+            },
+        ],
+    }];
+
+    let mut library = AssetLibrary::new();
+    library.insert(asset);
+    let mut scene = Scene::new();
+    let mut out: Vec<NodeId> = Vec::new();
+    spawn_asset_nodes(&mut scene, &library, &[spec(path)], &mut out, false);
+
+    assert_eq!(scene.lights.len(), 2, "两个节点各一盏灯");
+    assert_eq!(scene.intensity_anims.len(), 1, "一条定义一个实例");
+    let inst = &scene.intensity_anims[0];
+    assert_eq!(
+        inst.light_keys.len(),
+        2,
+        "两盏灯都要被驱动：{:?}",
+        inst.light_keys
+    );
+    assert!(
+        inst.name.contains("lights#0"),
+        "实例名带灯定义下标：{}",
+        inst.name
+    );
+
+    // 推进半秒：两盏灯都应是曲线中点的 2.0（不是静态的 10.0）
+    scene.update_animations(0.5);
+    let intensities: Vec<f32> = scene.lights.iter().map(|l| l.intensity).collect();
+    assert!(
+        intensities.iter().all(|v| (v - 2.0).abs() < 1e-4),
+        "两盏灯都该被曲线驱动到 2.0：{intensities:?}"
     );
 }
 

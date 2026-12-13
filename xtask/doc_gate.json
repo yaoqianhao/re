@@ -139,6 +139,18 @@
       "needle": "pub(crate) fn register_visibility_anims(",
       "count": 1,
       "note": "节点可见性动画登记：写 Scene::visibility_anims 与灯强度基线（受控出口）"
+    },
+    {
+      "path": "crates/r3e-runtime/src/asset_intensity_anim.rs",
+      "needle": "pub(crate) fn register_intensity_anims(",
+      "count": 1,
+      "note": "灯强度动画登记：写 Scene::intensity_anims（受控出口）"
+    },
+    {
+      "path": "crates/r3e-runtime/src/asset_pointer_anims.rs",
+      "needle": "pub(crate) fn register_pointer_anims(",
+      "count": 1,
+      "note": "pointer 轨道注册编排：只转发到可见性 / 强度两个受控出口，自身不写场景字段"
     }
   ]
 }

@@ -218,15 +218,15 @@ pub(crate) fn spawn_asset_nodes(
         if variant_count > 0 {
             log::info!("资产 `{path_str}` 登记了 {variant_count} 个材质变体（默认不选）");
         }
-        // 可见性动画要在灯落地**之后**注册：灯的强度基线取装配后（已 sanitized）的值。
-        let default_decl = r3e_core::AnimDecl::default();
-        crate::asset_visibility_anim::register_visibility_anims(
+        // pointer 轨道（可见性 + 灯强度）等灯落地才注册：基线取装配后的强度、灯按 key 确认。
+        let decl = r3e_core::AnimDecl::default();
+        crate::asset_pointer_anims::register_pointer_anims(
             scene,
             entry,
             spec,
             &path_str,
             &mesh_nodes,
-            spec.anim.as_ref().unwrap_or(&default_decl),
+            spec.anim.as_ref().unwrap_or(&decl),
         );
 
         // 有节点树时建骨架（动画片段顺带登记）；纯静态资产不额外造节点

@@ -83,6 +83,8 @@ pub(crate) fn import_lights(
             position: position.to_array(),
             direction: direction.to_array(),
             node_index: index as u32,
+            // 灯**定义**的下标：`KHR_animation_pointer` 打的是 lights[]，不是节点
+            light_index: light.index() as u32,
         });
     }
     out

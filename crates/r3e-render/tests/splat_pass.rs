@@ -14,7 +14,7 @@ use r3e_core::splat::{
 };
 use r3e_core::{Camera, Quat, Vec3};
 use r3e_render::postfx::HDR_FORMAT;
-use r3e_render::splat::{SplatGroup, SplatPass};
+use r3e_render::splat::{SplatPass, SplatSegment};
 
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 160;
@@ -73,10 +73,10 @@ impl Frame {
 
 /// 清成透明黑 → 跑 splat pass（含 resolve）→ 读回。
 fn render(device: &wgpu::Device, queue: &wgpu::Queue, screens: &[SplatScreen]) -> Frame {
-    render_groups(
+    render_segments(
         device,
         queue,
-        &[SplatGroup {
+        &[SplatSegment {
             // 判据里的解析参考直接拿 `SplatScreen::color` 当「合成后的颜色」，
             // 所以这组必须是线性空间 —— 那样 resolve 只做一次恒等搬运。
             color_space: SplatColorSpace::LinRec709Display,
@@ -85,8 +85,8 @@ fn render(device: &wgpu::Device, queue: &wgpu::Queue, screens: &[SplatScreen]) -
     )
 }
 
-/// 同 [`render`]，但组与颜色空间由调用方给。
-fn render_groups(device: &wgpu::Device, queue: &wgpu::Queue, groups: &[SplatGroup]) -> Frame {
+/// 同 [`render`]，但分段与颜色空间由调用方给。
+fn render_segments(device: &wgpu::Device, queue: &wgpu::Queue, segments: &[SplatSegment]) -> Frame {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("splat-probe-target"),
         size: wgpu::Extent3d {
@@ -106,7 +106,7 @@ fn render_groups(device: &wgpu::Device, queue: &wgpu::Queue, groups: &[SplatGrou
     // overlay 的目标就是判据要读回的那张 HDR 纹理：生产环境传 `config.format`
     // （surface / 截图离屏），判据里没有 surface，用同一张 HDR 代替即可。
     let mut pass = SplatPass::new(device, HDR_FORMAT);
-    pass.prepare(device, queue, (WIDTH, HEIGHT), groups);
+    pass.prepare(device, queue, (WIDTH, HEIGHT), segments);
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("splat-probe"),
@@ -364,18 +364,18 @@ fn srgb_blends_before_decoding() {
     let total = a_far + a_near * (1.0 - a_far);
     let composed = acc / total;
 
-    let srgb = render_groups(
+    let srgb = render_segments(
         &device,
         &queue,
-        &[SplatGroup {
+        &[SplatSegment {
             color_space: SplatColorSpace::SrgbRec709Display,
             screens: vec![far, near],
         }],
     );
-    let lin = render_groups(
+    let lin = render_segments(
         &device,
         &queue,
-        &[SplatGroup {
+        &[SplatSegment {
             color_space: SplatColorSpace::LinRec709Display,
             screens: vec![far, near],
         }],
@@ -403,5 +403,61 @@ fn srgb_blends_before_decoding() {
     assert!(
         (srgb_read - acc).abs() > 0.1,
         "与错误实现的读数太接近，判据没有分辨力：{srgb_read} vs {acc}"
+    );
+}
+
+/// 跨 `colorSpace` 的顺序：近的 splat 必须盖住远的，**哪怕两者空间不同**。
+///
+/// 早先的实现按空间归并（Lin 一组、Srgb 一组），组间顺序与深度无关，于是
+/// 「Lin 近 / Srgb 中 / Lin 远」这种交错会画出：Lin 组整体先画 → Srgb 组后画 →
+/// 中间那层盖住了最近那层。现在按全局远→近序列切成**连续段**，段间 over 的顺序
+/// 就是深度顺序，三段（AB A）各段都正确。
+///
+/// 数值上：三层都是 α≈1（中心处），所以读数就是**最上那层的颜色**。
+/// 正确 → `0.25`（最近的 Lin）；按空间归并 → `srgb_to_linear(0.2) ≈ 0.0331`。
+#[test]
+fn nearer_splat_wins_across_color_spaces() {
+    let Some((device, queue)) = headless_device() else {
+        eprintln!("跳过：没有可用的 GPU adapter");
+        return;
+    };
+    let far_lin = screen_of(Vec3::new(0.0, 0.0, -4.0), 0.6, 1.0, [0.9; 3]);
+    let mid_srgb = screen_of(Vec3::new(0.0, 0.0, -2.0), 0.6, 1.0, [0.2; 3]);
+    let near_lin = screen_of(Vec3::ZERO, 0.6, 1.0, [0.25; 3]);
+
+    // 段的先后就是全局远→近顺序：Lin(远) → Srgb(中) → Lin(近)
+    let frame = render_segments(
+        &device,
+        &queue,
+        &[
+            SplatSegment {
+                color_space: SplatColorSpace::LinRec709Display,
+                screens: vec![far_lin],
+            },
+            SplatSegment {
+                color_space: SplatColorSpace::SrgbRec709Display,
+                screens: vec![mid_srgb],
+            },
+            SplatSegment {
+                color_space: SplatColorSpace::LinRec709Display,
+                screens: vec![near_lin],
+            },
+        ],
+    );
+    let center = frame.at(80, 80)[0];
+    assert!(
+        (center - 0.25).abs() < 0.02,
+        "最近的 Lin splat 必须盖住中间那层 Srgb：期望 0.25，实际 {center}"
+    );
+    // 分辨力：按空间归并时最近那层会被中间层盖住，读数落到解码后的 0.2
+    let grouped = srgb_to_linear(0.2);
+    assert!(
+        (center - grouped).abs() > 0.15,
+        "读数与「按空间归并」的结果太接近，判据没有分辨力：{center} vs {grouped}"
+    );
+    // 三段里只有一段是 sRGB，解码只该发生在那一段上：另两段是线性，不该被再解一次
+    assert!(
+        (frame.at(0, 0)[0] - 0.0).abs() < 1e-6,
+        "3σ 之外必须仍是清屏值，多于一段时也不该漏出尾巴"
     );
 }

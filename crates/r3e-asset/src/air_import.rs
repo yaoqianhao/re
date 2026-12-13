@@ -582,10 +582,8 @@ pub fn validate_doc(doc: &AirDoc) -> Result<(), AirLoadError> {
 // 转换：AIR → AssetEntry
 // ---------------------------------------------------------------------------
 
-/// 把已解析的 AIR 文档转成引擎的 [`AssetEntry`]。
-///
-/// `base_dir` 用于外部贴图（`data_base64` 缺失且 `source_path` 是相对路径）的回查找，
-/// 传 `None` 表示不碰文件系统。
+/// 把已解析的 AIR 文档转成引擎的 [`AssetEntry`]。`base_dir` 用于外部贴图
+/// （`data_base64` 缺失且 `source_path` 是相对路径）的回查找，`None` 表示不碰文件系统。
 pub fn to_asset_entry(
     doc: &AirDoc,
     id: AssetId,
@@ -625,6 +623,7 @@ pub fn to_asset_entry(
         color_animations: Vec::new(),
         uv_animations: Vec::new(),
         visibility_animations: Vec::new(),
+        intensity_animations: Vec::new(),
         soft_chains,
         colliders,
         garment_groups,

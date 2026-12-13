@@ -346,6 +346,10 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let uv_animations = import_uv_tracks(&document, &buffers, &materials);
     let visibility_animations =
         crate::gltf_visibility_anim::import_visibility_tracks(&document, &buffers);
+    // 灯强度动画（`KHR_animation_pointer` → `lights/*/intensity`）：按灯**定义**下标
+    // 建轨道，运行时再展开成「所有挂了这盏灯的节点」。
+    let intensity_animations =
+        crate::gltf_intensity_anim::import_intensity_tracks(&document, &buffers);
     Ok(AssetEntry {
         id,
         source_path: display,
@@ -361,6 +365,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         color_animations,
         uv_animations,
         visibility_animations,
+        intensity_animations,
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),

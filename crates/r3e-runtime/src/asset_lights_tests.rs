@@ -42,6 +42,7 @@ fn point(name: &str, pos: [f32; 3], intensity: f32) -> LightAsset {
         position: pos,
         direction: [0.0, -1.0, 0.0],
         node_index: 0,
+        light_index: 0,
     }
 }
 
@@ -81,6 +82,7 @@ fn entry(lights: Vec<LightAsset>) -> AssetEntry {
         color_animations: Vec::new(),
         uv_animations: Vec::new(),
         visibility_animations: Vec::new(),
+        intensity_animations: Vec::new(),
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),

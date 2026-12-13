@@ -371,6 +371,12 @@ pub struct LightAsset {
     pub direction: [f32; 3],
     /// 灯所在节点在 `AssetEntry::nodes` 里的下标。
     pub node_index: u32,
+    /// 这盏灯在 **`KHR_lights_punctual.lights[]`** 里的下标。
+    ///
+    /// 与 `node_index` 是两个坐标系：`KHR_animation_pointer` 指向的是灯**定义**
+    /// （`/extensions/KHR_lights_punctual/lights/N/intensity`），而场景里的灯是按节点
+    /// 展开的。强度动画靠这个字段把「定义」映射回「所有引用它的节点」。
+    pub light_index: u32,
 }
 
 /// `KHR_lights_punctual` 的三种灯型。
@@ -521,6 +527,10 @@ pub struct AssetEntry {
     /// `KHR_animation_pointer` → `KHR_node_visibility/visible` 的节点可见性轨道。
     /// 一条轨道驱动一个节点（`node_index` = glTF 节点下标）；布尔值、STEP 语义。
     pub visibility_animations: Vec<r3e_core::VisibilityTrack>,
+    /// `KHR_animation_pointer` → `KHR_lights_punctual/lights/N/intensity` 的灯强度轨道。
+    /// 一条轨道驱动**一个灯定义**（`light_index`，不是节点下标）：所有引用该定义的
+    /// 节点上的灯一起变。为空表示资产没有强度动画。
+    pub intensity_animations: Vec<r3e_core::intensity_anim::IntensityTrack>,
     /// AIR v2：morph 权重动画（与节点 TRS 分开）。
     pub morph_animations: Vec<r3e_core::MorphClip>,
     /// AIR v2：软链（发束 / 裙摆 / 衣摆）。

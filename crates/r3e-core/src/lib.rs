@@ -23,6 +23,7 @@ pub mod frustum;
 pub mod glyph_atlas;
 pub mod host;
 pub mod input;
+pub mod intensity_anim;
 pub mod interactivity;
 pub mod light;
 pub mod material;

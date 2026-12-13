@@ -39,6 +39,7 @@ pub(crate) mod gltf_ext_json;
 pub(crate) mod gltf_f64;
 pub mod gltf_import;
 pub(crate) mod gltf_instancing;
+pub(crate) mod gltf_intensity_anim;
 pub(crate) mod gltf_interaction;
 pub(crate) mod gltf_ktx2;
 pub(crate) mod gltf_lights;
@@ -264,7 +265,6 @@ impl AssetLibrary {
         Ok(render_dump(entry))
     }
 }
-
 impl r3e_core::mesh::MeshProvider for AssetLibrary {
     fn mesh_data(&self, key: MeshRef) -> Option<MeshData> {
         AssetLibrary::mesh_data(self, key)
@@ -547,6 +547,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         color_animations: Vec::new(),
         uv_animations: Vec::new(),
         visibility_animations: Vec::new(),
+        intensity_animations: Vec::new(),
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),

@@ -5,7 +5,7 @@
 
 use r3e_core::splat::{SplatCloud, SplatColorSpace, SplatScreen, SPLAT_SH_TOTAL};
 use r3e_core::{AssetId, Camera, MeshData, MeshProvider, MeshRef, ObjectDesc, Scene, Vec3};
-use r3e_render::splat::{collect_splats, SplatBatch};
+use r3e_render::splat::{collect_splats, CrossSpaceOrder, SplatBatch, MAX_SPLAT_SEGMENTS};
 
 /// 只提供 splat 的假 provider：splat 的取数通道与网格同构，
 /// 所以这里只实现用得上的两个方法。
@@ -40,17 +40,17 @@ fn camera() -> Camera {
     }
 }
 
-/// 判据里的场景只有一种 `colorSpace`，所以直接取那一组。
+/// 判据里的场景只有一种 `colorSpace`，所以只有一段，直接取它。
 fn screens(batch: &SplatBatch) -> &[SplatScreen] {
     assert!(
-        batch.groups.len() <= 1,
-        "这个场景不该有 {} 组颜色空间",
-        batch.groups.len()
+        batch.segments.len() <= 1,
+        "这个场景不该有 {} 段",
+        batch.segments.len()
     );
     batch
-        .groups
+        .segments
         .first()
-        .map(|group| group.screens.as_slice())
+        .map(|segment| segment.screens.as_slice())
         .unwrap_or(&[])
 }
 
@@ -256,14 +256,105 @@ fn mixed_color_spaces_split_into_groups() {
         (800, 800),
     );
     assert_eq!(batch.len(), 2);
-    assert_eq!(batch.groups.len(), 2, "两种空间必须是两组");
-    // 组的先后跟着「谁先被排到」走（远的那团先建组），所以只断言两种空间都在
-    assert!(batch
-        .groups
-        .iter()
-        .any(|g| g.color_space == SplatColorSpace::LinRec709Display));
-    assert!(batch
-        .groups
-        .iter()
-        .any(|g| g.color_space == SplatColorSpace::SrgbRec709Display));
+    assert_eq!(batch.segments.len(), 2, "两种空间必须是两段");
+    assert_eq!(batch.color_spaces(), 2);
+    // 段的先后**就是**全局远→近顺序：srgb 在 z=-1（更远）先画
+    assert_eq!(
+        batch.segments[0].color_space,
+        SplatColorSpace::SrgbRec709Display,
+        "远的段必须先画"
+    );
+    assert_eq!(
+        batch.segments[1].color_space,
+        SplatColorSpace::LinRec709Display
+    );
+    assert_eq!(batch.cross_space, CrossSpaceOrder::Segmented);
+}
+
+/// 两种空间在深度上**交错**时必须切成三段（AB A），而不是并成两段。
+///
+/// 这正是「跨颜色空间顺序」的要害：并成两段后组间顺序与深度无关，中间那层
+/// 会盖住最近那层；切成连续段后段的先后等于全局顺序，段间 over 因此正确
+/// （over 满足结合律，见 `splat` 模块注释）。像素侧的对照在
+/// `splat_pass.rs::nearer_splat_wins_across_color_spaces`。
+#[test]
+fn interleaved_color_spaces_become_three_segments() {
+    let (scene, _) = scene_with_splat();
+    // Lin 在 z=0（近）与 z=-4（远），Srgb 夹在中间 z=-2
+    let mut lin = cloud(&[[0.0, 0.0, 0.0], [0.0, 0.0, -4.0]]);
+    lin.color_space = SplatColorSpace::LinRec709Display;
+    let mut srgb = cloud(&[[0.0, 0.0, -2.0]]);
+    srgb.color_space = SplatColorSpace::SrgbRec709Display;
+    let batch = collect_splats(
+        &scene,
+        &FakeProvider {
+            clouds: vec![lin, srgb],
+        },
+        &camera(),
+        (800, 800),
+    );
+    assert_eq!(batch.len(), 3);
+    assert_eq!(batch.segments.len(), 3, "交错必须切成三段");
+    let spaces: Vec<SplatColorSpace> = batch.segments.iter().map(|s| s.color_space).collect();
+    assert_eq!(
+        spaces,
+        vec![
+            SplatColorSpace::LinRec709Display,  // z=-4（最远）
+            SplatColorSpace::SrgbRec709Display, // z=-2
+            SplatColorSpace::LinRec709Display,  // z=0（最近）
+        ],
+        "段的先后必须等于全局远→近顺序"
+    );
+    // 段内仍是远→近：同缩放下 3σ 半边与距离成反比
+    assert!(batch.segments[0].screens[0].half_extent < batch.segments[2].screens[0].half_extent);
+    assert_eq!(batch.cross_space, CrossSpaceOrder::Segmented);
+    assert_eq!(batch.color_spaces(), 2, "三段只对应两种空间");
+}
+
+/// 段数超限时退回「按空间归并」，并把状态标成 `Grouped`。
+///
+/// 段数无上限的后果是 pass 数跟着 splat 条数涨（每段两个 pass）：两团完全重叠的
+/// splat 会让段数线性膨胀。超限时宁可退回「组内正确、组间不保证」，但**必须**
+/// 在 stats 里说出来 —— 沉默的近似比明确的降级更难查。
+#[test]
+fn too_many_segments_falls_back_to_grouping() {
+    let (scene, _) = scene_with_splat();
+    // 深度交替：Lin 在奇数层、Srgb 在偶数层 → 全局排序后逐条交替
+    let depth = |i: usize| -(i as f32) * 0.1;
+    let mut lin = cloud(
+        &(0..MAX_SPLAT_SEGMENTS)
+            .map(|i| [0.0, 0.0, depth(i * 2)])
+            .collect::<Vec<_>>(),
+    );
+    lin.color_space = SplatColorSpace::LinRec709Display;
+    let mut srgb = cloud(
+        &(0..MAX_SPLAT_SEGMENTS)
+            .map(|i| [0.0, 0.0, depth(i * 2 + 1)])
+            .collect::<Vec<_>>(),
+    );
+    srgb.color_space = SplatColorSpace::SrgbRec709Display;
+    let batch = collect_splats(
+        &scene,
+        &FakeProvider {
+            clouds: vec![lin, srgb],
+        },
+        &camera(),
+        (800, 800),
+    );
+    assert_eq!(batch.len(), MAX_SPLAT_SEGMENTS * 2);
+    assert_eq!(
+        batch.segments.len(),
+        2,
+        "超限必须并回每空间一段（{} 段 > 上限）",
+        MAX_SPLAT_SEGMENTS * 2
+    );
+    assert_eq!(batch.cross_space, CrossSpaceOrder::Grouped);
+    // 合并不破坏段内单调：两段各自仍是从远到近（屏幕半边递增）
+    for segment in &batch.segments {
+        let extents: Vec<f32> = segment.screens.iter().map(|s| s.half_extent).collect();
+        assert!(
+            extents.windows(2).all(|w| w[0] <= w[1] + 1e-6),
+            "归并后段内必须仍是远→近：{extents:?}"
+        );
+    }
 }

@@ -620,6 +620,39 @@ pub struct VisibilityAnimInstance {
     pub playing: bool,
 }
 
+/// 一条被装配到场景里的灯强度动画（`KHR_animation_pointer` → `lights/*/intensity`）。
+///
+/// 与 [`VisibilityAnimInstance`] 的差别：这里驱动的是**强度值本身**，而不是
+/// 「亮 / 灭」这个二值；并且一条轨道对**多个**灯 key 生效 —— 一个灯定义可以被多个
+/// 节点引用，场景里因此有多盏灯共享同一份关键帧。
+#[derive(Debug, Clone)]
+pub struct IntensityAnimInstance {
+    pub name: String,
+    pub track: std::sync::Arc<crate::intensity_anim::IntensityTrack>,
+    /// 被驱动的场景灯 key 列表（引用同一灯定义的每个节点一个）。
+    pub light_keys: Vec<String>,
+    pub time: f32,
+    pub speed: f32,
+    pub looping: bool,
+    pub playing: bool,
+}
+
+impl IntensityAnimInstance {
+    pub fn advance(&mut self, dt: f32) {
+        if !self.playing {
+            return;
+        }
+        self.time += dt * self.speed;
+        let duration = self.track.duration().max(1e-4);
+        if self.looping {
+            self.time = self.time.rem_euclid(duration);
+        } else if self.time >= duration {
+            self.time = duration;
+            self.playing = false;
+        }
+    }
+}
+
 impl VisibilityAnimInstance {
     pub fn advance(&mut self, dt: f32) {
         if !self.playing {

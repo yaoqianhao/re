@@ -364,6 +364,11 @@ pub struct Scene {
     /// 节点可见性动画实例（KHR_animation_pointer → KHR_node_visibility/visible）。
     /// 逐帧采样写回 `Node::visible`（灯则写强度 0 / 基线）；不进场景文件 / state_hash。
     pub visibility_anims: Vec<crate::anim::VisibilityAnimInstance>,
+    /// 灯强度动画实例（`KHR_animation_pointer` → `lights/*/intensity`）。
+    ///
+    /// 与可见性轨道分开：那条只表达「亮 / 灭」，这条是标量强度曲线。两者作用于同一盏灯
+    /// 时，强度曲线先算、可见性再乘上「是否可见」—— 顺序写在 `apply_anims` 里。
+    pub intensity_anims: Vec<crate::anim::IntensityAnimInstance>,
     /// 资产自带的相机清单（`cameras` 核心规范，B6）。**只存数据，不自动接管**渲染相机：
     /// 相机节点没有几何，自动套用会改掉所有带相机资产的构图；启用走
     /// [`Scene::apply_asset_camera`]。运行期表，不进场景文件 / state_hash。
@@ -495,6 +500,7 @@ impl Scene {
             color_anims: Vec::new(),
             uv_anims: Vec::new(),
             visibility_anims: Vec::new(),
+            intensity_anims: Vec::new(),
             asset_cameras: Vec::new(),
             material_variants: std::collections::HashMap::new(),
             material_uv_overrides: std::collections::HashMap::new(),

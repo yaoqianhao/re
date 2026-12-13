@@ -4,10 +4,12 @@
 //! 与 `splat.rs` 的纯 CPU 收集逻辑没有共享状态；拆开两边都离 800 行门禁有余量。
 //!
 //! 四个必须记住的点：
-//! 1. splat 目标**每组清零一次**：`Load` 会把上一个颜色空间的结果带进来；
-//! 2. 显示域目标**本帧第一次写时清零**，其余组 `Load` 累加（组间顺序见方案 §12.3）；
+//! 1. splat 目标**每段清零一次**：`Load` 会把上一段的结果带进来（段间可能是不同
+//!    颜色空间，混在一起等于在两个空间里各解码一半）；
+//! 2. 显示域目标**本帧第一段清零**，其余段 `Load` 累加 —— 段的先后就是全局远→近
+//!    顺序，所以段间 over 的顺序天然正确（见 `splat.rs` 的结合律论证）；
 //! 3. resolve 用**动态偏移**区分两种颜色空间：`queue.write_buffer` 是全帧一次性的，
-//!    两组的 uniform 若共用一个偏移，后写的那份会覆盖先写的；
+//!    两段的 uniform 若共用一个偏移，后写的那份会覆盖先写的；
 //! 4. 最后的 over 发生在 composite **之后**（A-1）：splat 是显示域图层，
 //!    场景的 exposure / tonemap 不该乘到它头上（见 `splat_overlay.wgsl`）。
 
@@ -15,7 +17,7 @@ use bytemuck::{Pod, Zeroable};
 use r3e_core::splat::SplatColorSpace;
 use r3e_core::Scene;
 
-use crate::splat::{collect_splats, SplatGroup, SplatInstance, SplatStats};
+use crate::splat::{collect_splats, SplatInstance, SplatSegment, SplatStats};
 
 /// 视口 uniform（16 字节，`vec4` 对齐）。
 #[repr(C)]
@@ -53,7 +55,7 @@ const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     4 => Float32x3
 ];
 
-/// 一组要画的实例：颜色空间 + 在实例缓冲里的连续区间。
+/// 一段要画的实例：颜色空间 + 在实例缓冲里的连续区间。
 #[derive(Clone, Copy)]
 struct Run {
     space: SplatColorSpace,
@@ -376,10 +378,10 @@ impl SplatPass {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         size: (u32, u32),
-        groups: &[SplatGroup],
+        segments: &[SplatSegment],
     ) {
         self.runs.clear();
-        let total: usize = groups.iter().map(|g| g.screens.len()).sum();
+        let total: usize = segments.iter().map(|s| s.screens.len()).sum();
         if total == 0 {
             return;
         }
@@ -444,21 +446,21 @@ impl SplatPass {
             );
         }
         let mut instances: Vec<SplatInstance> = Vec::with_capacity(total);
-        for group in groups {
-            if group.screens.is_empty() {
+        for segment in segments {
+            if segment.screens.is_empty() {
                 continue;
             }
             self.runs.push(Run {
-                space: group.color_space,
+                space: segment.color_space,
                 start: instances.len() as u32,
-                count: group.screens.len() as u32,
+                count: segment.screens.len() as u32,
             });
-            instances.extend(group.screens.iter().map(SplatInstance::new));
+            instances.extend(segment.screens.iter().map(SplatInstance::new));
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
     }
 
-    /// 每组两个 pass：先在声明空间里合成（`target`），再解码进**显示域目标**
+    /// 每段两个 pass：先在声明空间里合成（`target`），再解码进**显示域目标**
     /// （`display`）；最后一步把显示域结果 over 到调用方给的视图上。
     ///
     /// 为什么不是「解码后直接 over 到场景 HDR」：那样 splat 会被 composite 的
@@ -472,7 +474,7 @@ impl SplatPass {
         let stride = std::mem::size_of::<SplatInstance>() as u64;
         for (index, run) in self.runs.iter().enumerate() {
             {
-                // 目标清零：本组只画自己的 splat。`Load` 会读到上一组的结果，
+                // 目标清零：本段只画自己的 splat。`Load` 会读到上一段的结果，
                 // 那等于把两个颜色空间混在同一张图上。
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("r3e-splat-draw"),
@@ -496,8 +498,9 @@ impl SplatPass {
                 pass.draw(0..6, 0..run.count);
             }
             {
-                // 显示域侧：第一组清零（本帧的图层从这里开始），后续组用 `Load`
-                // 把各自的结果 over 上去 —— 跨颜色空间的组间顺序仍不保证（见方案 §12.3）。
+                // 显示域侧：第一段清零（本帧的图层从这里开始），后续段用 `Load`
+                // 把各自的结果 over 上去 —— 段的先后就是全局远→近顺序，因此
+                // 跨颜色空间的顺序也正确（over 满足结合律，见 `splat.rs`）。
                 let load = if index == 0 {
                     wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
                 } else {
@@ -638,12 +641,16 @@ impl crate::renderer::Renderer {
             self.size,
         );
         let splats = batch.len() as u32;
+        let segments = batch.segments.len() as u32;
         self.splat_stats = SplatStats {
-            // pass 数只在真的上传了实例时才为 1，`encode` 端同口径
-            passes: u32::from(splats > 0),
+            // 真实的 render pass 数：每段两个（画 + resolve），最后一次叠加。
+            // 段数在 `MAX_SPLAT_SEGMENTS` 之下，所以这个数是有界的。
+            passes: if segments == 0 { 0 } else { segments * 2 + 1 },
             splats,
             clouds: batch.clouds,
-            color_groups: batch.groups.len() as u32,
+            segments,
+            color_groups: batch.color_spaces() as u32,
+            cross_space: batch.cross_space,
             sort: batch.sort,
         };
         if batch.is_empty() {
@@ -656,7 +663,7 @@ impl crate::renderer::Renderer {
             self.splat_pass = Some(SplatPass::new(&self.device, self.config.format));
         }
         if let Some(pass) = &mut self.splat_pass {
-            pass.prepare(&self.device, &self.queue, self.size, &batch.groups);
+            pass.prepare(&self.device, &self.queue, self.size, &batch.segments);
         }
     }
 
