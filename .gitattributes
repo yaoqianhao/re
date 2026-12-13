@@ -1,0 +1,28 @@
+# 换行符统一策略。
+#
+# 背景：Windows 上 `core.autocrlf=true` 会把 checkout 出来的文件写成 CRLF，而部分源码判据
+# 用 `include_str!` 抓源码里的多行锚点（字符串里含 `\n`）。同一个文件在 CRLF 工作副本上
+# 匹配失败，判据就会「无故变红」——2026-12-13 的 `uv_anim_contract` 就是这么红的。
+# 显式声明 eol=lf 之后，无论 autocrlf 怎么设，checkout 一律写 LF。
+*.rs    text eol=lf
+*.wgsl  text eol=lf
+*.rhai  text eol=lf
+*.sh    text eol=lf
+*.py    text eol=lf
+*.toml  text eol=lf
+*.md    text eol=lf
+*.json  text eol=lf
+*.yml   text eol=lf
+# Windows 原生命令脚本保持 CRLF（cmd.exe 对 LF 的 .bat 处理有历史坑）。
+*.ps1   text eol=crlf
+*.bat   text eol=crlf
+
+# 二进制：别让任何 text 规则碰到它们。
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ktx2  binary
+*.glb   binary
+*.bin   binary
+*.exe   binary
