@@ -120,6 +120,17 @@ impl VariantKey {
     pub(crate) const SCATTER_STRENGTH_TEX: u32 = 1 << 24;
     /// B4：`multiscatterColorTexture`（`.rgb` 乘颜色因子，sRGB 颜色图）。
     pub(crate) const MULTISCATTER_COLOR_TEX: u32 = 1 << 25;
+    /// B5：**逐贴图环绕模式的 fs 算法位**。由材质决定：任一已挂图的槽位
+    /// **显式声明**了与历史采样器不同的 `wrapS/wrapT`（见 `material_wrap`）。
+    /// 变体把每个采样点换成按槽选采样器的 `sample_wrap`，详见 `shader_variants_wrap.rs`。
+    pub(crate) const WRAP_TEX: u32 = 1 << 27;
+
+    /// B5：环绕模式变体的固定 binding —— 31 是 `u_wrap`（每槽 4 位模式号），
+    /// 32..=38 是七个补充采样器（`Repeat/Repeat` 与 `Clamp/Clamp` 复用既有的
+    /// binding 8 / 2，所以只需 3×3−2 = 7 个）。
+    pub(crate) const WRAP_UNIFORM_BINDING: u32 = 31;
+    pub(crate) const WRAP_FIRST_SAMPLER_BINDING: u32 = 32;
+    pub(crate) const WRAP_SAMPLER_COUNT: u32 = 7;
 
     /// B4：**散射的 fs 算法位**，判据是 `scatterStrengthFactor > 0`（与贴图无关）。
     ///
@@ -177,7 +188,7 @@ impl VariantKey {
 
     /// 全部位的掩码（27 bit）。只在测试里用来构造「全开」key，生产路径不需要。
     #[cfg(test)]
-    pub(crate) const ALL_BITS: u32 = 0x7ffffff;
+    pub(crate) const ALL_BITS: u32 = 0xfffffff;
 
     // 注：t_env_cube / t_env_cube_array 在 shader 里由 probe_meta.x 互斥选择，
     // 但两者都常驻声明。理论上可各裁一份腾 1 槽，但裁剪需同步改 probe_specular
@@ -319,6 +330,16 @@ impl VariantKey {
         }
     }
 
+    /// B5：追加「逐贴图环绕模式」这一位。与 [`Self::with_scatter_fs`] 同理：
+    /// 它的 binding 不属于 sampled texture，不参与预算收敛，故在收敛之后加。
+    pub(crate) fn with_wrap_fs(self, on: bool) -> Self {
+        if on {
+            Self(self.0 | Self::WRAP_TEX)
+        } else {
+            self
+        }
+    }
+
     pub(crate) fn bits(self) -> u32 {
         self.0
     }
@@ -339,12 +360,13 @@ impl VariantKey {
             || self.has(Self::VERTEX_COLOR_FS)
             || self.has(Self::TEXCOORD_1_FS)
             || self.has(Self::SCATTER_FS)
+            || self.has(Self::WRAP_TEX)
     }
 }
 
 impl fmt::Debug for VariantKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "VariantKey({:027b})", self.0)
+        write!(f, "VariantKey({:028b})", self.0)
     }
 }
 
@@ -372,7 +394,7 @@ pub(crate) fn generate_variant(key: VariantKey) -> String {
     src = remove_declarations_for_key(&src, key);
 
     // 2. 中性化所有被删纹理的采样调用（替换为同类型常量）。
-    src = neutralize_sampling_for_key(&src, key);
+    src = inject::neutralize_sampling(&src, key);
 
     // 3. 为三类新扩展贴图注入采样（transmission 已存在于主文件）。
     src = inject_ext_sampling(&src, key);
@@ -391,6 +413,11 @@ pub(crate) fn generate_variant(key: VariantKey) -> String {
     // 7. B3 顶点色：把实例色那一行改成「实例色 × 顶点色」。
     src = inject::vertex_color(&src, key);
 
+    // B5 逐贴图环绕模式：要在第 3 / 6 步之后（那两步注入的扩展贴图采样串也要
+    //    一起改写），但早于下一步 —— 后者按 `slot_uv(in.uv, …)` 的形状匹配，
+    //    改写后的 `sample_wrap(贴图, slot_uv(…), …)` 仍保留这个内层形状。
+    src = wrap::inject(&src, key);
+
     // 8. B3 第二套 UV：必须排在最后 —— 第 3 步注入的扩展贴图采样串
     //    （`slot_uv(in.uv, …)`）也要一起改成「逐槽选 UV 集」的版本。
     src = inject::texcoord1(&src, key);
@@ -400,6 +427,12 @@ pub(crate) fn generate_variant(key: VariantKey) -> String {
 
 #[path = "shader_variants_inject.rs"]
 mod inject;
+
+/// B5：逐贴图环绕模式的 binding 清单与源码注入（见该文件头）。
+#[path = "shader_variants_wrap.rs"]
+mod wrap;
+use wrap::{is_non_texture_binding, wrap_bindings};
+pub(crate) use wrap::{wrap_mode_ids, wrap_sampler_bindings};
 
 /// group1 可用的 sampled texture 上限。
 ///
@@ -467,14 +500,17 @@ pub(crate) fn material_bindings(key: VariantKey) -> Vec<u32> {
     //
     // 两个理由，第二个是硬约束：
     // 1. 这类变体的材质本来就没有扩展贴图可裁，裁掉基础贴图只会让
-    //    `neutralize_sampling_for_key` 把采样换成常量 —— 材质丢了贴图；
+    //    `inject::neutralize_sampling` 把采样换成常量 —— 材质丢了贴图；
     // 2. 它的 bind group 是按**主 layout**（0..=14）建的，这里若返回缩减集，
     //    管线 layout 与 bind group 就不兼容，draw 时直接校验失败。
     //
     // 返回主 layout 的形状（0..=14）恰好等于「不裁」，源码与主 pipeline 一致，
     // 只多出一段算法。
     if key.0 & VariantKey::TRIM_MASK == 0 {
-        return (0..=14).collect();
+        let mut b: Vec<u32> = (0..=14).collect();
+        // B5：环绕模式变体在这份主 layout 形状上再追加 31..=38（见 `wrap_bindings`）。
+        b.extend(wrap_bindings(key));
+        return b;
     }
     let mut b = vec![0, 1, 2, 6, 8, 9]; // 常驻
     if key.has(VariantKey::NORMAL_MAP) {
@@ -497,16 +533,18 @@ pub(crate) fn material_bindings(key: VariantKey) -> Vec<u32> {
             b.push(*binding);
         }
     }
+    b.extend(wrap_bindings(key));
     b.sort_unstable();
     b
 }
 
 /// 变体的 group1 sampled texture 数（= 保留 binding 中纹理类型的个数）。
-/// 采样器(2,8)与 uniform(0)不算。用于校验 ≤12（group3 固定占 4，总上限 16）。
+/// 采样器与 uniform 不算。用于校验 ≤12（group3 固定占 4，总上限 16）。
 pub(crate) fn sampled_texture_count(key: VariantKey) -> usize {
-    let b = material_bindings(key);
-    // 采样器 binding 2、8；uniform 0；其余都是纹理。
-    b.iter().filter(|&&x| x != 0 && x != 2 && x != 8).count()
+    material_bindings(key)
+        .into_iter()
+        .filter(|x| !is_non_texture_binding(*x))
+        .count()
 }
 
 /// 纹理声明 → 控制它的 VariantKey 位。
@@ -556,54 +594,6 @@ fn remove_declarations_for_key(src: &str, key: VariantKey) -> String {
         }
     }
     out.join("\n")
-}
-
-/// 中性化被删纹理的采样调用。每个纹理的采样表达式形态不同，逐一匹配。
-fn neutralize_sampling_for_key(src: &str, key: VariantKey) -> String {
-    let mut s = src.to_string();
-    // normal：视差高度采样（.a → 0.5）与法线采样（vec3 → 中性法线 0,0,1 经 *2-1）。
-    if !key.has(VariantKey::NORMAL_MAP) {
-        s = s.replace("textureSample(t_normal_map, s_uv, uv_tiled).a", "0.5");
-        s = s.replace(
-            "textureSample(t_normal_map, s_uv, uv_nm).xyz * 2.0 - 1.0",
-            "vec3<f32>(0.0, 0.0, 1.0)",
-        );
-    }
-    // roughness：packed 采样（vec4 → 中性 (1,1,1,1)，乘后不变）。
-    if !key.has(VariantKey::ROUGHNESS_MAP) {
-        s = s.replace(
-            "textureSample(t_roughness_map, s_uv, uv_mr)",
-            "vec4<f32>(1.0)",
-        );
-    }
-    // occlusion：.r → 1.0（不衰减）。
-    if !key.has(VariantKey::OCCLUSION_MAP) {
-        s = s.replace("textureSample(t_occlusion_map, s_uv, uv_ao).r", "1.0");
-    }
-    // emissive：etex vec4 → 全 0（不发光）。
-    if !key.has(VariantKey::EMISSIVE_MAP) {
-        s = s.replace(
-            "textureSample(t_emissive_map, s_uv, uv_em)",
-            "vec4<f32>(0.0)",
-        );
-    }
-    // planar：4 个 switch case 的采样 → vec3(0)。
-    if !key.has(VariantKey::PLANAR) {
-        for i in 0..4 {
-            s = s.replace(
-                &format!("textureSampleLevel(t_planar_{i}, s_base_color, uv, 0.0).rgb"),
-                "vec3<f32>(0.0)",
-            );
-        }
-    }
-    // transmission：既有采样 → 1.0（不调制）。
-    if !key.has(VariantKey::TRANSMISSION) {
-        s = s.replace(
-            "ext_tex_factor(u_material.ext_map_flags.x, t_ext_transmission, uv_trans)",
-            "1.0",
-        );
-    }
-    s
 }
 
 /// 为扩展贴图注入声明与采样片段（在主文件对应 factor 计算处）。

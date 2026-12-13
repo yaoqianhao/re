@@ -22,7 +22,7 @@ fn base_shader_text_untouched() {
 // ---- VariantKey（22-bit 完整变体）----
 
 #[test]
-fn variant_key_bit_layout_is_twenty_seven_bits() {
+fn variant_key_bit_layout_is_twenty_eight_bits() {
     assert_eq!(VariantKey::NORMAL_MAP, 1 << 15);
     assert_eq!(VariantKey::PLANAR, 1 << 19);
     // B1 / B2 / B3：算法位（漫透射、回反射、顶点色、第二套 UV）不占贴图槽，
@@ -36,6 +36,8 @@ fn variant_key_bit_layout_is_twenty_seven_bits() {
     assert_eq!(VariantKey::SCATTER_STRENGTH_TEX, 1 << 24);
     assert_eq!(VariantKey::MULTISCATTER_COLOR_TEX, 1 << 25);
     assert_eq!(VariantKey::SCATTER_FS, 1 << 26);
+    // B5：逐贴图环绕模式是算法位，排在散射之后。
+    assert_eq!(VariantKey::WRAP_TEX, 1 << 27);
     assert_eq!(
         VariantKey::EXT_MASK,
         0x7fff | (1 << 24) | (1 << 25),
@@ -47,6 +49,7 @@ fn variant_key_bit_layout_is_twenty_seven_bits() {
         VariantKey::VERTEX_COLOR_FS,
         VariantKey::TEXCOORD_1_FS,
         VariantKey::SCATTER_FS,
+        VariantKey::WRAP_TEX,
     ] {
         assert_eq!(
             VariantKey::EXT_MASK & fs_bit,
@@ -54,7 +57,7 @@ fn variant_key_bit_layout_is_twenty_seven_bits() {
             "算法位不在扩展贴图掩码里（否则会被当成贴图槽）"
         );
     }
-    assert_eq!(VariantKey::ALL_BITS, 0x7ffffff, "二十七位刚好占满");
+    assert_eq!(VariantKey::ALL_BITS, 0xfffffff, "二十八位刚好占满");
     // 扩展位与 EXT_SLOTS 一一对应，binding 号从 14 连续排。
     for (i, (bit, binding, _)) in EXT_SLOTS.iter().enumerate() {
         // 前 15 个位与下标一致；B4 的两项跳到 24/25（见 `VariantKey::EXT_BITS`）。
@@ -107,7 +110,7 @@ fn representative_keys() -> Vec<u32> {
     let mut out: Vec<u32> = Vec::new();
     out.push(0);
     // 单一位全扫（含 B1 漫透射 / B2 回反射 / B3 顶点色与第二套 UV / B4 散射的算法位）
-    for i in 0..27 {
+    for i in 0..28 {
         out.push(1 << i);
     }
     // 扩展位两两组合（14*13/2 = 91）
@@ -159,6 +162,12 @@ fn representative_keys() -> Vec<u32> {
     }
     // 散射 + 漫透射同挂（规范禁止，但坏资产可能同时写，不能崩）
     out.push(sc | VariantKey::DIFFUSE_TRANSMISSION_FS);
+    // B5：环绕模式与真实材质形态组合 —— 基础五图、每类扩展图、第二套 UV、散射图。
+    let wr = VariantKey::WRAP_TEX;
+    out.push(wr | 0x3c000);
+    out.push(wr | VariantKey::TEXCOORD_1_FS | 0x3c000);
+    out.push(wr | VariantKey::EXT_MASK | VariantKey::TRANSMISSION);
+    out.push(wr | VariantKey::SCATTER_FS | VariantKey::SCATTER_STRENGTH_TEX);
     // 全开
     out.push(VariantKey::ALL_BITS);
     out.sort_unstable();
@@ -578,4 +587,75 @@ fn vertex_color_and_texcoord1_appear_only_in_their_own_variants() {
     assert_eq!(material_bindings(vc), (0..=14).collect::<Vec<_>>());
     assert_eq!(material_bindings(tc), (0..=14).collect::<Vec<_>>());
     assert_eq!(material_bindings(both), (0..=14).collect::<Vec<_>>());
+}
+
+// ---- B5：逐贴图环绕模式 ----
+
+#[test]
+fn wrap_variant_rewrites_every_sampling_point_and_declares_its_bindings() {
+    let wr = VariantKey::WRAP_TEX;
+    // 基础五图 + 全部扩展图 + 散射图都挂上的最宽形态。
+    // 基础贴图位是 bit 15..=18（normal / roughness / occlusion / emissive）= 0x78000。
+    // 散射贴图只在带 SCATTER_FS 的变体里才有采样串（见 `inject::scatter`）。
+    let key = VariantKey(
+        wr | VariantKey::TEXCOORD_1_FS | VariantKey::EXT_MASK | VariantKey::SCATTER_FS | 0x78000,
+    );
+    let src = generate_variant(key);
+    assert!(src.contains("var<uniform> u_wrap: vec4<u32>;"));
+    for b in 32..=38 {
+        assert!(
+            src.contains(&format!("@binding({b})")),
+            "环绕模式变体必须声明 binding {b}"
+        );
+    }
+    // 每个采样点都改成了 sample_wrap，且模式号按各自的 UV 槽取。
+    for (tex, slot) in [
+        ("t_base_color", "UV_SLOT_BASE_COLOR"),
+        ("t_normal_map", "UV_SLOT_NORMAL"),
+        ("t_roughness_map", "UV_SLOT_METALLIC_ROUGHNESS"),
+        ("t_occlusion_map", "UV_SLOT_OCCLUSION"),
+        ("t_emissive_map", "UV_SLOT_EMISSIVE"),
+        ("t_ext_transmission", "UV_SLOT_TRANSMISSION"),
+        ("t_ext_clearcoat", "UV_SLOT_CLEARCOAT"),
+        (
+            "t_ext_iridescence_thickness",
+            "UV_SLOT_IRIDESCENCE_THICKNESS",
+        ),
+        ("t_ext_scatter_strength", "UV_SLOT_SCATTER_STRENGTH"),
+    ] {
+        assert!(
+            src.contains(&format!("wrap_id({slot}))")),
+            "`{tex}` 的采样点没有按 `{slot}` 取模式号"
+        );
+    }
+    assert!(
+        src.contains("sample_wrap(t_normal_map, uv_tiled, wrap_id(UV_SLOT_NORMAL)).a"),
+        "视差高度采样也要走逐槽采样"
+    );
+    // 第二套 UV 的改写仍然命中（它匹配的是内层 `slot_uv(in.uv, …)` 的形状）。
+    assert!(src.contains("sample_wrap(t_ext_clearcoat, slot_uv_pick(in.uv, in.uv1,"));
+    // 探针立方体与平面反射不是贴图槽，继续用固定采样器。
+    assert!(src.contains("textureSampleLevel(t_env_cube, s_base_color,"));
+    // 位不置时一个字都没有。
+    let off = generate_variant(VariantKey(VariantKey::EXT_MASK));
+    assert!(!off.contains("sample_wrap") && !off.contains("u_wrap"));
+}
+
+#[test]
+fn wrap_variant_adds_bindings_without_touching_texture_budget() {
+    let wr = VariantKey::WRAP_TEX;
+    // 只带环绕模式位：沿用主 layout 的形状（0..=14），再追加 31..=38。
+    let mut expect: Vec<u32> = (0..15).collect();
+    expect.extend(31..=38);
+    assert_eq!(material_bindings(VariantKey(wr)), expect);
+    assert!(VariantKey(wr).needs_variant(), "环绕模式必须走变体路径");
+    // 新增的九个 binding 都不是 sampled texture，预算口径不变。
+    for key in [VariantKey(wr), VariantKey(wr | VariantKey::PLANAR)] {
+        assert_eq!(
+            sampled_texture_count(key),
+            sampled_texture_count(VariantKey(key.0 & !wr)),
+            "环绕模式变体不应多占贴图预算"
+        );
+        assert!(sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET);
+    }
 }

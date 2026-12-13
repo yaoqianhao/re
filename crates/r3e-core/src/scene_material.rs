@@ -322,6 +322,7 @@ impl SceneMaterialDecl {
                 crate::uv_transform::UV_SLOT_COUNT],
             // 场景材质表只有一套 UV（JSON 里没有逐贴图 texCoord）。
             uv_set_mask: 0,
+            wrap_modes: [crate::texture_wrap::WRAP_UNDECLARED; crate::UV_SLOT_COUNT],
             metallic: self.metallic,
             roughness: self.roughness,
             base_color_texture: slot_handle(ids[0]),

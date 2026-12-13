@@ -327,3 +327,51 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
     debug_assert!(s.contains("sc_direct"), "散射直接光必须接进 lit");
     s
 }
+
+/// 中性化被删纹理的采样调用。每个纹理的采样表达式形态不同，逐一匹配。
+pub(super) fn neutralize_sampling(src: &str, key: VariantKey) -> String {
+    let mut s = src.to_string();
+    // normal：视差高度采样（.a → 0.5）与法线采样（vec3 → 中性法线 0,0,1 经 *2-1）。
+    if !key.has(VariantKey::NORMAL_MAP) {
+        s = s.replace("textureSample(t_normal_map, s_uv, uv_tiled).a", "0.5");
+        s = s.replace(
+            "textureSample(t_normal_map, s_uv, uv_nm).xyz * 2.0 - 1.0",
+            "vec3<f32>(0.0, 0.0, 1.0)",
+        );
+    }
+    // roughness：packed 采样（vec4 → 中性 (1,1,1,1)，乘后不变）。
+    if !key.has(VariantKey::ROUGHNESS_MAP) {
+        s = s.replace(
+            "textureSample(t_roughness_map, s_uv, uv_mr)",
+            "vec4<f32>(1.0)",
+        );
+    }
+    // occlusion：.r → 1.0（不衰减）。
+    if !key.has(VariantKey::OCCLUSION_MAP) {
+        s = s.replace("textureSample(t_occlusion_map, s_uv, uv_ao).r", "1.0");
+    }
+    // emissive：etex vec4 → 全 0（不发光）。
+    if !key.has(VariantKey::EMISSIVE_MAP) {
+        s = s.replace(
+            "textureSample(t_emissive_map, s_uv, uv_em)",
+            "vec4<f32>(0.0)",
+        );
+    }
+    // planar：4 个 switch case 的采样 → vec3(0)。
+    if !key.has(VariantKey::PLANAR) {
+        for i in 0..4 {
+            s = s.replace(
+                &format!("textureSampleLevel(t_planar_{i}, s_base_color, uv, 0.0).rgb"),
+                "vec3<f32>(0.0)",
+            );
+        }
+    }
+    // transmission：既有采样 → 1.0（不调制）。
+    if !key.has(VariantKey::TRANSMISSION) {
+        s = s.replace(
+            "ext_tex_factor(u_material.ext_map_flags.x, t_ext_transmission, uv_trans)",
+            "1.0",
+        );
+    }
+    s
+}

@@ -435,6 +435,12 @@ pub struct MaterialData {
     ///
     /// 为 0 表示全部用 `TEXCOORD_0` —— 也就是「没有这个功能」的旧资产。
     pub uv_set_mask: u32,
+    /// glTF 逐贴图槽位的环绕模式（`samplers[].wrapS/wrapT`），编码见
+    /// [`crate::texture_wrap`]。下标与 `slot_uv` 同为 `UV_SLOT_*`。
+    ///
+    /// 全 `WRAP_UNDECLARED`（= 旧资产与未写采样器的 glTF）时渲染层沿用历史采样器，
+    /// 逐像素一致；只有**显式声明且与历史采样器不同**的槽位才切到逐槽采样路径。
+    pub wrap_modes: crate::texture_wrap::WrapSlots,
     pub metallic: f32,
     pub roughness: f32,
     /// base color 贴图：`(资产, 该资产贴图表下标)`。
@@ -533,6 +539,7 @@ impl Default for MaterialData {
             slot_uv: [crate::uv_transform::UvTransform::IDENTITY;
                 crate::uv_transform::UV_SLOT_COUNT],
             uv_set_mask: 0,
+            wrap_modes: [crate::texture_wrap::WRAP_UNDECLARED; crate::uv_transform::UV_SLOT_COUNT],
             metallic: 0.0,
             roughness: 0.6,
             base_color_texture: None,

@@ -2045,7 +2045,87 @@ R1 `20261213-110346`（418 项）：**379 逐字节一致 / 6 容差内 / 33 超
 
 - **`clearcoatNormalTexture.scale`**：同一个字段在清漆层也有一份，样本内 **0 用例**，
   按「不为没有用例的字段扩张 uniform」的既有口径压后；
-- **逐贴图采样器**（`samplers[]` 的 wrap / filter）：见路线图 §5.1，是独立批次 ——
-  13 个模型声明非 `REPEAT`、18 个模型 filter 非缺省，改它要拆 `s_uv` 这一个
-  sampler 绑定（20+ 处采样点 + bind group 布局 + 贴图缓存键），
-  迁移面比本节两项加起来还大，混在一批会让「哪一项导致迁移」不可归因。
+- **逐贴图采样器的 filter**（`samplers[]` 的 `magFilter/minFilter`）：wrap 部分已在
+  §A-19 接完；filter 仍是独立批次 —— 18 个模型 filter 非缺省（其中 7 个把 mipmap 关掉了），
+  改它要换采样器对象与 mip 生成（贴图缓存键要带上 filter），不动 shader 文本。
+
+## A-19. 逐贴图采样器的环绕模式（2026-12-13）
+
+glTF 的 `wrapS` / `wrapT` 挂在 `textureInfo.sampler → samplers[i]` 上，是**逐贴图**属性。
+此前全链路只有两个采样器：基础五图走 `Repeat`（binding 8）、扩展图走 `ClampToEdge`
+（binding 2），声明了什么一概不读。本节只接 wrap；`magFilter/minFilter` 留给下一批。
+
+### 19.1 数据层：`WRAP_UNDECLARED` 必须与「声明的 REPEAT」分开
+
+| 项 | 做法 |
+|---|---|
+| 编码 | `r3e_core::texture_wrap`：每槽一个 `u8`，`0` = 未声明，`1..=9` = `1 + 3·S + T`（`S`/`T` ∈ Repeat / ClampToEdge / MirroredRepeat） |
+| 落点 | `MaterialInfo::wrap_modes` → `MaterialData::wrap_modes`，下标与 `slot_uv` 同为 `UV_SLOT_*`（22 槽） |
+| 读取 | 基础五图走 gltf crate 的 typed API，17 个扩展槽与 `texCoord` 共用同一张 `EXT_TEXTURE_SLOTS` 清单走 JSON；`Box` 这类没有 `samplers[]` 的资产整表保持 `0` |
+
+「未声明」单占一个值的理由：渲染层对未声明的槽位沿用各自的历史采样器
+（基础图 `Repeat`、扩展图 `Clamp`），这是「默认像素零迁移」的来源；
+而**显式写了 `REPEAT` 的扩展贴图**必须按声明走 `Repeat`。两者若都记成 `REPEAT`，
+就没法只在「资产确实写了 wrap」时才切换渲染路径。
+
+### 19.2 渲染层：一条 `WRAP_TEX` 变体，而不是按材质换采样器对象
+
+按材质换掉 binding 2 / 8 的采样器对象装不下 `ChronographWatch` 的表带 ——
+它的法线图是 `REPEAT`、AO 图是 `CLAMP_TO_EDGE`，两种模式在同一个材质里并存。
+WGSL 又不允许采样器数组或运行期下标，所以走变体：
+
+- `VariantKey::WRAP_TEX`（bit 27，全掩码 27 → **28 位**）：任一**已挂图**的槽位
+  显式声明了与历史采样器不同的模式才置位；没挂图的槽位声明了什么都不触发。
+- 变体源码（`shader_variants_wrap.rs`）把每个 `textureSample(贴图, 采样器, uv)` 改写成
+  `sample_wrap(贴图, uv, wrap_id(槽))`，在函数里对模式号做 `switch`。`{uv}` 用括号配对
+  截取，所以标识符、`slot_uv(…)`、注入时夹进来的换行都能命中；transmission 经
+  `ext_tex_factor` 的形参采样，模式号跟着唯一调用点写死。
+- 新 binding：**31** = `u_wrap`（每槽 4 位，三个 `u32` 装 22 槽，补齐 `vec4<u32>`），
+  **32–38** = 七个补充采样器。`Repeat/Repeat` 与 `Clamp/Clamp` 复用既有的 binding 8 / 2，
+  所以是 3×3 − 2 = 7 个。九个 binding 都不是 sampled texture，贴图预算口径不变；
+  采样器总数 12（group1 9 + group3 3），在每阶段 16 的上限内。
+- 模式号 uniform 单独占一个 buffer，**不动 `MaterialUniform`**（1312 字节不变），
+  UV 动画的热写路径也不受影响。
+- 主 shader 文本一个字都没改；位不置时源码逐字节不变，零迁移仍由构造成立。
+
+### 19.3 判据：新增 10 条 + 4 处既有契约同步
+
+| 层 | 条数 | 关键几条 |
+|---|---|---|
+| `r3e-core` `texture_wrap`（单测） | 2 | 九种组合各占一个值且可逆；`CLAMP_TO_BORDER` 这类非法值被拒 |
+| `r3e-asset/tests/gltf_wrap_import.rs`（新） | 3 | `TextureSettingsTest` 四块板逐轴读对（R/M、R/C、M/R、C/R）；`ChronographWatch` 表带同材质内法线 `REPEAT`、AO `CLAMP`；`Box` 整表保持未声明 |
+| `r3e-render` `shader_variants_tests`（单测） | 2 | 最宽形态下每个采样点都带自己槽位的 `wrap_id`，且与第二套 UV 的改写叠加后仍成立；binding 恰为 0..=14 + 31..=38，贴图预算不变 |
+| `r3e-render` `material_wrap`（单测） | 3 | 未声明落历史采样器且不触发；只有「已挂图 + 声明得不同」才触发；打包与着色器取法同构 |
+| 既有契约同步 | 4 处 | `ext_material_slots_contract` / `scatter_contract` / `vertex_color_texcoord1_contract`：27 位 → 28 位、`ALL_BITS = 0xfffffff`、`{:028b}`；纯算法位仍返回 0..=14 再叠加 |
+
+### 19.4 迁移：全部落在声明了 wrap 的模型上
+
+R1 `20261213-wrap-full`（1663 项，五视图）：**1491 逐字节一致 / 125 容差内 / 46 超差 / 1 新增**。
+变化的 171 个文件分布在 **23 个模型**上，**逐一对应**到「已挂图的槽位声明了与历史不同的
+wrap」，没有任何溢出：
+
+| 模型 | 声明 | 超差 | 容差内 | 最大坏点比例 |
+|---|---|---|---|---|
+| `TextureTransformTest` | 基础图 `CLAMP` | 1 | 0 | 15.33% |
+| `AnimationPointerUVs` | 扩展图 `REPEAT` | 10 | 2 | 4.66% |
+| `ChronographWatch` | 基础图 `CLAMP` | 20 | 4 | 3.00% |
+| `DiffuseTransmissionPlant` | 基础图 `CLAMP` | 2 | 10 | 1.97% |
+| `SheenCloth` | 扩展图 `REPEAT` | 3 | 2 | 1.66% |
+| `TextureSettingsTest` | 基础图 R/C/M 组合 | 2 | 0 | 1.13% |
+| 其余 17 个模型 | — | 8 | 107 | ≤ 0.60% |
+
+- `TextureSettingsTest` 自带的 pass/fail 标牌是最好的验收：此前 `texture clamp s/t` 与
+  `texture mirror s/t` 四行是红叉，现在全部变绿。
+- 另有 **24 个模型**声明了 wrap 但逐字节一致：它们的 UV 始终落在 `[0, 1]` 内，
+  环绕模式不参与采样，结果不变是预期行为。
+- 唯一的「新增」是 `CubeVisibility/glTF-Binary__back.png`：与基线里已有的
+  `glTF__back.png` 逐字节相同（md5 `2f5f4e89…`），是旧基线抓取时该视图被判「无内容」
+  丢掉所致，与本次改动无关。
+
+### 19.5 未声明的扩展贴图仍走 `Clamp`（待拍板）
+
+规范缺省是 `REPEAT`，而本仓对**没写采样器**的扩展贴图仍沿用历史的 `ClampToEdge`。
+按「默认像素零迁移」的口径，这一批没有顺手改掉它 —— 改了会让 43 个带扩展贴图的模型里
+UV 越界的那些发生迁移，且无法归因到任何声明。要改成规范缺省时，应当作一批独立的
+「按规范修正」迁移，单独冻结基线。
+

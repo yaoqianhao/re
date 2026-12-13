@@ -774,14 +774,12 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
     let mut out = Vec::with_capacity(doc.materials.len());
     for material in &doc.materials {
         let mut info = MaterialInfo {
-            // B3：AIR 没有逐贴图 texCoord 通道，全部走 TEXCOORD_0。
+            // B3：AIR 没有逐贴图 texCoord 通道，也没有 wrapS/wrapT，两项都取缺省。
             uv_set_mask: 0,
             index: material.index,
             name: material.name.clone(),
             base_color: material.base_color,
-            emissive_factor: [0.0, 0.0, 0.0],
             emissive_texture: None,
-            uv_rotation: 0.0,
             slot_uv: [r3e_core::UvTransform::IDENTITY; r3e_core::UV_SLOT_COUNT],
             double_sided: material.double_sided,
             // AIR 不携带 alphaMode / KHR_materials_unlit，两项恒 false（零迁移）。
@@ -789,7 +787,6 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             unlit: false,
             metallic: material.metallic,
             roughness: material.roughness,
-            textures: Vec::new(),
             base_color_texture: material.base_color_texture,
             normal_texture: material.normal_texture,
             // AIR 无 glTF 标量包装器属性（装配成 1.0）。
@@ -821,6 +818,9 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             ext_multiscatter_color_texture: None,
             ext_clearcoat_roughness_texture: None,
             ext_clearcoat_normal_texture: None,
+            // `emissive_factor` / `uv_rotation` / `textures` / `wrap_modes` 取派生的
+            // `Default`（零值 / 空表 / 全未声明），与此前逐项写出的常量逐位相同。
+            ..Default::default()
         };
         for slot in [
             material.base_color_texture,

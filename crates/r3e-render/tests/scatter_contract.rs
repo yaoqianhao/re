@@ -443,7 +443,7 @@ fn scatter_is_mutually_exclusive_with_diffuse_transmission_in_the_variant() {
 }
 
 #[test]
-fn variant_key_is_twenty_seven_bits_and_the_tower_is_not_contiguous() {
+fn variant_key_is_twenty_eight_bits_and_the_tower_is_not_contiguous() {
     // 位宽第二次扩张：24 → 27。新位必然**不连续**（0..=14 扩展槽、
     // 15..=18 基础贴图、19 planar、20..=23 算法位），散射贴图只能排 24/25、
     // 算法位 26 —— 所以 `VariantKey::new` 不能用「下标即位号」，
@@ -461,10 +461,10 @@ fn variant_key_is_twenty_seven_bits_and_the_tower_is_not_contiguous() {
         "导入侧登记的槽已是 17 个，入参必须跟上"
     );
     assert!(
-        VARIANTS.contains("ALL_BITS: u32 = 0x7ffffff"),
-        "27 位全掩码"
+        VARIANTS.contains("ALL_BITS: u32 = 0xfffffff"),
+        "28 位全掩码（B5 的环绕模式位排 27）"
     );
-    assert!(VARIANTS.contains("{:027b}"), "Debug 位宽同步");
+    assert!(VARIANTS.contains("{:028b}"), "Debug 位宽同步");
     // 前 15 位仍是「下标即位号」（旧代码与旧日志依赖这个塔形）。
     assert!(VARIANTS.contains("EXT_MASK: u32 =\n") || VARIANTS.contains("EXT_MASK: u32 ="));
 }

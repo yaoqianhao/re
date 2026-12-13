@@ -51,6 +51,10 @@ pub struct MaterialInfo {
     /// B3：逐贴图槽「用第几套 UV」的位图（bit i = `UV_SLOT_i` 用 `TEXCOORD_1`）。
     /// glTF 的 `texCoord` 是逐贴图属性，所以是位图而不是一个标量。
     pub uv_set_mask: u32,
+    /// glTF 逐贴图槽位的环绕模式（`samplers[].wrapS/wrapT`），下标同 `slot_uv`。
+    /// 编码见 `r3e_core::texture_wrap`；非 glTF 路径与未写采样器的槽位恒为
+    /// `WRAP_UNDECLARED`（零迁移）。
+    pub wrap_modes: r3e_core::texture_wrap::WrapSlots,
     pub metallic: f32,
     pub roughness: f32,
     pub textures: Vec<TextureInfo>,

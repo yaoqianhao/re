@@ -15,6 +15,11 @@ use material_layout::material_layout_entries;
 #[path = "material_ext_maps.rs"]
 mod material_ext_maps;
 
+/// B5：逐贴图环绕模式（glTF `wrapS/wrapT`）的装配。
+#[path = "material_wrap.rs"]
+mod material_wrap;
+use material_wrap::WrapState;
+
 /// G3：各向异性过滤 clamp。wgpu 30 的 `wgpu_types::Features::ANISOTROPIC_FILTERING`
 /// 注释明确"all backends and all devices support"，实现允许忽略该值，
 /// 所以直接取 4（画质/成本的保守折中），无需运行时探测。
@@ -59,6 +64,9 @@ pub(crate) struct GpuMaterial {
     pub(crate) uv_static: Vec<UvSlotStatic>,
     /// 双面材质：draw 时切到不写剔除的双面管线。
     pub(crate) double_sided: bool,
+    /// B5：逐贴图环绕模式的模式号 uniform（binding 31）。只在该变体下存在，
+    /// 存在这里是为了让 buffer 活得和 bind group 一样久。
+    pub(crate) _wrap_buffer: Option<wgpu::Buffer>,
 }
 
 /// 材质缓存：材质键 → bind group；贴图按 `(资产, 贴图下标)` 单独缓存，避免重复上传。
@@ -93,6 +101,8 @@ pub(crate) struct MaterialCache {
     pub(crate) uv_overrides: HashMap<(AssetId, u32), Vec<(u8, r3e_core::UvKey)>>,
     /// 变体 material layout 缓存（只含该变体用到的 binding）。
     variant_layouts: HashMap<crate::shader_variants::VariantKey, wgpu::BindGroupLayout>,
+    /// B5：逐贴图环绕模式（变体判定 + 模式号 uniform + 七个补充采样器）。
+    pub(crate) wrap: WrapState,
     pub(crate) textures: HashMap<(AssetId, u32, TextureColorSpace), wgpu::TextureView>,
     pub(crate) max_texture_dim: u32,
 }
@@ -153,6 +163,7 @@ impl MaterialCache {
             materials: HashMap::new(),
             uv_overrides: HashMap::new(),
             variant_layouts: HashMap::new(),
+            wrap: WrapState::new(device),
             textures: HashMap::new(),
             max_texture_dim: 8192,
         };
@@ -478,6 +489,21 @@ impl MaterialCache {
             .unwrap_or(data.pbr_extras.scatter_strength)
             > 0.0;
         let variant_key = variant_key.with_scatter_fs(sc_fs);
+        // B5：任一已挂图的槽位显式声明了非历史的 wrapS/wrapT 才走逐槽采样变体。
+        self.wrap.prepare(
+            device,
+            queue,
+            &data,
+            [
+                has_texture,
+                normal_map,
+                roughness_map,
+                occlusion_map,
+                emissive_map,
+            ],
+            ext_flags,
+        );
+        let variant_key = variant_key.with_wrap_fs(self.wrap.needs_variant);
         let is_variant = variant_key.needs_variant();
         let maps = PbrMapFlags {
             normal: normal_map,
@@ -648,6 +674,9 @@ impl MaterialCache {
         for (i, view) in ext_maps.views.iter().enumerate() {
             all_entries.push(tex_entry(14 + i as u32, view));
         }
+        // B5：环绕模式变体的 uniform 与七个补充采样器（非变体时为空）。
+        let wrap_entries = self.wrap.entries();
+        all_entries.extend(wrap_entries);
         // 只保留该变体 layout 声明的 binding（无扩展时 active_bindings=0..=14，
         // 15 及以上被过滤掉，行为与改造前完全一致）。
         let entries: Vec<wgpu::BindGroupEntry> = all_entries
@@ -683,6 +712,7 @@ impl MaterialCache {
                 channels: new_channels.unwrap_or([[0.0; 4]; 12]),
                 triggers: new_triggers.unwrap_or([f32::MIN; 12]),
                 double_sided: data.double_sided,
+                _wrap_buffer: self.wrap.buffer.take(),
             },
         );
         // 首次建材质时也写一次：否则动画槽要等下一帧 ensure 命中才生效，

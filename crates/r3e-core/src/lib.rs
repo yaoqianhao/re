@@ -63,6 +63,7 @@ pub mod tangent;
 pub mod terrain;
 pub mod text;
 pub mod texture_slot;
+pub mod texture_wrap;
 pub mod transform;
 pub mod ui;
 pub mod ui_text;

@@ -236,8 +236,8 @@ fn ext_flag_bit_order_matches_uniform_groups() {
 }
 
 #[test]
-fn shader_variant_key_is_twenty_seven_bits() {
-    // 17 扩展（低 15 + 24/25）+ 4 基础 + planar + 4 个算法位 = 27 位，
+fn shader_variant_key_is_twenty_eight_bits() {
+    // 17 扩展（低 15 + 24/25）+ 4 基础 + planar + 5 个算法位 = 28 位，
     // u32 才装得下；Debug 位宽也要对上（`{:027b}`）。
     assert!(
         VARIANTS_RS.contains("0x7fff | Self::SCATTER_STRENGTH_TEX"),
@@ -249,6 +249,7 @@ fn shader_variant_key_is_twenty_seven_bits() {
     assert!(VARIANTS_RS.contains("VERTEX_COLOR_FS: u32 = 1 << 22"));
     assert!(VARIANTS_RS.contains("TEXCOORD_1_FS: u32 = 1 << 23"));
     assert!(VARIANTS_RS.contains("SCATTER_FS: u32 = 1 << 26"));
-    assert!(VARIANTS_RS.contains("ALL_BITS: u32 = 0x7ffffff"));
+    assert!(VARIANTS_RS.contains("WRAP_TEX: u32 = 1 << 27"));
+    assert!(VARIANTS_RS.contains("ALL_BITS: u32 = 0xfffffff"));
     assert!(VARIANTS_RS.contains("struct VariantKey(u32)"));
 }

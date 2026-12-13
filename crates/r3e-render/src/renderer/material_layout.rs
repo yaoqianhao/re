@@ -54,7 +54,7 @@ pub(crate) fn material_layout_entries(bindings: &[u32]) -> Vec<wgpu::BindGroupLa
     use wgpu::TextureViewDimension::{Cube, CubeArray, D2};
 
     let mut all: Vec<wgpu::BindGroupLayoutEntry> =
-        Vec::with_capacity(MAX_MATERIAL_BINDING as usize + 1);
+        Vec::with_capacity(MAX_MATERIAL_BINDING as usize + 9);
     // 0：材质 uniform。
     all.push(uniform_entry(0));
     // 1：底色。2 / 8：ClampToEdge 与 Repeat 两个采样器（S4-A 起平铺用后者）。
@@ -79,6 +79,14 @@ pub(crate) fn material_layout_entries(bindings: &[u32]) -> Vec<wgpu::BindGroupLa
     // 顺序必须与 `shader_variants::EXT_SLOTS` 一致。
     for binding in 14..=MAX_MATERIAL_BINDING {
         all.push(texture_entry(binding, D2));
+    }
+    // 31：逐贴图环绕模式的模式号 uniform；32-38：它的七个补充采样器（B5）。
+    // 只在 WRAP_TEX 变体的 layout 里出现（`material_bindings` 按位放行）。
+    all.push(uniform_entry(
+        crate::shader_variants::VariantKey::WRAP_UNIFORM_BINDING,
+    ));
+    for binding in crate::shader_variants::wrap_sampler_bindings() {
+        all.push(sampler_entry(binding));
     }
 
     all.retain(|e| bindings.contains(&e.binding));
