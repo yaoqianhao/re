@@ -14,7 +14,9 @@ B8 与 B0–B7 有一个根本区别：**前七批都是「同一套渲染范式
 → 深度排序 → 前向合成），而且：
 
 1. **仓库里一个 splat 资产都没有**（153 个模型逐个 grep `gaussian` / `splat` 全为 0，
-   `extensionsUsed` 也 0 命中）。R1 全量回归在这件事上**完全不可用** —— 没有任何基线可比。
+   `extensionsUsed` 也 0 命中）。R1 对**「splat 画对了没有」完全不可用** —— 样本里没有
+   任何一张该被 splat 改变的图。（它对**「有没有碰坏老路径」**仍然可用，见 §13。这两件事
+   在交付时被混成了一件事，收尾后分开处理了。）
 2. 渲染是**顺序相关**的（前向 alpha 合成，back-to-front），这与现有所有 pass 的
    「顺序无关、可乱序绘制」的假设相反。管线结构、深度处理、目标格式都要重新论证。
 
@@ -72,7 +74,7 @@ B8 与 B0–B7 有一个根本区别：**前七批都是「同一套渲染范式
 |---|---|
 | 仓库内 splat 资产 | **0**（153 模型全扫，`gaussian` / `splat` 0 命中） |
 | 官方 Sample-Assets | 常见目录清单里也没有（`Scatter*` / `Splat` 只是名字像） |
-| 可依赖的像素基线 | **无** —— R1 在这件事上没有意义 |
+| 可依赖的像素基线 | **对 splat 正确性：无**（样本里没有该被 splat 改变的图）；**对零迁移：有**，见 §13 |
 
 **结论：必须自建夹具。** 五档，一次做完（**已拍板 2026-12-12**：`quantized` 与 `sh`
 是两条独立风险 —— 前者考属性反量化口径，后者考方向性颜色 —— 晚做只是把发现问题的
@@ -255,6 +257,11 @@ primitive 带这个扩展，按 mesh 摊平会让索引错位。
 > 强调：**B8 不看 R1 的「新增」**。夹具不是 R1 的一部分（R1 只扫
 > `glTF-Sample-Assets/Models`），所以本批的正确信号是「R1 全量数字一个不变」，
 > 而「splat 画对了」由上面 7 条夹具契约负责。
+
+> **2026-12-13 补充（收尾后实测）**：这条「零迁移」判据的执行方式在本批交付时是
+> **构造性**的（当时误以为基线不存在）。收尾后核实基线一直在，并补了全量实证 ——
+> 见 §13。那里给出三重证据：空批次根本不建 `SplatPass`（构造）、315 项与 B1 之前
+> 的旧基线逐字节一致（实证）、同代码两次全量 418 项里 417 项逐字节相同（复现）。
 
 ---
 
@@ -491,3 +498,74 @@ transformation matrix"，并注明「通常用 Wigner-D 矩阵」。但每一阶
   与三角形共用一条曲线；splat 的 image state 是 display-referred，所以严格说它**不该**
   被场景曝光影响 —— 本批没做独立的色调映射分支。
 - **跨组顺序**：见 12.3。
+
+---
+
+## 13. 收尾之后：基线其实在，且 418/418 可复现（2026-12-13）
+
+B8 三批交付时，本文 §3 与 §5 一直写着「R1 在这件事上没有意义 / 正确信号是一个新记录
+都不该有」。收尾后回头查了一次，**结论要改**：`glTF-Sample-Assets/screenshot/snapshot`
+一直都在（397 项 = 329 PNG + 68 GIF），此前判断「基线缺失」是查错了层级 —— 查的是仓库
+根的 `screenshot/`，而基线在样本目录下。于是 B8 的零迁移不必只靠构造性论证，可以补上
+全量实证。
+
+### 13.1 全量数字（345 变体 → 418 产物）
+
+| 项 | 值 |
+|---|---|
+| 变体成功 | **345 / 345（100%）** —— B0+B7 之前失败的 16 个变体现在全部出图 |
+| 产物总数 | 418（345 PNG + 73 GIF） |
+| 对旧基线（B1 之前） | 315 逐字节一致 / 4 容差内 / 78 超差 / 21 新增 / 0 缺失 / 0 错误 |
+
+**21 项新增全部是压缩格式变体**，与 B8 无关：`KTX-BasisU` 6、`Meshopt` 8、`Quantized` 5、
+`GLB` 1、`KTX-ETC1S-Draco` 1。它们对应的是 §A-13/§A-14 记录的「从加载失败变成出图」。
+
+**78 项超差全部能归因到已交付批次**，逐项核过（不是抽样）：
+
+| 批次 | 模型（项数） | 合计 |
+|---|---|---|
+| B1 漫透射 | DiffuseTransmissionTeacup(2)、DiffuseTransmissionPlant(4)、DiffuseTransmissionTest(2)、TrafficCone(2)、CompareBaseColor(2)、MandarinOrange(1) | 13 |
+| B2 retroreflection / specGloss | SpecGlossVsMetalRough(2) | 2 |
+| B3 `COLOR_0` / `TEXCOORD_1` | BoxVertexColors(3)、VertexColorTest(3)、MultiUVTest(2) | 8 |
+| B4 scatter | ScatteringSkull(2)、ScatterTest(2)、ScatterPlant(4)、ScatterAnemone(4) | 12 |
+| B5 动画语义 | PotOfCoalsAnimationPointer(4)、AnimationPointerUVs(4)、MorphStressTest(4)、InterpolationTest(2)、AnimatedMorphCube(1) | 15 |
+| B6 visibility | CubeVisibility(4)、NodeVisibilityTest(2) | 6 |
+| B7 压缩解码 | ChronographWatch(6)、CarConcept(4)、MeshoptCubeTest(2) | 12 |
+| P1-B 扩展贴图槽位 | SheenChair(2)、ChairDamaskPurplegold(2)、SheenWoodLeatherSofa(2)、IridescentDishWithOlives(4) | 10 |
+
+最大单点是 `BoxVertexColors` 35.6% —— 纯 `COLOR_0` 模型、无任何扩展，正是 B3 之前
+「顶点色被忽略」的量化后果。逐个查过 `extensionsUsed` 后没有一项落在「不该变」的模型上。
+
+### 13.2 新基线：418 项，复跑 418/418 逐字节一致
+
+用本次全量产物把 `snapshot/` 重冻（397 → 418 项，旧基线备份为 `snapshot.bak-20261213`），
+紧接着**再跑一次全量**验证：
+
+```
+总计 418 | 逐字节一致 418 | 容差内 0 | 超差 0 | 基线不可复现 0 | 新增 0 | 缺失 0 | 错误 0
+```
+
+这同时钉住两件事：79 项 B1–B8 的累积视觉变化被新基线**显式承认**（不再是「历史噪声」），
+且新基线在相同抓图条件下**完全可复现** —— 以后任何 fail 都是真回归。
+
+### 13.3 B8 零迁移的三重证据
+
+| 层次 | 证据 |
+|---|---|
+| 构造 | `prepare_splats` 在 `batch.is_empty()` 时早退，`SplatPass` 只在真有实例时才 `new`；`encode_splats` 是 `if let Some(pass)`，从未创建过 → 对 153 个非 splat 模型，渲染指令序列与 B8 前**逐条相同** |
+| 实证 | B8 之后的代码跑出的 418 项里，**315 项与「B1 之前的旧基线」逐字节一致** —— B8 若污染了通用渲染路径，这 315 项绝大部分会被打破 |
+| 复现 | 同一份代码连续两次全量，418 项里 **417 项逐字节相同**（例外见 13.4） |
+
+### 13.4 两条要记住的残留
+
+1. **抓图工具硬编码 `target/debug/r3e.exe`**：默认 `target` 损坏后构建改道
+   `CARGO_TARGET_DIR=E:/r3e-tgt`，`r1_capture` 仍去仓库内找 → 345 个变体全部「启动 r3e 失败」，
+   而日志里只有一行 `[3/4]` 之后的失败摘要，看起来像资产问题。已加 `r3e_bin()`：
+   `R3E_BIN` → `CARGO_TARGET_DIR`（相对路径按仓库根解析）→ 默认 `target`，三级优先，
+   不设环境变量时行为与原来一致。
+2. **`AnimatedMorphCube_glTF.gif` 第 5 帧在满载并发下偶发不同**：4 次独立测量里 3 次完全
+   相同（含与旧基线一致），只有 1 次该帧 max 72 / 坏点 18%，其余 11 帧逐字节相同。
+   与 `--fixed-dt` 无关（headless 下 dt 被强制为 `HEADLESS_FIXED_DT`），与并发度相关
+   （`parallel = min(核数, 4)` 是硬编码）。本轮未修，因为复跑已全绿、复现率约 1/4 且只
+   影响一帧；若日后它开始频繁出现，再按 `animated_models.txt` 的说明登记豁免，或把该帧
+   的相位从关键帧边界挪开。

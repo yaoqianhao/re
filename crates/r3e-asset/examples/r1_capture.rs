@@ -68,6 +68,32 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// `r3e.exe` 的位置。
+///
+/// 默认是仓库内 `target/debug/r3e.exe`。但 `CARGO_TARGET_DIR` 一旦被设成仓库外的
+/// 路径（构建目录迁移、默认 target 损坏后改道都会这么做），二进制就不在那里了，
+/// 抓图会全线失败却只在日志里留一句「启动 r3e 失败」。所以按三级优先找：
+/// `R3E_BIN` 显式指定 → `CARGO_TARGET_DIR` → 仓库默认 `target`。
+/// 不设这两个环境变量时行为与原来逐字节一致。
+fn r3e_bin(root: &Path) -> PathBuf {
+    if let Some(p) = std::env::var_os("R3E_BIN") {
+        return PathBuf::from(p);
+    }
+    let base = match std::env::var_os("CARGO_TARGET_DIR") {
+        // cargo 对相对路径的解释是「相对调用它的工作目录」，脚本都在仓库根执行。
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            if dir.is_absolute() {
+                dir
+            } else {
+                root.join(dir)
+            }
+        }
+        None => root.join("target"),
+    };
+    base.join("debug/r3e.exe")
+}
+
 fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, String> {
     // stdout/stderr 直接落临时文件，避免 pipe + try_wait + wait_with_output
     // 在 Windows 上的死锁（84 网格模型输出 1194 行时 pipe 缓冲区满必现）。
@@ -81,7 +107,7 @@ fn run_r3e(root: &Path, args: &[&str], timeout_secs: u64) -> Result<String, Stri
         .try_clone()
         .map_err(|e| format!("克隆日志句柄失败: {e}"))?;
 
-    let mut child = Command::new(root.join("target/debug/r3e.exe"))
+    let mut child = Command::new(r3e_bin(root))
         .current_dir(root)
         .args(args)
         .stdout(std::process::Stdio::from(log_file))
