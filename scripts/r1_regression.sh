@@ -1,31 +1,40 @@
 #!/usr/bin/env bash
-# r1_regression.sh —— R1 全资产 × 全格式变体回归（截图 + 动画 GIF + 基线比对）
+# r1_regression.sh —— R1 全资产 × 全格式变体回归（**多视图**截图 + 动画 GIF + 基线比对）
 #
 # 用法（在 E:\re 仓库根执行）：
 #   bash scripts/r1_regression.sh                 # 全量：抓图 → 与 snapshot 比对（~17 分钟）
 #   bash scripts/r1_regression.sh -m RiggedFigure  # 单模型：只跑该模型的所有格式变体
 #   bash scripts/r1_regression.sh -p 5             # 试点：按模型名排序取前 5 个
+#   bash scripts/r1_regression.sh --views front,iso # 只拍部分视图（缺省全 5 个）
 #   bash scripts/r1_regression.sh --no-compare     # 只抓图，不比对
 #   bash scripts/r1_regression.sh --freeze-baseline# 抓完把本次结果冻结为新基线（谨慎）
 #   bash scripts/r1_regression.sh 20261211-200721  # 指定时间戳（复跑同一批）
 #   bash scripts/r1_regression.sh -h               # 帮助
 #
+# 取景口径（2026-12-13 改动）：**不再按形状挑角度、也不再调 margin**。
+# 每个样本都拍同一组固定视图，方向写死在 r1_modules/geom.rs 的 VIEWS：
+#   front (+Z 正视) / iso (等轴 3/4) / top (高位斜俯 60°) / side (+X 侧视) / back (-Z 背面)
+# 距离由「AABB 八角全部落进画幅」反解（camera_for_view），FOV 固定 45°。
+# 官方 screenshot 是逐模型摆拍的 hero 图（Box 等轴、PotOfCoals 高位俯视、手表侧 3/4），
+# 单一角度对不齐，所以一个样本出多张，让人能就近比。
+#
 # 产物（全部在 glTF-Sample-Assets/screenshot/runs/<ts>/ 下，每次运行互不覆盖）：
-#   R1/<模型>/<模型>_<格式>.png      本次抓图
-#   R1/<模型>/<模型>_<格式>.gif      含 animations 的模型（--gif-all）
-#   R1/_manifest.json                每条记录的 status / note / aabb / camera
-#   diff/report.json                 机器可读的逐项比对结果
-#   diff/report.md                   人读摘要（按坏点比例降序）
-#   diff/*.diff.png / *.diff.txt     未通过项的差异图（坏点品红）与明细
-#   RUN.json / RUN.md                本次运行的时间戳、commit、统计、容差
-#   _generated_files.txt             本次生成文件绝对路径清单
+#   R1/<模型>/<模型>_<格式>__<视图>.png   本次抓图（视图 = front/iso/top/side/back）
+#   R1/<模型>/<模型>_<格式>.gif           含 animations 的模型（--gif-all），取 iso 视角
+#   R1/_manifest.json                    每条记录的 status / note / aabb / camera / views
+#   diff/report.json                     机器可读的逐项比对结果（逐视图一行）
+#   diff/report.md                       人读摘要（按坏点比例降序）
+#   diff/*.diff.png / *.diff.txt         未通过项的差异图（坏点品红）与明细
+#   RUN.json / RUN.md                    本次运行的时间戳、commit、统计、容差
+#   _generated_files.txt                 本次生成文件绝对路径清单
 #
 # 基线 glTF-Sample-Assets/screenshot/snapshot/ 是冻结的，脚本绝不写入它。
 #
 # 关键约定（脚本替你处理的历史坑）：
 #   1. r1_capture 硬编码调用 target/debug/r3e.exe —— 故先 build，否则跑出空结果
 #   2. 每模型目录下平铺所有格式变体（glTF / glTF-Binary / glTF-Draco / glTF-Embedded ...）
-#   3. 失败变体不生成截图/GIF，只在 manifest 里记 status=failed + 可读 note
+#   3. 某视图失败不拖累整条记录：只要有一个视图出图就记 success，
+#      manifest 的 views 列出成功的视图，脚本逐视图核对文件
 #   4. 比对口径与 L1 像素回归一致：单像素最大通道差 ≤ 2，坏点比例 ≤ 0.1%
 #   5. 基线里 28 个动画模型的静态图是旧工具按墙钟随机相位抓的，差异不代表回归
 #      —— 由 animated_models.txt 标记成 baseline-unstable 单列，不混进 fail
@@ -52,6 +61,9 @@ while [[ $# -gt 0 ]]; do
         -p|--pilot)
             [[ $# -ge 2 ]] || { echo "错误：$1 需要一个数字" >&2; exit 2; }
             ARGS+=(--pilot "$2"); MODE="试点前 $2 个模型"; shift 2 ;;
+        --views)
+            [[ $# -ge 2 ]] || { echo "错误：--views 需要一个逗号分隔的视图列表" >&2; exit 2; }
+            ARGS+=(--views "$2"); shift 2 ;;
         --no-compare)      DO_COMPARE=0; shift ;;
         --freeze-baseline) FREEZE=1; shift ;;
         -h|--help)
@@ -121,11 +133,11 @@ for r in recs:
         continue
     model, variant = r["model"], r.get("variant")
     label = f"{model}_{variant}"
-    for ext in ("png", "gif"):
-        f = r1 / model / f"{label}.{ext}"
-        # record 无 gif 字段时该变体不产 GIF，跳过
-        if ext == "gif" and r.get("gif") is None:
-            continue
+    # 成功记录 = manifest 里 views 列出的那些视图文件（+ 可选 GIF）。
+    wanted = [r1 / model / f"{label}__{v}.png" for v in (r.get("views") or [])]
+    if r.get("gif"):
+        wanted.append(r1 / model / f"{label}.gif")
+    for f in wanted:
         if not f.is_file() or f.stat().st_size < 5000:
             missing.append(str(f))
         else:

@@ -1,7 +1,106 @@
 //! R1 取景与 dump 报告解析的纯函数（从 r1_capture.rs 拆出，控制文件行数）。
 
-pub(crate) const MARGIN: f32 = 1.55;
-pub(crate) const FOV_DEG: f32 = 50.0;
+/// 视图集合：对**每个**样本完全相同 —— 回归不再按形状挑角度、也不再手调 margin。
+///
+/// 角度族覆盖官方 `screenshot` 的几类摆拍：正视（front）、等轴 3/4（iso，对应 Box 那种
+/// 三面等亮的 hero 图）、高位斜俯（top，对应 PotOfCoals 那种要看得进开口的）、侧视（side）、
+/// 背面（back —— 以前是「正面被剔除时再翻到 -z 重拍一次」的 fallback，现在天然就有一份）。
+#[derive(Clone, Copy)]
+pub(crate) struct ViewDef {
+    pub(crate) name: &'static str,
+    /// 从目标指向眼睛的单位方向（世界系，Y-up）。
+    pub(crate) dir: [f32; 3],
+}
+
+const fn view(name: &'static str, dir: [f32; 3]) -> ViewDef {
+    ViewDef { name, dir }
+}
+
+pub(crate) const VIEWS: [ViewDef; 5] = [
+    view("front", [0.0, 0.0, 1.0]),
+    // 等轴 3/4：仰角 atan(1/√2) ≈ 35.26°，方位 45°。
+    view("iso", [0.577_350_3, 0.577_350_3, 0.577_350_3]),
+    // 高位斜俯：仰角 60°、方位 0（正前上方）。刻意不取 90° —— 正俯视时 up=+Y 退化，
+    // 画面会绕视线随机打转，逐帧不可复现。
+    view("top", [0.0, 0.866_025_4, 0.5]),
+    view("side", [1.0, 0.0, 0.0]),
+    view("back", [0.0, 0.0, -1.0]),
+];
+
+pub(crate) fn view_by_name(name: &str) -> Option<ViewDef> {
+    VIEWS.iter().copied().find(|v| v.name == name)
+}
+
+/// 垂直 FOV 取 glTF-Sample-Viewer 的缺省 45°（`gltf/camera.js` 里 Camera 的构造）。
+pub(crate) const VIEW_FOV_DEG: f32 = 45.0;
+/// AABB 八角刚好贴边时的留白：1.0 会让模型压在画幅边缘（尤其 iso 的对角），1.04 约两像素。
+pub(crate) const FIT_MARGIN: f32 = 1.04;
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let len = dot(v, v).sqrt();
+    if len > 1e-6 {
+        [v[0] / len, v[1] / len, v[2] / len]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
+/// 某视图下的相机：方向固定，距离由「AABB 八角全部落进画幅」反解。
+///
+/// 对角点 `p`（相对中心），沿视线轴的距离分量 `z = p·d`，横向 `x = |p·right|`、
+/// `y = |p·up|`，则要求 `D >= z + y/tan(half_y)` 且 `D >= z + x/tan(half_x)`；
+/// 取所有角的折中最大值即「刚好装下」，再乘留白。与形状、朝向无关，任何视图都成立。
+pub(crate) fn camera_for_view(aabb: [f32; 6], v: &ViewDef, fov_deg: f32, aspect: f32) -> [f32; 7] {
+    let c = [
+        (aabb[0] + aabb[3]) / 2.0,
+        (aabb[1] + aabb[4]) / 2.0,
+        (aabb[2] + aabb[5]) / 2.0,
+    ];
+    let d = unit(v.dir);
+    // 屏幕基：right = Y × d，up = d × right（d 不平行 Y，故 right 不会退化）。
+    let right = unit(cross([0.0, 1.0, 0.0], d));
+    let up = cross(d, right);
+    let tan_y = (fov_deg.to_radians() / 2.0).tan();
+    let tan_x = tan_y * aspect;
+    let mut dist = 0.0_f32;
+    for i in 0..8 {
+        let p = [
+            if i & 1 == 0 { aabb[0] } else { aabb[3] } - c[0],
+            if i & 2 == 0 { aabb[1] } else { aabb[4] } - c[1],
+            if i & 4 == 0 { aabb[2] } else { aabb[5] } - c[2],
+        ];
+        let z = dot(p, d);
+        let x = dot(p, right).abs();
+        let y = dot(p, up).abs();
+        dist = dist.max(z + y / tan_y).max(z + x / tan_x);
+    }
+    if !dist.is_finite() || dist <= 0.0 {
+        // 退化包围盒（单点 / 全零尺寸）兜底，避免除以零后拍出空图。
+        dist = 1.0;
+    }
+    let dist = dist * FIT_MARGIN;
+    [
+        c[0] + d[0] * dist,
+        c[1] + d[1] * dist,
+        c[2] + d[2] * dist,
+        c[0],
+        c[1],
+        c[2],
+        fov_deg,
+    ]
+}
 
 pub(crate) fn parse_anim_duration(log: &str) -> Option<f32> {
     let scan = |only_trs: bool| -> Option<f32> {
@@ -67,58 +166,6 @@ pub(crate) fn parse_aabb(log: &str) -> Option<[f32; 6]> {
     } else {
         None
     }
-}
-
-pub(crate) fn camera_for_model(aabb: [f32; 6], back: bool) -> [f32; 7] {
-    let cx = (aabb[0] + aabb[3]) / 2.0;
-    let cy = (aabb[1] + aabb[4]) / 2.0;
-    let cz = (aabb[2] + aabb[5]) / 2.0;
-    let size = [aabb[3] - aabb[0], aabb[4] - aabb[1], aabb[5] - aabb[2]];
-    let min_edge = size.iter().cloned().fold(f32::INFINITY, f32::min);
-    let max_edge = size.iter().cloned().fold(0.0_f32, f32::max);
-    let near_cubic = max_edge / min_edge.max(1e-4) < 1.35;
-    // 盘状：两个长轴相近、明显大于第三轴（如锅 X≈Z=0.08, Y=0.049）。
-    // 此时沿最短轴看会正对盘面（俯视锅口），丢失侧面轮廓——与官方斜视不符。
-    let mut sorted = size;
-    sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
-    let disc_like =
-        sorted[0] / sorted[1].max(1e-4) < 1.35 && sorted[1] / sorted[2].max(1e-4) > 1.25;
-    let mut axis = 0;
-    for (i, v) in size.iter().enumerate().skip(1) {
-        if *v < size[axis] {
-            axis = i;
-        }
-    }
-    let mut proj = 0.0_f32;
-    for (i, v) in size.iter().enumerate() {
-        if i != axis {
-            proj = proj.max(*v);
-        }
-    }
-    proj = proj.max(1e-4);
-    let half_fov = (FOV_DEG * std::f32::consts::PI / 180.0) / 2.0;
-    let d = (proj / (2.0 * half_fov.tan()) * MARGIN).max(1.2);
-    let sign = if back { -1.0 } else { 1.0 };
-    let mut pos = [cx, cy, cz];
-    if near_cubic || disc_like {
-        // 立方体或盘状：经典 3/4 视角。
-        // 盘状（锅 / 碗 / 开口容器）抬到约 46° 俯角，让开口内部大面积入画——
-        // 与官方 snapshot 的高位俯视一致（旧值 0.35 只有 19°，锅口只露一条缝）。
-        // 抬高俯角时按原方向长度（≈1.07d）等比收缩水平分量，保持相机距离
-        // 与模型构图大小不变，只改变观察方向。
-        let elev = 46.0_f32.to_radians();
-        let dir_len = (0.55_f32 * 0.55 + 0.35 * 0.35 + 0.85 * 0.85).sqrt();
-        let horiz_ratio = 0.55_f32.hypot(0.85);
-        pos[0] += d * dir_len * elev.cos() * (0.55 / horiz_ratio) * sign;
-        pos[1] += d * dir_len * elev.sin();
-        pos[2] += d * dir_len * elev.cos() * (0.85 / horiz_ratio) * sign;
-    } else {
-        // 扁平/细长模型：沿最短轴看，投影面积最大。
-        pos[axis] += d * sign;
-        pos[(axis + 1) % 3] += d * 0.12;
-        pos[(axis + 2) % 3] += d * 0.08;
-    }
-    [pos[0], pos[1], pos[2], cx, cy, cz, FOV_DEG]
 }
 
 pub(crate) fn normalize_transform(aabb: [f32; 6]) -> ([f32; 3], f32) {

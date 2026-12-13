@@ -6,11 +6,13 @@
 #   .\scripts\r1_regression.ps1
 #   .\scripts\r1_regression.ps1 -Model AnimatedColorsCube
 #   .\scripts\r1_regression.ps1 -Pilot 5
+#   .\scripts\r1_regression.ps1 -Views front,iso     # 只拍部分视图（缺省 5 个全拍）
 #
 
 param(
     [string]$Model,
     [int]$Pilot = 0,
+    [string]$Views = "",
     [switch]$Help
 )
 
@@ -21,7 +23,7 @@ $repoRoot = Split-Path -Parent $scriptDir
 $sh = Join-Path $scriptDir "r1_regression.sh"
 
 if ($Help) {
-    Get-Content $sh | Select-Object -First 26
+    Get-Content $sh | Select-Object -First 40
     exit 0
 }
 
@@ -61,6 +63,7 @@ $shPosix = $sh -replace '\\', '/'
 $inner = "cd '$repoPosix'; bash '$shPosix'"
 if ($Model) { $inner = $inner + " -m '$Model'" }
 if ($Pilot -gt 0) { $inner = $inner + " -p $Pilot" }
+if ($Views) { $inner = $inner + " --views '$Views'" }
 
 # Native commands write warnings to stderr; do not let ErrorActionPreference
 # turn those into terminating errors.

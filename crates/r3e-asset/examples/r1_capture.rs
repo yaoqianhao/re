@@ -2,7 +2,7 @@
 //!
 //! 用法：
 //!   cargo run -p r3e-asset --example r1_capture -- [--pilot N] [--model NAME]
-//!        [--out DIR] [--gif-all]
+//!        [--out DIR] [--gif-all] [--views front,iso,top,side,back]
 //!
 //! 流程（每个模型）：
 //!   1. 找资产：优先 glTF-Binary/*.glb，否则 glTF/*.gltf
@@ -56,6 +56,9 @@ struct ModelRecord {
     aabb: Option<[f32; 6]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     camera: Option<[f32; 7]>,
+    /// 本变体成功出图的视图名（front/iso/top/side/back）。脚本据此逐视图核对文件。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    views: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     gif: Option<String>,
 }
@@ -291,9 +294,12 @@ fn capture_variant(
     model: &str,
     variant: &str,
     gif_all: bool,
+    views: &[ViewDef],
     progress: (usize, usize),
 ) -> ModelRecord {
     eprintln!("[{}/{}] {}/{}", progress.0, progress.1, model, variant);
+    // 画幅宽高比：距离拟合与 xfov 都必须用它，不能当常数。
+    let aspect = WIDTH as f32 / HEIGHT as f32;
     let dir = models_dir.join(model);
     // 1. 找资产：在指定格式变体目录里找 glb/gltf
     let vdir = dir.join(variant);
@@ -307,6 +313,7 @@ fn capture_variant(
             note: Some("无 glb 也无 gltf".into()),
             aabb: None,
             camera: None,
+            views: None,
             gif: None,
         };
     };
@@ -320,7 +327,7 @@ fn capture_variant(
         .as_ref()
         .map(|l| l.contains("骨骼表:"))
         .unwrap_or(false);
-    let (aabb, cam) = match dump.as_ref().ok().and_then(|l| parse_aabb(l)) {
+    let (aabb, norm) = match dump.as_ref().ok().and_then(|l| parse_aabb(l)) {
         Some(a) => {
             let (c, sc) = normalize_transform(a);
             let norm = [
@@ -331,7 +338,7 @@ fn capture_variant(
                 (a[4] - c[1]) * sc,
                 (a[5] - c[2]) * sc,
             ];
-            (a, camera_for_model(norm, false))
+            (a, norm)
         }
         None => {
             return ModelRecord {
@@ -345,6 +352,7 @@ fn capture_variant(
                 }),
                 aabb: None,
                 camera: None,
+                views: None,
                 gif: None,
             };
         }
@@ -363,124 +371,83 @@ fn capture_variant(
             .unwrap_or(0.0)
     });
     let (center, scale) = normalize_transform(aabb);
-    let scene_path = frames_dir.join(format!("_scene_{label}.json"));
-    if fs::write(
-        &scene_path,
-        scene_json(&label, asset_arg, cam, center, scale, skinned, static_anim),
-    )
-    .is_err()
-    {
-        return ModelRecord {
-            model: model.to_string(),
-            variant: Some(variant.to_string()),
-            asset: Some(asset_rel),
-            status: "failed: scene".into(),
-            note: Some("写场景失败".into()),
-            aabb: Some(aabb),
-            camera: Some(cam),
-            gif: None,
-        };
-    }
-    let scene_rel = rel_to_root(root, &scene_path);
+    // manifest 里记的 camera 取第一个视图，便于和旧记录逐项对照。
+    let cam = camera_for_view(norm, &views[0], VIEW_FOV_DEG, aspect);
 
-    // 4. 静态截图。gif_scene_rel 记录 GIF 该用哪个场景：
-    // 平面/薄片模型正面被剔除时会走背面 fallback，GIF 必须同步用背面场景，
-    // 否则动画帧全空白（静态图靠 fallback 成功、GIF 却用正面场景的坑）。
-    let mut gif_scene_rel = scene_rel.clone();
-    let mut gif_cam = cam;
+    // 4. 静态截图：对**每个**样本跑同一组固定视图（front/iso/top/side/back）。
+    //    以前是「一个按形状手调的相机 + 正面空白时翻到背面重拍」；现在 back 本来就在
+    //    视图集合里，那套 fallback 分支整体删掉。
     let model_out = r1.join(model);
     let _ = fs::create_dir_all(&model_out);
-    let png = model_out.join(format!("{label}.png"));
-    let _ = fs::remove_file(&png);
     let size = format!("{}x{}", WIDTH, HEIGHT);
-    let cap = run_r3e(
-        root,
-        &[
-            &scene_rel,
-            "assets/quality/stage3/pbr_noop.rhai",
-            "--window-size",
-            &size,
-            "--capture-frame",
-            &png.to_string_lossy(),
-            "--capture-after",
-            "3",
-            // 锁定步长：静态图的姿态由 `anim.time` 决定，但 dt 也一并固定，
-            // 免得任何依赖仿真步长的量（动画采样、粒子）掺进墙钟噪声。
-            "--fixed-dt",
-            &format!("{FIXED_DT:.8}"),
-        ],
-        120,
-    );
-    let png_ok = |p: &Path| p.is_file() && frame_has_content(p);
-    let mut png_ok_flag = cap.is_ok() && png_ok(&png);
-    let mut note = if png_ok_flag {
-        None
-    } else {
-        eprintln!(
-            "  静态图失败: cam={:?} cap_err={:?} size={:?}",
-            cam,
-            cap.as_ref().err(),
-            fs::metadata(&png).ok().map(|m| m.len())
-        );
-        cap.err()
-            .or_else(|| Some("截图过小或缺失（疑似空白）".into()))
-    };
-
-    // Fallback：正面空白时（平面模型背面剔除），翻到 -z 侧重试一次。
-    if !png_ok_flag {
-        let (c, sc) = normalize_transform(aabb);
-        let norm = [
-            (aabb[0] - c[0]) * sc,
-            (aabb[1] - c[1]) * sc,
-            (aabb[2] - c[2]) * sc,
-            (aabb[3] - c[0]) * sc,
-            (aabb[4] - c[1]) * sc,
-            (aabb[5] - c[2]) * sc,
-        ];
-        let back_cam = camera_for_model(norm, true);
-        let back_scene = frames_dir.join(format!("_scene_back_{label}.json"));
+    let mut captured: Vec<String> = Vec::new();
+    let mut note: Option<String> = None;
+    for v in views {
+        let cam = camera_for_view(norm, v, VIEW_FOV_DEG, aspect);
+        let scene = frames_dir.join(format!("_scene_{label}_{}.json", v.name));
+        let png = model_out.join(format!("{label}__{}.png", v.name));
+        let _ = fs::remove_file(&png);
         if fs::write(
-            &back_scene,
-            scene_json(
-                model,
-                asset_arg,
-                back_cam,
-                center,
-                scale,
-                skinned,
-                static_anim,
-            ),
+            &scene,
+            scene_json(&label, asset_arg, cam, center, scale, skinned, static_anim),
         )
-        .is_ok()
+        .is_err()
         {
-            let back_rel = rel_to_root(root, &back_scene);
-            let retry = run_r3e(
-                root,
-                &[
-                    &back_rel,
-                    "assets/quality/stage3/pbr_noop.rhai",
-                    "--window-size",
-                    &size,
-                    "--capture-frame",
-                    &png.to_string_lossy(),
-                    "--capture-after",
-                    "3",
-                    "--fixed-dt",
-                    &format!("{FIXED_DT:.8}"),
-                ],
-                120,
-            );
-            if retry.is_ok() && png_ok(&png) {
-                png_ok_flag = true;
-                note = Some("使用背面相机（平面模型正面被剔除）".into());
-                // GIF 也用背面场景，且此时不能删——后面 GIF 抓取还要读它。
-                gif_scene_rel = back_rel.clone();
-                gif_cam = back_cam;
-            } else {
-                let _ = fs::remove_file(&back_scene);
-            }
+            note.get_or_insert_with(|| "写场景失败".into());
+            continue;
+        }
+        let scene_rel = rel_to_root(root, &scene);
+        let cap = run_r3e(
+            root,
+            &[
+                &scene_rel,
+                "assets/quality/stage3/pbr_noop.rhai",
+                "--window-size",
+                &size,
+                "--capture-frame",
+                &png.to_string_lossy(),
+                "--capture-after",
+                "3",
+                // 锁定步长：静态图的姿态由 `anim.time` 决定，但 dt 也一并固定，
+                // 免得任何依赖仿真步长的量（动画采样、粒子）掺进墙钟噪声。
+                "--fixed-dt",
+                &format!("{FIXED_DT:.8}"),
+            ],
+            120,
+        );
+        let _ = fs::remove_file(&scene);
+        if cap.is_ok() && png.is_file() && frame_has_content(&png) {
+            captured.push(v.name.to_string());
+        } else {
+            // 失败项不留空白 PNG，避免与成功产物混淆。
+            let _ = fs::remove_file(&png);
+            eprintln!("  视图 {} 失败: cam={cam:?} err={:?}", v.name, cap.err());
+            note.get_or_insert_with(|| format!("视图 {} 抓图失败", v.name));
         }
     }
+    let png_ok_flag = !captured.is_empty();
+    // 默认视图（front）被剔除是平面模型的常态，只要别的视图出了图就不算失败。
+    let mut note = note.map(|n| {
+        if png_ok_flag {
+            format!("{n}（其余视图已出图）")
+        } else {
+            n
+        }
+    });
+
+    // GIF 用等轴 3/4（能看到最多面）；该视图没出图就退回第一个成功的视图。
+    let gif_view = views
+        .iter()
+        .find(|v| v.name == "iso")
+        .copied()
+        .or_else(|| {
+            views
+                .iter()
+                .find(|v| captured.iter().any(|c| c == v.name))
+                .copied()
+        })
+        .unwrap_or(views[0]);
+    let gif_cam = camera_for_view(norm, &gif_view, VIEW_FOV_DEG, aspect);
 
     // 5. 动画 GIF。`--gif-all` 时不看官方有没有给 GIF，只要资产含 animations 就出。
     let mut gif_name = None;
@@ -495,23 +462,19 @@ fn capture_variant(
         for i in 0..GIF_FRAMES {
             let frame = frames_dir.join(format!("{label}_{i:03}.png"));
             let _ = fs::remove_file(&frame);
-            // 有时长则按周期等分相位并冻结；无时长回退原场景（仍能抓首帧）。
-            let scene_for_frame: std::borrow::Cow<str> = if let Some(d) = duration {
-                let t = d * i as f32 / GIF_FRAMES as f32;
-                let p = frames_dir.join(format!("_scene_gif_{label}_{i:03}.json"));
-                if fs::write(
-                    &p,
-                    scene_json(&label, asset_arg, gif_cam, center, scale, skinned, Some(t)),
-                )
-                .is_err()
-                {
-                    ok = false;
-                    break;
-                }
-                std::borrow::Cow::Owned(p.to_string_lossy().into_owned())
-            } else {
-                std::borrow::Cow::Borrowed(gif_scene_rel.as_str())
-            };
+            // 每帧都写一份独立场景：有时长按周期等分相位，无时长退回首帧。
+            let t = duration.map_or(0.0, |d| d * i as f32 / GIF_FRAMES as f32);
+            let p = frames_dir.join(format!("_scene_gif_{label}_{i:03}.json"));
+            if fs::write(
+                &p,
+                scene_json(&label, asset_arg, gif_cam, center, scale, skinned, Some(t)),
+            )
+            .is_err()
+            {
+                ok = false;
+                break;
+            }
+            let scene_for_frame = p.to_string_lossy().into_owned();
             let r = run_r3e(
                 root,
                 &[
@@ -556,12 +519,6 @@ fn capture_variant(
             let _ = fs::remove_file(frames_dir.join(format!("_scene_gif_{label}_{i:03}.json")));
         }
     }
-    let _ = fs::remove_file(&scene_path);
-    let _ = fs::remove_file(frames_dir.join(format!("_scene_back_{label}.json")));
-    if !png_ok_flag {
-        // 失败项不留空白 PNG，避免与成功产物混淆。
-        let _ = fs::remove_file(&png);
-    }
 
     ModelRecord {
         model: model.to_string(),
@@ -575,6 +532,7 @@ fn capture_variant(
         note,
         aabb: Some(aabb),
         camera: Some(cam),
+        views: Some(captured),
         gif: gif_name,
     }
 }
@@ -594,6 +552,25 @@ fn main() {
         .find(|w| w[0] == "--out")
         .map(|w| PathBuf::from(&w[1]));
     let gif_all = args.iter().any(|a| a == "--gif-all");
+    // `--views front,iso,top,side,back`：缺省全跑。回归靠「每个样本同一组视图」，
+    // 所以这里只允许从固定集合里取子集，不接受任意角度——否则基线会随参数漂。
+    let views: Vec<ViewDef> = {
+        let picked = args
+            .windows(2)
+            .find(|w| w[0] == "--views")
+            .map(|w| {
+                w[1].split(',')
+                    .filter_map(view_by_name)
+                    .collect::<Vec<ViewDef>>()
+            })
+            .unwrap_or_else(|| VIEWS.to_vec());
+        if picked.is_empty() {
+            let names: Vec<&str> = VIEWS.iter().map(|v| v.name).collect();
+            eprintln!("错误：--views 里没有可用视图名（可选 {}）", names.join(","));
+            std::process::exit(2);
+        }
+        picked
+    };
 
     let root = repo_root();
     let models_dir = root.join("glTF-Sample-Assets/Models");
@@ -637,6 +614,7 @@ fn main() {
             model,
             variant,
             gif_all,
+            &views,
             progress,
         )
     });
@@ -653,6 +631,7 @@ fn main() {
                     note: Some("无任何格式变体资产".into()),
                     aabb: None,
                     camera: None,
+                    views: None,
                     gif: None,
                 },
             );
@@ -684,13 +663,18 @@ fn main() {
         skipped
     );
     eprintln!(
-        "产物目录: {}（GIF 口径：{}）",
+        "产物目录: {}（GIF 口径：{}；视图：{}）",
         r1.display(),
         if gif_all {
             "所有含 animations 的模型"
         } else {
             "仅官方样例本身提供 GIF 的模型"
-        }
+        },
+        views
+            .iter()
+            .map(|v| v.name)
+            .collect::<Vec<&str>>()
+            .join(",")
     );
 }
 
