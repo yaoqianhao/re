@@ -326,6 +326,10 @@ impl SceneMaterialDecl {
             roughness: self.roughness,
             base_color_texture: slot_handle(ids[0]),
             normal_texture: slot_handle(ids[1]),
+            // 场景材质表的 JSON 只声明贴图路径，没有 `normalTexture.scale` /
+            // `occlusionTexture.strength` 这两个包装器标量 → 恒取规范缺省。
+            normal_scale: 1.0,
+            occlusion_strength: 1.0,
             roughness_texture: slot_handle(ids[2]),
             // 场景材质表的第三个槽位本身就叫 metallicRoughness，按 glTF 语义
             // G=roughness、B=metallic；只在挂了该贴图时置位，无贴图保持旧行为。

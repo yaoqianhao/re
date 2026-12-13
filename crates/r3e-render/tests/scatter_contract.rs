@@ -72,7 +72,8 @@ fn joined(src: &str) -> String {
 fn uniform_grows_by_two_vec4_and_two_uv_slots() {
     // B4 新增 `scatter_color`（颜色因子）与 `ext_map_flags5`（两张图的挂载标志），
     // 再加 2 个 UV 槽（强度图 / 颜色图）→ tex_uv 从 40 个 vec4 变 44。
-    // 1200 + 2×16（两个 vec4）+ 2×2×16（两个 UV 槽）= 1296。
+    // 1200 + 2×16（两个 vec4）+ 2×2×16（两个 UV 槽）= 1296；
+    // 2026-12-13 再加 `surface_scale`（glTF 法线缩放 / 遮蔽强度）1×16 → 1312。
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, ext_map_flags4),
         544,
@@ -89,11 +90,16 @@ fn uniform_grows_by_two_vec4_and_two_uv_slots() {
         "第五组挂载标志在 scatter_color 之后"
     );
     assert_eq!(
-        std::mem::offset_of!(MaterialUniform, tex_uv),
+        std::mem::offset_of!(MaterialUniform, surface_scale),
         592,
+        "surface_scale 紧跟 flags5（只推后 tex_uv 的落点）"
+    );
+    assert_eq!(
+        std::mem::offset_of!(MaterialUniform, tex_uv),
+        608,
         "tex_uv 必须留在末尾（长度随槽位数增长，不得牵动前面的偏移）"
     );
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1296);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1312);
     assert_eq!(
         std::mem::size_of::<MaterialUniform>() - *&std::mem::offset_of!(MaterialUniform, tex_uv),
         22 * 2 * 16,

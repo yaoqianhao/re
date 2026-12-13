@@ -125,6 +125,9 @@ pub(super) fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path
         textures: extract_textures(mat, base_dir),
         base_color_texture: None,
         normal_texture: None,
+        // FBX 的贴图槽是位图集合，没有 glTF 那两个标量包装器属性。
+        normal_scale: None,
+        occlusion_strength: None,
         roughness_texture: None,
         roughness_is_packed: false,
         occlusion_texture: None,

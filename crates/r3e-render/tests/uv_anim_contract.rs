@@ -128,10 +128,10 @@ fn override_tracks_the_sampled_time_and_loops() {
 #[test]
 fn hot_write_lands_on_the_tex_uv_region() {
     // `write_uv_slot` 用固定字节偏移热写，偏移必须与 uniform 里 `tex_uv` 的真位置一致。
-    // 这里用「布局算术 + 源码锚点」两头夹：布局算出来是 592 / 每槽 32 字节，
+    // 这里用「布局算术 + 源码锚点」两头夹：布局算出来是 608 / 每槽 32 字节，
     // 源码里也必须真的按这两个数写，否则就是往 channels / triggers 里写字。
     let offset = std::mem::offset_of!(MaterialUniform, tex_uv);
-    assert_eq!(offset, 592);
+    assert_eq!(offset, 608);
     let slot_bytes = 2 * std::mem::size_of::<[f32; 4]>();
     assert_eq!(slot_bytes, 32);
     assert_eq!(
@@ -140,9 +140,13 @@ fn hot_write_lands_on_the_tex_uv_region() {
         "tex_uv 必须是 uniform 的最后一段，末尾不留空洞"
     );
 
+    // 2026-12-13：偏移改成由 `offset_of!` 派生，不再硬编码数字 ——
+    // 硬编码的 592 在 `surface_scale` 插入后会让热写整体错 16 字节。
     assert!(
-        MATERIAL_RS.contains("const TEX_UV_OFFSET: u64 = 592;"),
-        "热写偏移必须与 `offset_of!(MaterialUniform, tex_uv)` 一致"
+        MATERIAL_RS.contains(
+            "const TEX_UV_OFFSET: u64 = std::mem::offset_of!(MaterialUniform, tex_uv) as u64;"
+        ),
+        "热写偏移必须由 `offset_of!(MaterialUniform, tex_uv)` 派生，不许写死数字"
     );
     assert!(
         MATERIAL_RS.contains("const TEX_UV_SLOT_BYTES: u64 = 32;"),

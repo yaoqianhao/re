@@ -71,6 +71,39 @@ pub fn pack_channels_with_base(
     out
 }
 
+/// `PbrMapFlags` 的三个「写入保留位」标志。
+///
+/// 从 `pbr.rs` 搬到这里，是为了让那个文件留在 800 行门禁之下 —— 它们只是
+/// `bool → 0.0/1.0` 的纯函数，与打包逻辑同属「uniform 位布局」这一层，搬来不割裂语义。
+impl crate::pbr::PbrMapFlags {
+    /// 合并图 metallic 标志（写入 `uv_scale.w`；不占 bind group 槽位）。
+    pub fn metallic_flag(self) -> f32 {
+        if self.metallic_packed {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// 自发光 alpha 遮罩标志（写入 `emissive.a`；不占 bind group 槽位）。
+    pub fn emissive_alpha_flag(self) -> f32 {
+        if self.emissive_alpha_mask {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// AO 合并标志（写入 `uv_scale.z`；不占 bind group 槽位）。
+    pub fn ao_flag(self) -> f32 {
+        if self.ao_packed {
+            1.0
+        } else {
+            0.0
+        }
+    }
+}
+
 impl MaterialUniform {
     /// 全恒等的槽位表：每个槽位 `(offset=0, rotation=0, 未挂载)` + `(scale=1,1)`。
     ///
@@ -84,6 +117,39 @@ impl MaterialUniform {
             slot += 1;
         }
         out
+    }
+
+    /// 写入 glTF 两个**标量包装器属性**：`normalTexture.scale` / `occlusionTexture.strength`。
+    ///
+    /// 两项只在挂了对应贴图时才真正被着色器读到；没挂图时写 1.0，抓帧读数自解释
+    /// （写 0 会误导后来者以为「强度为零」）。
+    ///
+    /// 收敛规则：非有限 / 负值回 1.0。**`0.0` 必须原样留下** —— 它是
+    /// `occlusionTexture.strength` 的合法值（完全不遮蔽），归一成 1.0 就丢了语义。
+    pub fn with_surface_scale(
+        mut self,
+        maps: crate::pbr::PbrMapFlags,
+        normal_scale: f32,
+        ao_strength: f32,
+    ) -> Self {
+        let unit = |v: f32| {
+            if v.is_finite() && v >= 0.0 {
+                v
+            } else {
+                1.0
+            }
+        };
+        self.surface_scale = [
+            if maps.normal { unit(normal_scale) } else { 1.0 },
+            if maps.occlusion {
+                unit(ao_strength)
+            } else {
+                1.0
+            },
+            0.0,
+            0.0,
+        ];
+        self
     }
 
     /// 写入逐贴图槽位的 `KHR_texture_transform`（offset / scale / rotation）。

@@ -766,13 +766,8 @@ fn convert_textures(doc: &AirDoc, base_dir: Option<&Path>) -> Vec<TextureInfo> {
 }
 
 fn resolve_relative(dir: &Path, relative: &str) -> std::path::PathBuf {
-    let normalized = relative.replace('\\', "/");
-    let path = Path::new(&normalized);
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        dir.join(path)
-    }
+    // `Path::join` 本就「绝对路径直接替换 base」，与原先手写的是否绝对判断等价。
+    dir.join(relative.replace('\\', "/"))
 }
 
 fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo> {
@@ -797,6 +792,9 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             textures: Vec::new(),
             base_color_texture: material.base_color_texture,
             normal_texture: material.normal_texture,
+            // AIR 无 glTF 标量包装器属性（装配成 1.0）。
+            normal_scale: None,
+            occlusion_strength: None,
             roughness_texture: material.roughness_texture,
             // AIR 的 roughness_texture 是独立粗糙度图，不按 glTF 合并图解释。
             roughness_is_packed: false,

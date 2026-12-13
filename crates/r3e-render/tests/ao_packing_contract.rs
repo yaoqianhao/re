@@ -134,8 +134,8 @@ fn shader_reuses_packed_sample_for_ao() {
         "shader 必须读 uv_scale.z 作为 AO 合并开关"
     );
     assert!(
-        SHADER.contains("ao = clamp(packed.r, 0.0, 1.0)"),
-        "shader 必须从同一张 ORM 图的 R 通道取 AO"
+        SHADER.contains("ao = mix(1.0, clamp(packed.r, 0.0, 1.0), u_material.surface_scale.y)"),
+        "shader 必须从同一张 ORM 图的 R 通道取 AO，并按 `occlusionTexture.strength` 混合"
     );
     assert!(
         SHADER.contains("if u_material.params2.z > 0.5 && !ao_is_packed"),

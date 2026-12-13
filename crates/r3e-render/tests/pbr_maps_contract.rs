@@ -27,8 +27,9 @@ fn parsed() -> naga::Module {
 /// 第六个（`alpha`）到 96。既有字段偏移保持不变，旧语义没有被追加破坏。
 #[test]
 fn material_uniform_keeps_its_layout() {
-    // B4（散射）扩到 1296：两个 vec4 + 两个 UV 槽。
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1296);
+    // B4（散射）扩到 1296：两个 vec4 + 两个 UV 槽；
+    // 2026-12-13 的 `surface_scale` 再加一个 vec4 → 1312。
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1312);
     assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
     let uniform = MaterialUniform::default();
     let base = &uniform as *const MaterialUniform as usize;

@@ -105,6 +105,9 @@ pub(super) fn import_materials(
             textures: Vec::new(),
             base_color_texture: None,
             normal_texture: None,
+            // 两个标量包装器字段在下面按 `normal_slot` / `occlusion_slot` 读。
+            normal_scale: None,
+            occlusion_strength: None,
             roughness_texture: None,
             roughness_is_packed: false,
             occlusion_texture: None,
@@ -154,6 +157,13 @@ pub(super) fn import_materials(
                 .as_ref()
                 .and_then(|o| o.extension_value("KHR_texture_transform")),
         );
+        // 法线 XY 缩放与 AO 强度：两个**标量包装器字段**，此前一直被静默忽略。
+        // gltf crate 已经把规范缺省（1.0）填好并返回裸 `f32`，所以这里的 `Option`
+        // 表达的是「该包装器属性是否存在」，而不是「是否显式声明了值」：
+        // 没有 `normalTexture` → `None`，有 → `Some(1.0)`。
+        // 装配点把 `None` 归一成 1.0，于是「不存在」与「存在且为缺省」都逐位等价。
+        info.normal_scale = normal_slot.as_ref().map(|n| n.scale());
+        info.occlusion_strength = occlusion_slot.as_ref().map(|o| o.strength());
         let slots: [(&str, Option<u32>); 4] = [
             (
                 "BaseColor",

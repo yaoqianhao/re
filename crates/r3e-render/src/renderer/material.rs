@@ -20,12 +20,16 @@ mod material_ext_maps;
 /// 所以直接取 4（画质/成本的保守折中），无需运行时探测。
 const ANISOTROPY_CLAMP: u16 = 4;
 
-/// `MaterialUniform::tex_uv` 的字节偏移（B4 起 592，20 → 22 槽）。
+/// `MaterialUniform::tex_uv` 的字节偏移（B4 起 608，22 个槽）。
 ///
 /// 每槽占 2 个 `vec4`（32 字节）：`(offset.xy, rotation, 启用)` + `(scale.xy, _, _)`。
 /// 逐槽 UV 动画靠热写这 32 字节生效 —— **不重建 buffer、不涨 uniform**，
 /// 这也是 B5 后半不扩张布局的原因。
-const TEX_UV_OFFSET: u64 = 592;
+///
+/// **不写死数字**：2026-12-13 在 `flags5` 与 `tex_uv` 之间插了 `surface_scale`
+/// 一个 vec4，硬编码的 `592` 会让 UV 动画整体往后错 16 字节、写进别的字段，
+/// 而画面只会"莫名其妙不动"，毫无线索。改用 `offset_of!` 让布局与热写点同源。
+const TEX_UV_OFFSET: u64 = std::mem::offset_of!(MaterialUniform, tex_uv) as u64;
 
 /// 单个贴图槽在 `tex_uv` 里占的字节数（两个 `vec4`）。
 const TEX_UV_SLOT_BYTES: u64 = 32;
@@ -560,6 +564,10 @@ impl MaterialCache {
         uniform.ext_map_flags3 = ext_map_flags3;
         uniform.ext_map_flags4 = ext_map_flags4;
         uniform.ext_map_flags5 = ext_map_flags5;
+        // glTF 的两个标量包装器属性（此前被静默忽略）：`normalTexture.scale` 与
+        // `occlusionTexture.strength`。`occlusion_strength` 的 0.0 必须原样传下去
+        // （= 完全不遮蔽），不能当「未声明」归一掉 —— 见 `with_surface_scale`。
+        uniform = uniform.with_surface_scale(maps, data.normal_scale, data.occlusion_strength);
         // PBR-5~8：扩展参数优先取场景材质 key（场景 JSON 的 materials[].extras），
         // 否则回退到资产导入得到的 MaterialData.pbr_extras（glTF KHR_materials_*）。
         // 两条路径都缺省中性，旧资产逐字节一致。

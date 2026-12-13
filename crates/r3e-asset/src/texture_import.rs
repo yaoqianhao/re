@@ -227,6 +227,10 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         roughness: info.roughness,
         base_color_texture: info.base_color_texture.map(|t| (asset, t)),
         normal_texture: info.normal_texture.map(|t| (asset, t)),
+        // `None` = 资产没写这个字段 → 用规范缺省 1.0；负值无几何意义，钳到 0。
+        // 注意 `Some(0.0)` 必须原样保留（AO 强度的 0 是「完全不遮蔽」）。
+        normal_scale: info.normal_scale.unwrap_or(1.0).max(0.0),
+        occlusion_strength: info.occlusion_strength.unwrap_or(1.0).max(0.0),
         roughness_texture: info.roughness_texture.map(|t| (asset, t)),
         roughness_is_packed: info.roughness_texture.is_some() && info.roughness_is_packed,
         occlusion_texture: info.occlusion_texture.map(|t| (asset, t)),

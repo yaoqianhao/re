@@ -441,6 +441,13 @@ pub struct MaterialData {
     pub base_color_texture: Option<(AssetId, u32)>,
     /// 切线空间法线贴图（线性数据，需 TBN 采样，见 `crate::tangent`）。
     pub normal_texture: Option<(AssetId, u32)>,
+    /// glTF `normalTexture.scale`：切线 XY 的缩放乘数，规范缺省 **1.0**。
+    ///
+    /// 着色器按 `normalize(vec3(n.xy * scale, n.z))` 使用。缺省 1.0 时
+    /// 乘法是精确恒等（IEEE 乘 1.0 不改位），旧资产逐像素一致。
+    /// 缺省会由 [`MaterialData::default`] 给 1.0 —— 那是**手写**的 `Default`，
+    /// 不是 derive，因此不会掉进 `f32` 的 0.0 陷阱（0.0 会把法线抹平）。
+    pub normal_scale: f32,
     /// 粗糙度贴图（线性数据，取 G 通道；也承接 glTF 的 `metallicRoughness` 图）。
     pub roughness_texture: Option<(AssetId, u32)>,
     /// `roughness_texture` 是否是 glTF 合并图（G = roughness，B = metallic）。
@@ -456,6 +463,13 @@ pub struct MaterialData {
     /// 缺省 `false` 走独立 AO 图路径，旧资产逐像素一致。
     /// 标志透传到 `MaterialUniform::uv_scale.z`。
     pub ao_is_packed: bool,
+    /// glTF `occlusionTexture.strength`：AO 的混合强度，规范缺省 **1.0**。
+    ///
+    /// 语义是 `mix(1.0, tex.r, strength)`；**`0.0` 合法且有意义**（完全不遮蔽），
+    /// 所以这里不能拿 0 当「未声明」的哨兵，缺省值由手写的 `Default` 给 1.0。
+    /// 合并 ORM 分支与独立 AO 图分支**都要**乘它——`strength` 是材质属性，
+    /// 与「AO 存在哪张贴图」无关。
+    pub occlusion_strength: f32,
     /// 自发光贴图（sRGB 颜色图，与 `emissive` 标量相乘；M1-S4-A 起 RIS 场景材质可声明）。
     pub emissive_texture: Option<(AssetId, u32)>,
     /// 自发光贴图是否用 alpha 通道做遮罩（乘进 RGB）。
@@ -523,6 +537,10 @@ impl Default for MaterialData {
             roughness: 0.6,
             base_color_texture: None,
             normal_texture: None,
+            // 手写 Default 的意义就在这两行：`f32` 的 0.0 会把法线抹平、
+            // 把 AO 关掉，而规范的缺省是 **1.0**。
+            normal_scale: 1.0,
+            occlusion_strength: 1.0,
             roughness_texture: None,
             roughness_is_packed: false,
             occlusion_texture: None,

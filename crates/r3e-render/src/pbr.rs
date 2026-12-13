@@ -39,11 +39,12 @@ pub use crate::pbr_pack::{pack_channels, pack_channels_with_base};
 ///     // … pbr_extras ~ pbr_extras7 / ext_map_flags 在 368..496
 ///     // ext_map_flags2 496、ext_map_flags3 512、diffuse_transmission 528、flags4 544
 ///     // … scatter_color 560、ext_map_flags5 576（B4）
-///     tex_uv:     array<vec4<f32>, 44>, // offset 592  KHR_texture_transform 逐槽位变换
+///     surface_scale: vec4<f32>,      // offset 592  glTF 缩放/遮蔽强度（2026-12-13）
+///     tex_uv:     array<vec4<f32>, 44>, // offset 608  KHR_texture_transform 逐槽位变换
 /// };
 /// ```
 ///
-/// 总长 592 + 704 = 1296 字节。`tex_uv` **必须留在末尾**：
+/// 总长 608 + 704 = 1312 字节。`tex_uv` **必须留在末尾**：
 /// `renderer/material.rs::ensure` 有三处按固定字节偏移热写
 /// （channels 112 起、triggers 304 起、uv 旋转 360），往中间插字段会让它们写错位，
 /// 而 `tex_uv` 的长度会随 `UV_SLOT_COUNT` 增长。
@@ -123,6 +124,10 @@ pub struct MaterialUniform {
     pub scatter_color: [f32; 4],
     /// 扩展贴图挂载标志（第五组）：x = scatterStrength，y = multiscatterColor，zw 保留。
     pub ext_map_flags5: [f32; 4],
+    /// glTF 标量包装器属性：`x` = `normalTexture.scale`、`y` = `occlusionTexture.strength`
+    /// （都缺省 **1.0**；`y` 的 **0.0 合法** = 完全不遮蔽）。zw 保留。
+    /// 由 [`Self::with_surface_scale`] 写入，缺省时乘法/混合在 IEEE 上精确恒等。
+    pub surface_scale: [f32; 4],
     /// KHR_texture_transform：逐贴图槽位的 UV 仿射变换，每槽位 2 个 vec4。
     ///
     /// `[2s]   = (offset.x, offset.y, rotation, 挂载标志)`
@@ -187,33 +192,6 @@ impl PbrMapFlags {
             || self.metallic_packed
             || self.emissive_alpha_mask
             || self.ao_packed
-    }
-
-    /// 合并图 metallic 标志（写入 `uv_scale.w`；不占 bind group 槽位）。
-    pub fn metallic_flag(self) -> f32 {
-        if self.metallic_packed {
-            1.0
-        } else {
-            0.0
-        }
-    }
-
-    /// 自发光 alpha 遮罩标志（写入 `emissive.a`；不占 bind group 槽位）。
-    pub fn emissive_alpha_flag(self) -> f32 {
-        if self.emissive_alpha_mask {
-            1.0
-        } else {
-            0.0
-        }
-    }
-
-    /// AO 合并标志（写入 `uv_scale.z`；不占 bind group 槽位）。
-    pub fn ao_flag(self) -> f32 {
-        if self.ao_packed {
-            1.0
-        } else {
-            0.0
-        }
     }
 
     /// 打包成 `params2`（缺省位补 0，保持与着色器 vec4 对位）。
@@ -404,6 +382,8 @@ impl MaterialUniform {
             ext_map_flags2: [0.0; 4],
             ext_map_flags3: [0.0; 4],
             diffuse_transmission: [0.0, 1.0, 1.0, 1.0], // factor 关、颜色白
+            // 缺省 1.0（规范值）：装配点会覆盖，给 1.0 保证「忘了覆盖」也不抹平法线。
+            surface_scale: [1.0, 1.0, 0.0, 0.0],
             ext_map_flags4: [0.0; 4],
             // B4：散射颜色缺省白（因子为 0 时不参与，但白比黑安全）。
             scatter_color: [1.0, 1.0, 1.0, 0.0],
@@ -737,6 +717,10 @@ impl SceneMaterialKey {
             roughness: params.roughness,
             base_color_texture: slot(self.textures[0]),
             normal_texture: slot(self.textures[1]),
+            // 独立图片材质的键里没有这两个标量（`SceneMaterialKey` 不带它们），
+            // 取规范缺省；glTF 资产的缩放从 `MaterialData` 走另一条填充路径。
+            normal_scale: 1.0,
+            occlusion_strength: 1.0,
             roughness_texture: slot(self.textures[2]),
             // 场景材质表第三槽固定为 metallicRoughness：挂了图就按合并图解释。
             roughness_is_packed: self.textures[2].is_some(),

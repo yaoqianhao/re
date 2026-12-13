@@ -75,13 +75,17 @@ fn uniform_layout_appends_ext_flags_before_tex_uv() {
     // B4：散射颜色与第五组挂载标志插在 flags4 与 tex_uv 之间。
     assert_eq!(std::mem::offset_of!(MaterialUniform, scatter_color), 560);
     assert_eq!(std::mem::offset_of!(MaterialUniform, ext_map_flags5), 576);
+    // 2026-12-13：`surface_scale`（glTF 法线缩放 / 遮蔽强度）插在 flags5 与 tex_uv 之间。
+    // 它只占用 tex_uv 之前的一个 vec4；`channels`(112) / `triggers`(304) /
+    // `uv_transform`(360) 三处固定偏移热写点都在它前面，不受影响。
+    assert_eq!(std::mem::offset_of!(MaterialUniform, surface_scale), 592);
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, tex_uv),
-        592,
+        608,
         "tex_uv 必须留在末尾"
     );
-    // 592 + 22 槽 × 2 × 16 字节 = 1296。
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1296);
+    // 608 + 22 槽 × 2 × 16 字节 = 1312。
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1312);
 }
 
 #[test]

@@ -1530,6 +1530,12 @@ v1 相对 v0 的差异：每块多 `vertex_size/4` 字节控制字（2 位/通�
 
 > **2026-12-13**：B 系列（B0–B8）全部完成后，本表**除 `P3` 一行外全部已完成**。划掉的行
 > 保留下来，是为了留下「当初为什么按这个顺序排」的依据；只剩 P3 那三项是真没做的。
+>
+> 本表还有一个**盲区**值得记下来：它只统计「扩展」，于是**基础贴图的标量包装器属性**
+> （`normalTexture.scale` / `occlusionTexture.strength`）从来没进过任何一行 ——
+> 不是「排后面」，是**根本没被看见**。2026-12-13 查缺补漏时才发现（19 个模型在用），
+> 已补齐，见 §A-18。同理，逐贴图采样器（`samplers[]` 的 wrap / filter）也一直在表外，
+> 它是目前剩下最大的一块，见 §A-18.6 与路线图 §5.1。
 
 | 优先级 | 项 | 理由 |
 |---|---|---|
@@ -1938,3 +1944,106 @@ A over (B over C) = (A over B) over C
 | `doc-gate` 规则 7 | `r3e-script` 实测写点 152 → **156**（+3 真写点 +1 测试夹具），`M1_PLAN.md` 台账同步，合计 265 → **269** |
 | `lint-size` | `r3e-asset/src/lib.rs` / `asset_scene.rs` 都压到 **800** 行；`air_import.rs` 1237 → **1236**，`size_debt.json` 同步收紧 |
 | 零迁移 | 样本内既没有 splat 资产、也没有 `/intensity` 通道、也没有脚本切变体，418 项产物逐字节不变 |
+
+---
+
+## A-18. 两个基础贴图的标量包装器属性（2026-12-13）
+
+这一节修的是**漏项**，不是已知缺口：§B 那张表只统计「扩展贴图」，
+基础五张图（baseColor / normal / metalRough / occlusion / emissive）被当成「已接」，
+但它们的**包装器标量字段**从来没进过任何清单，代码里也确实没读。
+
+### 18.1 两个字段
+
+| 字段 | 样本用量 | 此前 | 现在 |
+|---|---|---|---|
+| `normalTexture.scale` | **19 模型**：`0.0` / `0.05` / `0.2` / `0.3` / `0.4` / `0.5` / `0.6` / `0.75` / `1.5` / `2.0` | `shader.wgsl` 直接 `sampled.xy`；`MaterialInfo` 里根本没有这个字段 | `normalize(vec3(n.xy·s, max(n.z, 0.05)))` —— 只缩放切线 XY，Z 不动（规范式） |
+| `occlusionTexture.strength` | **3 模型**：`CarConcept` 的 `0` 与 `0.85`、`MaterialsVariantsShoe` 的 `1.0`、`USDShaderBallForGltf` 的 `0.5` | `ao = clamp(tex.r, 0, 1)`；**`strength = 0` 被按全强度压暗** | `ao = mix(1.0, clamp(tex.r,0,1), s)`，**合并 ORM 与独立 AO 图两条路径都乘** |
+
+`CarConcept` 的 6 个材质写 `strength = 0`，规范语义是「完全不遮蔽」，
+此前等于把不该压暗的地方按最暗压 —— 这是看得见的错，不是精度问题。
+
+### 18.2 四个决定
+
+1. **资产层用 `Option<f32>`，渲染层用 `f32`**。`occlusionTexture.strength = 0` 是
+   **合法且有意义的取值**，不能用 0 当「未声明」的哨兵 —— 那会把 CarConcept 的错误
+   原封不动地换个地方重演。`NormalTexture` / `OcclusionTexture` 在 gltf crate 里
+   已有 typed 访问器（`scale()` / `strength()`，返回已填好缺省的 `f32`），
+   所以 `Option` 表达的是「该包装器属性是否存在」，装配点把 `None` 归一成 1.0。
+
+2. **缺省 1.0 由手写的 `MaterialData::default()` 给**。`MaterialData` 是手写 `Default`
+   （不是 derive），新增的两项显式写 1.0 —— 若走 derive，`f32` 的 0.0 会把法线**抹平**、
+   把 AO 关掉，而规范缺省是 1.0。判据 `surface_scale_defaults_to_unit` 钉住这一点。
+
+3. **载体是 uniform 新增的 `surface_scale`**：`x` = scale、`y` = strength、`zw` 保留。
+   插在 `ext_map_flags5` 与 `tex_uv` 之间 —— `channels`(112) / `triggers`(304) /
+   `uv_transform`(352) 三处固定偏移热写点都在它**之前**，一个都没动。
+
+4. **装配收敛**（`MaterialUniform::with_surface_scale`）：没挂对应贴图时写 1.0
+   （着色器不进分支，抓帧读数自解释）；非法值（NaN / 负）回 1.0，
+   但 **`0.0` 必须原样留下**。
+
+### 18.3 顺带修掉一个隐性 bug：`TEX_UV_OFFSET` 硬编码
+
+`renderer/material.rs` 原来写 `const TEX_UV_OFFSET: u64 = 592;`，逐槽 UV 动画
+按它热写 32 字节。本轮插入 `surface_scale` 后 `tex_uv` 落到 **608**，
+若不同步，UV 动画会整体后错 16 字节写进别的字段 —— 而画面只会「莫名不动」，
+没有任何报错线索。
+
+改成 `std::mem::offset_of!(MaterialUniform, tex_uv) as u64` 派生，
+`tests/uv_anim_contract.rs` 的源码锚点同步改为**检查「不许写死数字」**
+（原来那句 `contains("const TEX_UV_OFFSET: u64 = 592;")` 反而在保护一个错误常量）。
+
+### 18.4 判据 18 条
+
+| 层 | 条数 | 关键几条 |
+|---|---|---|
+| `r3e-asset/tests/gltf_normal_ao_scalars.rs`（新） | 4 | 两个标量一路传到 `MaterialData`（`0.5` / `0.35`）；不写时是规范缺省 **1.0**（不是 0）；**`strength = 0` 原样保留**；没有 `normalTexture` 时资产层是 `None`（装配成 1.0） |
+| `r3e-render/tests/surface_scale_contract.rs`（新） | 7 | 缺省 `[1,1,0,0]`；只挂法线时 AO 分量回 1.0；**`strength = 0` 不被归一**；NaN / 负值回 1.0；**`scale = 1` 时法线逐位不变**（零迁移的数学依据）；`strength = 1` 时 AO 逐位还原、`= 0` 时恒 1；着色器两处 AO 路径都乘强度 |
+| 既有契约同步 | 7 处 | `pbr_maps_contract` / `alpha_test_contract` / `ext_material_slots_contract` / `mdex_d1_contract` / `scatter_contract` / `texture_transform_contract` / `uv_anim_contract`：uniform 长 1296 → **1312**、`tex_uv` 592 → **608**、`ao_packing_contract` 的源码锚点改成 `mix` 形式 |
+
+### 18.5 迁移：有意的、按规范修正的 33 项
+
+R1 `20261213-110346`（418 项）：**379 逐字节一致 / 6 容差内 / 33 超差**。
+
+33 项落在 **13 个模型**上，**逐一对应**到表里那两类字段，**没有任何溢出**：
+
+| 模型 | `normal.scale` | `occl.strength` | 坏点比例 |
+|---|---|---|---|
+| `ClearCoatCarPaint` | 0.2 | — | 11.11% |
+| `CarbonFibre` | 2.0 | — | 10.05% |
+| `PotOfCoalsAnimationPointer` | 1.5（仅 HeatDome） | — | 6.97% |
+| `SpecularSilkPouf` | 0.2 | — | 6.17% |
+| `ScatterAnemone` | 0.2 / 1.0 | — | 4.69% |
+| `CompareSheen` | 0.5 | — | 2.76% |
+| `SheenChair` | 0.6 | — | 2.44% |
+| `MandarinOrange` | 0.5 | — | 1.69% |
+| `GlamVelvetSofa` | 0.2–0.75 | — | 0.96% |
+| `CarConcept` | 0.0 / 0.05 / 0.3 | 0.0 / 0.85 | 0.89–0.93% |
+| `CompareAnisotropy` | 0.5 | — | 0.91% |
+| `IridescentDishWithOlives` | 1.0 / 2.0 | — | 0.81% |
+| `USDShaderBallForGltf` | — | 0.5 | 0.58% |
+
+**方向性验证**（不看参考图，看物理量）：对每个模型比新旧产物的**高频能量**
+（相邻像素差的平方和）—— `scale < 1` 让法线变平、纹理锐度应降，
+`scale > 1` 应升：
+
+- 11/13 符合（`ClearCoatCarPaint` −87.8%、`SpecularSilkPouf` −49.4%、
+  `CompareSheen` −47.0%、`ScatterAnemone` −43.1%、`MandarinOrange` −28.9%、
+  `CompareAnisotropy` −27.2%、`CarbonFibre` **+72.9%** …）；
+- 2/13 不符但可解释：`PotOfCoals` 的 `1.5` 只作用于 `HeatDome`（**透明玻璃罩**，
+  `KHR_materials_transmission`），法线变化体现在**低频折射扭曲**而不是高频锐度；
+  `GlamVelvetSofa` 的 `0.2–0.75` 与 **sheen** 耦合，绒面高光分布重排。
+- **纯 AO 的对照最有说服力**：`USDShaderBallForGltf` 只有 `strength = 0.5`
+  （没有 scale），亮度 **76.30 → 76.37**（变亮）—— 方向与「少压暗」一致。
+
+旧基线已备份为 `snapshot.bak-20261213-normal-ao`，新 418 项已重冻，复跑全绿。
+
+### 18.6 仍未做
+
+- **`clearcoatNormalTexture.scale`**：同一个字段在清漆层也有一份，样本内 **0 用例**，
+  按「不为没有用例的字段扩张 uniform」的既有口径压后；
+- **逐贴图采样器**（`samplers[]` 的 wrap / filter）：见路线图 §5.1，是独立批次 ——
+  13 个模型声明非 `REPEAT`、18 个模型 filter 非缺省，改它要拆 `s_uv` 这一个
+  sampler 绑定（20+ 处采样点 + bind group 布局 + 贴图缓存键），
+  迁移面比本节两项加起来还大，混在一批会让「哪一项导致迁移」不可归因。

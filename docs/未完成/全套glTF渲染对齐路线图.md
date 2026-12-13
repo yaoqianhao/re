@@ -175,11 +175,20 @@
 | splat 跨颜色空间的组间顺序 | **已正确（2026-12-13）**：按全局远→近序列切成同 `colorSpace` 的**连续段**，段内声明空间合成、段间按顺序 over（over 满足结合律，等价于一次算完）；段数超 `MAX_SPLAT_SEGMENTS`(64) 才退回按空间归并，并把 `SplatStats::cross_space` 标成 `Grouped` | 只剩「段数超限那一档」的顺序不保证 —— 可观测（`Grouped`），不是沉默的近似 |
 | `KHR_animation_pointer` 的灯光强度 | **已接（2026-12-13）**：`lights/N/intensity` → `IntensityTrack`（STEP / LINEAR / CUBICSPLINE 加密），运行时按**灯定义**展开到所有引用它的节点；与可见性正确组合（可见 → 曲线值，不可见 → 0） | 灯**颜色**动画（`lights/N/color`）没接，样本内也无用例 |
 | `KHR_materials_variants` | **脚本入口已接（2026-12-13）**：`material_variants` / `select_material_variant` / `select_material_variant_index` / `clear_material_variant` / `selected_material_variant`，按资产路径寻址 | 协议 / RPC 层仍没有对应方法（编辑器侧要改变体还得靠场景重载） |
+| `normalTexture.scale` / `occlusionTexture.strength` | **已接（2026-12-13）**：两个**标量包装器属性**此前根本没读过（不在任何清单里，属于漏项）。法线按 `normalize(vec3(n.xy·s, n.z))` 缩放切线 XY；AO 按 `mix(1.0, tex.r, strength)` —— **`strength = 0` 是「完全不遮蔽」的合法值**，不能被当成「未声明」。载体是 uniform 新增的 `surface_scale`（x = scale、y = strength，缺省 **1.0**） | — （`clearcoatNormalTexture.scale` 同样没读，但样本内 0 用例） |
+| 逐贴图采样器（`samplers[]` 的 `wrapS/wrapT/magFilter/minFilter`） | **未接**：全链路硬编码两个采样器（`ClampToEdge` 一个、平铺用 `Repeat` 一个），`TextureInfo` 里没有对应字段 | **这是独立的下一批**：13 个模型声明非 `REPEAT` 环绕、18 个模型的 filter 与缺省不同（`NEAREST` / 无 mip / 最近 mip 级）。改它要把 `s_uv` 这个单一采样器绑定按贴图槽拆开（shader 20+ 处采样点 + bind group 布局 + 贴图缓存键都要动），迁移面比上面两项加起来还大，混在一起会让「哪一项导致迁移」不可归因 |
 
-> 2026-12-13 消掉五条：`lin_rec709_display` 的独立映射（A-1，splat 改为 composite
+> 2026-12-13 消掉七条：`lin_rec709_display` 的独立映射（A-1，splat 改为 composite
 > **之后**叠加的显示域图层，曝光 / 色调映射不再乘到它头上）、`cameras` 的正交相机
-> （`Projection::Orthographic`，投影 / 阴影拟合 / 拾取 / splat 全链路），以及上表三条
-> —— 至此 B8 方案 §12.6 列的两条边界与 B6 留下的两条尾巴全部收口。
+> （`Projection::Orthographic`，投影 / 阴影拟合 / 拾取 / splat 全链路）、上表三条
+> （splat 段序 / 灯强度 / 变体脚本），以及**基础贴图的两个标量包装器属性**
+> （`normalTexture.scale` / `occlusionTexture.strength` —— 它们此前根本没进过清单，
+> 是查缺补漏时发现的漏项）—— 至此 B8 方案 §12.6 列的两条边界与 B6 留下的两条尾巴全部收口。
+>
+> 消掉这一条要付的代价写在 R1 里：**33 项产物有意迁移**（13 个模型，逐一对应到字段值，
+> 零溢出），旧基线留了 `snapshot.bak-20261213-normal-ao`，新 418 项已重冻并复跑全绿。
+> 这是本项目第一次为了「按规范读字段」而主动改像素 —— 前八批的零迁移是靠「不碰老路径」，
+> 这一批碰不了：`strength = 0` 按全强度压暗就是错的，不改就是留着错。
 
 ### 5.2 样本外扩展的宿主（数据读得对，还没驱动物件）
 

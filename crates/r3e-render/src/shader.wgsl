@@ -128,6 +128,10 @@ struct Material {
     // 扩展贴图挂载标志（第五组）：x = scatterStrength，y = multiscatterColor，
     // zw 保留（0/1）。
     ext_map_flags5: vec4<f32>,
+    // glTF 标量包装器属性：x = normalTexture.scale（缺省 1），
+    // y = occlusionTexture.strength（缺省 1，0 = 完全不遮蔽），zw 保留。
+    // 两项缺省 1.0 时乘法 / 混合在 IEEE 上精确恒等（旧资产逐像素不变）。
+    surface_scale: vec4<f32>,
     // KHR_texture_transform：逐贴图槽位 UV 仿射变换，每槽位 2 个 vec4：
     //   [2s]   = (offset.x, offset.y, rotation, 挂载标志)
     //   [2s+1] = (scale.x,  scale.y,  0,        0)
@@ -1596,8 +1600,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         // 线性纹理：采样值直接是 [-1,1] 的法线分量，正好用 *2-1 还原。
         // 视差开启时这里用偏移后的 uv；关闭时 uv_parallax == uv_tiled，逐像素一致。
         let sampled = textureSample(t_normal_map, s_uv, uv_nm).xyz * 2.0 - 1.0;
+        // normalTexture.scale：只缩放**切线 XY**，Z 不动（规范式
+        // `normalize(vec3(n.xy * scale, n.z))`）。缺省 1.0 → 乘法精确恒等。
+        let tangent_xy = sampled.xy * u_material.surface_scale.x;
         // Z 分量至少留一点正值，防止贴图误差把法线翻到表面背面
-        let tangent_normal = vec3<f32>(sampled.xy, max(sampled.z, 0.05));
+        let tangent_normal = vec3<f32>(tangent_xy, max(sampled.z, 0.05));
         n = normalize(tbn * tangent_normal);
     }
 
@@ -1620,8 +1627,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             roughness_scalar = roughness_scalar * packed.g;
         }
         // 同一张图：R 通道就是 AO，一次采样三用途。
+        // `occlusionTexture.strength` 对合并 / 独立两条路径**一视同仁** ——
+        // 它是材质属性，与 AO 存在哪张贴图无关。strength 缺省 1.0 时
+        // `mix(1, ao, 1) == ao`（精确），旧资产读数不变。
         if ao_is_packed {
-            ao = clamp(packed.r, 0.0, 1.0);
+            ao = mix(1.0, clamp(packed.r, 0.0, 1.0), u_material.surface_scale.y);
         }
     }
     let metallic = metallic_scalar;
@@ -1630,7 +1640,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // 否则 AO 与阴影会重复压暗、接触处出现脏黑边。
     // 独立 AO 图才采样 b5；合并图已在上面从 packed.r 取到，这里一次都不碰 b5。
     if u_material.params2.z > 0.5 && !ao_is_packed {
-        ao = clamp(textureSample(t_occlusion_map, s_uv, uv_ao).r, 0.0, 1.0);
+        // `strength` 语义是 `mix(1.0, sample, strength)`：0 = 完全不遮蔽、
+        // 1 = 按贴图（缺省）。先前直接取样本值，等于把 strength 硬钉死成 1。
+        let occl = clamp(textureSample(t_occlusion_map, s_uv, uv_ao).r, 0.0, 1.0);
+        ao = mix(1.0, occl, u_material.surface_scale.y);
     }
 
     let ndl = clamp(dot(n, l), 0.0, 1.0);

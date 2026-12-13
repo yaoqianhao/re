@@ -58,6 +58,19 @@ pub struct MaterialInfo {
     pub base_color_texture: Option<u32>,
     /// 切线空间法线贴图下标（扩展二十一；线性数据，渲染层按非 sRGB 上传）。
     pub normal_texture: Option<u32>,
+    /// glTF `normalTexture.scale`：切线 XY 的缩放（规范缺省 1.0）。
+    ///
+    /// `None` = 未声明（非 glTF 路径恒 `None`），装配时归一成 1.0 ——
+    /// 着色器乘 1.0 与原实现逐位相同，旧资产零迁移。
+    /// 用 `Option` 而不是 `0.0` 哨兵：`scale = 0` 在规范里合法（法线全平），
+    /// 哨兵会把它和「没写」混成一个值。
+    pub normal_scale: Option<f32>,
+    /// glTF `occlusionTexture.strength`：AO 的混合强度（规范缺省 1.0）。
+    ///
+    /// 语义是 `mix(1.0, tex.r, strength)` —— **`0.0` 是合法且有意义的值**
+    /// （「完全不遮蔽」），CarConcept 的 6 个材质就写 0。所以这里同样用
+    /// `Option`：`None` 才是「没写」，`Some(0.0)` 必须一路传到着色器。
+    pub occlusion_strength: Option<f32>,
     /// 粗糙度贴图下标（扩展二十一）：独立粗糙度图取 G 通道；
     /// glTF 的 `metallicRoughness` 合并图也落到这里（粗糙度在 G、金属度在 B）。
     pub roughness_texture: Option<u32>,
