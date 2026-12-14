@@ -16,14 +16,14 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 真正的欠账不在「扩展清单」上，而在三处**表外盲区**：
 逐贴图采样器的 `filter`、KTX2 的 GPU 直传与 mip 链、以及「样本内 0 命中、解析已通但运行时没接」
 的一组扩展（物理 / 行为图 / 拾取）。最后这一组是唯一有**功能价值**而非画质价值的一组，
-其中行为图（D-2）与拾取（D-3）已于 2026-12-14 接入，只剩物理（D-1）。
+其中行为图（D-2）、拾取（D-3）与物理（D-1）已于 2026-12-14 全部接入——D 组清零。
 
 | 组 | 条目数 | 性质 | 影响面 |
 |---|---|---|---|
 | A. 完全未接的扩展 | 1（另 1 项 2026-12-14 已接） | 读取路径不存在 | 1 模型（IBL） |
 | B. 贴图 / 压缩管线 | 5 | 表外盲区，改的是采样与上传 | 6 模型 KTX2、18 模型 filter、43 模型潜在 wrap 迁移 |
 | C. 材质 / 动画 / 资产细节 | 9 | 单点欠账，各有明确「为什么没做」 | 多数样本 0 用例 |
-| D. 运行时未接（样本外五项） | 1（另 2 项 2026-12-14 已接） | 数据已解析进 `AssetExtensions`，引擎侧没消费 | 样本 0，只能夹具验收 |
+| D. 运行时未接（样本外五项） | 0（3 项 2026-12-14 已接） | 数据已解析进 `AssetExtensions`，引擎侧没消费 | 样本 0，只能夹具验收 |
 | E. 范式边界 / 设计决定 | 4 | **不是欠账**，写下来防被当成 bug | splat 三条 + Draco 只解不编 |
 
 ---
@@ -132,20 +132,21 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 
 ---
 
-## 5. D 组：样本外五项 —— 解析已通，运行时没接（1 组，D-3 / D-2 已接）
+## 5. D 组：样本外五项 —— 解析已通，运行时没接（0 组，D-1 / D-2 / D-3 均已接）
 
 这五项在 345 个变体里 `grep` **全部 0 命中**（§A-4），所以没有 R1 像素结论可依托，
-验收只能是自建夹具。**数据层都已完成**，缺的是引擎侧消费：
+验收只能是自建夹具。**数据层与装配层均已完成**：
 
 | # | 扩展 | 已完成 | 缺什么 | 为什么卡住 |
 |---|---|---|---|---|
-| D-1 | `KHR_physics_rigid_bodies` / `KHR_implicit_shapes` | `gltf_physics.rs` / `gltf_shapes.rs` 解析出 `PhysicsScene`（质量、惯性、关节、碰撞过滤、形状参数全套校验） | **没转成 `r3e-physics` 的刚体 / 关节** | `r3e-asset` 不能依赖 `r3e-physics`（`xtask/dep_rules.json`），转换必须写在引擎侧（`r3e-runtime` / `r3e-core` 装配段） |
+| ~~D-1~~ | `KHR_physics_rigid_bodies` / `KHR_implicit_shapes` | ✅ **2026-12-14 已接入**，见下方「D-1 落地记录」 | — | — |
 | ~~D-2~~ | `KHR_interactivity` | ✅ **2026-12-14 已接入**，见下方「D-2 落地记录」 | — | — |
 | ~~D-3~~ | `KHR_node_hoverability` / `KHR_node_selectability` | ✅ **2026-12-14 已接入**，见下方「D-3 落地记录」 | — | — |
 
-**建议**：只剩 D-1。行为图宿主打通后 `pointer/set` 已经能改真场景（D-2 收口），
-物理是最后一条，也最重：转换必须写在引擎侧，且要先决定「资产级刚体」与
-「场景级 `physics` 段」谁覆盖谁。同样要先建夹具（样本 0）。
+**建议**：D 组清零。`PhysicsDesc` 承载不了的那半套语义（关节 / 碰撞过滤 / 触发器事件 /
+初速度 / 惯性张量）不是「漏做」，而是**引擎侧没有门面**：`BackendCaps::joints` 有位，
+但 `r3e-physics` 没有 `create_joint`，rapier 后端因此明确不申报。要接得先开 D-1b
+（关节 + 碰撞分组门面），不在本批范围。
 
 ### D-1 前置核实（2026-12-14，开工前先对规范）
 
@@ -179,6 +180,39 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
   1.0 + 披露，**不能按无限**。
 
 三条都只有夹具能验收（样本 0），不能引用「样本全过」。
+
+### D-1 落地记录（2026-12-14，方案 A：资产写节点 `physics` 段，装配不另开入口）
+
+| 层 | 落点 | 判据 |
+|---|---|---|
+| 映射 | `r3e-asset/src/gltf_physics_scene.rs::scene_body`：静态 / 动态 / 运动学、7 类隐式形状、质量三态、材质**只在声明时**落值；近似与丢弃都返回 `Note` / `DropReason` 而不是静默 | `box_and_sphere_map_to_engine_shapes`、`cylinder_capsule_and_plane_map_with_notes`、`mesh_shapes_leave_sizing_to_the_runtime`、`motion_mass_tri_state_decides_body_kind`、`material_is_written_only_when_declared`、`dropped_shapes_report_a_reason` |
+| 视图 | `MeshRoles`：`mesh → 首个声明节点`、`节点 → 是否被资产内动画驱动`，`BodyRole` 三态（代表 / 共享 / 无网格） | `mesh_roles_pick_first_declaring_node`、`mesh_roles_read_animation_tracks` |
+| 记账 | `coverage() → Coverage`（刚体 / 跳过按原因 / 无网格 / 近似）；运行时日志与 `--dump-asset` 引用**同一句话**，不会各说各话 | `coverage_separates_shared_unmatched_and_dropped`、`empty_physics_reports_nothing` |
+| 装配 | `r3e-runtime/src/asset_physics.rs::PhysicsLookup::mesh_desc(mesh, 实例缩放)`，每实例现算（`half_extents` 是世界尺寸、体积质量随缩放三次方变）；`asset_scene.rs` 只多 11 行 | `three_kinds_land_on_spawned_nodes`、`instance_scale_is_baked_into_half_extents`、`bind_scene_turns_asset_bodies_into_registered_bodies` |
+| 让位 | 触发器只报事件 → **不建刚体**（建成就是隐形墙）；被动画驱动的刚体 → 运动学（帧序是动画→物理→回写，动态体会覆盖动画）；`mass: 0` 无限 → 静态 | `trigger_only_node_gets_no_physics`、`animated_motion_body_is_kinematic` |
+
+**为什么复用 `bind_scene`**：`BodyDesc::from_node_with` 已经从节点 `physics` 段推全部参数
+（kind / 形状 / 半尺寸 / 质量 / 摩擦 / 恢复 / CCD），资产只需在 spawn 时把描述写上，
+门面、后端 trait、脚本 24 条、RPC 5 条、编辑器、内容验证器**零改动**全部自动生效。
+另开一条「资产物理 → 刚体」的并行通道会多出句柄回收与两套候选表，编辑器和验证器也看不见。
+
+**覆盖优先级**：资产声明（最低，只在 spawn 写一次）→ 场景手写 / 预制体覆盖 → 脚本
+`attach_body`（最高，`bind_scene` 见句柄活着就 `reused`）。资产热重载会把节点物理恢复成
+资产声明，与 `visible` / `hoverable` 同口径。
+
+**明确不做（`PhysicsDesc` 与引擎门面都承载不了，要做得先开 D-1b/1c）**：关节、碰撞过滤、
+触发器事件（`r3e-physics` 无 `create_joint` / 无分组门面，rapier 后端因此不申报 `joints`）；
+初速度 / 角速度 / 质心 / 惯性张量（`BodyDesc` 无字段）；复合碰撞体（子节点 `collider` 属父刚体，
+本仓按网格装配会拆成多个独立刚体）。
+
+零迁移由构造保证：`extensions.physics.is_none()` → `MeshRoles` 两张表全空 →
+`mesh_desc` 恒 `None` → 节点字段缺省不落盘；`log_line()` 返回 `None`，一个字不打。
+
+机械口径：无新命令（440 不变）、无新脚本名（391）、`ObjectDesc` 字段 15、可覆盖字段 14、
+域 18、RPC 92 全部不变；`doc-gate` 白名单 24 / 274 写点不变（装配只填 `ObjectDesc`，
+不新增 `&mut Scene` 写点）。文件：新增 4 个（映射 469 + 映射测试 471 + 运行时装配 74 +
+装配测试 316），`asset_scene.rs` 764 → 775，`gltf_physics.rs` 620。判据合计 20 条
+（资产 12 + 运行时 8），另加前置核实的 5 条 mass 三态。
 
 ### D-2 落地记录（2026-12-14，方案 A：运行态直写场景）
 
@@ -235,7 +269,7 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 
 ## 7. 若继续推进，建议顺序
 
-1. **D-1 物理装配**（最后一条「解析已通、运行时没接」；D-2 / D-3 已完成）。
+1. ~~**D-1 物理装配**~~ ✅ 2026-12-14 已接（D 组清零）。
 2. **B-3 sampler filter** + **B-2 mip 链**（一批做、一批冻基线；B-3 是当前「错的」）。
 3. **B-1 KTX2 直传**（与 B-2 同批，收益是载入/显存，不是画质）。
 4. **B-4 拍板**：未声明采样器要不要按规范走 `REPEAT`（一次性迁移 43 模型里的越界者）。

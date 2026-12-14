@@ -28,7 +28,7 @@ use crate::asset_scene::spawn_asset_nodes;
 const AKITA_PATH: &str = "assets/Animation/Akita_IP.fbx";
 
 /// 一条只有根节点的轨道，够 `AnimClip::is_empty()` 判定为「可登记片段」。
-fn single_track_clip(name: &str, duration: f32) -> AnimClip {
+pub(crate) fn single_track_clip(name: &str, duration: f32) -> AnimClip {
     let key = |time: f32| AnimKey {
         time,
         position: glam::Vec3::ZERO,
@@ -62,7 +62,7 @@ fn bone(index: u32, name: &str, parent: Option<u32>) -> NodeAsset {
 }
 
 /// 合成一只「四足口径」的资产：3 节骨架 + Walk/Trot/Idle 三个可切片段。
-fn synthetic_quadruped(path: &str) -> AssetEntry {
+pub(crate) fn synthetic_quadruped(path: &str) -> AssetEntry {
     AssetEntry {
         id: r3e_core::AssetId::from_path(path),
         source_path: path.to_string(),
@@ -96,7 +96,7 @@ fn synthetic_quadruped(path: &str) -> AssetEntry {
     }
 }
 
-fn spec(path: &str) -> AssetSpec {
+pub(crate) fn spec(path: &str) -> AssetSpec {
     AssetSpec {
         path: PathBuf::from(path),
         position: None,
@@ -631,7 +631,7 @@ fn asset_material_variants_are_registered_but_not_selected() {
 }
 
 /// 一张只有路径、没有任何顶点的网格：装配只读 `node_path` / 下标，不碰几何。
-fn empty_mesh(node_path: &str) -> r3e_asset::MeshAsset {
+pub(crate) fn empty_mesh(node_path: &str) -> r3e_asset::MeshAsset {
     r3e_asset::MeshAsset {
         name: "Body".to_string(),
         node_path: node_path.to_string(),

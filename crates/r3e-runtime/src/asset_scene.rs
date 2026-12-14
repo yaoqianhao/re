@@ -84,6 +84,9 @@ pub(crate) fn spawn_asset_nodes(
         // `KHR_node_hoverability` / `KHR_node_selectability`：每个网格的有效标志算一次，
         // 多个实例共用（同一声明不该随实例数重复解析父链）。
         let interaction = crate::asset_interaction::InteractionLookup::new(entry);
+        // `KHR_physics_rigid_bodies`：刚体描述只在装配这一刻写进节点，之后不再回写
+        // （脚本 / 编辑器改动因此不会被每帧踩掉）。没有物理扩展的资产一条都不写。
+        let physics = crate::asset_physics::PhysicsLookup::new(entry);
         for (index, mesh) in entry.meshes.iter().enumerate() {
             let base = if mesh.node_path.trim().is_empty() {
                 if mesh.name.trim().is_empty() {
@@ -141,7 +144,9 @@ pub(crate) fn spawn_asset_nodes(
                     // 只在真的声明过时才可能为 false（缺省 true → 旧资产逐位不变）。
                     hoverable: Some(interaction.mesh_flags(index).0),
                     selectable: Some(interaction.mesh_flags(index).1),
-                    physics: None,
+                    // 物理：资产声明 → 节点 `physics` 段（数据层）。真正建刚体仍由
+                    // `Physics::bind_scene` 统一完成，`half_extents` 已含本实例缩放。
+                    physics: physics.mesh_desc(index, sc),
                     material: None,
                     ..ObjectDesc::default()
                 };
@@ -154,6 +159,12 @@ pub(crate) fn spawn_asset_nodes(
                     Err(e) => log::warn!("资产节点 `{name}` spawn 失败: {e}"),
                 }
             }
+        }
+
+        // 物理记账只打一行：跳过与近似都要看得见，否则「资产说有碰撞体、场景里没有」
+        // 只能靠猜。没有物理扩展时 `log_line` 是 `None`，一个字不打。
+        if let Some(line) = physics.log_line() {
+            log::info!("资产 `{path_str}` {line}");
         }
 
         // B8-D2：`KHR_interactivity` 的图运行态。映射只能在上面 `mesh_nodes` 刚

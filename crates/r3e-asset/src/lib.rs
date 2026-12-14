@@ -48,6 +48,7 @@ pub(crate) mod gltf_meshopt;
 pub(crate) mod gltf_morph;
 pub(crate) mod gltf_node_visible;
 pub(crate) mod gltf_physics;
+pub(crate) mod gltf_physics_scene;
 pub(crate) mod gltf_primitive;
 pub(crate) mod gltf_quantization;
 pub(crate) mod gltf_shapes;
@@ -63,7 +64,6 @@ pub(crate) mod meshopt_vertex;
 pub mod texture_import;
 pub mod visual_metrics;
 pub mod visual_regression;
-
 pub use air_import::{
     import_air, load_air_bytes, load_air_file, AirAnimation, AirDoc, AirImporter, AirLoadError,
     AirMaterial, AirMaterialPart, AirMesh, AirNode, AirSkin, AirSource, AirStats, AirTexture,

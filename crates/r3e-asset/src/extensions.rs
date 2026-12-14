@@ -17,6 +17,9 @@ pub use crate::gltf_physics::{
     CollisionFilter, CombineRule, JointDrive, JointLimit, JointRef, Motion, PhysicsJoint,
     PhysicsMaterial, PhysicsScene, RigidBodySpec, Trigger,
 };
+pub use crate::gltf_physics_scene::{
+    coverage, scene_body, BodyRole, Coverage, DropReason, Mapping, MeshRoles, Note, DEFAULT_DENSITY,
+};
 pub use crate::gltf_shapes::{ImplicitShape, ShapeDef};
 pub use crate::gltf_xmp::{XmpPacket, XmpRef};
 
@@ -63,6 +66,18 @@ pub fn render_report(entry: &AssetEntry) -> Option<String> {
             physics.materials.len(),
             hist.join(" ")
         );
+        // 装配映射：与运行时装配走同一份 `scene_body` + `MeshRoles`，所以这里报的
+        // 「能装几个」就是装配时会有的个数（按单位缩放计数，量值与实例无关）。
+        let roles = crate::gltf_physics_scene::MeshRoles::new(
+            &entry.nodes,
+            entry.meshes.len(),
+            &entry.animations,
+        );
+        let mapped =
+            crate::gltf_physics_scene::coverage(physics, &ext.shapes, |node| roles.role(node));
+        if !mapped.is_empty() {
+            let _ = writeln!(out, "  装配映射: {}", mapped.summary());
+        }
     }
     let declared = ext.interaction.declared_count();
     let _ = writeln!(
