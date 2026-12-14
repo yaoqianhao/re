@@ -111,7 +111,9 @@ pub fn sphere(segments: u32, rings: u32) -> MeshData {
         for s in 0..segments {
             let a = r * row + s;
             let b = a + row;
-            indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
+            // 顶点法线沿球面朝外；必须让三角形绕序也朝外（从球外看逆时针），
+            // 否则背面剔除后渲染的是球内壁，反射/光照方向会整体颠倒。
+            indices.extend_from_slice(&[a, a + 1, b, a + 1, b + 1, b]);
         }
     }
     MeshData::new(vertices, indices)
@@ -213,6 +215,49 @@ mod tests {
             assert_eq!(validate(&mesh), Vec::new(), "{kind:?}");
             assert!(mesh.vertices.iter().all(|v| !v.is_skinned()), "{kind:?}");
             assert_eq!(validate_parts(&mesh, &[]), Vec::new());
+        }
+    }
+
+    #[test]
+    fn all_primitives_have_outward_triangle_winding() {
+        // 几何绕序（cross(e1,e2)）必须与顶点法线同向，否则背面剔除会把物件渲染成内壁。
+        // 球两极处的三角形边长为 0（退化），跳过即可。
+        for kind in BuiltinMesh::ALL {
+            let mesh = builtin_mesh(kind);
+            let mut checked = 0usize;
+            for tri in mesh.indices.chunks_exact(3) {
+                let (p0, p1, p2) = (
+                    mesh.vertices[tri[0] as usize].position,
+                    mesh.vertices[tri[1] as usize].position,
+                    mesh.vertices[tri[2] as usize].position,
+                );
+                let (n0, n1, n2) = (
+                    mesh.vertices[tri[0] as usize].normal,
+                    mesh.vertices[tri[1] as usize].normal,
+                    mesh.vertices[tri[2] as usize].normal,
+                );
+                let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+                let e1 = sub(p1, p0);
+                let e2 = sub(p2, p0);
+                let cross = [
+                    e1[1] * e2[2] - e1[2] * e2[1],
+                    e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0],
+                ];
+                let len2 = cross.iter().map(|v| v * v).sum::<f32>();
+                if len2 < 1e-12 {
+                    continue;
+                }
+                let avg_n = [
+                    (n0[0] + n1[0] + n2[0]) / 3.0,
+                    (n0[1] + n1[1] + n2[1]) / 3.0,
+                    (n0[2] + n1[2] + n2[2]) / 3.0,
+                ];
+                let dot = cross[0] * avg_n[0] + cross[1] * avg_n[1] + cross[2] * avg_n[2];
+                assert!(dot > 0.0, "{kind:?} 存在朝内三角形：dot={dot}");
+                checked += 1;
+            }
+            assert!(checked > 0, "{kind:?} 没有有效三角形");
         }
     }
 
