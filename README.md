@@ -78,8 +78,8 @@ D:\rust3d-engine
     ├─ AI_ROADMAP.md / AI_WORKFLOW.md / CI_GPU_RUNNER.md / plugin-packaging.md
     ├─ capabilities.json      # 机读能力清单（cargo xtask gen-capabilities 生成，路径锁定）
     ├─ m2/README.md           # M2 阶段索引（M2 未收口，保留在阶段目录）
-    ├─ 已完成/                # 88 篇：已实施/已验收/已拍板的专题与阶段文档（PBR/FX21/FX22/G4/KHRONOS/m0/m1/m2 收口件）
-    └─ 未完成/                # 4 篇：尚未实施的方案与进行中计划（扩展贴图接齐 / M2_PLAN / M2_F_PLAN / 能力槽位提案）
+    ├─ 已完成/                # 90 篇：已实施/已验收/已拍板的专题与阶段文档（PBR/FX21/FX22/G4/KHRONOS/glTF 能力清单/m0/m1/m2 收口件）
+    └─ 未完成/                # 20 篇：待办方案与进行中计划（glTF 剩余未接入项 / 渲染对齐路线图 / B8 / M2_PLAN / M2_F_PLAN / 能力槽位提案 等）
 ```
 
 workspace 共 **16 个引擎 crate** + 1 个 `xtask` 工具 crate，依赖单向：
