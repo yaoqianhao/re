@@ -265,10 +265,7 @@ impl Scene {
             Some(node) => {
                 // 进入：只有「这个节点归某份图管」才算接住；没有图覆盖它时**不能**
                 // 退化成「派发离开」，否则每次划过无关物件都会把全部 onHoverOut 打一遍。
-                let Some(index) = graphs
-                    .iter()
-                    .position(|g| g.nodes.contains(&Some(node)))
-                else {
+                let Some(index) = graphs.iter().position(|g| g.nodes.contains(&Some(node))) else {
                     self.graphs = graphs;
                     return false;
                 };
