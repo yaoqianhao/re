@@ -29,13 +29,24 @@ use r3e_core::{
 
 use super::*;
 
-/// 基础五图的历史采样器模式（`Repeat/Repeat`，即 binding 8 的 `s_uv`）。
-const LEGACY_WRAP_BASE: u8 = 1;
-/// 扩展贴图的历史采样器模式（`ClampToEdge`，即 binding 2 的 `s_base_color`）。
-const LEGACY_WRAP_EXT: u8 = 5;
+/// 基础五图未声明时的模式号与历史采样器模式（`Repeat/Repeat`，即 binding 8 的
+/// `s_uv`）—— 两者恰好相同：规范缺省就是 `REPEAT`，历史路径也是它，fallback
+/// 与主路径采样器对象天然对齐，基础槽永远不需要为「未声明」进变体。
+pub(crate) const LEGACY_WRAP_BASE: u8 = 1;
+/// 扩展贴图未声明时的模式号：**规范缺省 `REPEAT`**（B-4，2026-12-14）。
+/// B-4 之前这里取的是下面的 `LEGACY_EXT_SAMPLER`（5 = ClampToEdge），
+/// 即「没写 sampler 的扩展贴图按历史采样器来」；规范修正后按规范缺省来。
+pub(crate) const LEGACY_WRAP_EXT: u8 = 1;
+/// 扩展贴图**历史采样器**的模式（`ClampToEdge`，即 binding 2 的 `s_base_color`）。
+///
+/// fallback 不再取它，但主路径（非变体）的扩展图采样对象仍然是它 —— 所以
+/// needs 判定要与它对齐（判据见 [`resolve`] 的文档）：needs=False 必须蕴含
+/// 「每个已挂图的槽位的生效模式 = 主路径采样器的模式」，否则变体关闭时
+/// 声明会被主路径采样器静默覆盖。
+pub(crate) const LEGACY_EXT_SAMPLER: u8 = 5;
 
 /// 扩展贴图槽（`ext_flags` 下标顺序 = `EXT_SLOTS`）→ UV 槽位。
-const EXT_UV_SLOTS: [usize; 17] = [
+pub(crate) const EXT_UV_SLOTS: [usize; 17] = [
     r3e_core::UV_SLOT_TRANSMISSION,
     r3e_core::UV_SLOT_THICKNESS,
     r3e_core::UV_SLOT_ANISOTROPY,
@@ -389,36 +400,83 @@ fn pack_words(ids: &[u8; UV_SLOT_COUNT]) -> [u32; 4] {
 
 /// 逐槽位模式号与「要不要变体」的判定（纯函数，不碰 GPU）。
 ///
-/// 返回值第一项：每个槽位恒为 `1..=9` —— 未声明的槽位填各自的历史模式，
-/// 着色器的 `switch` 因此不需要「未声明」分支。
+/// 返回值第一项：每个槽位恒为 `1..=9` —— 未声明的槽位填各自的规范缺省
+/// （基础五图 `Repeat/Repeat`、扩展图 `Repeat/Repeat`，B-4 起），着色器的
+/// `switch` 因此不需要「未声明」分支。
+///
+/// **needs 的判定口径（B-4 修订）**：`bound && 生效模式 != 该槽历史采样器的模式`。
+///
+/// - 基础五图的历史采样器是 binding 8（`s_uv` = Repeat），fallback 也是它
+///   → 未声明/声明 Repeat 都不触发；声明别的才触发；
+/// - 扩展图的历史采样器是 binding 2（`s_base_color` = ClampToEdge），
+///   fallback（B-4 起）是 **Repeat** → 未声明/声明 Repeat/声明 Mirror 都触发，
+///   只有「已挂图且显式声明 Clamp」不触发 —— 此时主路径采样器恰好就是声明，
+///   不进变体也逐字节正确。
+///
+/// 这条口径保证 needs=False 必然蕴含「主路径语义 = 逐槽语义」：
+/// needs=False ⇒ 全部已挂图扩展槽 id=5、基础槽 id=1 ⇒ 主路径
+/// （扩展图 Clamp、基础图 Repeat）逐槽相等。
 ///
 /// **过滤模式不参与这里的判定**：filter 是材质级、binding 2/8 本来就存在，
 /// 换类只是换绑在那两个槽上的采样器对象，不需要着色器变体。这条性质是
 /// `B3_B2_PLAN.md` §2.2 的判据 11。
-fn resolve(
+///
+/// `pub(crate)` 只为把 B-4 的判据放进 `renderer/tests.rs`（本文件贴着 800 行
+/// 门禁，测试挤不下）；生产代码只有本模块的 `prepare` 调它。
+pub(crate) fn resolve(
     data: &MaterialData,
     base_bound: [bool; 5],
     ext_flags: [f32; 17],
 ) -> ([u8; UV_SLOT_COUNT], bool) {
     let mut ids = [0u8; UV_SLOT_COUNT];
     let mut needs = false;
-    let mut put = |slot: usize, bound: bool, legacy: u8| {
+    let mut put = |slot: usize, bound: bool, legacy: u8, fallback: u8| {
         let declared = data.wrap_modes[slot];
         let id = if declared == r3e_core::texture_wrap::WRAP_UNDECLARED {
-            legacy
+            fallback
         } else {
             declared
         };
         ids[slot] = id;
         needs |= bound && id != legacy;
     };
-    put(UV_SLOT_BASE_COLOR, base_bound[0], LEGACY_WRAP_BASE);
-    put(UV_SLOT_NORMAL, base_bound[1], LEGACY_WRAP_BASE);
-    put(UV_SLOT_METALLIC_ROUGHNESS, base_bound[2], LEGACY_WRAP_BASE);
-    put(UV_SLOT_OCCLUSION, base_bound[3], LEGACY_WRAP_BASE);
-    put(UV_SLOT_EMISSIVE, base_bound[4], LEGACY_WRAP_BASE);
+    put(
+        UV_SLOT_BASE_COLOR,
+        base_bound[0],
+        LEGACY_WRAP_BASE,
+        LEGACY_WRAP_BASE,
+    );
+    put(
+        UV_SLOT_NORMAL,
+        base_bound[1],
+        LEGACY_WRAP_BASE,
+        LEGACY_WRAP_BASE,
+    );
+    put(
+        UV_SLOT_METALLIC_ROUGHNESS,
+        base_bound[2],
+        LEGACY_WRAP_BASE,
+        LEGACY_WRAP_BASE,
+    );
+    put(
+        UV_SLOT_OCCLUSION,
+        base_bound[3],
+        LEGACY_WRAP_BASE,
+        LEGACY_WRAP_BASE,
+    );
+    put(
+        UV_SLOT_EMISSIVE,
+        base_bound[4],
+        LEGACY_WRAP_BASE,
+        LEGACY_WRAP_BASE,
+    );
     for (i, &slot) in EXT_UV_SLOTS.iter().enumerate() {
-        put(slot, ext_flags[i] > 0.5, LEGACY_WRAP_EXT);
+        put(
+            slot,
+            ext_flags[i] > 0.5,
+            LEGACY_EXT_SAMPLER,
+            LEGACY_WRAP_EXT,
+        );
     }
     (ids, needs)
 }
@@ -436,14 +494,19 @@ mod tests {
         [true; UV_SLOT_COUNT]
     }
 
-    /// 未声明：基础图落 `Repeat/Repeat`、扩展图落 `Clamp/Clamp`，不要变体。
+    /// 未声明：基础图落 `Repeat/Repeat`、扩展图落 `Repeat/Repeat`（B-4：规范缺省），
+    /// 扩展槽触发变体（主路径采样器是 Clamp，必须由 `sample_wrap` 的 case 1 接管）。
+    /// B-4 的 7 条判据在 `renderer/tests.rs::b4_spec_default_wrap`（本文件贴门禁）。
     #[test]
-    fn undeclared_slots_keep_the_legacy_samplers() {
-        let (ids, needs) = resolve(&data(), [true; 5], [1.0; 17]);
-        assert!(!needs);
-        assert_eq!(ids[UV_SLOT_BASE_COLOR], LEGACY_WRAP_BASE);
-        assert_eq!(ids[UV_SLOT_EMISSIVE], LEGACY_WRAP_BASE);
+    fn undeclared_slots_default_to_spec_repeat() {
+        let (ids, _needs) = resolve(&data(), [true; 5], [1.0; 17]);
+        assert!(ids[UV_SLOT_BASE_COLOR] == LEGACY_WRAP_BASE);
         assert_eq!(ids[r3e_core::UV_SLOT_TRANSMISSION], LEGACY_WRAP_EXT);
+        assert_eq!(
+            wrap_split(ids[r3e_core::UV_SLOT_TRANSMISSION]),
+            Some((WrapAxis::Repeat, WrapAxis::Repeat)),
+            "未声明扩展槽的 fallback 必须是规范缺省 REPEAT"
+        );
         assert!(ids.iter().all(|&id| (1..=9).contains(&id)));
     }
 
@@ -469,7 +532,8 @@ mod tests {
         // 同样的声明落在没挂图的槽位上：画面不会变，不该多建一条变体。
         assert!(!resolve(&d, [false; 5], ext(0.0)).1);
 
-        // 扩展图反过来：历史是 Clamp，声明 CLAMP 不算「不同」，显式 REPEAT 才算。
+        // 扩展图：历史采样器是 Clamp（B-4 起 fallback 是 Repeat）。
+        // 显式 CLAMP = 主路径采样器 → 不触发；显式 REPEAT / 未声明 → 触发。
         let mut e = data();
         e.wrap_modes[r3e_core::UV_SLOT_TRANSMISSION] = 5;
         assert!(!resolve(&e, [false; 5], ext(1.0)).1);
@@ -477,6 +541,9 @@ mod tests {
         let (ids, needs) = resolve(&e, [false; 5], ext(1.0));
         assert!(needs);
         assert_eq!(ids[r3e_core::UV_SLOT_TRANSMISSION], 1);
+        let (ids, needs) = resolve(&data(), [false; 5], ext(1.0));
+        assert!(needs, "未声明扩展槽走规范缺省 Repeat，必须进变体");
+        assert_eq!(ids[r3e_core::UV_SLOT_TRANSMISSION], LEGACY_WRAP_EXT);
     }
 
     /// 与着色器 `wrap_id` 的取法同构：第 `slot` 槽 = 第 `slot/8` 个字的第 `slot%8` 个 4 位。
@@ -611,13 +678,15 @@ mod tests {
         }
     }
 
-    /// 判据 11：只有 filter 声明（wrap 全缺省）的材质不启用 `WRAP_TEX` 变体 ——
-    /// 换类只是换 binding 2/8 的采样器对象，管线不重编译。
+    /// 判据 11：只有 filter 声明（wrap 全缺省、且没挂扩展贴图）的材质不启用
+    /// `WRAP_TEX` 变体 —— 换类只是换 binding 2/8 的采样器对象，管线不重编译。
     #[test]
     fn filter_alone_does_not_enable_the_wrap_variant() {
         let mut d = data();
         d.filter_modes[UV_SLOT_BASE_COLOR] = filter_id(MagFilter::Nearest, MinFilter::Linear);
-        let (ids, needs) = resolve(&d, [true; 5], [1.0; 17]);
+        // B-4 之后「未声明扩展槽」会触发变体（fallback=Repeat ≠ 主路径 Clamp），
+        // 所以这条判据的材质只挂基础五图 —— filter 变化本身仍然不该触发变体。
+        let (ids, needs) = resolve(&d, [true; 5], [0.0; 17]);
         assert!(!needs, "filter 不该触发逐槽 wrap 变体");
         assert_eq!(ids[UV_SLOT_BASE_COLOR], LEGACY_WRAP_BASE);
         assert_ne!(

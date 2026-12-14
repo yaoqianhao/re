@@ -17,7 +17,7 @@ mod material_ext_maps;
 
 /// B5：逐贴图环绕模式（glTF `wrapS/wrapT`）的装配。
 #[path = "material_wrap.rs"]
-mod material_wrap;
+pub(crate) mod material_wrap;
 use material_wrap::WrapState;
 
 /// G3：各向异性过滤 clamp。wgpu 30 的 `wgpu_types::Features::ANISOTROPIC_FILTERING`

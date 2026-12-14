@@ -499,3 +499,166 @@ mod draw_instance_count_tests {
         assert_eq!(0..count, 0..7, "绘制范围的起点恒为 0");
     }
 }
+
+/// B-4：未声明采样器的扩展贴图按规范缺省 `REPEAT` 采样的判据（7 条）。
+///
+/// 判定本体是 `material_wrap::resolve`（纯函数，不碰 GPU）；这批测试放这里
+/// 是因为 `material_wrap.rs` 贴着 800 行门禁。像素级结论由 R1 承担
+/// （`B4_PLAN.md` §4：只有 5 个 `Compare*` 模型的 16 个扩展槽迁移）。
+#[cfg(test)]
+mod b4_spec_default_wrap {
+    use super::material::material_wrap::{
+        resolve, EXT_UV_SLOTS, LEGACY_EXT_SAMPLER, LEGACY_WRAP_BASE, LEGACY_WRAP_EXT,
+    };
+    use r3e_core::mesh::MaterialData;
+    use r3e_core::texture_wrap::{wrap_id, wrap_split, WrapAxis, WRAP_UNDECLARED};
+    use r3e_core::{
+        UV_SLOT_BASE_COLOR, UV_SLOT_CLEARCOAT, UV_SLOT_EMISSIVE, UV_SLOT_METALLIC_ROUGHNESS,
+        UV_SLOT_NORMAL, UV_SLOT_OCCLUSION, UV_SLOT_THICKNESS, UV_SLOT_TRANSMISSION,
+    };
+
+    fn data() -> MaterialData {
+        MaterialData::default()
+    }
+
+    /// 只有 transmission 挂了图的扩展标志表（`EXT_UV_SLOTS[0]` = transmission）。
+    fn ext_tx(v: f32) -> [f32; 17] {
+        let mut flags = [0.0; 17];
+        flags[0] = v;
+        flags
+    }
+
+    /// 判据 1：未声明扩展槽 id=1（Repeat）且 needs=True（变体接管）。
+    #[test]
+    fn undeclared_ext_slots_default_to_spec_repeat() {
+        let (ids, needs) = resolve(&data(), [false; 5], ext_tx(1.0));
+        assert_eq!(ids[UV_SLOT_TRANSMISSION], LEGACY_WRAP_EXT);
+        assert_eq!(
+            wrap_split(ids[UV_SLOT_TRANSMISSION]),
+            Some((WrapAxis::Repeat, WrapAxis::Repeat)),
+            "未声明扩展槽的 fallback 必须是规范缺省 REPEAT"
+        );
+        assert!(needs, "未声明扩展槽必须进变体，否则主路径按 Clamp 采样");
+    }
+
+    /// 判据 2：未声明基础槽 id=1 且 needs=False（主路径本来就是 Repeat）。
+    #[test]
+    fn undeclared_base_slots_stay_on_the_legacy_path() {
+        let (ids, needs) = resolve(&data(), [true; 5], [0.0; 17]);
+        assert_eq!(ids[UV_SLOT_BASE_COLOR], LEGACY_WRAP_BASE);
+        assert!(!needs, "基础槽 fallback = 主路径采样器，不该触发变体");
+    }
+
+    /// 判据 3：显式 Clamp 扩展槽 needs=False —— 主路径采样器（binding 2，
+    /// ClampToEdge）恰好就是声明，不进变体也逐字节正确。
+    #[test]
+    fn explicit_clamp_ext_stays_on_the_legacy_sampler() {
+        let mut d = data();
+        d.wrap_modes[UV_SLOT_TRANSMISSION] = LEGACY_EXT_SAMPLER;
+        let (ids, needs) = resolve(&d, [false; 5], ext_tx(1.0));
+        assert!(!needs, "显式 Clamp = 主路径采样器，不该触发变体");
+        assert_eq!(ids[UV_SLOT_TRANSMISSION], LEGACY_EXT_SAMPLER);
+    }
+
+    /// 判据 4：混合材质（A 显式 Clamp + B 未声明）needs=True，A 走 5、B 走 1。
+    #[test]
+    fn mixed_clamp_and_default_ext_slots_go_per_slot() {
+        let mut d = data();
+        d.wrap_modes[UV_SLOT_TRANSMISSION] = LEGACY_EXT_SAMPLER;
+        d.wrap_modes[UV_SLOT_THICKNESS] = WRAP_UNDECLARED;
+        let mut flags = [0.0; 17];
+        flags[0] = 1.0; // transmission
+        flags[1] = 1.0; // thickness
+        let (ids, needs) = resolve(&d, [false; 5], flags);
+        assert!(needs, "只要有一个已挂图槽位偏离主路径采样器，就要变体");
+        assert_eq!(ids[UV_SLOT_TRANSMISSION], LEGACY_EXT_SAMPLER);
+        assert_eq!(ids[UV_SLOT_THICKNESS], LEGACY_WRAP_EXT);
+        assert_ne!(
+            LEGACY_EXT_SAMPLER, LEGACY_WRAP_EXT,
+            "两个常量必须不同，否则这条判据测不出逐槽分流"
+        );
+    }
+
+    /// 判据 5：显式 Repeat 扩展槽 needs=True（声明生效，与 B-5 行为一致）。
+    #[test]
+    fn explicit_repeat_ext_still_goes_through_the_variant() {
+        let mut d = data();
+        d.wrap_modes[UV_SLOT_TRANSMISSION] = LEGACY_WRAP_EXT;
+        let (ids, needs) = resolve(&d, [false; 5], ext_tx(1.0));
+        assert!(needs, "显式 Repeat ≠ 主路径采样器（Clamp），必须进变体");
+        assert_eq!(ids[UV_SLOT_TRANSMISSION], LEGACY_WRAP_EXT);
+    }
+
+    /// 判据 6：needs=False ⇒ 主路径语义等价 —— needs 的输出必须恰好是
+    /// 「生效模式 != 主路径采样器模式」（基础槽 Repeat、扩展槽 Clamp），
+    /// 逐槽 × 逐声明值枚举对账。
+    #[test]
+    fn no_variant_means_every_bound_slot_matches_the_main_sampler() {
+        let slots = [
+            UV_SLOT_BASE_COLOR,
+            UV_SLOT_NORMAL,
+            UV_SLOT_METALLIC_ROUGHNESS,
+            UV_SLOT_OCCLUSION,
+            UV_SLOT_EMISSIVE,
+            UV_SLOT_TRANSMISSION,
+            UV_SLOT_THICKNESS,
+            UV_SLOT_CLEARCOAT,
+        ];
+        for slot in slots {
+            for id in 1..=9u8 {
+                let mut d = data();
+                d.wrap_modes[slot] = id;
+                let mut base = [false; 5];
+                let mut flags = [0.0; 17];
+                let is_base = slot < UV_SLOT_TRANSMISSION;
+                if is_base {
+                    base[slot] = true;
+                } else {
+                    let i = EXT_UV_SLOTS
+                        .iter()
+                        .position(|&s| s == slot)
+                        .expect("扩展槽必须在 EXT_UV_SLOTS 里");
+                    flags[i] = 1.0;
+                }
+                let (_, needs) = resolve(&d, base, flags);
+                let main = if is_base {
+                    LEGACY_WRAP_BASE
+                } else {
+                    LEGACY_EXT_SAMPLER
+                };
+                assert_eq!(
+                    needs,
+                    id != main,
+                    "槽 {slot} 声明 {id}（主路径 {main}）：needs 判定与主路径语义不一致"
+                );
+            }
+        }
+        // 正例：全部挂图槽位都取主路径模式 → 不触发。
+        let mut d = data();
+        for &slot in EXT_UV_SLOTS.iter() {
+            d.wrap_modes[slot] = LEGACY_EXT_SAMPLER;
+        }
+        let (_, needs) = resolve(&d, [true; 5], [1.0; 17]);
+        assert!(!needs);
+    }
+
+    /// 判据 7：常量对账 —— fallback 与主路径常量必须等于各自 `wrap_id`。
+    #[test]
+    fn fallback_constants_match_their_wrap_ids() {
+        assert_eq!(
+            LEGACY_WRAP_BASE,
+            wrap_id(WrapAxis::Repeat, WrapAxis::Repeat),
+            "基础五图 fallback/历史 = Repeat/Repeat（规范缺省）"
+        );
+        assert_eq!(
+            LEGACY_WRAP_EXT,
+            wrap_id(WrapAxis::Repeat, WrapAxis::Repeat),
+            "扩展图 fallback = 规范缺省 REPEAT（B-4）"
+        );
+        assert_eq!(
+            LEGACY_EXT_SAMPLER,
+            wrap_id(WrapAxis::ClampToEdge, WrapAxis::ClampToEdge),
+            "扩展图主路径采样器 = ClampToEdge（binding 2）"
+        );
+    }
+}
