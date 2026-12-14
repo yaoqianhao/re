@@ -13,7 +13,15 @@
 //! * **`motion` 与 `collider` 是平级的**，不是「collider 里带 motion」。一个节点只有
 //!   `collider` 没有 `motion` 就是静态碰撞体；只有 `motion` 没有 `collider` 是
 //!   「会动的空刚体」（可做关节的中间环节）。
-//! * `mass = 0` 与 `inertiaDiagonal` 任一分量 `0` 都表示**无限**（JSON 没有 infinity）。
+//! * `mass = 0` 与 `inertiaDiagonal` 任一分量 `0` 都表示**无限**（JSON 没有 infinity）；
+//!   而 **省略** `mass` 既不是 0 也不是 1.0 —— 规范正文写「由引擎按碰撞几何体积计算」。
+//!   两者必须分开存（`Motion::mass: Option<f32>`），压成一个 `f32` 会让「没写质量」
+//!   的资产全部变成不可移动体。
+//! * **动画优先于物理**：被文件内动画驱动的刚体节点，规范要求动画赢、物理跟随
+//!   （瞬时 teleport 或设速度）。本仓帧序是「动画 → 物理 → 回写」，方向相反，
+//!   装配侧必须自己让开（见 `glTF剩余未接入项.md` §5 的 D-1 前置核实）。
+//! * **刚体不沿节点树合并**：带 `motion` 的节点独立成体；子节点若没有自己的
+//!   `motion`，它的 `collider` 属于父刚体（复合碰撞体）。按网格装配无法表达这一层。
 //! * 关节的两个物体**默认不互相碰撞**，要 `enableCollision` 才打开。
 //! * `collisionFilters` 是**双向**判定：A 的 system 要在 B 的 `collideWithSystems` 里，
 //!   且不在 B 的 `notCollideWithSystems` 里，反过来也要成立；任一侧不满足就不碰。
@@ -189,22 +197,55 @@ pub struct Trigger {
 /// 刚体的运动属性。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
+    /// 规范缺省 `false`（schema 里写死 `"default": false`）。
     pub is_kinematic: bool,
-    /// `0` 表示无限质量（规范约定）。
-    pub mass: f32,
+    /// 质量（kg）的**三态**，不能压成一个 `f32`：
+    ///
+    /// * `None` —— 省略：规范正文「If not provided, the mass and inertia properties
+    ///   should be calculated by the simulation engine」，按碰撞几何体积推；
+    /// * `Some(0.0)` —— 规范正文：「a value of zero in `mass` … should be understood
+    ///   to represent a value of infinity」（JSON 没有 infinity）；
+    /// * `Some(m > 0)` —— 直接用。
+    ///
+    /// 注意草案自身不一致：`node.KHR_physics_rigid_bodies.motion.schema.json` 给
+    /// `mass` 写的是 `exclusiveMinimum: 0.0`（等于禁止 0）。本仓取 README 正文字面，
+    /// 因为「无限质量」是运动学与静态刚体之外唯一能表达「不可推动」的手段。
+    pub mass: Option<f32>,
+    /// 质心（节点局部空间）。
     pub center_of_mass: Option<[f32; 3]>,
+    /// 主惯量矩；**任一分量为 0 表示该轴惯量无限**，整体省略则由引擎按体积算。
     pub inertia_diagonal: Option<[f32; 3]>,
+    /// 惯量主轴空间 → 节点空间的四元数。
     pub inertia_orientation: Option<[f32; 4]>,
+    /// 规范缺省 `[0, 0, 0]`（schema 显式给了 default）。
     pub linear_velocity: [f32; 3],
+    /// 规范缺省 `[0, 0, 0]`。
     pub angular_velocity: [f32; 3],
+    /// 重力倍率，规范缺省 `1.0`（schema 显式给了 default；README 未写缺省）。
+    /// 负值 = 浮力、0 = 不受重力。
     pub gravity_factor: f32,
+}
+
+impl Motion {
+    /// 声明了「无限质量」：运动学（正文「infinite mass，速度恒定」）或显式 `mass: 0`。
+    pub fn infinite_mass(&self) -> bool {
+        self.is_kinematic || self.mass == Some(0.0)
+    }
+
+    /// 声明了正质量时的数值；省略与 0 都返回 `None`。
+    ///
+    /// 映射到引擎时的三段决策（无限 / 未声明 / 有值）都靠这一对函数区分，
+    /// 调用方不必再自己比对 `0.0` 与 `None` —— 那正是本次订正前的错法。
+    pub fn declared_mass(&self) -> Option<f32> {
+        self.mass.filter(|m| *m > 0.0)
+    }
 }
 
 impl Default for Motion {
     fn default() -> Self {
         Self {
             is_kinematic: false,
-            mass: 0.0,
+            mass: None,
             center_of_mass: None,
             inertia_diagonal: None,
             inertia_orientation: None,
@@ -360,7 +401,9 @@ pub fn parse(doc: &Value) -> PhysicsScene {
                     .get("isKinematic")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
-                mass: f32_or(m, "mass", 0.0),
+                // 只用 `get`，不能走 `f32_or`：那条路会把「省略」填成缺省值，
+                // 而省略的语义是「交给引擎按碰撞体体积算」，与「0 = 无限」是两件事。
+                mass: m.get("mass").and_then(|v| v.as_f64()).map(|v| v as f32),
                 center_of_mass: m
                     .get("centerOfMass")
                     .map(|_| vec3_or(m, "centerOfMass", [0.0; 3])),
@@ -573,134 +616,5 @@ pub fn field_histogram(scene: &PhysicsScene) -> BTreeMap<&'static str, usize> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample() -> Value {
-        serde_json::json!({
-            "nodes": [
-                { "name": "ground", "extensions": { "KHR_physics_rigid_bodies": {
-                    "collider": { "geometry": { "shape": 0 }, "physicsMaterial": 0, "collisionFilter": 0 }
-                } } },
-                { "name": "ball", "extensions": { "KHR_physics_rigid_bodies": {
-                    "motion": { "mass": 0.5, "linearVelocity": [0, 1, 0] },
-                    "collider": { "geometry": { "shape": 1 } }
-                } } },
-                { "name": "hinge", "extensions": { "KHR_physics_rigid_bodies": {
-                    "motion": { "isKinematic": true },
-                    "joint": { "connectedNode": 1, "joint": 0, "enableCollision": true }
-                } } }
-            ],
-            "shapes": [
-                { "type": "plane", "plane": {} },
-                { "type": "sphere", "sphere": { "radius": 0.5 } }
-            ],
-            "extensions": { "KHR_physics_rigid_bodies": {
-                "physicsMaterials": [{ "staticFriction": 0.9, "restitution": 0.1 }],
-                "collisionFilters": [{ "collisionSystems": ["default"], "notCollideWithSystems": ["ghost"] }],
-                "physicsJoints": [{ "limits": [{ "angularAxes": [0], "min": -1, "max": 1 }] }]
-            } }
-        })
-    }
-
-    #[test]
-    fn parses_bodies_and_materials() {
-        let scene = parse(&sample());
-        assert_eq!(scene.bodies.len(), 3);
-        assert_eq!(scene.collider_count(), 2);
-        assert_eq!(scene.joint_count(), 1);
-        assert_eq!(scene.materials[0].static_friction, 0.9);
-        assert!(scene.bodies[1].is_dynamic());
-        assert!(scene.bodies[2].is_kinematic());
-        assert!(scene.bodies[2].joint.unwrap().enable_collision);
-    }
-
-    #[test]
-    fn missing_motion_is_static() {
-        let scene = parse(&sample());
-        assert!(!scene.bodies[0].is_dynamic());
-        assert!(!scene.bodies[0].is_kinematic());
-    }
-
-    #[test]
-    fn joint_limits_default_to_infinite_stiffness_and_bounds() {
-        let scene = parse(&sample());
-        let limit = &scene.joints[0].limits[0];
-        assert_eq!(limit.angular_axes, vec![0]);
-        assert!(limit.linear_axes.is_empty());
-        assert_eq!(limit.stiffness, f32::INFINITY);
-        assert_eq!(limit.min, -1.0);
-    }
-
-    #[test]
-    fn out_of_range_material_is_dropped_with_warning() {
-        let mut doc = sample();
-        doc["nodes"][0]["extensions"]["KHR_physics_rigid_bodies"]["collider"]["physicsMaterial"] =
-            serde_json::json!(7);
-        let scene = parse(&doc);
-        assert!(scene.bodies[0]
-            .collider
-            .as_ref()
-            .unwrap()
-            .material
-            .is_none());
-        assert!(scene.warnings.iter().any(|w| w.contains("physicsMaterial")));
-    }
-
-    #[test]
-    fn collision_filter_is_symmetric() {
-        let a = CollisionFilter {
-            systems: vec!["player".into()],
-            ..Default::default()
-        };
-        let b = CollisionFilter {
-            systems: vec!["ghost".into()],
-            not_collide_with: vec!["player".into()],
-            ..Default::default()
-        };
-        assert!(!a.collides_with(&b));
-        assert!(!b.collides_with(&a));
-        let c = CollisionFilter {
-            systems: vec!["prop".into()],
-            collide_with: vec!["player".into()],
-            ..Default::default()
-        };
-        assert!(a.collides_with(&c));
-        let d = CollisionFilter {
-            systems: vec!["prop".into()],
-            collide_with: vec!["enemy".into()],
-            ..Default::default()
-        };
-        assert!(!a.collides_with(&d), "opt-in 不含 player 时不碰");
-    }
-
-    #[test]
-    fn collider_size_respects_scale_and_zero_scale() {
-        let shapes = crate::gltf_shapes::parse(&serde_json::json!({
-            "shapes": [{ "type": "box", "box": { "size": [2, 2, 2] } }]
-        }));
-        let g = ColliderGeometry::Shape { shape: 0 };
-        let s = collider_size(&g, &shapes, [-2.0, 1.0, 0.5]).unwrap();
-        assert_eq!(s.half_extents, [2.0, 1.0, 0.5]);
-        assert_eq!(collider_size(&g, &shapes, [0.0, 0.0, 0.0]), None);
-        assert_eq!(
-            collider_size(
-                &ColliderGeometry::Mesh {
-                    mesh: 0,
-                    convex_hull: true
-                },
-                &shapes,
-                [1.0; 3]
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn combine_rules_behave() {
-        assert!((CombineRule::Average.combine(0.2, 0.4) - 0.3).abs() < 1e-7);
-        assert_eq!(CombineRule::Minimum.combine(0.2, 0.4), 0.2);
-        assert_eq!(CombineRule::Maximum.combine(0.2, 0.4), 0.4);
-        assert!((CombineRule::Multiply.combine(0.2, 0.4) - 0.08).abs() < 1e-6);
-    }
-}
+#[path = "gltf_physics_tests.rs"]
+mod tests;
