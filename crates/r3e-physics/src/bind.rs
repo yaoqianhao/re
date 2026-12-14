@@ -9,7 +9,7 @@
 //! 交回，写回由持有写通道的一方完成。这样只读的调用方（内容验证器）也能用同一个入口。
 
 use glam::Vec3;
-use r3e_core::{MeshData, MeshProvider, Node, NodeId, Scene};
+use r3e_core::{JointDesc, MeshData, MeshProvider, Node, NodeId, Scene};
 
 use crate::{
     half_extents_from, infer_shape, BackendCaps, BodyDesc, BodyHandle, BodyKind, ColliderShape,
@@ -54,6 +54,11 @@ pub struct BindReport {
     ///
     /// 表里同时含新建与复用的节点：调用方无脑覆盖即可，不必自己区分。
     pub bindings: Vec<(NodeId, u64)>,
+    /// 本次**新建**的关节数（D-1b）。两端刚体都在场且后端支持才算。
+    pub joints_created: usize,
+    /// 关节声明没落地数：对端无刚体 / 对端名字找不到 / 后端不支持 / 类型非法。
+    /// 不是失败——按「尽力而为」记账，验证器据此报提示而不是报错。
+    pub joints_skipped: usize,
 }
 
 impl BindReport {
@@ -67,6 +72,8 @@ impl BindReport {
             reused: 0,
             skipped: 0,
             bindings: Vec::new(),
+            joints_created: 0,
+            joints_skipped: 0,
         }
     }
 
@@ -94,9 +101,17 @@ impl BindReport {
         } else {
             format!("；后端 `{}` 不模拟刚体，句柄仅记账", self.backend)
         };
+        let joints = if self.joints_created + self.joints_skipped > 0 {
+            format!(
+                "；关节 新建 {} / 跳过 {}",
+                self.joints_created, self.joints_skipped
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "装配 {} 个节点：新建 {} / 复用 {} / 跳过 {}{}",
-            self.candidates, self.created, self.reused, self.skipped, tail
+            "装配 {} 个节点：新建 {} / 复用 {} / 跳过 {}{}{}",
+            self.candidates, self.created, self.reused, self.skipped, tail, joints
         )
     }
 }
@@ -180,10 +195,73 @@ impl Physics {
             report.bindings.push((id, handle.0));
             report.created += 1;
         }
+
+        // 关节段（D-1b）：刚体都建好之后再连关节——对端句柄必须已在场。
+        // 声明在子节点的 `physics.joint` 上，对端按物件名寻址。
+        let (joints_created, joints_skipped) = self.bind_joints(scene, &report.bindings);
+        report.joints_created = joints_created;
+        report.joints_skipped = joints_skipped;
         // 记下本轮结果：只读调用方靠它实现「连调两次不重建刚体」的幂等，
         // 写入同时把上一轮已经消失的节点自然淘汰掉（整表替换而不是增量合并）。
         self.last_bindings = report.bindings.clone();
         report
+    }
+
+    /// 按刚体表连关节，返回新建数。跳过数直接累进 `report.joints_skipped` 的口径
+    /// 由调用方持有 report——这里返回 (created, skipped)，调用方拆。
+    ///
+    /// 实际上为了不把 `&mut report` 的借用拆得太碎，直接在这里返回二元组，
+    /// 由 [`Physics::bind_scene`] 写进报告。
+    fn bind_joints(&mut self, scene: &Scene, bindings: &[(NodeId, u64)]) -> (usize, usize) {
+        // 后端不申报 joints 能力时，这里整段快速返回——不逐条走场景查找。
+        if !self.capabilities().joints {
+            let declared = scene
+                .iter()
+                .filter(|n| n.physics.as_ref().and_then(|p| p.joint.as_ref()).is_some())
+                .count();
+            return (0, declared);
+        }
+        let handle_of = |id: NodeId| bindings.iter().find(|(n, _)| *n == id).map(|(_, h)| *h);
+        let mut created = 0;
+        let mut skipped = 0;
+        // 先收集要连的关节（避免边建边借用 scene）。
+        let mut wanted: Vec<(BodyHandle, BodyHandle, JointDesc, NodeId)> = Vec::new();
+        for node in scene.iter() {
+            let Some(joint) = node.physics.as_ref().and_then(|p| p.joint.as_ref()) else {
+                continue;
+            };
+            let Some(raw_child) = handle_of(node.id) else {
+                // 本节点没建上刚体（比如无网格的纯约束点）：跳过。
+                skipped += 1;
+                continue;
+            };
+            let Some(peer) = scene.find(&joint.connect_to) else {
+                skipped += 1;
+                continue;
+            };
+            let Some(raw_peer) = handle_of(peer.id) else {
+                skipped += 1;
+                continue;
+            };
+            if !joint.is_known_kind() {
+                skipped += 1;
+                continue;
+            }
+            wanted.push((
+                BodyHandle(raw_child),
+                BodyHandle(raw_peer),
+                joint.clone(),
+                node.id,
+            ));
+        }
+        for (child, peer, desc, _) in wanted {
+            if self.backend.create_joint(child, peer, desc.clone()) {
+                created += 1;
+            } else {
+                skipped += 1;
+            }
+        }
+        (created, skipped)
     }
 
     /// 上一轮装配给该节点分配的句柄（没有则 `None`）。

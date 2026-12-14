@@ -161,6 +161,7 @@ fn real_sample_prefab_scene_is_silent() {
                     collider: Some("box".to_string()),
                     half_extents: Some([0.4, 0.4, 0.4]),
                     ccd: Some(false),
+                    joint: None,
                 }),
                 material: Some(r3e_core::SurfaceMaterial {
                     metallic: 0.0,

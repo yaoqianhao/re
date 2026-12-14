@@ -62,7 +62,10 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// 域数不变）。B8-D2：438 → 440（`graph_select` / `graph_hover` 两条挂 `Domain::Scene`
 /// 且纯脚本无 RPC，`script_only` 随 +2；没有新开 Interactivity 域，理由见
 /// `cmd_spec/scene.rs` 的注释；域数仍 18）。
-const EXPECTED_COMMANDS: usize = 440;
+/// D-1b：440 → 443（`create_joint`（两个重载合并一条）/ `destroy_joint` /
+/// `joint_count` 三条**全归 `Domain::Physics`**，纯脚本无 RPC，
+/// `script_only` 348 → 351，域数不变）。
+const EXPECTED_COMMANDS: usize = 443;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[
@@ -117,7 +120,12 @@ pub fn run(root: &Path, check: bool) -> i32 {
         }
     };
 
-    let path = root.join("docs/capabilities.json");
+    let path = match std::env::var_os("R3E_CAPS_OUT") {
+        // 沙箱 / 环境实验友好：`R3E_CAPS_OUT` 指定落盘路径（相对仓库根或绝对路径均可），
+        // 未设置时保持默认 `docs/capabilities.json`。
+        Some(p) => root.join(p),
+        None => root.join("docs/capabilities.json"),
+    };
     let c = caps.counts;
     println!(
         "[gen-capabilities] commands={} rpc={} script_only={} domains={} invariants={}",

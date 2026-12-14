@@ -250,4 +250,36 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Cheap,
         since: SINCE_V0,
     },
+    // ---- D-1b：关节门面三条（纯脚本，无 RPC）----
+    CommandSpec {
+        name: "create_joint",
+        rpc: None,
+        domain: Domain::Physics,
+        // 重载一：三参不带限位；重载二：五参带 min/max（0.0 = 不设限）
+        params: &["&str", "&str", "&str", "|", "&str", "f64", "f64"],
+        returns: "bool/bool",
+        reversible: false,
+        cost: Cost::Cheap,
+        since: "D-1b",
+    },
+    CommandSpec {
+        name: "destroy_joint",
+        rpc: None,
+        domain: Domain::Physics,
+        params: &["&str"],
+        returns: "bool",
+        reversible: false,
+        cost: Cost::Cheap,
+        since: "D-1b",
+    },
+    CommandSpec {
+        name: "joint_count",
+        rpc: None,
+        domain: Domain::Physics,
+        params: &[],
+        returns: "i64",
+        reversible: true,
+        cost: Cost::Linear,
+        since: "D-1b",
+    },
 ];

@@ -110,6 +110,7 @@ mod tests {
             collider: None,
             half_extents: half,
             ccd: None,
+            joint: None,
         }
     }
 

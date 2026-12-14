@@ -241,6 +241,23 @@ impl PhysicsHost for PhysicsFacade {
                 physics.clear_bodies();
                 PhysRsp::Err(physics.apply_config(cfg).err())
             }
+            // D-1b：关节门面三条，走真门面的同名转发（受 enabled 门控）
+            PhysReq::CreateJoint {
+                child,
+                parent,
+                desc,
+            } => PhysRsp::Bool(self.inner.borrow_mut().create_joint(
+                BodyHandle(child),
+                BodyHandle(parent),
+                desc,
+            )),
+            PhysReq::DestroyJointsOf { handle } => {
+                self.inner
+                    .borrow_mut()
+                    .destroy_joints_of(BodyHandle(handle));
+                PhysRsp::Unit
+            }
+            PhysReq::JointCount => PhysRsp::Int(self.inner.borrow().joint_count() as i64),
         }
     }
 

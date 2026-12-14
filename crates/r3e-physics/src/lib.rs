@@ -544,6 +544,35 @@ impl Physics {
         self.backend.body_count()
     }
 
+    /// 当前存活的关节数（D-1b）。物理关闭或后端不支持时为 0。
+    pub fn joint_count(&self) -> usize {
+        if !self.enabled {
+            return 0;
+        }
+        self.backend.joint_count()
+    }
+
+    /// 在两个刚体之间创建关节（D-1b）。`child` 是声明约束的一方。
+    ///
+    /// 返回 `true` 表示真的建上了；物理关闭、句柄失效或后端不支持时返回 `false`，
+    /// 调用方（脚本 / 装配）据此如实回报，不假装成功。
+    pub fn create_joint(
+        &mut self,
+        child: BodyHandle,
+        parent: BodyHandle,
+        desc: r3e_core::JointDesc,
+    ) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        self.backend.create_joint(child, parent, desc)
+    }
+
+    /// 销毁绑定在某个刚体上的全部关节（D-1b）。
+    pub fn destroy_joints_of(&mut self, handle: BodyHandle) {
+        self.backend.destroy_joints_of(handle);
+    }
+
     /// 清空所有刚体（脚本热重载时用）。
     pub fn clear_bodies(&mut self) {
         // 后端契约只给了单个销毁，这里用句柄表兜底：后端自己保证幂等。

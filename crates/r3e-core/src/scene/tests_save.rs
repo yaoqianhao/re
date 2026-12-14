@@ -175,6 +175,7 @@ fn save_reflects_runtime_edits() {
                 collider: None,
                 half_extents: None,
                 ccd: Some(true),
+                joint: None,
             }),
             ..Default::default()
         })

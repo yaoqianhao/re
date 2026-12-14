@@ -149,13 +149,14 @@ fn capability_matrix_is_honest() {
     {
         let rapier = physics_of(PhysicsKind::Rapier);
         let caps = rapier.capabilities();
-        assert_eq!(caps, BackendCaps::CONTACT_CCD);
+        // D-1b 起 Rapier 申报 FULL（关节门面已补齐）
+        assert_eq!(caps, BackendCaps::FULL);
         assert!(caps.body_body_contacts && caps.rotational_dynamics && caps.collision_events);
         assert!(
             caps.raycast && caps.overlap && caps.shape_cast,
             "Rapier 走 parry 查询管线"
         );
-        assert!(caps.has("events") && caps.has("ccd") && !caps.has("joints"));
+        assert!(caps.has("events") && caps.has("ccd") && caps.has("joints"));
         assert_eq!(rapier.kind(), PhysicsKind::Rapier);
         assert_eq!(rapier.backend_name(), "rapier");
     }
@@ -263,8 +264,12 @@ fn every_backend_raycast_and_overlap_find_nearest_body() {
 ///
 /// CCD 已有完整门面入口（`set_ccd` / `ccd_of` / `set_ccd_default` + 脚本
 /// `physics_set_ccd` / `body_set_ccd` / `body_ccd`），所以申报 `ccd` 是合法的；
-/// 关节仍没有建关节的方法，一旦有后端报 `joints` = true，脚本
-/// `physics_has_capability` 就会拿到一个用不了的承诺。
+/// D-1b 起关节门面也有真实入口（`create_joint` / `joint_count` /
+/// `destroy_joints_of`），申报 `joints` 同样合法。
+///
+/// 注意：`physics_of(Null)` 经 `apply_config` 的 `set_enabled(true)` 会按
+/// 「开物理自动升级默认后端」的既有口径升到 Rapier——真 Null 的申报断言
+/// 在 [`capability_matrix_is_honest`]（`Physics::new()` 默认 Null + NONE）里。
 #[test]
 fn no_backend_overclaims_capabilities() {
     for kind in PhysicsKind::ALL
@@ -275,11 +280,7 @@ fn no_backend_overclaims_capabilities() {
         let caps = physics_of(kind).capabilities();
         assert!(
             caps.is_within_exposed(),
-            "{kind:?}: 申报了门面未暴露的能力位（joints），属于虚报"
-        );
-        assert!(
-            !caps.has("joints"),
-            "{kind:?}: 门面没有关节接口前不得申报 joints"
+            "{kind:?}: 申报了门面未暴露的能力位，属于虚报"
         );
         // 反向守卫：后端说支持 CCD，就必须真能读回状态，不能只改标志位
         if caps.has("ccd") {

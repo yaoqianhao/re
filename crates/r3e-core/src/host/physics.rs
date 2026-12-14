@@ -30,6 +30,17 @@ pub enum PhysReq<'a> {
         v: [f64; 3],
     },
     BodyCount,
+    /// 在两个刚体间创建关节（D-1b）：`child` 刚体号、`parent` 对端刚体号。
+    CreateJoint {
+        child: u64,
+        parent: u64,
+        desc: crate::JointDesc,
+    },
+    /// 删除绑定在某个刚体上的全部关节（D-1b）。
+    DestroyJointsOf {
+        handle: u64,
+    },
+    JointCount,
     Enabled,
     SetEnabled(bool),
     Backend,
@@ -136,6 +147,25 @@ pub trait PhysicsHost {
 
     fn body_count(&self) -> i64 {
         as_int(self.execute(PhysReq::BodyCount))
+    }
+
+    /// 创建关节（D-1b）。成功返回 `true`；物理关闭 / 句柄失效 / 后端不支持返回 `false`。
+    fn create_joint(&self, child: u64, parent: u64, desc: crate::JointDesc) -> bool {
+        as_bool(self.execute(PhysReq::CreateJoint {
+            child,
+            parent,
+            desc,
+        }))
+    }
+
+    /// 删除绑定在刚体上的全部关节（D-1b）。
+    fn destroy_joints_of(&self, handle: u64) {
+        self.execute(PhysReq::DestroyJointsOf { handle });
+    }
+
+    /// 当前存活关节数（D-1b）。
+    fn joint_count(&self) -> i64 {
+        as_int(self.execute(PhysReq::JointCount))
     }
 
     fn enabled(&self) -> bool {
@@ -279,7 +309,7 @@ pub struct NullPhysicsHost;
 impl PhysicsHost for NullPhysicsHost {
     fn execute(&self, req: PhysReq<'_>) -> PhysRsp {
         match req {
-            PhysReq::BodyCount => PhysRsp::Int(0),
+            PhysReq::BodyCount | PhysReq::JointCount => PhysRsp::Int(0),
             PhysReq::Backend => PhysRsp::Text("null".to_string()),
             PhysReq::TakeEvents => PhysRsp::Texts(Vec::new()),
             PhysReq::Overlap { .. } => PhysRsp::Nodes(Vec::new()),

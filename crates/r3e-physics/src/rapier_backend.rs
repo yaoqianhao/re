@@ -46,6 +46,7 @@ use crate::{
     cast_candidate_better, BackendCaps, BodyDesc, BodyHandle, BodyKind, CastShape, OverlapHit,
     PhysicsBackend, PhysicsEvent, Ray, RayHit, ShapeCastHit,
 };
+use r3e_core::JointDesc;
 
 /// 判定「脚本挪了节点」的位置阈值（米）。低于它认为节点没被动过。
 const TELEPORT_EPS: f32 = 1e-4;
@@ -194,8 +195,8 @@ impl PhysicsBackend for RapierBackend {
     }
 
     fn capabilities(&self) -> BackendCaps {
-        // 刚体互撞 + 旋转 + 事件 + CCD；关节仍无门面入口，故不报 `joints`。
-        BackendCaps::CONTACT_CCD
+        // 刚体互撞 + 旋转 + 事件 + CCD + 关节（D-1b 起，门面有三个入口）。
+        BackendCaps::FULL
     }
 
     fn create_body(&mut self, node: NodeId, desc: BodyDesc) -> BodyHandle {
@@ -240,7 +241,8 @@ impl PhysicsBackend for RapierBackend {
         let Some(rec) = self.records.remove(&handle) else {
             return;
         };
-        // 一并移除挂在刚体上的碰撞体，避免残留在 broad phase 里。
+        // 一并移除挂在刚体上的碰撞体与关节（rapier 的 bodies.remove 会清
+        // impulse_joints / multibody_joints 里引用该刚体的条目），避免悬挂引用。
         self.bodies.remove(
             rec.body,
             &mut self.islands,
@@ -250,6 +252,69 @@ impl PhysicsBackend for RapierBackend {
             &mut self.soft_bodies,
             true,
         );
+    }
+
+    fn create_joint(&mut self, child: BodyHandle, parent: BodyHandle, desc: JointDesc) -> bool {
+        let (Some(child_rec), Some(parent_rec)) =
+            (self.records.get(&child), self.records.get(&parent))
+        else {
+            return false;
+        };
+        let child_rb = child_rec.body;
+        let parent_rb = parent_rec.body;
+        if child_rb == parent_rb {
+            return false;
+        }
+        // 锚点取两体当前位姿（装配期零相对偏移）：关节锁住「现在这个相对姿态」。
+        // 本仓装配期两体锚帧都是单位帧（锚点 = 各自原点），builder 缺省即单位帧。
+        let limits = || {
+            (
+                desc.limit_min.unwrap_or(-f32::INFINITY),
+                desc.limit_max.unwrap_or(f32::INFINITY),
+            )
+        };
+        let joint: GenericJoint = match desc.kind.as_str() {
+            "fixed" => FixedJointBuilder::new().build().into(),
+            "revolute" => {
+                // 自由轴取 Y（装配期的资产没有轴语义，取定轴；D-1c 再按声明轴）。
+                let (min, max) = limits();
+                let mut builder = RevoluteJointBuilder::new(Vector::Y);
+                if min.is_finite() || max.is_finite() {
+                    builder = builder.limits([min, max]);
+                }
+                builder.build().into()
+            }
+            "prismatic" => {
+                let (min, max) = limits();
+                let mut builder = PrismaticJointBuilder::new(Vector::Y);
+                if min.is_finite() || max.is_finite() {
+                    builder = builder.limits([min, max]);
+                }
+                builder.build().into()
+            }
+            "spherical" => SphericalJointBuilder::new().build().into(),
+            _ => return false,
+        };
+        // insert(parent, child, joint, wake_up)；contacts_enabled 控制两体是否互撞。
+        let handle = self.impulse_joints.insert(parent_rb, child_rb, joint, true);
+        let anchored = self.impulse_joints.get_mut(handle, true);
+        if let Some(j) = anchored {
+            j.data.set_contacts_enabled(desc.enable_collision);
+        }
+        true
+    }
+
+    fn joint_count(&self) -> usize {
+        self.impulse_joints.iter().count()
+    }
+
+    fn destroy_joints_of(&mut self, handle: BodyHandle) {
+        let Some(rec) = self.records.get(&handle) else {
+            return;
+        };
+        // rapier 0.36 自带按刚体批量删。
+        self.impulse_joints
+            .remove_joints_attached_to_rigid_body(rec.body);
     }
 
     fn apply_impulse(&mut self, handle: BodyHandle, impulse: Vec3) {

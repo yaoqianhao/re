@@ -187,6 +187,7 @@ mod tests {
                 collider: None,
                 half_extents: None,
                 ccd: None,
+                joint: None,
             }),
             ..Default::default()
         })

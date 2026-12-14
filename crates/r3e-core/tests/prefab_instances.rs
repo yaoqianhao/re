@@ -144,6 +144,7 @@ fn degenerate_full_snapshot_breaks_the_budget() {
             collider: Some("sphere".to_string()),
             half_extents: Some([0.2, 0.2, 0.2]),
             ccd: Some(true),
+            joint: None,
         }),
         material: Some(SurfaceMaterial {
             metallic: 0.4,

@@ -595,6 +595,67 @@ pub fn material_at(scene: &PhysicsScene, index: Option<u32>) -> PhysicsMaterial 
         .unwrap_or_default()
 }
 
+/// `PhysicsJoint` 的 `limits[]` → 引擎四类关节（D-1b 判据 1 的唯一实现）。
+///
+/// 返回值是 `r3e-core::JointDesc` 的 `kind` 契约字符串（"fixed" / "revolute" /
+/// "prismatic" / "spherical"），`r3e-asset` 不直接依赖 core 的类型——依赖方向
+/// （asset 不认识运行时描述结构）保持不变，字符串即契约。
+///
+/// 映射规则（与 `D1B_PLAN.md` §2.2 一致）：
+///
+/// * 无 limits（自由关节）→ `"spherical"`（三转全自由，三移全锁）；
+/// * 6 轴全部锁定 → `"fixed"`；
+/// * 仅 1 个角轴解锁（其余锁）→ `"revolute"`，limit 取该轴 min/max；
+/// * 仅 1 个线性轴解锁 → `"prismatic"`，limit 取该轴 min/max；
+/// * 角轴解锁 ≥2 → `"spherical"`（limits 忽略）。
+///
+/// 「锁定」的判定：某轴被 `min == max` 的 limit 覆盖（限位收缩成一点）。
+/// 没被任何 limit 覆盖的轴视为解锁——规范允许只给关心的轴写 limits。
+///
+/// 当前消费方是判据测试；装配期消费（`connectedNode` → 场景节点）属 D-1c
+/// 的资产→场景导出路径，样本里 `physicsJoints[]` 0 命中，本批先落映射契约。
+#[allow(dead_code)]
+pub fn joint_kind_of(joint: &PhysicsJoint) -> (&'static str, Option<(f32, f32)>) {
+    use std::collections::BTreeSet;
+    let mut locked_linear = BTreeSet::new();
+    let mut locked_angular = BTreeSet::new();
+    let mut free_linear: Vec<(u8, f32, f32)> = Vec::new();
+    let mut free_angular: Vec<(u8, f32, f32)> = Vec::new();
+    for l in &joint.limits {
+        // min == max = 限位收缩成一点 = 该轴锁死
+        if l.min == l.max {
+            for a in &l.linear_axes {
+                locked_linear.insert(*a);
+            }
+            for a in &l.angular_axes {
+                locked_angular.insert(*a);
+            }
+        } else {
+            for a in &l.linear_axes {
+                free_linear.push((*a, l.min, l.max));
+            }
+            for a in &l.angular_axes {
+                free_angular.push((*a, l.min, l.max));
+            }
+        }
+    }
+    if joint.limits.is_empty() {
+        return ("spherical", None);
+    }
+    match (free_linear.len(), free_angular.len()) {
+        (0, 0) => ("fixed", None),
+        (0, 1) => {
+            let (_, min, max) = free_angular[0];
+            ("revolute", Some((min, max)))
+        }
+        (1, 0) => {
+            let (_, min, max) = free_linear[0];
+            ("prismatic", Some((min, max)))
+        }
+        (_, _) => ("spherical", None),
+    }
+}
+
 /// 统计：每个节点用了哪些物理字段（诊断用）。
 pub fn field_histogram(scene: &PhysicsScene) -> BTreeMap<&'static str, usize> {
     let mut map = BTreeMap::new();

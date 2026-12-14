@@ -297,18 +297,18 @@ fn ground_height_is_configurable() {
 }
 
 #[test]
-fn exposed_caps_allow_ccd_but_still_forbid_joints() {
-    // 门面已暴露 CCD：这一档必须能申报，且关节仍是禁区（编译期就钉死）
+fn exposed_caps_allow_ccd_and_joints_since_d1b() {
+    // 门面已暴露 CCD 与关节（D-1b 起三个入口：create_joint / joint_count /
+    // destroy_joints_of）：两档都必须能申报（编译期就钉死）
     const _: () = assert!(BackendCaps::EXPOSED.ccd);
-    const _: () = assert!(!BackendCaps::EXPOSED.joints);
+    const _: () = assert!(BackendCaps::EXPOSED.joints);
     assert!(BackendCaps::CONTACT_CCD.is_within_exposed());
     assert!(BackendCaps::CONTACT.is_within_exposed());
-    // 关节没入口，谁申报谁虚报
-    assert!(!BackendCaps::FULL.is_within_exposed());
-    // 档位是逐位叠加：CONTACT_CCD 比 CONTACT 只多 `ccd` 一位
-    assert!(BackendCaps::CONTACT_CCD.has("ccd"));
-    assert!(!BackendCaps::CONTACT.has("ccd"));
-    assert!(BackendCaps::CONTACT_CCD.has("body_body"));
+    assert!(BackendCaps::FULL.is_within_exposed());
+    assert!(BackendCaps::FULL.has("joints"));
+    assert!(!BackendCaps::CONTACT_CCD.has("joints"));
+    // null / NONE 档依旧不申报
+    assert!(!BackendCaps::NONE.has("joints"));
 }
 
 #[test]
@@ -329,6 +329,7 @@ fn scene_ccd_flows_into_body_desc_and_config() {
                 collider: None,
                 half_extents: None,
                 ccd: Some(false),
+                joint: None,
             }),
             ..Default::default()
         })

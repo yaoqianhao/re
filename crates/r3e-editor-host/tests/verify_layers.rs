@@ -34,6 +34,7 @@ fn phys(collider: &str, half: [f32; 3]) -> PhysicsDesc {
         collider: Some(collider.to_string()),
         half_extents: Some(half),
         ccd: None,
+        joint: None,
     }
 }
 

@@ -302,14 +302,15 @@ rapier = ["r3e-physics/rapier"]
 `null` 一位都不申报（它不模拟、不查询）。历史上 `builtin` 用解析法查 AABB 也报过这三位，
 那条实现已移除——它对旋转体给不出正确结论，报 `true` 反而让上游以为结果可信。
 
-申报口径：**能力位只报门面真能用到的能力**（`BackendCaps::EXPOSED` = `CONTACT_CCD`）。
-Rapier 底层确实还有 `impulse_joints` / `multibody_joints`，但 `PhysicsBackend` 契约里没有建关节的方法，
-脚本更没有任何入口——这种情况下报 `true` 就是虚报，脚本会拿着 `physics_has_capability("joints") == true`
-去调用并不存在的接口。所以 `joints` 一律为 `false`；CCD 则因为门面已有
+申报口径：**能力位只报门面真能用到的能力**（`BackendCaps::EXPOSED` = `FULL`，D-1b 起）。
+D-1b 把 `PhysicsBackend` 契约补上了 `create_joint` / `joint_count` / `destroy_joints_of`
+三个方法（rapier 走 `impulse_joints` 真实现），装配层 `bind_scene` 会把场景 JSON 里
+`physics.joint` 描述装配成真关节，脚本侧也有 `create_joint` / `destroy_joint` /
+`joint_count` 三件套——`joints` 从此如实申报 `true`（rapier 构建）；内置后端与 null
+仍一律 `false`。CCD 因为门面已有
 `set_ccd` / `ccd_of` / `set_ccd_default` 与脚本三件套（`physics_set_ccd` / `body_set_ccd` / `body_ccd`），
-已经点亮为 `true`。`BackendCaps::FULL`（含 joints）仍只是给未来预留的档位，
-`tests/backend_contract.rs::no_backend_overclaims_capabilities` 会拦住任何越界申报，
-并反向校验「报了 `ccd` 就必须真能设进去」。
+同样为 `true`。`tests/backend_contract.rs::no_backend_overclaims_capabilities`
+会拦住任何越界申报，并反向校验「报了 `ccd` 就必须真能设进去」。
 
 脚本侧：`physics_capabilities()` 拿整串（全 false 时为 `none`），`physics_has_capability("events")` 查单个。
 **不要在脚本里判断 `physics_backend() == "rapier"`** —— 那会把「后端名」和「能力」绑死，将来接入第三个后端就又要改脚本。

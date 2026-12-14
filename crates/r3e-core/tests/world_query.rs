@@ -31,6 +31,7 @@ fn physics() -> PhysicsDesc {
         collider: None,
         half_extents: None,
         ccd: None,
+        joint: None,
     }
 }
 

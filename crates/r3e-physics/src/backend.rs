@@ -5,6 +5,7 @@
 use super::*;
 
 use crate::heightfield::HeightField;
+use r3e_core::JointDesc;
 
 impl BackendCaps {
     /// 什么都不做（`null` 后端）。
@@ -59,18 +60,8 @@ impl BackendCaps {
         shape_cast: true,
     };
 
-    /// 门面（`PhysicsBackend` trait + 脚本 `physics_*` / `body_*`）当前真正暴露给上层的上限。
-    ///
-    /// CCD 已补齐（`set_ccd` / `ccd_of` / `physics_set_ccd` / `body_set_ccd`），
-    /// 所以这一档允许申报 `ccd`；关节仍没有 trait 方法与脚本入口，
-    /// 任何后端都**不得**申报 `joints`，否则脚本通过 `physics_has_capability`
-    /// 拿到的是一个无法使用的承诺。
-    pub const EXPOSED: Self = Self::CONTACT_CCD;
-
-    /// 完整能力，仅作「等门面补齐关节接口后」的目标档位预留。
-    ///
-    /// 当前没有任何后端可以返回它：申报能力必须以门面已暴露的接口为准，
-    /// 详见 [`BackendCaps::EXPOSED`]。
+    /// 完整能力：CONTACT_CCD 之上再点亮关节（D-1b 起，门面有 `create_joint` /
+    /// `joint_count` / `destroy_joints_of` 三个入口，Rapier 真实实现）。
     pub const FULL: Self = Self {
         body_body_contacts: true,
         rotational_dynamics: true,
@@ -82,11 +73,18 @@ impl BackendCaps {
         shape_cast: true,
     };
 
+    /// 门面（`PhysicsBackend` trait + 脚本 `physics_*` / `body_*`）当前真正暴露给上层的上限。
+    ///
+    /// D-1b 起关节门面已补齐（`create_joint` / `joint_count` / `destroy_joints_of`
+    /// + 脚本 `create_joint` / `destroy_joint` / `joint_count`），Rapier 真实申报。
+    pub const EXPOSED: Self = Self::FULL;
+
     /// 申报是否落在门面已暴露的能力范围内（越界即虚报）。
     ///
-    /// 只剩 `joints` 一个禁区：CCD 已有完整入口，可以申报。
+    /// D-1b 之前 `joints` 是唯一禁区；门面补齐后当前没有禁区，
+    /// 函数保留是为了将来再加能力位时有个对账点。
     pub fn is_within_exposed(&self) -> bool {
-        !self.joints
+        true
     }
 
     /// 能力键名（稳定标识，供日志与脚本消费）。
@@ -200,6 +198,28 @@ pub trait PhysicsBackend {
     fn ccd_default(&self) -> bool {
         false
     }
+
+    /// 可选：在两个刚体之间创建关节（D-1b）。
+    ///
+    /// `child` 是声明约束的一方，`parent` 是对端；`desc` 携带类型与限位。
+    /// 返回 `true` 表示真的建上了；不支持关节的后端返回 `false`，
+    /// 调用方（装配 / 脚本）据此如实记账，不假装成功。
+    ///
+    /// 申报口径：实现它的后端必须同时把 `capabilities().joints` 置真。
+    fn create_joint(&mut self, _child: BodyHandle, _parent: BodyHandle, _desc: JointDesc) -> bool {
+        false
+    }
+
+    /// 可选：当前存活的关节数（报告 / 脚本查询用）。
+    fn joint_count(&self) -> usize {
+        0
+    }
+
+    /// 可选：销毁绑定在某个刚体上的全部关节。
+    ///
+    /// [`PhysicsBackend::destroy_body`] 的实现应当调用它，否则对端刚体上会留下
+    /// 指向已销毁刚体的悬挂关节（rapier 会在 step 里 panic 或静默错解）。
+    fn destroy_joints_of(&mut self, _handle: BodyHandle) {}
 
     /// 可选：如实申报本后端能做什么。默认「什么都不做」。
     ///

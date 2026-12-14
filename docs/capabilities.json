@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 440,
+    "commands": 443,
     "rpc": 92,
-    "script_only": 348,
+    "script_only": 351,
     "domains": 18,
     "invariants": 48
   },
@@ -1450,6 +1450,24 @@
       "since": "M0-backfill"
     },
     {
+      "name": "create_joint",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str",
+        "&str",
+        "|",
+        "&str",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool/bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "D-1b"
+    },
+    {
       "name": "create_node",
       "domain": "scene",
       "rpc": "scene.spawn",
@@ -1489,6 +1507,18 @@
       "reversible": false,
       "cost": "heavy",
       "since": "M0-backfill"
+    },
+    {
+      "name": "destroy_joint",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "D-1b"
     },
     {
       "name": "detach_body",
@@ -1706,6 +1736,16 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "joint_count",
+      "domain": "physics",
+      "rpc": null,
+      "params": [],
+      "returns": "i64",
+      "reversible": true,
+      "cost": "linear",
+      "since": "D-1b"
     },
     {
       "name": "key_any",

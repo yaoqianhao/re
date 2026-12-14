@@ -65,7 +65,7 @@ pub struct ObjectDesc {
 }
 
 /// 物理刚体描述（预留）。当前 `NullBackend` 会忽略，`rapier` 后端会消费。
-#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct PhysicsDesc {
     /// "dynamic" | "static" | "kinematic"
     #[serde(
@@ -92,6 +92,49 @@ pub struct PhysicsDesc {
     /// 后端不申报 `ccd` 能力时该字段无效。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ccd: Option<bool>,
+    /// 关节（D-1b）：把这个刚体约束到对端刚体上。
+    ///
+    /// 写在**子节点**（声明约束的一方）的 `physics` 段里；对端按名字寻址。
+    /// 后端不申报 `joints` 能力时该字段无效（装配记 skipped）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joint: Option<JointDesc>,
+}
+
+/// 关节描述（D-1b）：类型 + 锁定轴 + 限位。
+///
+/// 类型由 KHR_physics_joints 的逐轴 limit 声明映射而来（映射表见
+/// `r3e-asset::gltf_physics`）：六轴全锁 = `fixed`、单角轴解锁 = `revolute`、
+/// 单线性轴解锁 = `prismatic`、多角轴解锁或无声明 = `spherical`。
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct JointDesc {
+    /// 对端刚体所在物件的名字（场景内寻址）。
+    #[serde(rename = "connectTo")]
+    pub connect_to: String,
+    /// "fixed" | "revolute" | "prismatic" | "spherical"。
+    pub kind: String,
+    /// 限位下界（revolute/prismatic：弧度或米）；省略 = 不限。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_min: Option<f32>,
+    /// 限位上界；省略 = 不限。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_max: Option<f32>,
+    /// 被同一关节约束的两物体是否互相碰撞；缺省 `false`。
+    #[serde(
+        default,
+        rename = "enableCollision",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub enable_collision: bool,
+}
+
+impl JointDesc {
+    /// 四类关节的合法类型名。
+    pub const KINDS: [&'static str; 4] = ["fixed", "revolute", "prismatic", "spherical"];
+
+    /// 类型名是否合法。未知类型装配期按 skipped 处理，不让资产失败。
+    pub fn is_known_kind(&self) -> bool {
+        Self::KINDS.contains(&self.kind.as_str())
+    }
 }
 
 /// 场景级物理配置：对应场景 JSON 顶层 `physics` 字段。

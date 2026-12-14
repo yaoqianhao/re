@@ -198,3 +198,60 @@ fn combine_rules_behave() {
     assert_eq!(CombineRule::Maximum.combine(0.2, 0.4), 0.4);
     assert!((CombineRule::Multiply.combine(0.2, 0.4) - 0.08).abs() < 1e-6);
 }
+
+// ---- D-1b 判据 1：limits[] → 四类关节映射（D1B_PLAN §2.2）----
+
+fn joint_with(limits: serde_json::Value) -> PhysicsJoint {
+    let doc = serde_json::json!({
+        "nodes": [],
+        "extensions": { "KHR_physics_rigid_bodies": { "physicsJoints": [limits] } }
+    });
+    parse(&doc).joints[0].clone()
+}
+
+#[test]
+fn joint_kind_mapping_covers_four_types() {
+    // 六轴全锁 → fixed
+    let all_locked = joint_with(serde_json::json!({ "limits": [
+        { "linearAxes": [0, 1, 2], "min": 0, "max": 0 },
+        { "angularAxes": [0, 1, 2], "min": 0, "max": 0 }
+    ] }));
+    let (kind, limit) = joint_kind_of(&all_locked);
+    assert_eq!(kind, "fixed");
+    assert_eq!(limit, None);
+
+    // 单角轴解锁带限位 → revolute（其余轴锁）
+    let hinge = joint_with(serde_json::json!({ "limits": [
+        { "linearAxes": [0, 1, 2], "min": 0, "max": 0 },
+        { "angularAxes": [0], "min": -1, "max": 1 },
+        { "angularAxes": [1, 2], "min": 0, "max": 0 }
+    ] }));
+    let (kind, limit) = joint_kind_of(&hinge);
+    assert_eq!(kind, "revolute");
+    assert_eq!(limit, Some((-1.0, 1.0)));
+
+    // 单线性轴解锁 → prismatic
+    let slider = joint_with(serde_json::json!({ "limits": [
+        { "linearAxes": [1], "min": 0, "max": 2 },
+        { "linearAxes": [0, 2], "min": 0, "max": 0 },
+        { "angularAxes": [0, 1, 2], "min": 0, "max": 0 }
+    ] }));
+    let (kind, limit) = joint_kind_of(&slider);
+    assert_eq!(kind, "prismatic");
+    assert_eq!(limit, Some((0.0, 2.0)));
+
+    // ≥2 角轴解锁 → spherical（limits 忽略）
+    let ball = joint_with(serde_json::json!({ "limits": [
+        { "linearAxes": [0, 1, 2], "min": 0, "max": 0 },
+        { "angularAxes": [0, 1], "min": -1, "max": 1 }
+    ] }));
+    let (kind, limit) = joint_kind_of(&ball);
+    assert_eq!(kind, "spherical");
+    assert_eq!(limit, None);
+
+    // 无 limits（自由关节）→ spherical
+    let free = joint_with(serde_json::json!({}));
+    let (kind, limit) = joint_kind_of(&free);
+    assert_eq!(kind, "spherical");
+    assert_eq!(limit, None);
+}

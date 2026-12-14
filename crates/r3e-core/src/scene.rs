@@ -33,7 +33,7 @@ use crate::{
     SceneFogSettings, Transform, VolumetricFogSettings,
 };
 
-pub use crate::scene_desc::{ObjectDesc, PhysicsDesc, PhysicsSceneDesc};
+pub use crate::scene_desc::{JointDesc, ObjectDesc, PhysicsDesc, PhysicsSceneDesc};
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct CameraDesc {

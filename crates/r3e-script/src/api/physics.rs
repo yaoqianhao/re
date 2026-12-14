@@ -275,4 +275,96 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     engine.register_fn("physics_set_ground", move |y: f64| {
         c.phys.set_ground(y);
     });
+
+    // ---- 关节（D-1b）----
+
+    // 在两个**有刚体**的物件之间创建关节。kind 只认四种：
+    //   "fixed"（焊死）| "revolute"（单轴转动，配 min/max）|
+    //   "prismatic"（单轴滑动，配 min/max）| "spherical"（球窝）
+    // 物理未启用 / 任一端没有刚体 / 类型非法时返回 false，不 panic。
+    let c = ctx.clone();
+    engine.register_fn(
+        "create_joint",
+        move |child: &str, parent: &str, kind: &str| -> bool {
+            joint_by_names(&c, child, parent, |desc| desc.kind = kind.to_string())
+        },
+    );
+
+    // 带 limits 的版本：min/max 传 0.0 表示不设限（与 JSON 里不写 limit_min/max 等价）。
+    let c = ctx.clone();
+    engine.register_fn(
+        "create_joint",
+        move |child: &str, parent: &str, kind: &str, min: f64, max: f64| -> bool {
+            joint_by_names(&c, child, parent, |desc| {
+                desc.kind = kind.to_string();
+                if min != 0.0 {
+                    desc.limit_min = Some(min as f32);
+                }
+                if max != 0.0 {
+                    desc.limit_max = Some(max as f32);
+                }
+            })
+        },
+    );
+
+    // 删除绑在某个物件刚体上的全部关节（对端不受影响）。
+    let c = ctx.clone();
+    engine.register_fn("destroy_joint", move |child: &str| -> bool {
+        let handle = {
+            let scene = c.doc.borrow();
+            match scene.find(child).and_then(|n| n.body) {
+                Some(h) => h,
+                None => return false,
+            }
+        };
+        c.phys.destroy_joints_of(handle);
+        true
+    });
+
+    // 当前存活关节数；物理未启用时为 0。
+    let c = ctx.clone();
+    engine.register_fn("joint_count", move || -> i64 { c.phys.joint_count() });
+}
+
+/// 按名字找两端刚体并构造 [`r3e_core::JointDesc`]，`fill` 负责把脚本参数落到描述上。
+///
+/// 查不到节点 / 节点没有刚体时打印原因并返回 false——与 `attach_body` 同款口径，
+/// 物理未启用时 body 为 None 自然落进同一分支，脚本侧不需要先判 `physics_enabled`。
+fn joint_by_names(
+    c: &ScriptContext,
+    child: &str,
+    parent: &str,
+    fill: impl FnOnce(&mut r3e_core::JointDesc),
+) -> bool {
+    let (child_handle, parent_handle) = {
+        let scene = c.doc.borrow();
+        let child_body = scene.find(child).and_then(|n| n.body);
+        let parent_body = scene.find(parent).and_then(|n| n.body);
+        (child_body, parent_body)
+    };
+    let Some(child_handle) = child_handle else {
+        println!("[script] create_joint: 子物件 `{child}` 不存在或没有刚体");
+        return false;
+    };
+    let Some(parent_handle) = parent_handle else {
+        println!("[script] create_joint: 父物件 `{parent}` 不存在或没有刚体");
+        return false;
+    };
+    let mut desc = r3e_core::JointDesc {
+        connect_to: parent.to_string(),
+        kind: String::new(),
+        limit_min: None,
+        limit_max: None,
+        enable_collision: false,
+    };
+    fill(&mut desc);
+    if !desc.is_known_kind() {
+        println!(
+            "[script] create_joint: 未知关节类型 `{}`（可选：{}）",
+            desc.kind,
+            r3e_core::JointDesc::KINDS.join(" / ")
+        );
+        return false;
+    }
+    c.phys.create_joint(child_handle, parent_handle, desc)
 }
