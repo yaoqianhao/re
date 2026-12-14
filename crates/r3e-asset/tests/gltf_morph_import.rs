@@ -184,11 +184,11 @@ fn import_reads_morph_targets_in_order() {
     assert_eq!(face.morph.name_of(0), Some("target0"));
     assert_eq!(face.morph.name_of(1), Some("target1"));
 
-    // 换轴：glTF 的 +Z 台面 → 引擎 -Z，形状 0 的 z 增量必须跟着取反。
+    // 坐标系同向：形状 0 的 z 增量原样保留。
     let s0 = face.morph.get(0).expect("形状 0");
     assert!(
-        (s0.positions[0][2] + 1.0).abs() < 1e-6,
-        "z 增量未镜像: {:?}",
+        (s0.positions[0][2] - 1.0).abs() < 1e-6,
+        "z 增量被改动: {:?}",
         s0.positions[0]
     );
     assert!(
@@ -202,7 +202,7 @@ fn import_reads_morph_targets_in_order() {
         "形状 0 没给 TANGENT，不能凭空长出切线通道"
     );
 
-    // 形状 1：x 张开保持不变，法线增量只取反 z、**不归一化**（0.25 仍是 0.25）。
+    // 形状 1：x 张开保持不变，法线增量 z 原样保留、**不归一化**（0.25 仍是 0.25）。
     let s1 = face.morph.get(1).expect("形状 1");
     assert!(
         (s1.positions[0][0] + 0.5).abs() < 1e-6,
@@ -217,18 +217,18 @@ fn import_reads_morph_targets_in_order() {
     assert_eq!(s1.normals.len(), 3, "形状 1 带法线增量");
     for n in &s1.normals {
         assert!(
-            (n[2] + 0.25).abs() < 1e-6,
+            (n[2] - 0.25).abs() < 1e-6,
             "法线增量应按法线矩阵变换且不归一化: {n:?}"
         );
         assert!(n[0].abs() < 1e-6 && n[1].abs() < 1e-6, "{n:?}");
     }
 
-    // 切线通道（扩展三十七）：位置增量同源过换轴 ⇒ z 取反、x 不动。
+    // 切线通道（扩展三十七）：位置增量同源过坐标变换 ⇒ z 原样、x 不动。
     assert!(s1.has_tangents(), "形状 1 应带上切线增量");
     assert_eq!(s1.tangents.len(), 3, "切线增量按顶点数补齐");
     assert!(
-        (s1.tangents[0][2] + 0.5).abs() < 1e-6,
-        "切线 z 增量未镜像: {:?}",
+        (s1.tangents[0][2] - 0.5).abs() < 1e-6,
+        "切线 z 增量被改动: {:?}",
         s1.tangents[0]
     );
     assert!(
@@ -291,19 +291,19 @@ fn morph_survives_to_mesh_data_and_validates() {
         }
     }
 
-    // 权重 1：形状 0 的位移必须整段落在第一个顶点上（z 为负，已换轴）。
+    // 权重 1：形状 0 的位移必须整段落在第一个顶点上（z 为 +1，同向）。
     let one = data.morph.apply(
         &data,
         &w32([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
     );
     let base = data.vertices[0].position;
     assert!(
-        (one.vertices[0].position[2] - (base[2] - 1.0)).abs() < 1e-5,
+        (one.vertices[0].position[2] - (base[2] + 1.0)).abs() < 1e-5,
         "{:?}",
         one.vertices[0].position
     );
 
-    // 权重 1 只开形状 1：切线 xyz 要吃到 -0.5 的 z 增量，手性 w 不动。
+    // 权重 1 只开形状 1：切线 xyz 要吃到 +0.5 的 z 增量，手性 w 不动。
     let tan_only = data.morph.apply(
         &data,
         &w32([0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
@@ -311,7 +311,7 @@ fn morph_survives_to_mesh_data_and_validates() {
     let tan_before = data.vertices[0].tangent;
     let tan_after = tan_only.vertices[0].tangent;
     assert!(
-        (tan_after[2] - (tan_before[2] - 0.5)).abs() < 1e-5,
+        (tan_after[2] - (tan_before[2] + 0.5)).abs() < 1e-5,
         "切线 z 未吃到形变增量: {tan_before:?} -> {tan_after:?}"
     );
     assert_eq!(tan_after[3], tan_before[3], "手性 w 不参与形变");

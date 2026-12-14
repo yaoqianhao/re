@@ -29,7 +29,7 @@
 use r3e_core::{Mat4, Quat, Vec3};
 use serde_json::Value;
 
-use crate::gltf_axes::{mirror_matrix, mirror_rotation};
+use crate::gltf_axes::{to_engine_matrix, to_engine_rotation};
 use crate::{SplatCloud, SplatColorSpace, SPLAT_SH_TOTAL};
 
 /// 扩展名。属性前缀就是 `"{EXTENSION}:"`。
@@ -134,7 +134,7 @@ impl std::fmt::Display for SplatReject {
 pub(crate) struct SplatPrimitive {
     /// splat 条数。
     pub count: usize,
-    /// 局部坐标（glTF 空间，未过 world、未镜像）。
+    /// 局部坐标（glTF 空间，未过 world / 坐标变换）。
     pub positions: Vec<[f32; 3]>,
     /// 局部旋转（四元数 xyzw）。
     pub rotations: Vec<[f32; 4]>,
@@ -406,7 +406,7 @@ fn read_accessor(document: &gltf::Document, buffers: &[Vec<u8>], index: usize) -
 /// 把 splat primitive 摊平成一条 [`SplatCloud`]，位姿换到引擎世界空间。
 ///
 /// 与 `import_mesh` 里顶点的口径**完全一致**：顶点走的是 `bake_transform(world)` 再
-/// `to_engine_axes`，所以这里同样是 `mirror * world`。
+/// `to_engine_axes`，所以这里同样是 `to_engine_matrix() * world`。
 ///
 /// 非等比的世界缩放下，椭球严格来说要做 `Σ' = L·S·Sᵀ·Lᵀ`（`L` 是 world 的线性部分），
 /// 主轴会随之倾斜。这一批只有夹具（world 恒等），先按「逐轴缩放取绝对值乘上去」
@@ -418,7 +418,7 @@ pub(crate) fn assemble(
     node_path: &str,
     mesh_index: usize,
 ) -> SplatCloud {
-    let placed_matrix = mirror_matrix() * world;
+    let placed_matrix = to_engine_matrix() * world;
     let (world_scale, world_rotation, _) = world.to_scale_rotation_translation();
     if (world_scale.x - world_scale.y).abs() > 1e-6 || (world_scale.y - world_scale.z).abs() > 1e-6
     {
@@ -439,8 +439,8 @@ pub(crate) fn assemble(
         opacities: primitive.opacities.clone(),
         sh: primitive.sh.clone(),
         sh_degree: primitive.sh_degree,
-        // SH 是 glTF 轴上的量（不经 Z 镜像）：规范要求按节点全局旋转转系数，
-        // 我们用「把求值方向转进局部系」等价实现，所以这里存**未镜像**的旋转。
+        // SH 系数定义在 glTF 轴上；坐标系同向后它也就是引擎轴。规范要求按节点
+        // 全局旋转转系数，我们用「把求值方向转进局部系」等价实现，这里存该旋转。
         sh_rotation: world_rotation.to_array(),
         color_space: primitive.color_space,
     };
@@ -456,8 +456,8 @@ pub(crate) fn assemble(
             primitive.rotations[index][2],
             primitive.rotations[index][3],
         );
-        // 世界旋转 ∘ 局部旋转，再过 Z 镜像（`(x,y,z,w) → (-x,-y,z,w)`，与节点同一口径）。
-        let combined = Quat::from_array(mirror_rotation((world_rotation * local).to_array()));
+        // 世界旋转 ∘ 局部旋转，再过 glTF→引擎变换（同向时恒等，与节点同一口径）。
+        let combined = Quat::from_array(to_engine_rotation((world_rotation * local).to_array()));
         cloud.rotations.push(combined.to_array());
         cloud
             .scales
@@ -482,8 +482,8 @@ mod tests {
     }
 
     #[test]
-    fn identity_world_mirrors_z_and_keeps_unit_rotation() {
-        // glTF 的 +Z 与引擎相反：`(1,2,3)` 过恒等 world 之后必须是 `(1,2,-3)`。
+    fn identity_world_keeps_gltf_coordinates_and_unit_rotation() {
+        // glTF 与引擎坐标系同向：`(1,2,3)` 过恒等 world 后仍是 `(1,2,3)`。
         let primitive = SplatPrimitive {
             count: 1,
             positions: vec![[1.0, 2.0, 3.0]],
@@ -495,9 +495,9 @@ mod tests {
             ..Default::default()
         };
         let cloud = assemble(&primitive, Mat4::IDENTITY, "t", "t", 0);
-        assert_eq!(cloud.positions[0], [1.0, 2.0, -3.0]);
+        assert_eq!(cloud.positions[0], [1.0, 2.0, 3.0]);
         assert_eq!(cloud.scales[0], [1.0, 2.0, 3.0]);
-        // 单位四元数在镜像下不变（只有 x/y 取反，而它们本来就是 0）
+        // 单位四元数在同向变换下不变
         assert!((cloud.rotations[0][3] - 1.0).abs() < 1e-6);
     }
 

@@ -168,7 +168,7 @@ pub struct SplatCloud {
     pub count: usize,
     /// 世界坐标（已过 `bake_transform(world)` + `to_engine_axes`，与顶点同一口径）。
     pub positions: Vec<[f32; 3]>,
-    /// 世界旋转（四元数 xyzw）：world 旋转 ∘ 局部旋转，再过 Z 镜像。
+    /// 世界旋转（四元数 xyzw）：world 旋转 ∘ 局部旋转，再过 glTF→引擎变换（同向恒等）。
     pub rotations: Vec<[f32; 4]>,
     /// 世界缩放（线性，非负）：局部 scale × world 缩放的绝对值。
     pub scales: Vec<[f32; 3]>,
@@ -187,8 +187,8 @@ pub struct SplatCloud {
     /// 封闭），所以这里存旋转、在求值时把方向转进局部系 —— 比 Wigner-D 矩阵
     /// 便宜好几个数量级，而且**没有截断误差**（不是近似）。
     ///
-    /// 注意这是 **glTF 轴**（未经 Z 镜像）：系数本来就是 glTF 轴的，镜像属于
-    /// 引擎侧的另一件事，`color_at` 里一并处理。
+    /// 这是 **glTF 轴**的世界旋转；glTF 与引擎坐标系同向，所以它也直接是引擎轴，
+    /// `color_at` 只需把求值方向转进局部系。
     pub sh_rotation: [f32; 4],
     /// 颜色空间。
     pub color_space: SplatColorSpace,
@@ -217,9 +217,9 @@ impl SplatCloud {
     /// 第 `index` 个 splat 朝 `dir_world` 方向看的颜色。
     ///
     /// `dir_world` 是**引擎坐标系**里「相机 → splat」的单位方向（规范原文
-    /// "vector from the camera position to the splat's mean"）。内部先转回 glTF 轴
-    /// （Z 取反）再用 [`Self::sh_rot`] 的逆转进 splat 的局部系 —— 这样导入时抄下来的
-    /// 系数一个都不用改。
+    /// "vector from the camera position to the splat's mean"）。glTF 与引擎同向，
+    /// 直接用 [`Self::sh_rot`] 的逆转进 splat 的局部系 —— 导入时抄下来的系数
+    /// 一个都不用改。
     ///
     /// 返回值在**声明颜色空间里**（`srgb_rec709_display` 时是显示域值，不是线性），
     /// 合成完才转线性。理由见 [`SplatColorSpace`] 与 `evaluate_sh`。
@@ -227,8 +227,7 @@ impl SplatCloud {
         let Some(sh) = self.sh.get(index) else {
             return [0.5; 3];
         };
-        let gltf = Vec3::new(dir_world.x, dir_world.y, -dir_world.z);
-        let local = self.sh_rot().inverse() * gltf;
+        let local = self.sh_rot().inverse() * dir_world;
         evaluate_sh(sh, self.sh_degree, local)
     }
 

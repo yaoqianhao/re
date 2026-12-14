@@ -2,8 +2,8 @@
 //!
 //! 用例里的 glb 由测试自己按规范拼装，不依赖任何外部样本：
 //! 一个单三角形 + 一个材质 + 一段旋转动画，用来锁死三件事——
-//! 1. 换轴：glTF 的 `-Z front` 变成引擎的 `+Z front`（位置与法线的 z 都取反）；
-//! 2. 绕序：镜像导致的行列式为负，`bake_transform` 必须自动翻转索引；
+//! 1. 坐标：glTF 与引擎同为 `+Z front`（位置与法线的 z 原样保留）；
+//! 2. 绕序：坐标变换行列式为正，glTF 的 CCW 正面原样保留；
 //! 3. 归一化：导入结果必须通过 `audit_entry` 的 AIR 不变量审计。
 
 use std::path::{Path, PathBuf};
@@ -141,22 +141,22 @@ fn write_fixture(dir: &Path) -> PathBuf {
 }
 
 #[test]
-fn import_mirrors_z_and_flips_winding() {
-    let dir = fixture_dir("import_mirrors_z_and_flips_winding");
+fn import_keeps_gltf_coordinates_and_winding() {
+    let dir = fixture_dir("import_keeps_gltf_coordinates_and_winding");
     let path = write_fixture(&dir);
     let entry = import_glb(&path).expect("导入 glb 失败");
     let mesh = entry.meshes.first().expect("应有 1 个网格");
 
-    // 换轴：glTF +Z 前 → 引擎 +Z 前，z 取反（这里原始 z=1 → -1）
+    // glTF 与引擎同向：原始 z=1 原样落地。
     for p in &mesh.positions {
-        assert!((p[2] + 1.0).abs() < 1e-6, "z 未镜像: {p:?}");
+        assert!((p[2] - 1.0).abs() < 1e-6, "z 被改动: {p:?}");
     }
     for n in &mesh.normals {
-        assert!((n[2] + 1.0).abs() < 1e-6, "法线 z 未镜像: {n:?}");
+        assert!((n[2] - 1.0).abs() < 1e-6, "法线 z 被改动: {n:?}");
     }
 
-    // 镜像使行列式为负，索引必须自动翻转（[0,1,2] → [2,1,0]）
-    assert_eq!(mesh.indices, vec![2, 1, 0]);
+    // 行列式为正，索引保持 glTF 的 CCW 顺序。
+    assert_eq!(mesh.indices, vec![0, 1, 2]);
 
     // 材质 / 动画也要落到 AIR
     assert_eq!(entry.materials.len(), 1);
@@ -165,9 +165,9 @@ fn import_mirrors_z_and_flips_winding() {
 
 /// 绕序必须与法线**同侧** —— 这才是「正面」真正的含义。
 ///
-/// 上面那条用例钉的是索引数组的具体值（`[2,1,0]`），只说明「翻了」，
-/// 没说明「翻对了」。镜像会同时翻转几何与法线，漏翻任何一侧都会得到
-/// 「从法线那一侧看被剔除」的画面 —— 而 `[2,1,0]` 照样成立。
+/// 上面那条用例钉的是索引数组的具体值（现在是 `[0,1,2]`），只说明「没被改」，
+/// 没说明「改对了」。几何与法线必须同侧，漏改任何一侧都会得到
+/// 「从法线那一侧看被剔除」的画面。
 ///
 /// 所以这里不争论 CCW/CW 的叫法（那取决于光栅化器的判定约定），
 /// 只钉住与约定无关的不变量：**三角形叉积方向 · 顶点法线 > 0**。
@@ -191,7 +191,7 @@ fn imported_winding_agrees_with_normals() {
             p(i2)[1] - p(i0)[1],
             p(i2)[2] - p(i0)[2],
         ];
-        // 叉积 a × b：镜像只改 z，叉积的 x/y 分量不受影响，z 分量跟着翻。
+        // 叉积 a × b：与顶点法线同侧才是正面。
         let cross = [
             a[1] * b[2] - a[2] * b[1],
             a[2] * b[0] - a[0] * b[2],
@@ -202,7 +202,7 @@ fn imported_winding_agrees_with_normals() {
         assert!(
             dot > 0.0,
             "三角形 {tri:?} 的几何绕序与法线 {n:?} 反侧（dot = {dot}）—— \
-             镜像后只翻了法线或只翻了索引"
+             几何或法线只改了一侧"
         );
     }
 }

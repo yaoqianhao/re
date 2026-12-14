@@ -359,8 +359,8 @@ pub struct CameraAsset {
 /// 多个节点引用（`LightVisibility` 就是把一盏灯挂到三个节点上），按节点展开才是场景里
 /// 真正存在的灯数。
 ///
-/// 位置与朝向**已经过世界变换**（含 glTF → 引擎的 `diag(1,1,-1)` 镜像），与顶点数据
-/// 走同一套变换，因此「灯照着哪个面」与网格完全对得上。`direction` 是**光的传播方向**
+/// 位置与朝向**已经过世界变换**（glTF 与引擎坐标系同向，与顶点走同一入口），因此
+/// 「灯照着哪个面」与网格完全对得上。`direction` 是**光的传播方向**
 /// （glTF 规定沿节点本地 -Z 射出），与 `LocalLight::dir` 同义。
 #[derive(Debug, Clone)]
 pub struct LightAsset {

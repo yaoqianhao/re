@@ -354,11 +354,11 @@ pub mod normalize {
             front: Vec3::Z,
         };
 
-        /// glTF / glb：+X 右、+Y 上、**-Z 前**（右手，与引擎差一次 Z 镜像）。
+        /// glTF / glb：+X 右、+Y 上、**+Z 前**（与引擎同向；相机沿 -Z 看，模型正面朝 +Z）。
         pub const GLTF: Self = Self {
             right: Vec3::X,
             up: Vec3::Y,
-            front: Vec3::NEG_Z,
+            front: Vec3::Z,
         };
 
         /// 把源坐标下的点换算到引擎坐标的矩阵（列向量 = 源基向量在引擎坐标中的表达）。
@@ -772,15 +772,15 @@ mod tests {
     }
 
     #[test]
-    fn gltf_axes_mirror_flips_winding() {
+    fn gltf_axes_are_same_as_engine_and_keep_winding() {
         let mut mesh = quad();
-        let before = mesh.indices.clone();
-        assert!(normalize::Axes::GLTF.is_mirrored());
+        let fp = mesh_fingerprint(&mesh);
+        assert!(!normalize::Axes::GLTF.is_mirrored());
         normalize::to_engine_axes(&mut mesh, normalize::Axes::GLTF);
-        // Z 镜像：位置翻号，绕序反转
-        assert_eq!(mesh.vertices[1].position, [1.0, 0.0, -0.0]);
-        assert_eq!(mesh.indices[0], before[2]);
-        assert_eq!(mesh.indices[2], before[0]);
+        // 坐标系同向：glTF 的 CCW 正面原样保留，位置与索引都不动。
+        assert_eq!(mesh_fingerprint(&mesh), fp);
+        assert_eq!(mesh.vertices[1].position, [1.0, 0.0, 0.0]);
+        assert_eq!(mesh.indices, vec![0, 2, 1, 0, 3, 2]);
     }
 
     #[test]

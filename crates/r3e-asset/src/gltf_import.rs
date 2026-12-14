@@ -10,7 +10,7 @@ use r3e_core::mesh::{MeshData, TextureImage, Vertex};
 use r3e_core::skin::{SkinData, SkinJoint};
 use r3e_core::{AssetId, Mat4, Quat, Vec3};
 
-use crate::gltf_axes::{mirror_matrix, mirror_rotation, mirror_translation};
+use crate::gltf_axes::{to_engine_matrix, to_engine_rotation, to_engine_translation};
 use crate::importer::AssetImporter;
 use crate::{
     AssetEntry, AssetError, MaterialInfo, MaterialPart, MeshAsset, NodeAsset, TextureInfo,
@@ -409,8 +409,8 @@ fn build_nodes(document: &gltf::Document, parents: &[Option<usize>]) -> Vec<Node
                 .unwrap_or_else(|| format!("node{}", node.index())),
             path: String::new(),
             parent: parents[node.index()].map(|p| p as u32),
-            position: mirror_translation(t),
-            rotation: mirror_rotation(r),
+            position: to_engine_translation(t),
+            rotation: to_engine_rotation(r),
             scale: s,
             mesh: None,
             // 先填本节点自己的声明，父链继承在下面统一算（父节点下标一定先于子节点处理）。
@@ -471,9 +471,9 @@ fn import_skins(
                     .get(&(node.index() as u32))
                     .cloned()
                     .unwrap_or_else(|| format!("node{}", node.index())),
-                // 静止姿态世界矩阵（镜像 Z）——引擎侧只用它与当前姿态求逆，
+                // 静止姿态世界矩阵（glTF→引擎同向）——引擎侧只用它与当前姿态求逆，
                 // glTF 的 inverseBindMatrices 实测与「静姿态求逆」等价，故忽略。
-                bind_world: mirror_matrix() * worlds[node.index()],
+                bind_world: to_engine_matrix() * worlds[node.index()],
             })
             .collect();
         skins.push(SkinData {
@@ -752,7 +752,7 @@ fn import_mesh<'a>(
         material_parts: parts,
         aabb_min: min,
         aabb_max: max,
-        node_local_matrix: (mirror_matrix() * world).to_cols_array_2d(),
+        node_local_matrix: (to_engine_matrix() * world).to_cols_array_2d(),
         source_path: display.to_string(),
         joints: joints_out,
         weights: weights_out,

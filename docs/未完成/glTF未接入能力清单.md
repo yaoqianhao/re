@@ -2129,3 +2129,31 @@ wrap」，没有任何溢出：
 UV 越界的那些发生迁移，且无法归因到任何声明。要改成规范缺省时，应当作一批独立的
 「按规范修正」迁移，单独冻结基线。
 
+---
+
+### 20. glTF → 引擎坐标同向修正（2026-12-14）
+
+**用户验收反馈**：`TextureCoordinateTest`、`SpecularTest`、`PrimitiveModeNormalsTest`
+三个官方样例不符合要求。逐一抓帧确认症状：
+
+| 样例 | 旧画面 | 根因 |
+|---|---|---|
+| `TextureCoordinateTest` | 四块彩色方片的文字全部消失，只剩外缘棋盘格，中央灰背板盖住方片内 80% | glTF 背板 z=-0.0526，旧 Z 镜像后变成 +0.0526（跑到方片前面） |
+| `SpecularTest` | 七行标签整体左右镜像（"specular factor" 反过来写） | 单面标签平面被镜像成背面朝 R1 的 +Z 相机 |
+| `PrimitiveModeNormalsTest` | 只有标题/行标签，4×6 个球与点线全被灰底盖住 | 标签底板 z=-2 镜像后变成 +2，挡在球体前面 |
+
+**根因不是贴图/材质，而是轴约定判错**：引擎和 glTF 都是 +X 右、+Y 上、模型正面朝 +Z、
+相机沿 -Z 看；原实现把「相机沿 -Z 看」误读成「模型 -Z 为前」，引入
+`diag(1,1,-1)` 全局镜像。它同时翻转绕序并让层叠平面的前后关系颠倒。
+
+**修复**（全局、同源）：
+- `r3e-core::air::normalize::Axes::GLTF.front` 改为 `+Z`，不再镜像。
+- `gltf_axes.rs` 的 `mirror_translation/rotation/matrix` 更名 `to_engine_*` 并保持恒等；
+  顶点、法线、相机、灯、splat 仍走同一个入口，将来真要改轴只需改一处。
+- `SplatCloud::color_at` 不再把求值方向 Z 取反；SH 系数按同向轴直接进局部系。
+- 同步更新 9 处契约测试（绕序、相机朝向、灯朝向/位置、morph 增量、splat 位置/SH 方向）。
+
+**验收**：三个样例在移除镜像后均已恢复（文字正常、四块方片全显、点线球全部可见）；
+`cargo test` 除已知沙箱写盘失败外全绿；`lint-size` / `fmt` / `clippy` 全绿。
+R1 五视图基线全量重抓，旧基线留在 `snapshot.prev-20261214-axis/` 供对照。
+

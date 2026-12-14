@@ -4,7 +4,7 @@
 //! `camera` 的节点」—— 同一个定义可以被多个节点引用，按节点展开才是场景里的相机数。
 //!
 //! 朝向同样是「沿节点本地 **-Z**」（glTF 约定，与灯一致），位置 / 朝向走和顶点、灯完全
-//! 同一套世界变换（`diag(1,1,-1)` 镜像 + 节点层级）。
+//! 同一套世界变换（同向坐标系 + 节点层级）。
 //!
 //! **默认不接管渲染相机**。`Cameras` 这类模型只是把相机摆出来当示例，glTF 里相机节点
 //! 本身没有几何、也不参与着色；自动套用会凭空改掉所有带相机的资产的构图（R1 里 16 个
@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use r3e_core::{Mat4, Vec3};
 
 use crate::asset_types::{CameraAsset, CameraKind};
-use crate::gltf_axes::mirror_matrix;
+use crate::gltf_axes::to_engine_matrix;
 
 /// glTF 相机「沿节点本地 -Z 看」——与灯同一个固定朝向。
 const CAMERA_FORWARD: Vec3 = Vec3::NEG_Z;
@@ -27,7 +27,7 @@ pub(crate) fn import_cameras(
     worlds: &[Mat4],
     path_of: &HashMap<u32, String>,
 ) -> Vec<CameraAsset> {
-    let mirror = mirror_matrix();
+    let axes = to_engine_matrix();
     let mut out: Vec<CameraAsset> = Vec::new();
     for node in document.nodes() {
         let Some(camera) = node.camera() else {
@@ -35,7 +35,7 @@ pub(crate) fn import_cameras(
         };
         let index = node.index();
         let world = worlds.get(index).copied().unwrap_or(Mat4::IDENTITY);
-        let to_engine = mirror * world;
+        let to_engine = axes * world;
         let position = to_engine.transform_point3(Vec3::ZERO);
         let direction = to_engine.transform_vector3(CAMERA_FORWARD);
         // 缩放退化成 0 时方向无法归一：退回 -Z，不留 NaN 给下游。

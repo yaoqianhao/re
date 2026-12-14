@@ -27,40 +27,32 @@ pub(crate) fn is_axis_convention(m: Mat4) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// glTF → 引擎的 Z 镜像
+// glTF → 引擎：同向坐标系
 // ---------------------------------------------------------------------------
 //
-// 引擎与 glTF 的 +Z 朝向相反（引擎 +Z 指向观察者，glTF 的 -Z 才是「前方」），
-// 所以导入时统一做一次 `diag(1, 1, -1, 1)` 镜像：顶点、法线、切线、灯的位置与朝向
-// 全部走这一份矩阵，才不会出现「模型翻转了但灯没翻」这种半套变换。
+// 引擎 / glTF 都是 +X 右、+Y 上，模型正面朝 +Z，相机沿 -Z 看。两者之间没有
+// 手性差异，也不需要 `diag(1,1,-1)` 镜像。曾经引入的 Z 镜像把 glTF 中位于
+// 物体后方的平面翻到引擎相机前方（TextureCoordinateTest 的背板遮住文字、
+// PrimitiveModeNormalsTest 的标签底板遮住全部球体），还让单面标签平面背面朝
+// 相机（SpecularTest 文字左右颠倒）；R1 三个样例据此判为不合格。
 //
-// 注意这是一次**反射**（行列式 -1）：它会同时翻转三角形环绕序与法线。
-// 环绕序不需要在这里单独处理 —— 顶点数据统一过 `normalize::bake_transform`，
-// 它在 `determinant() < 0` 时会调 `flip_winding`（见 `air::normalize`），
-// 于是几何与法线一起翻，重新回到同侧；`gltf_conformance.rs` 的
-// `imported_winding_agrees_with_normals` 钉住这条不变量。
-//
-// 只翻法线、不翻索引（或反之）才会出现「从法线那一侧看被剔除」——
-// 单面平面从正面消失正是这个症状。目前不存在这种半套变换。
+// 这里保留一组统一入口，让顶点、法线、相机、灯、splat 仍走同一份变换：
+// 坐标系同向时它们恒等，将来若真要改轴，只需改这一处。恒等也意味着
+// `bake_transform` 不再因为行列式为负而翻绕序，glTF 的 CCW 正面原样保留。
 
-/// glTF TRS → 引擎（镜像 Z + 反向转）。
-pub(crate) fn mirror_translation(t: [f32; 3]) -> [f32; 3] {
-    [t[0], t[1], -t[2]]
+/// glTF 平移 → 引擎（同向，原值透传）。
+pub(crate) fn to_engine_translation(t: [f32; 3]) -> [f32; 3] {
+    t
 }
 
-/// 四元数随 Z 镜像：绕 +Z 的镜像把轴分量 x、y 取反、角度取反 ⇒ `(x,y,z,w) → (-x,-y,z,w)`。
-pub(crate) fn mirror_rotation(r: [f32; 4]) -> [f32; 4] {
-    [-r[0], -r[1], r[2], r[3]]
+/// glTF 四元数 → 引擎（同向，原值透传）。
+pub(crate) fn to_engine_rotation(r: [f32; 4]) -> [f32; 4] {
+    r
 }
 
-/// 镜像 Z 的 4x4 矩阵：`diag(1, 1, -1, 1)`。
-pub(crate) fn mirror_matrix() -> Mat4 {
-    Mat4::from_cols_array_2d(&[
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, -1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
+/// glTF → 引擎的世界变换（同向，单位矩阵）。
+pub(crate) fn to_engine_matrix() -> Mat4 {
+    Mat4::IDENTITY
 }
 
 #[cfg(test)]

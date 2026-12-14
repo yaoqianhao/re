@@ -356,10 +356,9 @@ fn degree_one_brightens_the_side_the_coefficient_points_to() {
     );
 }
 
-/// 求值方向要先从引擎坐标转回 glTF（Z 取反）再进局部系：
-/// 这两步任一漏掉，颜色都会「从背面看亮」或「旋转节点后方向不跟」。
+/// 求值方向直接进局部系（glTF 与引擎同向）：漏掉旋转会「旋转节点后方向不跟」。
 #[test]
-fn direction_is_mirrored_then_rotated_into_the_local_frame() {
+fn direction_is_rotated_into_the_local_frame() {
     let mut sh = [[0.0_f32; 3]; SPLAT_SH_TOTAL];
     sh[2] = [1.0; 3]; // m=0，即 z 项
     let mut cloud = SplatCloud {
@@ -368,17 +367,13 @@ fn direction_is_mirrored_then_rotated_into_the_local_frame() {
         sh_degree: 1,
         ..Default::default()
     };
-    // 相机在 +z（引擎）→ 光线方向 (0,0,−1)；glTF 轴上是 (0,0,+1) → 应该变亮
-    let straight = cloud.color_at(0, -Vec3::Z);
-    assert!(
-        straight[0] > 0.9,
-        "引擎 → glTF 的 Z 镜像漏了：{}",
-        straight[0]
-    );
+    // +z 方向应为 m=0 项的正侧 → 变亮
+    let straight = cloud.color_at(0, Vec3::Z);
+    assert!(straight[0] > 0.9, "方向符号错了：{}", straight[0]);
 
     // 云绕 y 轴转 90°：世界 +z 在局部系里落到 +x，而 `m=0` 项对 x 不敏感
     cloud.sh_rotation = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2).to_array();
-    let turned = cloud.color_at(0, -Vec3::Z);
+    let turned = cloud.color_at(0, Vec3::Z);
     assert!(
         (turned[0] - 0.5).abs() < 1e-5,
         "旋转没进局部系时这里会依旧变亮，实际 {}",
@@ -387,7 +382,7 @@ fn direction_is_mirrored_then_rotated_into_the_local_frame() {
 
     // 零四元数（`Default` 的形态）必须回退成单位旋转，而不是 NaN
     cloud.sh_rotation = [0.0; 4];
-    assert!(cloud.color_at(0, -Vec3::Z)[0] > 0.9);
+    assert!(cloud.color_at(0, Vec3::Z)[0] > 0.9);
 }
 
 #[test]

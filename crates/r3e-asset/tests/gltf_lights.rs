@@ -2,10 +2,10 @@
 //!
 //! 夹具全部来自 Khronos 官方样例，各自钉住一件事：
 //!
-//! - `DirectionalLight`：只有一个方向光，节点无旋转 ⇒ 方向就是「本地 -Z 经镜像」；
+//! - `DirectionalLight`：只有一个方向光，节点无旋转 ⇒ 方向就是本地 -Z；
 //!   用来钉住朝向约定与 lux 原值。
 //! - `PointLightIntensityTest`：8 盏点光，全部带 `range` 并带 -90°X 的节点旋转，
-//!   用来钉住 candela 原值、range 透传与「位置镜像 z、朝向随节点旋转」。
+//!   用来钉住 candela 原值、range 透传与「位置带父链、朝向随节点旋转」。
 //! - `LightVisibility`：3 个灯定义被 5 个节点引用（其中一个定义挂三次），
 //!   用来钉住「一盏灯 = 一个节点」这条展开规则，以及弧度 → 度的锥角换算。
 //! - `LightsPunctualLamp`：5 盏点光、强度跨两个数量级，用来钉住不做任何标定系数。
@@ -51,9 +51,9 @@ fn directional_light_takes_node_orientation() {
     assert_eq!(entry.lights.len(), 1, "该样例只有一盏方向光");
     let light = &entry.lights[0];
     assert_eq!(light.kind, LightAssetKind::Directional);
-    // 节点 `Sun_Orientation` 无平移无旋转 ⇒ 位置在原点，方向是本地 -Z 经 z 镜像。
+    // 节点 `Sun_Orientation` 无平移无旋转 ⇒ 位置在原点，方向就是本地 -Z。
     assert_vec3_close(light.position, [0.0, 0.0, 0.0], "方向光位置");
-    assert_vec3_close(light.direction, [0.0, 0.0, 1.0], "方向光朝向");
+    assert_vec3_close(light.direction, [0.0, 0.0, -1.0], "方向光朝向");
     // lux 原值 1、颜色 (0.9, 0.8, 0.1) 都按 glTF 原样带出。
     assert!((light.intensity - 1.0).abs() < 1e-6, "intensity 应原样透传");
     assert_vec3_close(light.color, [0.9, 0.8, 0.1], "方向光颜色");
@@ -67,7 +67,7 @@ fn directional_light_takes_node_orientation() {
 }
 
 #[test]
-fn point_lights_keep_candela_range_and_mirrored_position() {
+fn point_lights_keep_candela_range_and_world_position() {
     let Some(entry) = entry("PointLightIntensityTest") else {
         eprintln!("跳过：样例 PointLightIntensityTest 不存在");
         return;
@@ -85,19 +85,19 @@ fn point_lights_keep_candela_range_and_mirrored_position() {
             "range 必须透传，实际 {:?}",
             light.range
         );
-        // 节点自身带 -90°X 旋转：本地 -Z 先转到 -Y（朝下），镜像不改变它。
+        // 节点自身带 -90°X 旋转：本地 -Z 先转到 -Y（朝下），同向坐标系不改变它。
         assert_vec3_close(light.direction, [0.0, -1.0, 0.0], "点光朝向");
     }
 
     // 位置必须**带上父链**：灯节点自身只有 (0,0,0.2)，水平/竖直位置全在父节点上。
     // 只取节点局部变换的话这里会全落到 (0,0,-0.2)，这就是「世界变换有没有真的应用」。
     let cases: [(&str, [f32; 3]); 6] = [
-        ("Light 4 - White", [0.0, -2.5, -0.2]),
-        ("Light 1 - Red", [-2.25, 0.0, -0.2]),
-        ("Light 3 - Blue", [2.25, 0.0, -0.2]),
-        ("Light 2 - Green", [0.0, 0.0, -0.2]),
-        ("Light 5 - Gray", [2.25, -2.5, -0.2]),
-        ("Light 6 B", [-2.25, -2.5, -0.2]),
+        ("Light 4 - White", [0.0, -2.5, 0.2]),
+        ("Light 1 - Red", [-2.25, 0.0, 0.2]),
+        ("Light 3 - Blue", [2.25, 0.0, 0.2]),
+        ("Light 2 - Green", [0.0, 0.0, 0.2]),
+        ("Light 5 - Gray", [2.25, -2.5, 0.2]),
+        ("Light 6 B", [-2.25, -2.5, 0.2]),
     ];
     for (name, want) in cases {
         let light = entry

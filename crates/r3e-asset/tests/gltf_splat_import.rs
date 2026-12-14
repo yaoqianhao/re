@@ -56,7 +56,7 @@ fn single_splat_reads_position_scale_opacity() {
     assert_eq!(cloud.count, 1);
     assert_eq!(cloud.sh_degree, 0);
     assert_eq!(cloud.color_space, SplatColorSpace::SrgbRec709Display);
-    // (0,0,0) 过镜像仍是原点
+    // 原点在同向变换下仍是原点
     assert_eq!(cloud.positions[0], [0.0, 0.0, 0.0]);
     for (got, want) in cloud.scales[0].iter().zip([0.1f32; 3]) {
         assert!(close(*got, want), "scale {got} != {want}");
@@ -77,22 +77,22 @@ fn required_extension_still_imports() {
     assert_eq!(entry.extensions.splats.len(), 1);
 }
 
-/// 排序判据的**数据前提**：两个 splat 到相机原点的距离必须不同，且引擎空间的 z
-/// 与 glTF 相反（`+0.5 → -0.5`）。距离一样的话 B8-b 的「对调后颜色必须变」就失效。
+/// 排序判据的**数据前提**：两个 splat 到相机原点的距离必须不同，且两点的 z 符号
+/// 相反。距离一样的话 B8-b 的「对调后颜色必须变」就失效。
 #[test]
-fn pair_keeps_both_splats_and_mirrors_z() {
+fn pair_keeps_both_splats_and_engine_z() {
     let entry = load("splat_pair.gltf");
     let cloud = single(&entry, "splat_pair");
     assert_eq!(cloud.count, 2);
-    assert_eq!(cloud.positions[0], [0.0, 0.0, -0.5]);
-    assert_eq!(cloud.positions[1], [0.0, 0.0, 0.5]);
+    assert_eq!(cloud.positions[0], [0.0, 0.0, 0.5]);
+    assert_eq!(cloud.positions[1], [0.0, 0.0, -0.5]);
     for opacity in &cloud.opacities {
         assert!(close(*opacity, 0.5));
     }
 }
 
 /// 各向异性夹具的核心：旋转必须真的读进来（各向同性 + 旋转会掩盖「旋转没生效」）。
-/// 绕 z 45° 的四元数在 Z 镜像下只有 x/y 取反，而它们本来就是 0，所以 z/w 原样保留。
+/// 绕 z 45° 的四元数在同向坐标系下原样保留。
 #[test]
 fn aniso_rotation_survives_import() {
     let entry = load("splat_aniso.gltf");
@@ -178,7 +178,7 @@ fn sh_three_degree_matches_an_independent_evaluation() {
     assert_eq!(cloud.sh_degree, 3, "这档夹具就是要考 3 阶");
     // 期望值由 `scripts/gen_splat_fixtures.py` 的 `sh_color` **独立实现**算出
     // （那份实现只抄规范附录 A 的基函数，与本仓 Rust 代码零共享）。
-    // 表里是 glTF 轴的方向；引擎坐标 Z 镜像，所以传 `(x, y, −z)`。
+    // 表里是 glTF 轴的方向；两坐标系同向，原样传入即可。
     let cases: [([f32; 3], [f32; 3]); 5] = [
         ([0.0, 0.0, -1.0], [0.951761, 0.529533, 0.357389]),
         ([0.0, 1.0, 0.0], [0.665946, 0.409087, 0.193532]),
@@ -188,7 +188,7 @@ fn sh_three_degree_matches_an_independent_evaluation() {
         ([0.0, 0.0, 1.0], [0.612429, 1.0, 0.655930]),
     ];
     for (gltf_dir, expected) in cases {
-        let direction = r3e_core::Vec3::new(gltf_dir[0], gltf_dir[1], -gltf_dir[2]);
+        let direction = r3e_core::Vec3::new(gltf_dir[0], gltf_dir[1], gltf_dir[2]);
         let color = cloud.color_at(0, direction);
         for (channel, want) in expected.iter().enumerate() {
             assert!(

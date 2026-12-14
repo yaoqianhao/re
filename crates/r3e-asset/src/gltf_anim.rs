@@ -1,7 +1,7 @@
 //! glTF 动画导入（从 gltf_import.rs 拆出）。
 
 use super::*;
-use crate::gltf_axes::{mirror_rotation, mirror_translation};
+use crate::gltf_axes::{to_engine_rotation, to_engine_translation};
 
 /// glTF sampler 的插值语义。
 ///
@@ -375,13 +375,13 @@ pub(super) fn import_animations(
                     .translation
                     .as_ref()
                     .and_then(|ch| ch.sample(*t))
-                    .map(mirror_translation)
+                    .map(to_engine_translation)
                     .unwrap_or(bind.position);
                 let rotation = channels
                     .rotation
                     .as_ref()
                     .and_then(|ch| sample_quat(ch, *t))
-                    .map(|q| mirror_rotation([q[0], q[1], q[2], q[3]]))
+                    .map(|q| to_engine_rotation([q[0], q[1], q[2], q[3]]))
                     .unwrap_or(bind.rotation);
                 let scale = channels
                     .scale

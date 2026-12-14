@@ -5,9 +5,8 @@
 //! * **一盏灯 = 一个挂了灯的节点**。扩展根部的 `lights[]` 是定义表，同一个定义可以被
 //!   多个节点引用（Khronos 的 `LightVisibility` 就是把一盏灯挂到三个节点上），按节点
 //!   展开才是场景里真实存在的灯数。
-//! * **位置与朝向走和顶点同一套世界变换**（`diag(1,1,-1)` 镜像 + 节点层级）。镜像会翻转
-//!   手性，但法线与光方向一起被翻，几何与光照的相对关系因此保持不变；如果灯不走这套
-//!   变换，模型与灯就会落在两个不同的空间里，表现为「灯从背面照」。
+//! * **位置与朝向走和顶点同一套世界变换**（同向坐标系 + 节点层级）。坐标系同向后这份
+//!   变换是恒等的；仍然走同一个入口，是为了将来若真改轴时模型与灯不会落在两个空间里。
 //! * **强度 1:1 原值带出，不乘任何标定系数**。glTF 规定方向光的 intensity 是 lux、点光
 //!   与聚光是 candela；引擎的方向光是「辐照度乘数」、局部光是「沿 1/d² 衰减的发光强度」，
 //!   两者在同一个渲染式下与 lux / candela 同值（漫反射都带 `/π`，局部衰减都是 `1/d²`）。
@@ -20,7 +19,7 @@ use std::collections::HashMap;
 use r3e_core::{Mat4, Vec3};
 
 use crate::asset_types::{LightAsset, LightAssetKind};
-use crate::gltf_axes::mirror_matrix;
+use crate::gltf_axes::to_engine_matrix;
 
 /// glTF 灯「沿节点本地 -Z 射出」——`KHR_lights_punctual` 采用的固定朝向。
 const LIGHT_FORWARD: Vec3 = Vec3::NEG_Z;
@@ -28,13 +27,13 @@ const LIGHT_FORWARD: Vec3 = Vec3::NEG_Z;
 /// 读整份文档的灯，按节点展开成场景可用的列表（顺序 = 节点下标升序）。
 ///
 /// `worlds` 是 glTF 空间的节点世界矩阵（[`gltf_import::world_matrices`] 的产物）；
-/// 这里先乘镜像再分解，保证与网格顶点走的是同一个变换。
+/// 这里先乘坐标变换再分解，保证与网格顶点走的是同一个变换。
 pub(crate) fn import_lights(
     document: &gltf::Document,
     worlds: &[Mat4],
     path_of: &HashMap<u32, String>,
 ) -> Vec<LightAsset> {
-    let mirror = mirror_matrix();
+    let axes = to_engine_matrix();
     let mut out: Vec<LightAsset> = Vec::new();
     for node in document.nodes() {
         let Some(light) = node.light() else {
@@ -42,7 +41,7 @@ pub(crate) fn import_lights(
         };
         let index = node.index();
         let world = worlds.get(index).copied().unwrap_or(Mat4::IDENTITY);
-        let to_engine = mirror * world;
+        let to_engine = axes * world;
         let position = to_engine.transform_point3(Vec3::ZERO);
         let direction = to_engine.transform_vector3(LIGHT_FORWARD);
         // 节点缩放退化成 0 时方向无法归一，退回「朝下」——和 `LocalLight::sanitized`
