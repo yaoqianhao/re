@@ -19,6 +19,7 @@ mod asset_missing;
 mod asset_scene;
 // 装配单测单独成文件：`asset_scene.rs` 已逼近 size_debt 阈值，测试不宜再塞回去。
 mod asset_cameras;
+mod asset_graphs;
 mod asset_intensity_anim;
 mod asset_pointer_anims;
 #[cfg(test)]

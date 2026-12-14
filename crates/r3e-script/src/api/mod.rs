@@ -25,8 +25,8 @@ use r3e_core::ui::{
 use r3e_core::{
     pick_all_from_screen, pick_from_screen, pick_from_screen_filtered, plan_local_shadows,
     BoneMask, EnvironmentMapSettings, InputState, KeyCode, LayerMode, LayerSync, LocalLight,
-    MeshAabbCache, MeshRef, ObjectDesc, PickBounds, PickFilter, PickHit, Scene, SceneCommand,
-    SceneMaterialDecl, SceneStack, ScreenText, TextAlign, NO_EXCLUSIVE_GROUP,
+    MeshAabbCache, MeshRef, NodeId, ObjectDesc, PickBounds, PickFilter, PickHit, Scene,
+    SceneCommand, SceneMaterialDecl, SceneStack, ScreenText, TextAlign, NO_EXCLUSIVE_GROUP,
 };
 use rhai::{Array, Dynamic, Engine, Map};
 
@@ -298,6 +298,7 @@ mod audio;
 mod basic;
 mod character;
 mod env;
+mod graph;
 mod input;
 mod light;
 mod material;
@@ -337,6 +338,7 @@ pub fn bind_all(engine: &mut Engine, ctx: &ScriptContext) {
     light::register(engine, ctx);
     query::register(engine, ctx);
     pick::register(engine, ctx);
+    graph::register(engine, ctx);
     audio::register(engine, ctx);
     scene_flow::register(engine, ctx);
     particle::register(engine, ctx);

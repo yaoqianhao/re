@@ -182,8 +182,8 @@ pub use prefab::{
 pub use procedural::ProceduralProvider;
 pub use query::{Component, NodeDetail, NodeKind, NodeView, Query, QueryStats, DEFAULT_LIMIT};
 pub use scene::{
-    AnimDecl, AssetDecl, MaterialVariantSet, ObjectDesc, PhysicsDesc, PhysicsSceneDesc, Scene,
-    SceneFile, ShadowDesc,
+    AnimDecl, AssetDecl, GraphInstance, MaterialVariantSet, ObjectDesc, PhysicsDesc,
+    PhysicsSceneDesc, Scene, SceneFile, ShadowDesc,
 };
 pub use scene_fog::{scene_fog_factor, SceneFogMode, SceneFogSettings};
 pub use splat::{

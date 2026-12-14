@@ -82,7 +82,10 @@ pub(super) struct Interp {
 }
 
 /// 行为图执行器。
-#[derive(Debug)]
+///
+/// `Clone` 是给 `Scene: Clone` 用的（场景栈快照 / 事务影子副本会把整份场景拷一份）：
+/// 运行态（变量、定时器、插值进度）跟着一起复制，副本与原件此后各自独立推进。
+#[derive(Debug, Clone)]
 pub struct GraphVm {
     pub(super) graph: Graph,
     pub(super) variables: Vec<Value>,

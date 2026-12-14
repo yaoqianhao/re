@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 438,
+    "commands": 440,
     "rpc": 92,
-    "script_only": 346,
+    "script_only": 348,
     "domains": 18,
     "invariants": 48
   },
@@ -1642,6 +1642,30 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "graph_hover",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "i64"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "linear",
+      "since": "B8-D2"
+    },
+    {
+      "name": "graph_select",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "i64"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "linear",
+      "since": "B8-D2"
     },
     {
       "name": "has_env_map",

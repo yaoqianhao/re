@@ -733,3 +733,62 @@ fn interaction_flags_default_true_without_extension() {
     let n = scene.get(id).expect("节点");
     assert!(n.hoverable && n.selectable, "缺省都必须可交互");
 }
+
+/// B8-D2：`KHR_interactivity` 的图实例只能在这一刻建立映射。
+///
+/// 夹具刻意让**父节点没有网格、子节点有网格**：父的 glTF 下标在 `nodes` 表里必须是
+/// `None`（本实现不支持无网格节点的指针读写），子节点必须正好指向装配出来的那个
+/// 场景节点。随后真跑一帧 `tick_graphs`，证明图写的是这一个实例的节点。
+#[test]
+fn asset_graph_maps_mesh_nodes_and_writes_them() {
+    use r3e_core::interactivity::Graph;
+
+    let path = "assets/Animation/__graph_probe__.fbx";
+    let mut entry = synthetic_quadruped(path);
+    entry.meshes = vec![empty_mesh("Spine_base")];
+    entry.nodes = vec![bone(0, "Root_bone", None), bone(1, "Spine_base", Some(0))];
+    entry.nodes[1].mesh = Some(0);
+
+    let mut library = AssetLibrary::new();
+    library.insert(entry.clone());
+    let mut scene = Scene::new();
+    let mut out: Vec<NodeId> = Vec::new();
+    spawn_asset_nodes(&mut scene, &library, &[spec(path)], &mut out, false);
+    assert!(
+        scene.graphs.is_empty(),
+        "没有声明图的资产一条运行态都不该登记（零迁移）"
+    );
+
+    // 换一份带图的资产重装配：同一份合成资产 + 一张 onStart 改位移的图。
+    let mut with_graph = entry;
+    with_graph.extensions.graphs = vec![Graph::from_json(&serde_json::json!({
+        "types": [{ "signature": "float3" }],
+        "declarations": [{ "op": "event/onStart" }, { "op": "pointer/set" }],
+        "nodes": [
+            { "declaration": 0, "flows": { "out": { "node": 1 } } },
+            { "declaration": 1,
+              "configuration": { "pointer": "/nodes/1/translation" },
+              "values": { "value": { "value": [1, 2, 3], "type": 0 } } }
+        ]
+    }))
+    .expect("图应可解析")];
+    let mut library = AssetLibrary::new();
+    library.insert(with_graph);
+    let mut scene = Scene::new();
+    let mut out: Vec<NodeId> = Vec::new();
+    spawn_asset_nodes(&mut scene, &library, &[spec(path)], &mut out, false);
+
+    assert_eq!(scene.graphs.len(), 1, "一份图运行态（每资产实例一份）");
+    let g = &scene.graphs[0];
+    assert_eq!(g.nodes.len(), 2);
+    assert_eq!(g.nodes[0], None, "父节点没有网格，建不出映射");
+    assert_eq!(g.nodes[1], Some(out[0]), "有网格的节点映射到装配出的物件");
+    assert_eq!(g.parents[1], Some(0), "父链按 glTF 下标带过来");
+
+    scene.tick_graphs(0.016);
+    assert_eq!(
+        scene.get(out[0]).expect("节点").transform.position,
+        r3e_core::Vec3::new(1.0, 2.0, 3.0),
+        "图写的必须是这一个实例的节点"
+    );
+}

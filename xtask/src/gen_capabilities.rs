@@ -59,8 +59,10 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// 与编辑器面板看到**同一份**运行态；`script_only` 338 不变（三条确有 `register_fn`
 /// 注册点，属「脚本 + RPC 双面」）；域数 18 不变。
 /// B8-D3：436 → 438（`pick_hover_at` / `pick_select_at` 两条**全归 `Domain::Pick`**，
-/// 与既有四条同域；纯脚本、无 RPC，`script_only` 随 +2；域数 18 不变）。
-const EXPECTED_COMMANDS: usize = 438;
+/// 域数不变）。B8-D2：438 → 440（`graph_select` / `graph_hover` 两条挂 `Domain::Scene`
+/// 且纯脚本无 RPC，`script_only` 随 +2；没有新开 Interactivity 域，理由见
+/// `cmd_spec/scene.rs` 的注释；域数仍 18）。
+const EXPECTED_COMMANDS: usize = 440;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[

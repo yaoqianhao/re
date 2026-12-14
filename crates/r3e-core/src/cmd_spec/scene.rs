@@ -381,6 +381,30 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Cheap,
         since: "B8-D3",
     },
+    // B8-D2：`KHR_interactivity` 的两个事件入口。归 `Scene` 域而不是新开一个
+    // Interactivity 域：域数 18 是登记过的机械口径，而这两条就是「对某个节点派发
+    // 一次交互事件」，与节点生命周期 / 变换同属场景面；代价记 Linear —— 一次派发会
+    // 沿图节点执行，量级随图规模涨（上限由 VM 的 `max_steps_per_frame` 兜住）。
+    CommandSpec {
+        name: "graph_select",
+        rpc: None,
+        domain: Domain::Scene,
+        params: &["i64"],
+        returns: "bool",
+        reversible: true,
+        cost: Cost::Linear,
+        since: "B8-D2",
+    },
+    CommandSpec {
+        name: "graph_hover",
+        rpc: None,
+        domain: Domain::Scene,
+        params: &["i64"],
+        returns: "bool",
+        reversible: true,
+        cost: Cost::Linear,
+        since: "B8-D2",
+    },
     CommandSpec {
         name: "ui_event_kind_name",
         rpc: None,

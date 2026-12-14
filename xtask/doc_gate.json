@@ -45,6 +45,12 @@
       "note": "RebuildHook：场景热重载后的补挂回调，受控泄漏"
     },
     {
+      "path": "crates/r3e-runtime/src/asset_graphs.rs",
+      "needle": "pub(crate) fn register_asset_graphs(",
+      "count": 1,
+      "note": "KHR_interactivity 图实例登记：在 write 闭包内建「glTF 节点 → 场景节点」映射并登记运行态（B8-D2，与 asset_lights / asset_interaction 同一条装配写路径）"
+    },
+    {
       "path": "crates/r3e-runtime/src/asset_lights.rs",
       "needle": "pub(crate) fn spawn_asset_lights(",
       "count": 1,

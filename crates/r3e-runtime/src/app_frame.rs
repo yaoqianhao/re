@@ -95,7 +95,15 @@ impl EngineApp {
 
             // 2.5) 动画：先推进播放器并把局部 TRS 写回节点，再进行物理与世界矩阵
             // （顺序与 docs/ASSETS.md 4.4 一致：脚本之后、物理之前）
-            self.scene.borrow_mut().write(|s| s.update_animations(dt));
+            //
+            // 2.6) 行为图紧随动画：图同样写运行态 TRS（`pointer/set`），也必须在物理与
+            // 世界矩阵之前。放在动画之后是有意的——交互层的结果覆盖动画轨迹，
+            // 否则「图让物件跟着指针动」会被动画每帧拽回去。没有图时 `tick_graphs`
+            // 一次判空就返回，旧场景的帧序完全不变。
+            self.scene.borrow_mut().write(|s| {
+                s.update_animations(dt);
+                s.tick_graphs(dt);
+            });
 
             // 3) 物理：先把场景里声明了 physics 的物件绑成刚体，再推进模拟
             self.sync_physics_bindings();

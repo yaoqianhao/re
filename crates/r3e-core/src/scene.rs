@@ -373,6 +373,14 @@ pub struct Scene {
     /// 相机节点没有几何，自动套用会改掉所有带相机资产的构图；启用走
     /// [`Scene::apply_asset_camera`]。运行期表，不进场景文件 / state_hash。
     pub asset_cameras: Vec<crate::camera::SceneCamera>,
+    /// `KHR_interactivity` 行为图实例表（B8-D2）。
+    ///
+    /// 每条 = 一份图运行态 + 「glTF 节点下标 → 场景节点」映射；映射只能在装配期建立
+    /// （见 `asset_scene`），没有网格的 glTF 节点建不出映射，指针读一律 `None`——
+    /// 这正是规范给实现的余量（`pointer/get` 的 `isValid`）。
+    /// **不进场景文件、不进 `state_hash`**：与 `animations` / `skins` 同性质，
+    /// 图写出的 TRS 落到节点上即可，落盘只会把「这一帧跑到哪」写进文档状态。
+    pub graphs: Vec<GraphInstance>,
     /// `KHR_materials_variants` 的变体名表与当前选择（B6）。**默认不选**，渲染读的还是
     /// 各分段的默认材质；换变体走 [`Scene::select_material_variant`]，作用域是整个资产。
     /// 运行期表，不进场景文件 / state_hash。
@@ -467,66 +475,6 @@ impl Default for Scene {
 }
 
 impl Scene {
-    pub fn new() -> Self {
-        Self {
-            nodes: HashMap::new(),
-            order: Vec::new(),
-            name_index: HashMap::new(),
-            next_id: 1,
-            layout_version: 1,
-            name: "untitled".to_string(),
-            time: 0.0,
-            frame: 0,
-            camera: Camera::default(),
-            light: Light::default(),
-            environment: None,
-            postfx: None,
-            fog: None,
-            fog_volumes: Vec::new(),
-            volumetric_fog: None,
-            god_rays: None,
-            background: Vec4::new(0.05, 0.06, 0.08, 1.0),
-            physics: PhysicsSceneDesc::default(),
-            assets: Vec::new(),
-            instances: Vec::new(),
-            prefab_handles: HashMap::new(),
-            prefabs: PrefabTable::new(),
-            animations: Vec::new(),
-            anim_event_queue: crate::anim_event_fire::AnimEventQueue::new(),
-            anim_clips: HashMap::new(),
-            skins: Vec::new(),
-            morphs: Vec::new(),
-            morph_anims: Vec::new(),
-            color_anims: Vec::new(),
-            uv_anims: Vec::new(),
-            visibility_anims: Vec::new(),
-            intensity_anims: Vec::new(),
-            asset_cameras: Vec::new(),
-            material_variants: std::collections::HashMap::new(),
-            material_uv_overrides: std::collections::HashMap::new(),
-            texts: Vec::new(),
-            text_enabled: true,
-            ui: Vec::new(),
-            ui_enabled: true,
-            ui_above_text: false,
-            lights: Vec::new(),
-            lights_enabled: true,
-            terrain: Vec::new(),
-            spawns: Vec::new(),
-            materials: Vec::new(),
-            material_channel_overrides: std::collections::HashMap::new(),
-            material_trigger_times: std::collections::HashMap::new(),
-            dynamics_channel_budget: 12,
-            texture_base_dir: None,
-            occlusion: OcclusionSettings::default(),
-            environment_map: None,
-            probes: Vec::new(),
-            planar_reflections: Vec::new(),
-            reflection_enhancements: ReflectionEnhancements::default(),
-            pbr_improvements: PbrImprovements::default(),
-        }
-    }
-
     // ---------- 局部光源（扩展十五） ----------
 
     // ---------- 遮挡剔除（扩展二十二） ----------
@@ -661,6 +609,8 @@ impl Scene {
         // M2-E02：实例节点全没了，实例记录与句柄也一并丢弃（模板表 `prefabs` 保留：
         // 模板是素材，和「场景里有没有节点」无关）
         self.instances.clear();
+        // 行为图的节点映射指向已清空的节点，实例一并丢弃（图本身是资产数据，不留）
+        self.graphs.clear();
         self.prefab_handles.clear();
     }
 
@@ -775,7 +725,10 @@ mod anim_blendspace;
 mod anim_ik;
 mod anim_layer;
 mod camera_assets;
+mod graph;
 mod material_variants;
+mod new;
+pub use graph::GraphInstance;
 pub use material_variants::MaterialVariantSet;
 mod hierarchy;
 mod io;

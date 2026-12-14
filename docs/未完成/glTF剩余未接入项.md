@@ -14,15 +14,16 @@
 B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取路径**（`EXT_lights_image_based`，
 1 个模型）；`KHR_xmp_json_ld` / `KHR_xmp` 已于 2026-12-14 接入（元数据，渲染零影响）。
 真正的欠账不在「扩展清单」上，而在三处**表外盲区**：
-逐贴图采样器的 `filter`、KTX2 的 GPU 直传与 mip 链、以及五个「样本内 0 命中、解析已通但运行时没接」
-的扩展（物理 / 行为图 / 拾取）。后者是唯一有**功能价值**而非画质价值的一组。
+逐贴图采样器的 `filter`、KTX2 的 GPU 直传与 mip 链、以及「样本内 0 命中、解析已通但运行时没接」
+的一组扩展（物理 / 行为图 / 拾取）。最后这一组是唯一有**功能价值**而非画质价值的一组，
+其中行为图（D-2）与拾取（D-3）已于 2026-12-14 接入，只剩物理（D-1）。
 
 | 组 | 条目数 | 性质 | 影响面 |
 |---|---|---|---|
 | A. 完全未接的扩展 | 1（另 1 项 2026-12-14 已接） | 读取路径不存在 | 1 模型（IBL） |
 | B. 贴图 / 压缩管线 | 5 | 表外盲区，改的是采样与上传 | 6 模型 KTX2、18 模型 filter、43 模型潜在 wrap 迁移 |
 | C. 材质 / 动画 / 资产细节 | 9 | 单点欠账，各有明确「为什么没做」 | 多数样本 0 用例 |
-| D. 运行时未接（样本外五项） | 2（1 项 2026-12-14 已接） | 数据已解析进 `AssetExtensions`，引擎侧没消费 | 样本 0，只能夹具验收 |
+| D. 运行时未接（样本外五项） | 1（另 2 项 2026-12-14 已接） | 数据已解析进 `AssetExtensions`，引擎侧没消费 | 样本 0，只能夹具验收 |
 | E. 范式边界 / 设计决定 | 4 | **不是欠账**，写下来防被当成 bug | splat 三条 + Draco 只解不编 |
 
 ---
@@ -131,7 +132,7 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 
 ---
 
-## 5. D 组：样本外五项 —— 解析已通，运行时没接（2 组，D-3 已接）
+## 5. D 组：样本外五项 —— 解析已通，运行时没接（1 组，D-3 / D-2 已接）
 
 这五项在 345 个变体里 `grep` **全部 0 命中**（§A-4），所以没有 R1 像素结论可依托，
 验收只能是自建夹具。**数据层都已完成**，缺的是引擎侧消费：
@@ -139,12 +140,34 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 | # | 扩展 | 已完成 | 缺什么 | 为什么卡住 |
 |---|---|---|---|---|
 | D-1 | `KHR_physics_rigid_bodies` / `KHR_implicit_shapes` | `gltf_physics.rs` / `gltf_shapes.rs` 解析出 `PhysicsScene`（质量、惯性、关节、碰撞过滤、形状参数全套校验） | **没转成 `r3e-physics` 的刚体 / 关节** | `r3e-asset` 不能依赖 `r3e-physics`（`xtask/dep_rules.json`），转换必须写在引擎侧（`r3e-runtime` / `r3e-core` 装配段） |
-| D-2 | `KHR_interactivity` | 153 个操作的求值实现、十种值签名、`values`/`flows` 插座形态、事件冒泡 | **`GraphHost` 只有 `NullHost` / `RecordingHost` 两个测试实现**，没接 `r3e-doc` 写入口 → 图里的 `pointer/set` 改不到真场景 | 需要一个真实宿主把 VM 的写操作落到文档层事务里 |
+| ~~D-2~~ | `KHR_interactivity` | ✅ **2026-12-14 已接入**，见下方「D-2 落地记录」 | — | — |
 | ~~D-3~~ | `KHR_node_hoverability` / `KHR_node_selectability` | ✅ **2026-12-14 已接入**，见下方「D-3 落地记录」 | — | — |
 
-**建议**：剩下的 D-2 / D-1 是全部剩余项里**唯一有功能价值**的一组。顺序 D-2 → D-1：
-行为图宿主打通后，`pointer/set` 能让交互资产真的动起来；物理最重且依赖装配层设计。
-两条都得先建夹具（样本 0），夹具成本高于代码成本，开工前先认这一点。
+**建议**：只剩 D-1。行为图宿主打通后 `pointer/set` 已经能改真场景（D-2 收口），
+物理是最后一条，也最重：转换必须写在引擎侧，且要先决定「资产级刚体」与
+「场景级 `physics` 段」谁覆盖谁。同样要先建夹具（样本 0）。
+
+### D-2 落地记录（2026-12-14，方案 A：运行态直写场景）
+
+| 层 | 落点 | 判据 |
+|---|---|---|
+| 数据 | `Scene::graphs: Vec<GraphInstance>`（`name` / `nodes` / `parents` / `vm` / `started`）；**不进场景文件、不进 `state_hash`**，`Scene: Clone` 连带克隆运行态（快照 / 事务影子副本各自独立推进） | `register_graph_names_and_maps_nodes` |
+| 宿主 | `r3e_core::scene::graph::SceneGraphHost`：`/nodes/{i}/translation|rotation|scale` + 三个节点扩展开关；无映射节点读 `None`、写 false；NaN / 零四元数拒写；`node_parent` 走 glTF 父链 | `host_reads_and_writes_trs_of_mapped_node`、`host_rejects_unmapped_and_non_finite_writes` |
+| 推进 | `Scene::tick_graphs(dt)`：第一次 tick 补发 `onStart`；表整体搬出再放回（宿主需要 `&mut Scene`）；帧序在**动画之后、物理之前** | `tick_fires_on_start_once_and_writes_trs` |
+| 装配 | `r3e-runtime::asset_graphs::register_asset_graphs`：按 `node.mesh → mesh_nodes` 建映射并**每实例一份**运行态；无图资产一条不写 | `asset_scene_tests::asset_graph_maps_mesh_nodes_and_writes_them` |
+| 事件 | `Scene::graph_select` / `graph_hover` + 脚本 `graph_select(node)` / `graph_hover(node)`（`-1` = 离开，与 `pick_*` 未命中共口径） | `select_bubbles_along_asset_parents`、`hover_in_runs_handler_and_leave_reaches_every_instance`、`graph_api::*` 三条 |
+
+**方案 A 的口径**：图写的是运行态（与动画采样、物理回写同性质）——不走 `r3e-doc` 事务、
+不进 undo、不进 `state_hash`。代价明码：编辑器里「图改了物件」不可撤销，需在面板单独披露；
+好处是每帧写不会灌满 undo 栈，回放确定性不受影响。
+
+**明确不支持**（规范允许的子集）：无网格 glTF 节点不可寻址（场景里没有对应物件）；
+`animation_start/stop` 宿主返 false，图里的失败分支自己处理——留给 D-2b（接 `Scene::animations`）。
+
+零迁移由构造保证：`graphs` 为空 → `tick_graphs` 首行返回、两条事件命令返回 false；
+`Scene::new` 里 `graphs: Vec::new()`，旧场景逐字节不变。
+机械口径：命令表 438 → 440、脚本唯一名 389 → 391、注册次数 401 → 403、域数 18 不变
+（两条挂 `Domain::Scene`，没有新开 Interactivity 域）；写点台账 `r3e-script` 156 → 158。
 
 ### D-3 落地记录（2026-12-14）
 
@@ -172,14 +195,14 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 | E-3 | 同一 splat 资产摆两份只画一份 | 世界变换在导入时烘进位置，渲染侧按 `MeshRef` 去重；支持摆放两次要把烘进去的节点变换拆出来 |
 | E-4 | Draco 只解不编 | `draco-oxide-decoder` 是 decoder-only，导出走别的路径。**这是依赖选择，不是缺口** |
 
-另有一条**验收口径提醒**（不是待办）：零样本项（`KHR_gaussian_splatting` 与 D 组五项）
+另有一条**验收口径提醒**（不是待办）：零样本项（`KHR_gaussian_splatting` 与 D 组）
 的可信度来自自建夹具 + 跨实现数值对账，**不能引用「样本全过」**——样本里根本没有它们。
 
 ---
 
 ## 7. 若继续推进，建议顺序
 
-1. **D-2 行为图宿主** → D-1 物理装配（功能价值最高，但要先建夹具；D-3 拾取已完成）。
+1. **D-1 物理装配**（最后一条「解析已通、运行时没接」；D-2 / D-3 已完成）。
 2. **B-3 sampler filter** + **B-2 mip 链**（一批做、一批冻基线；B-3 是当前「错的」）。
 3. **B-1 KTX2 直传**（与 B-2 同批，收益是载入/显存，不是画质）。
 4. **B-4 拍板**：未声明采样器要不要按规范走 `REPEAT`（一次性迁移 43 模型里的越界者）。

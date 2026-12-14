@@ -156,6 +156,13 @@ pub(crate) fn spawn_asset_nodes(
             }
         }
 
+        // B8-D2：`KHR_interactivity` 的图运行态。映射只能在上面 `mesh_nodes` 刚
+        // 生成的那一刻建立，所以紧贴网格循环；没有图的资产一条都不写（零迁移）。
+        let graph_count =
+            crate::asset_graphs::register_asset_graphs(scene, entry, &path_str, &mesh_nodes);
+        if graph_count > 0 {
+            log::info!("资产 `{path_str}` 装配了 {graph_count} 份行为图");
+        }
         // P1-C：资产的场景灯。没有灯的资产一行都不写，`scene.light` / `scene.lights`
         // 保持原样（零迁移）。
         let lit = crate::asset_lights::spawn_asset_lights(scene, entry, spec, &path_str);

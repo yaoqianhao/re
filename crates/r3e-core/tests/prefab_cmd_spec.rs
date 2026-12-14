@@ -41,14 +41,15 @@ fn prefab_specs() -> Vec<&'static CommandSpec> {
 
 /// 判据 ①：总量配平 + 六条齐全 + 归属里程碑正确。
 #[test]
-fn commands_are_438_and_prefab_has_six_entries() {
+fn commands_are_440_and_prefab_has_six_entries() {
     assert_eq!(
         cmd_spec::all().count(),
-        438,
-        "commands 应为 438（E03 的 413 + prefab 六条 + M2-F05 动画诊断六条 + M4 的 \
+        440,
+        "commands 应为 440（E03 的 413 + prefab 六条 + M2-F05 动画诊断六条 + M4 的 \
          character_mode / character_hover / character_flight 三条 + M2-F09 的 \
          anim_ik_sole + MDEX-D6 编辑器数据面两条 + PBR-G6 脚本材质表五条 + \
-         B8-D3 的 pick_hover_at / pick_select_at 两条）；改本数等于 \
+         B8-D3 的 pick_hover_at / pick_select_at 两条 + B8-D2 的 graph_select / \
+         graph_hover 两条）；改本数等于 \
          改门禁口径，须同步 M2_E_PLAN §11.2 / M2_F_PLAN 与 xtask 的 EXPECTED_COMMANDS"
     );
 
