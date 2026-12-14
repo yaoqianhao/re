@@ -6,6 +6,8 @@
 mod backend;
 mod buffers;
 mod capture;
+// B-1：KTX2 的 BC7 块直传（建纹理 + 逐级 write_texture + 开关解析）。
+mod compressed;
 mod double_sided_pipeline;
 mod frame;
 mod init;

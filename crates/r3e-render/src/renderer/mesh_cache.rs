@@ -208,6 +208,22 @@ impl MeshProvider for LayeredProvider {
             .or_else(|| self.fallback.texture(asset, index))
     }
 
+    /// B-1：块压缩直传**必须透传**。
+    ///
+    /// 这一条是踩出来的：`MeshProvider::texture_blocks` 有默认实现（恒 `None`），
+    /// 于是「忘了转发」不会编译失败、不会警告，只会让整条 BC7 路径静默失效 ——
+    /// 渲染器每帧都经过本层，缺这一跳等于把新通道焊死在门口。
+    fn texture_blocks(
+        &self,
+        asset: AssetId,
+        index: u32,
+        format: r3e_core::texture_blocks::BlockFormat,
+    ) -> Option<r3e_core::texture_blocks::BlockImage> {
+        self.primary
+            .texture_blocks(asset, index, format)
+            .or_else(|| self.fallback.texture_blocks(asset, index, format))
+    }
+
     /// B8-b：splat 团只有资产层会有，内置图元恒空。判据与 `mesh_parts` 同构
     /// （先问主层，空才落到回退层），只是把 `Vec` 换成切片以免热路径分配。
     fn mesh_splats(&self, key: MeshRef) -> &[r3e_core::splat::SplatCloud] {
@@ -603,5 +619,97 @@ mod variant_tests {
                 index: 0
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod layered_provider_tests {
+    use super::*;
+    use r3e_core::texture_blocks::{BlockFormat, BlockImage};
+
+    /// 只实现 `texture_blocks`（与 `texture`）的桩：其余一律用默认实现。
+    struct Stub {
+        blocks: Option<BlockImage>,
+        rgba: Option<TextureImage>,
+    }
+
+    impl MeshProvider for Stub {
+        fn mesh_data(&self, _key: MeshRef) -> Option<MeshData> {
+            None
+        }
+
+        fn texture(&self, _asset: AssetId, _index: u32) -> Option<TextureImage> {
+            self.rgba.clone()
+        }
+
+        fn texture_blocks(
+            &self,
+            _asset: AssetId,
+            _index: u32,
+            _format: BlockFormat,
+        ) -> Option<BlockImage> {
+            self.blocks.clone()
+        }
+    }
+
+    fn blocks() -> BlockImage {
+        let format = BlockFormat::Bc7Rgba;
+        BlockImage::new(format, 8, 8, vec![7; format.level_bytes(8, 8)])
+    }
+
+    /// B-1 判据：`LayeredProvider` 必须把块通道透传下去，且保持「主层优先、空才回落」。
+    ///
+    /// 这条测试是为一个真实缺陷立的：默认实现让「忘了转发」编译通过、运行静默 ——
+    /// 整条 BC7 路径在本层被吃掉，而日志只会说「贴图已上传 GPU」（RGBA8）。
+    #[test]
+    fn layered_provider_forwards_texture_blocks() {
+        let format = BlockFormat::Bc7Rgba;
+        let asset = AssetId(1);
+
+        // 主层有块 → 直接返回主层的
+        let layered = LayeredProvider::new(
+            Arc::new(Stub {
+                blocks: Some(blocks()),
+                rgba: None,
+            }),
+            Arc::new(Stub {
+                blocks: Some({
+                    let image = blocks();
+                    BlockImage::new(image.format, 4, 4, vec![9; image.format.level_bytes(4, 4)])
+                }),
+                rgba: None,
+            }),
+        );
+        let got = layered.texture_blocks(asset, 0, format).expect("主层有块");
+        assert_eq!(got.blocks[0], 7, "必须取主层，不能落到回退层");
+
+        // 主层没有 → 落到回退层
+        let layered = LayeredProvider::new(
+            Arc::new(Stub {
+                blocks: None,
+                rgba: None,
+            }),
+            Arc::new(Stub {
+                blocks: Some(blocks()),
+                rgba: None,
+            }),
+        );
+        assert!(
+            layered.texture_blocks(asset, 0, format).is_some(),
+            "应当回落到回退层"
+        );
+
+        // 两层都没有 → None（渲染层退回 RGBA8）
+        let layered = LayeredProvider::new(
+            Arc::new(Stub {
+                blocks: None,
+                rgba: None,
+            }),
+            Arc::new(Stub {
+                blocks: None,
+                rgba: None,
+            }),
+        );
+        assert!(layered.texture_blocks(asset, 0, format).is_none());
     }
 }

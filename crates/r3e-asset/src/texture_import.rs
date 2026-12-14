@@ -102,6 +102,8 @@ pub fn import_texture(
         has_file: true,
         uv_set: "UVMap".to_string(),
         image: Some(image),
+        // 独立图片通道（`.png` / `.ktx2` 单文件）不带块直传，与 FBX 同口径。
+        ktx2: None,
     };
 
     let entry = AssetEntry {

@@ -715,16 +715,18 @@ impl MaterialCache {
         if let Some(view) = self.textures.get(&(asset, index, space)) {
             return Some(view.clone());
         }
-        let image = library.texture(asset, index)?;
-        let view = upload_texture(device, queue, &image, self.max_texture_dim, space)?;
-        log::info!(
-            "贴图已上传 GPU: asset {} tex {} — {}x{} ({:?})",
+        // B-1：块压缩直传优先，任何一环不成立就退回 RGBA8（`compressed` 里判定）。
+        // 缓存键不变：同一张图在同一色彩域下只上传一次，走哪条路由设备特性决定，
+        // 一个 `Renderer` 生命周期内不会变。
+        let view = compressed::material_texture_view(
+            device,
+            queue,
             asset,
             index,
-            image.width,
-            image.height,
-            space
-        );
+            library,
+            self.max_texture_dim,
+            space,
+        )?;
         self.textures.insert((asset, index, space), view.clone());
         Some(view)
     }

@@ -26,6 +26,14 @@ pub struct TextureInfo {
     pub uv_set: String,
     /// 解码后的 RGBA8 像素；解码失败或文件缺失时为 `None`（渲染层回退到纯色）。
     pub image: Option<Arc<TextureImage>>,
+    /// KTX2 容器的**原始字节**（B-1：块压缩直传的源）。
+    ///
+    /// 只有「来源真的是 KTX2」才填：PNG / JPG / TGA / FBX 内嵌 / AIR 一律 `None`，
+    /// 因此这些路径的显存与上传行为逐字节不变（零迁移由构造保证）。
+    ///
+    /// 保留字节的代价是常驻内存（样例 60 张合计 45 MB，比它们解出的 RGBA8
+    /// 小一个量级），换来的是「设备支持 BC7 时不必先把图解成 RGBA8 再上传」。
+    pub ktx2: Option<Arc<[u8]>>,
 }
 
 /// 材质元数据。

@@ -28,6 +28,7 @@ pub use r3e_core::AssetId;
 use thiserror::Error;
 
 pub mod air_import;
+pub(crate) mod air_textures;
 pub mod extensions;
 pub(crate) mod gltf_axes;
 pub(crate) mod gltf_cameras;
@@ -64,6 +65,8 @@ pub(crate) mod meshopt_vertex;
 pub mod texture_import;
 pub mod visual_metrics;
 pub mod visual_regression;
+// B-1：`MeshProvider` 的资产侧实现（从本文件拆出，压回 800 行门禁以内）。
+pub(crate) mod mesh_provider;
 pub use air_import::{
     import_air, load_air_bytes, load_air_file, AirAnimation, AirDoc, AirImporter, AirLoadError,
     AirMaterial, AirMaterialPart, AirMesh, AirNode, AirSkin, AirSource, AirStats, AirTexture,
@@ -265,88 +268,6 @@ impl AssetLibrary {
         Ok(render_dump(entry))
     }
 }
-impl r3e_core::mesh::MeshProvider for AssetLibrary {
-    fn mesh_data(&self, key: MeshRef) -> Option<MeshData> {
-        AssetLibrary::mesh_data(self, key)
-    }
-
-    /// 导入 `MeshAsset` 时已把顶点变换到资产空间并算好 AABB，这里直接取用：
-    /// 视锥剔除每帧都要问包围盒，绝不能在热路径上重扫顶点。
-    fn mesh_aabb(&self, key: MeshRef) -> Option<r3e_core::Aabb> {
-        let mesh = self.mesh(key)?;
-        if !mesh
-            .aabb_min
-            .iter()
-            .chain(mesh.aabb_max.iter())
-            .all(|v| v.is_finite())
-        {
-            return None;
-        }
-        Some(r3e_core::Aabb::new(
-            Vec3::from(mesh.aabb_min),
-            Vec3::from(mesh.aabb_max),
-        ))
-    }
-
-    fn mesh_parts(&self, key: MeshRef) -> Vec<MeshPartData> {
-        let MeshRef::Asset { asset, mesh } = key else {
-            return Vec::new();
-        };
-        let Some(entry) = self.entries.get(&asset) else {
-            return Vec::new();
-        };
-        let Some(mesh_asset) = entry.mesh(mesh) else {
-            return Vec::new();
-        };
-        mesh_asset
-            .material_parts
-            .iter()
-            .map(|part| MeshPartData {
-                first_index: part.triangle_offset * 3,
-                index_count: part.triangle_count * 3,
-                material: part.material_index.map(|m| (asset, m)),
-                variants: part
-                    .variant_materials
-                    .iter()
-                    .map(|slot| slot.map(|m| (asset, m)))
-                    .collect(),
-            })
-            .collect()
-    }
-
-    fn material(&self, asset: AssetId, index: u32) -> Option<MaterialData> {
-        let info = self.entries.get(&asset)?.materials.get(index as usize)?;
-        // 装配收在 `texture_import::material_data` 一处（本文件有体量门禁，不再长）。
-        Some(crate::texture_import::material_data(asset, info))
-    }
-
-    fn texture(&self, asset: AssetId, index: u32) -> Option<TextureImage> {
-        let info = self.entries.get(&asset)?.textures.get(index as usize)?;
-        info.image.as_deref().cloned()
-    }
-
-    /// `KHR_gaussian_splatting` 的 splat 团（B8-b）。
-    ///
-    /// 资产级的表在导入末尾按 `mesh` 稳定排过序，所以这里能二分出**连续一段**
-    /// 并直接以切片返回 —— 渲染层每个可见节点每帧都要问一次，返回 `Vec`
-    /// 会让「没有 splat 的资产」白分配一个空表。
-    fn mesh_splats(&self, key: MeshRef) -> &[r3e_core::splat::SplatCloud] {
-        let MeshRef::Asset { asset, mesh } = key else {
-            return &[];
-        };
-        let Some(entry) = self.entries.get(&asset) else {
-            return &[];
-        };
-        let splats = &entry.extensions.splats;
-        if splats.is_empty() {
-            return &[];
-        }
-        let start = splats.partition_point(|cloud| cloud.mesh < mesh);
-        let end = splats.partition_point(|cloud| cloud.mesh <= mesh);
-        &splats[start..end]
-    }
-}
-
 /// 一次性导入并输出报告（`--dump-asset` 的便捷入口）。
 pub fn dump_fbx(path: impl AsRef<Path>) -> Result<String, AssetError> {
     let entry = import_fbx(path.as_ref())?;

@@ -44,15 +44,21 @@ pub const PROBED_FEATURES: &[(&str, wgpu::Features)] = &[
     ),
     ("polygon-mode-line", wgpu::Features::POLYGON_MODE_LINE),
     ("polygon-mode-point", wgpu::Features::POLYGON_MODE_POINT),
+    (
+        "texture-compression-bc",
+        wgpu::Features::TEXTURE_COMPRESSION_BC,
+    ),
 ];
 
 /// 向后端**按需**申请的特性集合。
 ///
-/// 选这四项的理由各不相同：
+/// 选这几项的理由各不相同：
 /// * `TIMESTAMP_QUERY` / `TIMESTAMP_QUERY_INSIDE_ENCODERS`：GPU 侧计时（帧内各 pass 的
 ///   真实耗时）。没有它就只能拿 CPU 墙钟猜 GPU 的开销，§11 的性能段全是这么来的；
 /// * `POLYGON_MODE_LINE` / `POLYGON_MODE_POINT`：线框与点云调试视图。编辑器要看
-///   碰撞体、法线、UV 时必需，且是「有则更好」的纯增量 —— 缺了不影响任何正常渲染。
+///   碰撞体、法线、UV 时必需，且是「有则更好」的纯增量 —— 缺了不影响任何正常渲染；
+/// * `TEXTURE_COMPRESSION_BC`（B-1）：KTX2 贴图按 BC7 直传（显存与上传带宽 1/4）。
+///   缺了退回 RGBA8 上传，画面不变、显存回到 4 倍 —— 同样是「有则更好」。
 ///
 /// **刻意不要**的特性（写了就是自找麻烦，列在这里防止下次有人顺手加）：
 /// `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`（会改变纹理能力询问口径）、
@@ -63,6 +69,7 @@ pub fn wanted_features() -> wgpu::Features {
         | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
         | wgpu::Features::POLYGON_MODE_LINE
         | wgpu::Features::POLYGON_MODE_POINT
+        | wgpu::Features::TEXTURE_COMPRESSION_BC
 }
 
 /// 一次协商的结果：**实际启用的**与**申请了但没拿到的**。
@@ -421,6 +428,42 @@ mod tests {
         for (_, bit) in PROBED_FEATURES {
             assert!(wanted.contains(*bit));
         }
+    }
+
+    /// B-1 判据 15：BC 压缩在申请集合里、在探针表里、日志名可读。
+    ///
+    /// 这条同时钉住「缺了不影响起不来」：`negotiate` 只取交集，
+    /// 所以拿不到它时 `missing` 里会有一项，而 `enabled` 照常可用。
+    #[test]
+    fn wanted_features_ask_for_texture_compression_bc() {
+        let wanted = wanted_features();
+        assert!(
+            wanted.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            "B-1 的 BC7 直传要靠这个特性才能建纹理"
+        );
+        assert!(
+            PROBED_FEATURES
+                .iter()
+                .any(|(name, bit)| *name == "texture-compression-bc"
+                    && bit.contains(wgpu::Features::TEXTURE_COMPRESSION_BC)),
+            "探针表里必须有它，否则日志看不出拿没拿到"
+        );
+        assert_eq!(
+            describe_features(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            "texture-compression-bc"
+        );
+
+        // 拿不到时：只进 missing，enabled 不受影响（绝不因此起不来）
+        let report = FeatureReport::negotiate(
+            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::POLYGON_MODE_LINE,
+        );
+        assert!(!report
+            .enabled
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC));
+        assert!(report
+            .missing
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC));
+        assert!(report.enabled.contains(wgpu::Features::TIMESTAMP_QUERY));
     }
 
     #[test]

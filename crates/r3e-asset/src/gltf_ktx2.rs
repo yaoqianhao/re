@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use r3e_core::mesh::MipLevel;
+use r3e_core::texture_blocks::{BlockFormat, BlockImage, BlockLevel};
 
 use crate::TextureImage;
 
@@ -117,6 +118,126 @@ fn mip_levels(texture: &basisu::Transcoder) -> Vec<MipLevel> {
     levels
 }
 
+/// 把 KTX2 转成**块压缩**形态（B-1：BC7 直传）。
+///
+/// 与 [`decode`] 的关系是「两条出口、同一份码流」：`decode` 出 RGBA8（历史路径，
+/// 任何设备都能用），这里出 GPU 原生的块数据（显存与上传带宽 1/4）。
+///
+/// 三条口径：
+///
+/// - **只收自带 mip 链完整的资产**：块图不能 CPU 生成 mip（要先解码），
+///   若某层转不出来就整条放弃（`Err`），交回 RGBA8 路径 —— 两条路的层结构必须
+///   逐层一致，否则同一张图在两条路上采到的 mip 级不同。
+/// - **level 0 的字节数硬校验**：`basisu` 的 `Bc7Rgba` 输出是稠密块行
+///   （`ceil(w/4)·ceil(h/4)·16`），不符就是块排布理解错了，宁可放弃。
+/// - **不做色彩空间转换**：与 `decode` 同一口径，sRGB 由 GPU 侧的
+///   `Bc7RgbaUnormSrgb` 视图格式负责。
+pub(crate) fn block_image(bytes: &[u8], format: BlockFormat) -> Result<BlockImage, String> {
+    if !is_ktx2(bytes) {
+        return Err("不是 KTX2 容器".to_string());
+    }
+    let texture =
+        basisu::Transcoder::new(bytes).map_err(|err| format!("KTX2 解析失败: {err:?}"))?;
+    let target = target_of(format);
+    if !texture.supports(target) {
+        return Err(format!(
+            "KTX2 源格式 {:?} 不支持 {:?} 直传",
+            texture.source_format(),
+            format
+        ));
+    }
+    let (width, height) = texture.base_dimensions();
+    if width == 0 || height == 0 {
+        return Err(format!("KTX2 基准层尺寸异常：{width}x{height}"));
+    }
+    if width < format.block_edge() || height < format.block_edge() {
+        return Err(format!(
+            "KTX2 基准层 {width}x{height} 小于一个块，无法按块上传"
+        ));
+    }
+    let blocks = transcode_level(&texture, 0, target, format, width, height)
+        .map_err(|err| format!("KTX2 level 0 块转码失败（{width}x{height}）: {err}"))?;
+    let mips = block_levels(&texture, target, format)?;
+    Ok(BlockImage::new(format, width, height, blocks).with_mips(mips))
+}
+
+/// 块格式 → `basisu` 的目标格式。格式表在这里收口，加 ASTC 只多一行。
+fn target_of(format: BlockFormat) -> basisu::TargetFormat {
+    match format {
+        BlockFormat::Bc7Rgba => basisu::TargetFormat::Bc7Rgba,
+    }
+}
+
+/// 转一层并校验字节数。返回 `Err` 时调用方决定是「整条放弃」还是直接报错。
+fn transcode_level(
+    texture: &basisu::Transcoder,
+    level: u32,
+    target: basisu::TargetFormat,
+    format: BlockFormat,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    let blocks = texture
+        .transcode(level, target, basisu::DecodeFlags::NONE)
+        .map_err(|err| format!("{err:?}"))?;
+    let expected = format.level_bytes(width, height);
+    if blocks.len() != expected {
+        return Err(format!(
+            "块字节 {} != 期望 {expected}（{width}x{height}）",
+            blocks.len()
+        ));
+    }
+    Ok(blocks)
+}
+
+/// 解出 level 1 起的块链；**任何一层失败或对齐不上就整条放弃**（返回 `Err`）。
+///
+/// 与 [`mip_levels`] 的「返回空表」不同：RGBA8 路径丢了自带链还能 CPU 生成，
+/// 块路径不能 —— 空链等于「这张图在块路径上没有 mip」。所以这里必须报错，
+/// 让两层一起退回同一条路。
+///
+/// **链到 4×4 为止**：`Queue::write_texture` 要求 `copyWidth` 是块宽的整数倍
+/// （WebGPU 的 `UnalignedCopyWidth`），比一个块还小的层（2×2 / 1×1）根本写不进去 ——
+/// 实测直接 `Validation Error`。所以块链是 RGBA8 链的**前缀**，采样时由层数
+/// 夹到 4×4，不做「小块层也塞 16 字节」的伪造（那样会把 2×2 的像素摊成 4×4）。
+fn block_levels(
+    texture: &basisu::Transcoder,
+    target: basisu::TargetFormat,
+    format: BlockFormat,
+) -> Result<Vec<BlockLevel>, String> {
+    let count = texture.level_count();
+    if count <= 1 {
+        return Err("KTX2 只带 level 0，块路径没有 mip 链可用".to_string());
+    }
+    let edge = format.block_edge();
+    let mut levels = Vec::with_capacity((count - 1) as usize);
+    for level in 1..count {
+        let info = texture
+            .image_level_info(level)
+            .map_err(|err| format!("KTX2 level {level} 尺寸读不出（{err:?}）"))?;
+        let (w, h) = (info.width, info.height);
+        if w == 0 || h == 0 {
+            return Err(format!("KTX2 level {level} 尺寸异常：{w}x{h}"));
+        }
+        if w < edge || h < edge {
+            // 再往下的层写不进 GPU：链到上一级为止（前缀，不是断链）。
+            log::debug!("KTX2 level {level} 是 {w}x{h}，小于一个块，块链在此收尾");
+            break;
+        }
+        if w % edge != 0 || h % edge != 0 {
+            return Err(format!("KTX2 level {level} 尺寸 {w}x{h} 不是块边的整数倍"));
+        }
+        let blocks = transcode_level(texture, level, target, format, w, h)
+            .map_err(|err| format!("KTX2 level {level} 块转码失败（{w}x{h}）: {err}"))?;
+        levels.push(BlockLevel {
+            width: w,
+            height: h,
+            blocks,
+        });
+    }
+    Ok(levels)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +284,196 @@ mod tests {
             assert!(
                 nonzero * 100 > image.rgba.len() / 4,
                 "{case} 超过 99% 的像素是纯黑，转码没生效"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod block_chain_tests {
+    use super::*;
+
+    /// 样例里 4 个 `glTF-KTX-BasisU` 变体的全部 `.ktx2`（60 个：24 个 ETC1S + 36 个 UASTC）。
+    /// 目录不在时返回空表，调用方按既有约定跳过。
+    fn ktx2_samples() -> Vec<std::path::PathBuf> {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("glTF-Sample-Assets/Models");
+        let mut files = Vec::new();
+        let Ok(models) = std::fs::read_dir(&root) else {
+            return files;
+        };
+        for model in models.flatten() {
+            let Ok(variants) = std::fs::read_dir(model.path()) else {
+                continue;
+            };
+            for variant in variants.flatten() {
+                let name = variant.file_name();
+                if !variant.path().is_dir() || !name.to_string_lossy().contains("KTX") {
+                    continue;
+                }
+                let Ok(entries) = std::fs::read_dir(variant.path()) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().is_some_and(|ext| ext == "ktx2") {
+                        files.push(path);
+                    }
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    /// 判据 4：每一层都要被转出、字节数严格等于块网格、层尺寸逐层不涨，
+    /// 且 level 0 的尺寸就是 KTX2 的 `base_dimensions`。
+    #[test]
+    fn ktx2_bc7_blocks_cover_every_level() {
+        let files = ktx2_samples();
+        if files.is_empty() {
+            eprintln!("跳过：本机没有 glTF-Sample-Assets 的 KTX2 变体");
+            return;
+        }
+        let format = BlockFormat::Bc7Rgba;
+        let mut checked = 0;
+        let mut single_level = Vec::new();
+        for path in &files {
+            let bytes = std::fs::read(path).expect("读得到样例");
+            let name = path.display();
+            let texture = basisu::Transcoder::new(&bytes).expect("KTX2 应能解析");
+            assert!(
+                texture.supports(target_of(format)),
+                "{name}: 源格式 {:?} 报不支持 BC7",
+                texture.source_format()
+            );
+            if texture.level_count() <= 1 {
+                // 只带 level 0 的资产**必须**被块路径拒掉（块图不能 CPU 补链），
+                // 由 RGBA8 路径去生成 mip —— 这条是「两条路层结构一致」的另一半。
+                assert!(
+                    block_image(&bytes, format).is_err(),
+                    "{name}: 单层资产不该走块路径"
+                );
+                single_level.push(path.file_name().unwrap().to_string_lossy().to_string());
+                continue;
+            }
+            let image = block_image(&bytes, format).unwrap_or_else(|err| panic!("{name}: {err}"));
+            assert_eq!(
+                (image.width, image.height),
+                texture.base_dimensions(),
+                "{name}: level 0 尺寸与容器不一致"
+            );
+            // 块链是容器链的**前缀**：到 4×4 为止（更小的层 `write_texture` 写不进去）。
+            let edge = format.block_edge();
+            let expected_levels = (0..texture.level_count())
+                .filter(|level| {
+                    let info = texture.image_level_info(*level).expect("层信息");
+                    info.width >= edge && info.height >= edge
+                })
+                .count() as u32;
+            assert_eq!(
+                image.level_count(),
+                expected_levels,
+                "{name}: 块链必须恰好覆盖到 4×4 那一层"
+            );
+            assert_eq!(
+                image.blocks.len(),
+                format.level_bytes(image.width, image.height),
+                "{name}: level 0 字节数不符块网格"
+            );
+            let mut w = image.width;
+            let mut h = image.height;
+            for (index, level) in image.mips.iter().enumerate() {
+                assert_eq!(
+                    level.blocks.len(),
+                    format.level_bytes(level.width, level.height),
+                    "{name}: level {} 字节数不符块网格",
+                    index + 1
+                );
+                assert!(
+                    level.width <= w && level.height <= h,
+                    "{name}: level {} 尺寸反弹了",
+                    index + 1
+                );
+                w = level.width;
+                h = level.height;
+            }
+            assert!(image.is_valid() && image.mips_are_valid(), "{name}: 闸没过");
+            checked += 1;
+        }
+        assert_eq!(checked + single_level.len(), files.len(), "有样例没走到");
+        eprintln!(
+            "{checked} 个 KTX2 的块链逐层对账通过；单层回退 {} 个: {single_level:?}",
+            single_level.len()
+        );
+    }
+
+    /// 判据 5：同一份码流的两条出口，**层数与逐层尺寸必须逐项相同**。
+    ///
+    /// 这条不是「顺手比一下」：两条路的 `mip_level_count` 一旦错开，同一张图在
+    /// BC7 与 RGBA8 下会采到不同的 mip 级，画面差异就不再是「块量化」而是「采错层」。
+    #[test]
+    fn ktx2_bc7_levels_match_the_rgba8_path() {
+        let files = ktx2_samples();
+        if files.is_empty() {
+            eprintln!("跳过：本机没有 glTF-Sample-Assets 的 KTX2 变体");
+            return;
+        }
+        for path in &files {
+            let bytes = std::fs::read(path).expect("读得到样例");
+            let name = path.display();
+            let rgba = decode(&bytes).unwrap_or_else(|err| panic!("{name}: {err}"));
+            let Ok(blocks) = block_image(&bytes, BlockFormat::Bc7Rgba) else {
+                // 单层资产：块路径拒绝，RGBA8 路径必须**没有**自带链（= 走 CPU 生成），
+                // 两条路各自自洽，不存在「块路径少层」的错位。
+                assert!(
+                    rgba.mips.is_empty(),
+                    "{name}: 块路径拒绝了但 RGBA8 还带着链，说明拒绝条件不一致"
+                );
+                continue;
+            };
+            assert_eq!(
+                (blocks.width, blocks.height),
+                (rgba.width, rgba.height),
+                "{name}"
+            );
+            // 块链是 RGBA8 链的前缀（口径见 `block_levels`）：逐层尺寸必须相同，
+            // 且尾部只允许差在「小于一个块」的那几层。
+            assert!(
+                blocks.mips.len() <= rgba.mips.len(),
+                "{name}: 块链不该比 RGBA8 链长"
+            );
+            for (index, (b, r)) in blocks.mips.iter().zip(rgba.mips.iter()).enumerate() {
+                assert_eq!(
+                    (b.width, b.height),
+                    (r.width, r.height),
+                    "{name}: level {} 尺寸不同",
+                    index + 1
+                );
+            }
+            for tail in &rgba.mips[blocks.mips.len()..] {
+                assert!(
+                    tail.width < 4 || tail.height < 4,
+                    "{name}: 被截掉的层 {}x{} 并不小于一个块 —— 截断规则错了",
+                    tail.width,
+                    tail.height
+                );
+            }
+        }
+    }
+
+    /// 判据 6：不是 KTX2 就**不猜**（PNG / 空字节 / 截断容器都要报错）。
+    #[test]
+    fn block_image_rejects_non_ktx2_bytes() {
+        for case in [
+            b"".as_slice(),
+            b"\x89PNG\r\n\x1a\n".as_slice(),
+            MAGIC, // 只有魔数、没有容器体
+        ] {
+            assert!(
+                block_image(case, BlockFormat::Bc7Rgba).is_err(),
+                "非 KTX2 或截断容器必须报错"
             );
         }
     }

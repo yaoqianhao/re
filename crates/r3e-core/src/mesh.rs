@@ -325,6 +325,23 @@ pub trait MeshProvider {
         None
     }
 
+    /// 取同一张贴图的**块压缩**形态（B-1：KTX2 的 BC7 直传）。
+    ///
+    /// `None` 表示「本提供者不支持直传」，调用方退回 [`MeshProvider::texture`] 的
+    /// RGBA8 路径。默认实现恒 `None`，因此 FBX / AIR / 程序化 / UI / 测试替身
+    /// 一行都不用改 —— 零迁移由构造保证，不靠运行期比对。
+    ///
+    /// 只有**真能给出该格式**时才允许返回 `Some`（KTX2 容器 + `basisu` 支持该目标）；
+    /// 「设备支不支持」是渲染侧的判断，资产层不掺和。
+    fn texture_blocks(
+        &self,
+        _asset: AssetId,
+        _index: u32,
+        _format: crate::texture_blocks::BlockFormat,
+    ) -> Option<crate::texture_blocks::BlockImage> {
+        None
+    }
+
     /// 这个网格自带的 3D 高斯点云（`KHR_gaussian_splatting`，B8）。
     ///
     /// 返回**切片**而不是 `Vec`：渲染层每个可见节点每帧都要问一次，
@@ -338,76 +355,8 @@ pub trait MeshProvider {
     }
 }
 
-/// 一张已解码的贴图：RGBA8、行优先、每像素 4 字节。
-#[derive(Debug, Clone, Default)]
-pub struct TextureImage {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-    /// 资产自带的 mip 链（level 1 起；level 0 就是本结构自身）。
-    ///
-    /// 为空 = 走 CPU 生成（历史路径，零迁移）；非空 = 上传时直接用这份链。
-    /// 目前唯一的来源是 KTX2（`KHR_texture_basisu`）：编码器产出的 mip 通常比
-    /// CPU box filter 更贴近压缩数据，丢掉它等于每次导入都白做一遍降采样。
-    pub mips: Vec<MipLevel>,
-}
-
-/// mip 链的一层（`level ≥ 1`）。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MipLevel {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
-
-impl MipLevel {
-    /// 尺寸与字节数是否自洽。
-    pub fn is_valid(&self) -> bool {
-        self.width > 0
-            && self.height > 0
-            && self.rgba.len() >= self.width as usize * self.height as usize * 4
-    }
-}
-
-impl TextureImage {
-    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
-        Self {
-            width,
-            height,
-            rgba,
-            mips: Vec::new(),
-        }
-    }
-
-    /// 挂上资产自带的 mip 链（构建式，避免 decode 处逐字段展开）。
-    pub fn with_mips(mut self, mips: Vec<MipLevel>) -> Self {
-        self.mips = mips;
-        self
-    }
-
-    /// 尺寸与字节数是否自洽（渲染层上传前必须能通过这道闸）。
-    pub fn is_valid(&self) -> bool {
-        self.width > 0
-            && self.height > 0
-            && self.rgba.len() >= self.width as usize * self.height as usize * 4
-    }
-
-    /// 自带 mip 链是否自洽：每层合法、尺寸不超过上一层（逐层减半或到 1）。
-    ///
-    /// 上传路径按「整条链要么用、要么不用」处理，所以这条判据是链的闸：
-    /// 一条半截或尺寸乱的链会让 `write_texture` 越界，比没有 mip 更糟。
-    pub fn mips_are_valid(&self) -> bool {
-        let (mut w, mut h) = (self.width, self.height);
-        for level in &self.mips {
-            if !level.is_valid() || level.width > w.max(1) || level.height > h.max(1) {
-                return false;
-            }
-            w = level.width;
-            h = level.height;
-        }
-        true
-    }
-}
+/// 贴图与它的 mip 链：搬到了 `texture_image`，路径在这里保持不变。
+pub use crate::texture_image::{MipLevel, TextureImage};
 
 /// 材质数据：渲染层只认这份描述。
 ///

@@ -195,6 +195,8 @@ pub(super) fn extract_textures(mat: &ufbx::Material, base_dir: &Path) -> Vec<Tex
             has_file: tex.has_file,
             uv_set: tex.uv_set.to_string(),
             image: decode_texture(tex, base_dir),
+            // FBX 路径不带块直传（样本 0 用例）：字节只从 glTF 的 KTX2 分流里留。
+            ktx2: None,
         });
     }
     out

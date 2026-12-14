@@ -273,6 +273,8 @@ fn push_synthetic(
         has_file: false,
         uv_set: "UV0".to_string(),
         image: Some(Arc::new(image)),
+        // 合成图（spec/gloss → metal/rough）没有容器字节可直传。
+        ktx2: None,
     });
     index
 }

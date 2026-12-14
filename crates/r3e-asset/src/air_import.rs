@@ -26,19 +26,17 @@
 //! 输出同样是 `AssetEntry`，渲染 / 物理 / 脚本拿到的结构与 `.fbx` / `.glb` 完全一致
 //! （顶点已是世界空间、右手系 +Y up、UV 左上原点、CCW），因此不需要任何格式分支。
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
-
 use r3e_core::anim::{AnimClip, AnimKey, AnimTrack};
-use r3e_core::mesh::TextureImage;
 use r3e_core::skin::{SkinData, SkinJoint};
 use r3e_core::{AssetId, Mat4, Quat, Vec3};
+use std::collections::BTreeMap;
+use std::path::Path;
 
+use crate::air_textures::convert_textures;
 use crate::importer::AssetImporter;
 use crate::{
-    decode_image_bytes, AssetEntry, AssetError, AssetMeta, GarmentGroup, MaterialInfo,
-    MaterialPart, MeshAsset, NodeAsset, PhysicsCollider, SoftChain, TextureInfo,
+    AssetEntry, AssetError, AssetMeta, GarmentGroup, MaterialInfo, MaterialPart, MeshAsset,
+    NodeAsset, PhysicsCollider, SoftChain, TextureInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -702,72 +700,6 @@ fn convert_morph_animations(doc: &AirDoc) -> Vec<r3e_core::MorphClip> {
                 .collect(),
         })
         .collect()
-}
-
-fn convert_textures(doc: &AirDoc, base_dir: Option<&Path>) -> Vec<TextureInfo> {
-    let mut out = Vec::with_capacity(doc.textures.len());
-    for texture in &doc.textures {
-        // 1) 随 AIR 内嵌的 base64 优先；2) 否则按 source_path 去源文件旁找。
-        let embedded_bytes = texture
-            .data_base64
-            .as_deref()
-            .and_then(|encoded| decode_base64(encoded).ok());
-        let mut image: Option<Arc<TextureImage>> = embedded_bytes
-            .as_deref()
-            .and_then(|bytes| decode_image_bytes(bytes, Some(&texture.name)));
-        if image.is_none() {
-            if let (Some(dir), Some(relative)) = (base_dir, texture.source_path.as_deref()) {
-                let candidate = resolve_relative(dir, relative);
-                if candidate.is_file() {
-                    match std::fs::read(&candidate) {
-                        Ok(bytes) => {
-                            image = decode_image_bytes(&bytes, Some(&texture.name));
-                        }
-                        Err(err) => {
-                            log::debug!("AIR: 读外部贴图 `{}` 失败：{err}", candidate.display())
-                        }
-                    }
-                }
-            }
-        }
-        if image.is_none() {
-            log::debug!(
-                "AIR: 贴图 `{}` 没有可用像素（embedded={}, 携带数据={}），渲染将回退纯色",
-                texture.name,
-                texture.embedded,
-                texture.data_base64.is_some()
-            );
-        }
-
-        out.push(TextureInfo {
-            index: texture.index,
-            // AIR 没有 ufbx 意义上的元素 id，用贴图下标充当，跨材质去重语义不变。
-            element_id: texture.index,
-            slot: texture.slot.clone(),
-            filename: texture.name.clone(),
-            relative_filename: texture.source_path.clone().unwrap_or_default(),
-            absolute_filename: texture
-                .source_path
-                .as_deref()
-                .and_then(|relative| base_dir.map(|dir| resolve_relative(dir, relative)))
-                .map(|path| path.display().to_string())
-                .unwrap_or_default(),
-            embedded: texture.embedded,
-            content_bytes: embedded_bytes
-                .as_ref()
-                .map(|bytes| bytes.len())
-                .unwrap_or(texture.bytes as usize),
-            has_file: texture.embedded || texture.source_path.is_some(),
-            uv_set: "UV0".to_string(),
-            image,
-        });
-    }
-    out
-}
-
-fn resolve_relative(dir: &Path, relative: &str) -> std::path::PathBuf {
-    // `Path::join` 本就「绝对路径直接替换 base」，与原先手写的是否绝对判断等价。
-    dir.join(relative.replace('\\', "/"))
 }
 
 fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo> {

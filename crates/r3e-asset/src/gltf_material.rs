@@ -606,7 +606,8 @@ fn register_texture(
         content_bytes: 0,
         has_file: true,
         uv_set: "UV0".to_string(),
-        image: Some(image),
+        image: Some(image.image),
+        ktx2: image.ktx2,
     });
     decoded.insert(image_index, index);
     Some(index)
@@ -620,12 +621,21 @@ fn slot_name_of(source: &gltf::image::Source<'_>) -> String {
     }
 }
 
+/// 解出来的一张图：RGBA8 是永远有的（历史路径），KTX2 容器字节只在源真是 KTX2 时带。
+///
+/// 两者一起返回而不是分两次读文件：解 KTX2 与「留字节给块直传」用的是同一份
+/// `Vec<u8>`，分两趟就是白读一次盘。
+pub(super) struct DecodedImage {
+    pub image: Arc<TextureImage>,
+    pub ktx2: Option<Arc<[u8]>>,
+}
+
 /// 解码一张 glTF 贴图（bufferView 内嵌或外部文件）。
 fn decode_image(
     image_source: &gltf::Image<'_>,
     buffers: &[Vec<u8>],
     base_dir: &Path,
-) -> Option<Arc<TextureImage>> {
+) -> Option<DecodedImage> {
     let bytes: Vec<u8> = match image_source.source() {
         gltf::image::Source::View { view, mime_type } => {
             let buffer = buffers.get(view.buffer().index())?;
@@ -659,8 +669,14 @@ fn decode_image(
     // `KHR_texture_basisu`：KTX2 容器 `image` crate 认不出来（它没有 ktx2 解码器），
     // 所以按**魔数**先分流。这一条同时覆盖内嵌 bufferView（没有扩展名可看）与外部文件。
     if crate::gltf_ktx2::is_ktx2(&bytes) {
+        // B-1：容器字节留给块直传（BC7）。`Arc::from(&[u8])` 是一次拷贝，
+        // 比「留着 Vec 再判一次长度」少一次分支，也让 `TextureInfo` 保持 `Clone`。
+        let container: Arc<[u8]> = Arc::from(bytes.as_slice());
         return match crate::gltf_ktx2::decode(&bytes) {
-            Ok(image) => Some(image),
+            Ok(image) => Some(DecodedImage {
+                image,
+                ktx2: Some(container),
+            }),
             Err(err) => {
                 log::warn!("glTF: 贴图 KTX2 解码失败，该槽按缺省处理: {err}");
                 None
@@ -669,9 +685,12 @@ fn decode_image(
     }
     let image = image::load_from_memory(&bytes).ok()?;
     let rgba = image.to_rgba8();
-    Some(Arc::new(TextureImage::new(
-        rgba.width(),
-        rgba.height(),
-        rgba.into_raw(),
-    )))
+    Some(DecodedImage {
+        image: Arc::new(TextureImage::new(
+            rgba.width(),
+            rgba.height(),
+            rgba.into_raw(),
+        )),
+        ktx2: None,
+    })
 }
