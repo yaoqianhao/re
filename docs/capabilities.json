@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 436,
+    "commands": 438,
     "rpc": 92,
-    "script_only": 344,
+    "script_only": 346,
     "domains": 18,
     "invariants": 48
   },
@@ -2921,6 +2921,32 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "pick_hover_at",
+      "domain": "pick",
+      "rpc": null,
+      "params": [
+        "f64",
+        "f64"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "B8-D3"
+    },
+    {
+      "name": "pick_select_at",
+      "domain": "pick",
+      "rpc": null,
+      "params": [
+        "f64",
+        "f64"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "B8-D3"
     },
     {
       "name": "pick_under_mouse",

@@ -250,3 +250,35 @@ fn invisible_node_is_not_pickable() {
         "看不见的物件不该被点到（渲染侧不画，拾取侧也不该报）"
     );
 }
+
+/// B8-D3：悬停 / 选中是**两套独立过滤**，且语义是「跳过不可交互的命中」。
+///
+/// 夹具用 `create_node_json` 直接写 `ObjectDesc` 的 `hoverable` / `selectable`
+/// ——脚本侧不新增设置函数，这两个字段的来源是资产扩展（`KHR_node_hoverability`
+/// / `KHR_node_selectability`）与场景文件，脚本只负责消费拾取结果。
+#[test]
+fn pick_hover_and_select_skip_disabled_nodes() {
+    let mut f = fixture();
+    // 近处物件关掉悬停、保留选中；远处物件全部可交互。
+    f.run(
+        r#"create_node_json("{\"name\":\"near\",\"mesh\":\"cube\",\"position\":[0.0,0.0,2.0],\"hoverable\":false}");"#,
+    );
+    f.run(r#"create_node("far", "cube", 0.0, 0.0, 0.0);"#);
+    f.setup((800.0, 600.0));
+
+    assert_eq!(f.eval_str("pick_at(400.0, 300.0).name"), "near");
+    assert_eq!(
+        f.eval_str("pick_hover_at(400.0, 300.0).name"),
+        "far",
+        "不可悬停的近处物件要被跳过，不是就近拒绝"
+    );
+    assert_eq!(
+        f.eval_str("pick_select_at(400.0, 300.0).name"),
+        "near",
+        "可选中是独立开关：near 仍可选中"
+    );
+
+    // 未命中时与 `pick_at` 一样给空模板，脚本不必先判 hit
+    assert_eq!(f.eval_i64("pick_hover_at(0.0, 0.0).node"), -1);
+    assert!(!f.eval_bool("pick_select_at(0.0, 0.0).hit"));
+}

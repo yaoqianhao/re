@@ -69,6 +69,45 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
             .collect()
     });
 
+    // 悬停目标：沿射线**跳过不可悬停的对象**，取第一个可悬停的命中
+    // （`KHR_node_hoverability` 的措辞就是这个顺序，拾取不能停在不可悬停的近处物件上）。
+    let c = ctx.clone();
+    engine.register_fn("pick_hover_at", move |x: f64, y: f64| -> Map {
+        let screen = c.ui_interaction.borrow().screen();
+        let scene = c.doc.borrow();
+        let bounds = c.pick_bounds.borrow();
+        let provider = PickBounds::new(&bounds);
+        let hit = pick_from_screen_filtered(
+            &scene,
+            &provider,
+            f32_of(x),
+            f32_of(y),
+            screen.0,
+            screen.1,
+            PickFilter::HOVER,
+        );
+        pick_map(&scene, hit)
+    });
+
+    // 选中目标：同一套「跳过」语义，只是换成 `KHR_node_selectability` 的开关。
+    let c = ctx.clone();
+    engine.register_fn("pick_select_at", move |x: f64, y: f64| -> Map {
+        let screen = c.ui_interaction.borrow().screen();
+        let scene = c.doc.borrow();
+        let bounds = c.pick_bounds.borrow();
+        let provider = PickBounds::new(&bounds);
+        let hit = pick_from_screen_filtered(
+            &scene,
+            &provider,
+            f32_of(x),
+            f32_of(y),
+            screen.0,
+            screen.1,
+            PickFilter::SELECT,
+        );
+        pick_map(&scene, hit)
+    });
+
     // 本帧的 UI 层级顺序里，某个 key 是否存在（脚本常用来先判存在再读事件）。
     let c = ctx.clone();
     engine.register_fn("ui_event_kind_name", move |i: i64| -> String {

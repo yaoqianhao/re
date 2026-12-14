@@ -161,8 +161,9 @@ pub use occlusion::{
     MAX_TILE_SIZE, MIN_MAX_TILES, MIN_TILE_SIZE,
 };
 pub use pick::{
-    pick_all, pick_all_from_screen, pick_from_screen, pick_nearest, MeshAabbCache, PickBounds,
-    PickHit, Ray,
+    pick_all, pick_all_filtered, pick_all_from_screen, pick_all_from_screen_filtered,
+    pick_from_screen, pick_from_screen_filtered, pick_nearest, pick_nearest_filtered,
+    MeshAabbCache, PickBounds, PickFilter, PickHit, Ray,
 };
 pub use postfx::{
     bright_pass, expose, exposure_scale, fxaa_edge_visible, luminance, resolve, tonemap,

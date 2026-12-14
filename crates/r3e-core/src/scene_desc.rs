@@ -26,6 +26,15 @@ pub struct ObjectDesc {
     pub parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
+    /// 可悬停（`KHR_node_hoverability` 的语义）；省略 = `true`。
+    ///
+    /// 写进场景节点的 `hoverable`，只有拾取的过滤查询读它。归一与继承在
+    /// 拾取时做（沿场景父链），所以这里只承载「这个节点自己怎么说」。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hoverable: Option<bool>,
+    /// 可选中（`KHR_node_selectability` 的语义）；省略 = `true`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selectable: Option<bool>,
     /// 物理描述：只做数据承载，真正生效取决于启用的 `PhysicsBackend`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<PhysicsDesc>,

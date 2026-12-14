@@ -195,6 +195,14 @@ pub struct Node {
     pub color: Vec4,
     pub mesh: MeshRef,
     pub visible: bool,
+    /// 可悬停（`KHR_node_hoverability` 的有效值，缺省 `true`）。
+    ///
+    /// 只有 `pick_*` 的过滤查询读它，渲染完全不看——扩展语义就是
+    /// 「不可悬停的物件照常绘制，只是射线跳过它」。父链继承在拾取时按
+    /// 场景父子关系再算一遍（见 [`crate::pick`]）。
+    pub hoverable: bool,
+    /// 可选中（`KHR_node_selectability` 的有效值，缺省 `true`）。
+    pub selectable: bool,
     pub parent: Option<NodeId>,
     pub children: Vec<NodeId>,
     /// 物理后端的刚体句柄（预留）。
@@ -244,6 +252,8 @@ impl Node {
             color: Vec4::new(0.8, 0.8, 0.85, 1.0),
             mesh: MeshRef::default(),
             visible: true,
+            hoverable: true,
+            selectable: true,
             parent: None,
             children: Vec::new(),
             body: None,

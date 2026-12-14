@@ -105,18 +105,23 @@ fn 统计与测绘口径一致() {
     // `anim_events` 域并入（+6 唯一名 / +7 次注册，`anim_events` 自带一处重载：
     // 无参与单实例两版；六条里两条带 rpc）。M4 起 `character_mode` / `character_hover`
     // / `character_flight` 三条并入（+3 唯一名 / +3 次注册，三条带 rpc）。M2-F09 起
-    // `anim_ik_sole` 并入 `anim` 域（+1 唯一名 / +1 次注册）。数字变了说明有人加了命令却没更新
+    // `anim_ik_sole` 并入 `anim` 域（+1 唯一名 / +1 次注册）。B8-D3 起 `pick_hover_at` /
+    // `pick_select_at` 两条并入 `pick` 域（+2 唯一名 / +2 次注册）。数字变了说明有人加了命令却没更新
     // `docs/已完成/M0S2_API_SPLIT.md` 的口径表。
     assert_eq!(
         counts.len(),
-        387,
-        "唯一命令数应为 387（M0 测绘口径 + M2-B01 六条 + M2-C06 七条 + M2-E04 六条 \
-         + M2-F05 六条 + M4 的 character_mode/hover/flight 三条 + M2-F09 的 anim_ik_sole + PBR-G6 场景材质表五条）"
+        389,
+        "唯一命令数应为 389（M0 测绘口径 + M2-B01 六条 + M2-C06 七条 + M2-E04 六条 \
+         + M2-F05 六条 + M4 的 character_mode/hover/flight 三条 + M2-F09 的 anim_ik_sole \
+         + PBR-G6 场景材质表五条 + B8-D3 拾取过滤两条）"
     );
-    assert_eq!(total, 399, "注册次数应为 399（含 12 处重载 + PBR-G6 五条）");
+    assert_eq!(
+        total, 401,
+        "注册次数应为 401（含 12 处重载 + PBR-G6 五条 + B8-D3 两条）"
+    );
     assert_eq!(
         cmd_spec::script_names().count(),
-        387,
+        389,
         "命令表脚本条目数应与注册唯一名一致"
     );
 }

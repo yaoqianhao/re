@@ -29,6 +29,8 @@ fn full_proto() -> ObjectDesc {
         color: Some([0.72, 0.55, 0.34, 1.0]),
         parent: Some("shelf/shelf_row_1/slot_3".to_string()),
         visible: Some(true),
+        hoverable: None,
+        selectable: None,
         physics: Some(PhysicsDesc {
             body: "dynamic".to_string(),
             mass: 12.0,

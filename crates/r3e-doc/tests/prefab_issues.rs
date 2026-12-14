@@ -151,6 +151,8 @@ fn real_sample_prefab_scene_is_silent() {
                 color: Some([0.72, 0.55, 0.34, 1.0]),
                 parent: None,
                 visible: Some(true),
+                hoverable: None,
+                selectable: None,
                 physics: Some(r3e_core::PhysicsDesc {
                     body: "dynamic".to_string(),
                     mass: 12.0,

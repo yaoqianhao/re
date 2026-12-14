@@ -21,8 +21,8 @@
 //!
 //! # 字段清单为什么由宏生成
 //!
-//! 可覆盖字段有 12 个（[`crate::ObjectDesc`] 的 13 个字段去掉 `name`——节点名由实例
-//! 自己给，模板里的 `proto.name` 只是原型名，覆盖它没有意义）。手抄这 12 个名字会被
+//! 可覆盖字段有 14 个（[`crate::ObjectDesc`] 的 15 个字段去掉 `name`——节点名由实例
+//! 自己给，模板里的 `proto.name` 只是原型名，覆盖它没有意义）。手抄这 14 个名字会被
 //! 用在五个地方（结构体字段、`FIELD_NAMES`、`count`、`field_state`、`apply_to`），
 //! 任何一处漏改都会变成「静默不支持某字段」。宏 [`object_override!`] 只写一遍清单。
 //!
@@ -164,7 +164,7 @@ macro_rules! object_override {
     ($($label:literal => $field:ident : $ty:ty),* $(,)?) => {
         /// 实例相对模板的字段级差异（本卡只冻结外形，语义在 E03）。
         ///
-        /// 只包含**可覆盖**的 12 个字段：[`ObjectDesc`] 的 13 个字段里去掉 `name`。
+        /// 只包含**可覆盖**的 14 个字段：[`ObjectDesc`] 的 15 个字段里去掉 `name`。
         /// 未知字段（含 `name`）一律反序列化失败——覆盖里写 `name` 是调用方的错，
         /// 静默忽略会让人以为改了实例名。
         #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -230,6 +230,8 @@ object_override! {
     "color" => color: [f32; 4],
     "parent" => parent: String,
     "visible" => visible: bool,
+    "hoverable" => hoverable: bool,
+    "selectable" => selectable: bool,
     "physics" => physics: PhysicsDesc,
     "material" => material: SurfaceMaterial,
     "materialRef" => material_ref: String,

@@ -562,6 +562,9 @@ impl Scene {
             node.color = Vec4::from(c);
         }
         node.visible = desc.visible.unwrap_or(true);
+        // 交互标志与可见性同口径：缺省 true，写进节点后由拾取的过滤查询消费
+        node.hoverable = desc.hoverable.unwrap_or(true);
+        node.selectable = desc.selectable.unwrap_or(true);
         node.physics = desc.physics;
         // 场景文件里的材质在写入前收敛：NaN / inf / 超界值不进场景
         node.material = desc.material.map(|m| m.sanitized());

@@ -368,6 +368,9 @@ impl Scene {
                 .and_then(|id| self.nodes.get(&id))
                 .map(|parent| parent.name.clone()),
             visible: (!node.visible).then_some(false),
+            // 与 `visible` 同一口径：只有被关掉才写进文件，旧场景 roundtrip 不多字段
+            hoverable: (!node.hoverable).then_some(false),
+            selectable: (!node.selectable).then_some(false),
             physics: node.physics.clone(),
             material: node.material,
             material_ref: node.material_ref.clone(),

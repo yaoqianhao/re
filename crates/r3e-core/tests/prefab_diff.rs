@@ -20,7 +20,7 @@ use r3e_core::{ObjectDesc, PhysicsDesc, Scene, SurfaceMaterial};
 // 夹具
 // ---------------------------------------------------------------------------
 
-/// 全 13 字段填满的原型夹具（判据⑨⑩⑪ 的模板侧）。
+/// 除两个交互开关外全字段填满的原型夹具（判据⑨⑩⑪ 的模板侧）。
 ///
 /// 字段值取自 `assets/prefab/prop/crate.json` 的 `proto`，并把 `parent` /
 /// `materialRef` 补齐、资产路径按真实工程长度写长——`P2` 组合判据要求模板落盘
@@ -35,6 +35,10 @@ fn full_proto() -> ObjectDesc {
         color: Some([0.72, 0.55, 0.34, 1.0]),
         parent: Some("shelf/shelf_row_1/slot_3".to_string()),
         visible: Some(true),
+        // 交互开关（`KHR_node_hoverability` / `KHR_node_selectability`）不在
+        // `ObjectOverride::FIELD_NAMES` 里：预制体不覆盖它们，夹具保持 `None`。
+        hoverable: None,
+        selectable: None,
         physics: Some(PhysicsDesc {
             body: "dynamic".to_string(),
             mass: 12.0,

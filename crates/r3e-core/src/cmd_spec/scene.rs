@@ -359,6 +359,28 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Linear,
         since: SINCE_V0,
     },
+    // B8-D3：两个交互扩展的拾取入口。和 `pick_at` 同域同代价——都是「屏幕点 → 射线」
+    // 这一条查询，差别只在跳过不可悬停 / 不可选中的命中。
+    CommandSpec {
+        name: "pick_hover_at",
+        rpc: None,
+        domain: Domain::Pick,
+        params: &["f64", "f64"],
+        returns: "Map",
+        reversible: true,
+        cost: Cost::Cheap,
+        since: "B8-D3",
+    },
+    CommandSpec {
+        name: "pick_select_at",
+        rpc: None,
+        domain: Domain::Pick,
+        params: &["f64", "f64"],
+        returns: "Map",
+        reversible: true,
+        cost: Cost::Cheap,
+        since: "B8-D3",
+    },
     CommandSpec {
         name: "ui_event_kind_name",
         rpc: None,

@@ -23,10 +23,10 @@ use r3e_core::ui::{
     UiUpsert, UiValue, MAX_UI_ELEMENTS,
 };
 use r3e_core::{
-    pick_all_from_screen, pick_from_screen, plan_local_shadows, BoneMask, EnvironmentMapSettings,
-    InputState, KeyCode, LayerMode, LayerSync, LocalLight, MeshAabbCache, MeshRef, ObjectDesc,
-    PickBounds, PickHit, Scene, SceneCommand, SceneMaterialDecl, SceneStack, ScreenText, TextAlign,
-    NO_EXCLUSIVE_GROUP,
+    pick_all_from_screen, pick_from_screen, pick_from_screen_filtered, plan_local_shadows,
+    BoneMask, EnvironmentMapSettings, InputState, KeyCode, LayerMode, LayerSync, LocalLight,
+    MeshAabbCache, MeshRef, ObjectDesc, PickBounds, PickFilter, PickHit, Scene, SceneCommand,
+    SceneMaterialDecl, SceneStack, ScreenText, TextAlign, NO_EXCLUSIVE_GROUP,
 };
 use rhai::{Array, Dynamic, Engine, Map};
 
@@ -452,6 +452,11 @@ fn serde_json_lite(json: &str) -> Result<ObjectDesc, String> {
         scale: Some(first.transform.scale.to_array()),
         color: Some(first.color.to_array()),
         visible: Some(first.visible),
+        // 交互标志在上面那一趟 `parse_scene` 里已经落到节点上，重建描述时必须带回来：
+        // 否则 `create_node_json` 写 `"hoverable": false` 会被静默丢弃，
+        // 拾取过滤（B8-D3）在脚本侧就永远看不到 false。
+        hoverable: (!first.hoverable).then_some(false),
+        selectable: (!first.selectable).then_some(false),
         ..Default::default()
     };
     if let Some(rot) = Some(first.transform.euler_deg()) {

@@ -343,7 +343,7 @@ fn field_names_cover_object_desc_minus_name() {
         actual, expected,
         "可覆盖字段 = ObjectDesc 字段去掉 name；两边不一致说明宏清单漏改"
     );
-    assert_eq!(names.len(), 12, "13 个字段去掉 name 应为 12");
+    assert_eq!(names.len(), 14, "15 个字段去掉 name 应为 14");
     assert!(
         names.contains(&"materialRef"),
         "驼峰键名必须原样保留（E02 直接把它写进场景文件）"

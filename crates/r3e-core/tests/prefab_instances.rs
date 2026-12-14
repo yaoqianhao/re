@@ -133,6 +133,9 @@ fn degenerate_full_snapshot_breaks_the_budget() {
         color: Some([0.5, 0.5, 0.5, 1.0]),
         parent: Some("shelf/row_1/slot_3".to_string()),
         visible: Some(false),
+        // 交互开关不进 `ObjectOverride::FIELD_NAMES`，保持 `None`（继承原型）
+        hoverable: None,
+        selectable: None,
         physics: Some(PhysicsDesc {
             body: "static".to_string(),
             mass: 3.0,

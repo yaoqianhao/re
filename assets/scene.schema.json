@@ -1458,6 +1458,13 @@
             "null"
           ]
         },
+        "hoverable": {
+          "description": "可悬停（`KHR_node_hoverability` 的语义）；省略 = `true`。\n\n写进场景节点的 `hoverable`，只有拾取的过滤查询读它。归一与继承在\n拾取时做（沿场景父链），所以这里只承载「这个节点自己怎么说」。",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "interact_radius": {
           "description": "可交互半径（世界单位）；省略表示该物件不可交互。\n\n非有限值与 `<= 0` 一律按「不声明」处理（经 [`crate::normalize_interact_radius`]）。",
           "format": "float",
@@ -1546,6 +1553,13 @@
             "null"
           ]
         },
+        "selectable": {
+          "description": "可选中（`KHR_node_selectability` 的语义）；省略 = `true`。",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "tags": {
           "description": "语义标签（如 `door` / `pickup` / `enemy`）；省略或空数组表示无标签。\n\n写入前经 [`crate::normalize_tags`] 收敛：去首尾空白、丢空串、去重（保序）、\n单标签截到 [`crate::NODE_TAG_MAX_LEN`] 个字符、总量截到 [`crate::MAX_NODE_TAGS`] 条。",
           "items": {
@@ -1570,7 +1584,7 @@
     },
     "ObjectOverride": {
       "additionalProperties": false,
-      "description": "实例相对模板的字段级差异（本卡只冻结外形，语义在 E03）。\n\n只包含**可覆盖**的 12 个字段：[`ObjectDesc`] 的 13 个字段里去掉 `name`。\n未知字段（含 `name`）一律反序列化失败——覆盖里写 `name` 是调用方的错，\n静默忽略会让人以为改了实例名。",
+      "description": "实例相对模板的字段级差异（本卡只冻结外形，语义在 E03）。\n\n只包含**可覆盖**的 14 个字段：[`ObjectDesc`] 的 15 个字段里去掉 `name`。\n未知字段（含 `name`）一律反序列化失败——覆盖里写 `name` 是调用方的错，\n静默忽略会让人以为改了实例名。",
       "properties": {
         "color": {
           "anyOf": [
@@ -1582,6 +1596,17 @@
             }
           ],
           "description": "模板 `color` 字段的覆盖态。"
+        },
+        "hoverable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FieldOverride_boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "模板 `hoverable` 字段的覆盖态。"
         },
         "interact_radius": {
           "anyOf": [
@@ -1681,6 +1706,17 @@
             }
           ],
           "description": "模板 `scale` 字段的覆盖态。"
+        },
+        "selectable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FieldOverride_boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "模板 `selectable` 字段的覆盖态。"
         },
         "tags": {
           "anyOf": [

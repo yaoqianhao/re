@@ -22,7 +22,7 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 | A. 完全未接的扩展 | 1（另 1 项 2026-12-14 已接） | 读取路径不存在 | 1 模型（IBL） |
 | B. 贴图 / 压缩管线 | 5 | 表外盲区，改的是采样与上传 | 6 模型 KTX2、18 模型 filter、43 模型潜在 wrap 迁移 |
 | C. 材质 / 动画 / 资产细节 | 9 | 单点欠账，各有明确「为什么没做」 | 多数样本 0 用例 |
-| D. 运行时未接（样本外五项） | 3 | 数据已解析进 `AssetExtensions`，引擎侧没消费 | 样本 0，只能夹具验收 |
+| D. 运行时未接（样本外五项） | 2（1 项 2026-12-14 已接） | 数据已解析进 `AssetExtensions`，引擎侧没消费 | 样本 0，只能夹具验收 |
 | E. 范式边界 / 设计决定 | 4 | **不是欠账**，写下来防被当成 bug | splat 三条 + Draco 只解不编 |
 
 ---
@@ -131,7 +131,7 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 
 ---
 
-## 5. D 组：样本外五项 —— 解析已通，运行时没接（3 组）
+## 5. D 组：样本外五项 —— 解析已通，运行时没接（2 组，D-3 已接）
 
 这五项在 345 个变体里 `grep` **全部 0 命中**（§A-4），所以没有 R1 像素结论可依托，
 验收只能是自建夹具。**数据层都已完成**，缺的是引擎侧消费：
@@ -140,11 +140,26 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 |---|---|---|---|---|
 | D-1 | `KHR_physics_rigid_bodies` / `KHR_implicit_shapes` | `gltf_physics.rs` / `gltf_shapes.rs` 解析出 `PhysicsScene`（质量、惯性、关节、碰撞过滤、形状参数全套校验） | **没转成 `r3e-physics` 的刚体 / 关节** | `r3e-asset` 不能依赖 `r3e-physics`（`xtask/dep_rules.json`），转换必须写在引擎侧（`r3e-runtime` / `r3e-core` 装配段） |
 | D-2 | `KHR_interactivity` | 153 个操作的求值实现、十种值签名、`values`/`flows` 插座形态、事件冒泡 | **`GraphHost` 只有 `NullHost` / `RecordingHost` 两个测试实现**，没接 `r3e-doc` 写入口 → 图里的 `pointer/set` 改不到真场景 | 需要一个真实宿主把 VM 的写操作落到文档层事务里 |
-| D-3 | `KHR_node_hoverability` / `KHR_node_selectability` | 单布尔 + 父链继承（64 跳防环）、`first_hoverable` / `first_selectable` 语义 | **没接射线拾取与选中**，函数可调用但没有调用方 | 拾取在编辑器侧（`r3e-editor`），要先把过滤语义暴露成查询参数 |
+| ~~D-3~~ | `KHR_node_hoverability` / `KHR_node_selectability` | ✅ **2026-12-14 已接入**，见下方「D-3 落地记录」 | — | — |
 
-**建议**：这是全部剩余项里**唯一有功能价值**的一组。排序 D-2 → D-3 → D-1：
-行为图宿主打通后，`pointer/set` 能让交互资产真的动起来；拾取是编辑器体验；物理最重且依赖装配层设计。
-三条都得先建夹具（样本 0），夹具成本高于代码成本，开工前先认这一点。
+**建议**：剩下的 D-2 / D-1 是全部剩余项里**唯一有功能价值**的一组。顺序 D-2 → D-1：
+行为图宿主打通后，`pointer/set` 能让交互资产真的动起来；物理最重且依赖装配层设计。
+两条都得先建夹具（样本 0），夹具成本高于代码成本，开工前先认这一点。
+
+### D-3 落地记录（2026-12-14）
+
+| 层 | 落点 | 判据 |
+|---|---|---|
+| 查询参数 | `r3e_core::pick::PickFilter`（`ANY` / `HOVER` / `SELECT`）+ `pick_*_filtered` 四个入口；过滤发生在**单节点判定**里，所以「跳过不可交互的近处物件」与「取后面第一个可交互的」是同一件事 | `pick::tests::hover_filter_skips_unhoverable_hit`、`hover_and_select_filters_are_independent` |
+| 父链继承 | `parent_chain_all`：可见性与两个交互开关共用一条走链（64 跳上限，超限 fail-open）；场景父子关系再继承一遍 | `interaction_flags_inherit_along_scene_parent_chain` |
+| 数据落地 | `Node.hoverable` / `Node.selectable`（缺省 true）+ `ObjectDesc.hoverable` / `selectable`（`skip_serializing_if`，旧场景 byte 不变）+ 预制体 `ObjectOverride` 两个可覆盖字段（12 → 14 项，宏清单与 schema 同步） | `spawn_carries_interaction_flags_from_desc`、`field_names_cover_object_desc_minus_name` |
+| 资产搬运 | `r3e-runtime::asset_interaction::InteractionLookup`：按「网格 → 所属 glTF 节点」把**已沿资产父链解析**的有效值搬到场景节点；无扩展资产一行不写 | `asset_scene_tests::interaction_flags_land_on_spawned_mesh_nodes`、`interaction_flags_default_true_without_extension` |
+| 脚本面 | `pick_hover_at(x, y)` / `pick_select_at(x, y)`（`Domain::Pick`，纯脚本无 RPC）；`create_node_json` 重建描述时补回两个字段（否则脚本写 `"hoverable": false` 会被静默丢弃） | `pick_api::pick_hover_and_select_skip_disabled_nodes` |
+
+零迁移由构造保证：`InteractionFlags` 为空 → `InteractionLookup` 不写；`ObjectDesc` 两个字段缺省 → 序列化不出现
+（`scene.schema.json` / `prefab.schema.json` 已重生成，旧场景与模板逐字节不变）。
+机械口径变动：命令表 436 → 438、脚本唯一名 387 → 389、注册次数 399 → 401、`ObjectDesc` 字段 13 → 15、
+可覆盖字段 12 → 14。
 
 ---
 
@@ -164,7 +179,7 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 
 ## 7. 若继续推进，建议顺序
 
-1. **D-2 行为图宿主** → D-3 拾取 → D-1 物理装配（功能价值最高，但要先建夹具）。
+1. **D-2 行为图宿主** → D-1 物理装配（功能价值最高，但要先建夹具；D-3 拾取已完成）。
 2. **B-3 sampler filter** + **B-2 mip 链**（一批做、一批冻基线；B-3 是当前「错的」）。
 3. **B-1 KTX2 直传**（与 B-2 同批，收益是载入/显存，不是画质）。
 4. **B-4 拍板**：未声明采样器要不要按规范走 `REPEAT`（一次性迁移 43 模型里的越界者）。

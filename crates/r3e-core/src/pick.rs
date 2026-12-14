@@ -6,6 +6,11 @@
 //! 2. [`Camera::screen_ray`] / [`Camera::ndc_ray`]：像素 / NDC → 世界射线（反投影近远平面点）；
 //! 3. [`pick_nearest`] / [`pick_all`]：射线与节点的**世界 AABB** 求交，按距离排序。
 //!
+//! 第四件事（B8-D3）：按 `KHR_node_hoverability` / `KHR_node_selectability` 过滤。
+//! [`PickFilter`] 把「跳过不可交互的命中」做成**查询参数**，四个 `*_filtered` 入口与
+//! 老入口共用同一条单节点判定 —— 过滤放在这一层而不是调用方，是因为扩展要的是
+//! 「跳过近处的不可交互对象、继续找后面第一个」，只有对每个节点都判过才成立。
+//!
 //! 为什么停在 AABB 而不到三角级：拾取可能每帧都在跑（悬停高亮、拖拽选中），
 //! [`Aabb::ray_hit`] 是常数级成本；三角级精确拾取留给「点选已确定后要落点」这类
 //! 低频场合。这里刻意复用与视锥剔除 / 阴影裁剪**同一个口径**（`mesh_aabb` 局部盒 ×
@@ -30,6 +35,46 @@ use crate::scene::Scene;
 
 /// 父链上溯的防御上限：父子引用若被外部改成环，拾取不能死循环。
 const MAX_PARENT_DEPTH: usize = 64;
+
+/// 拾取过滤条件：按两个交互扩展的开关筛掉命中。
+///
+/// `KHR_node_hoverability` / `KHR_node_selectability` 的语义是「**跳过**不可交互的
+/// 对象，取它后面第一个可交互的」，而不是「最近的不可交互就不给」——所以过滤写在
+/// 单节点判定里，最近命中与全量命中走同一套口径，两个入口不会各错一半。
+///
+/// 两个开关可以同时为真（同时要求可悬停且可选中），但引擎只提供 [`Self::HOVER`] /
+/// [`Self::SELECT`] 两个预设：悬停高亮与点选本来就是两次独立查询。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PickFilter {
+    /// 只收 `hoverable` 的命中。
+    pub hoverable_only: bool,
+    /// 只收 `selectable` 的命中。
+    pub selectable_only: bool,
+}
+
+impl PickFilter {
+    /// 不过滤（B8 之前的原行为，也是脚本 `pick_at` 系列的缺省）。
+    pub const ANY: Self = Self {
+        hoverable_only: false,
+        selectable_only: false,
+    };
+    /// 悬停：只收可悬停命中。
+    pub const HOVER: Self = Self {
+        hoverable_only: true,
+        selectable_only: false,
+    };
+    /// 选中：只收可选中命中。
+    pub const SELECT: Self = Self {
+        hoverable_only: false,
+        selectable_only: true,
+    };
+
+    /// 这个节点是否通过过滤（父链全绿才算绿，与扩展的继承规则一致）。
+    fn accepts(&self, scene: &Scene, node: &Node) -> bool {
+        (!self.hoverable_only || parent_chain_all(scene, node, |n| n.hoverable))
+            && (!self.selectable_only || parent_chain_all(scene, node, |n| n.selectable))
+    }
+}
 
 /// 世界空间射线。`dir` 在构造时归一化，因此所有 `t` 都是世界距离。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -160,9 +205,22 @@ pub fn pick_all<P>(scene: &Scene, provider: &P, ray: &Ray) -> Vec<PickHit>
 where
     P: MeshProvider + ?Sized,
 {
+    pick_all_filtered(scene, provider, ray, PickFilter::ANY)
+}
+
+/// 同 [`pick_all`]，但按 [`PickFilter`] 跳过不可悬停 / 不可选中的节点。
+pub fn pick_all_filtered<P>(
+    scene: &Scene,
+    provider: &P,
+    ray: &Ray,
+    filter: PickFilter,
+) -> Vec<PickHit>
+where
+    P: MeshProvider + ?Sized,
+{
     let mut hits = Vec::new();
     for node in scene.iter() {
-        if let Some(hit) = hit_node(scene, provider, node, ray) {
+        if let Some(hit) = hit_node(scene, provider, node, ray, filter) {
             hits.push(hit);
         }
     }
@@ -178,9 +236,25 @@ pub fn pick_nearest<P>(scene: &Scene, provider: &P, ray: &Ray) -> Option<PickHit
 where
     P: MeshProvider + ?Sized,
 {
+    pick_nearest_filtered(scene, provider, ray, PickFilter::ANY)
+}
+
+/// 同 [`pick_nearest`]，但按 [`PickFilter`] 跳过不符合的节点。
+///
+/// 这是悬停 / 点选要的语义：不可悬停的近处物件被**跳过**，射线继续找它后面
+/// 第一个可悬停的命中——与扩展措辞「the first hoverable object」一致。
+pub fn pick_nearest_filtered<P>(
+    scene: &Scene,
+    provider: &P,
+    ray: &Ray,
+    filter: PickFilter,
+) -> Option<PickHit>
+where
+    P: MeshProvider + ?Sized,
+{
     let mut best: Option<PickHit> = None;
     for node in scene.iter() {
-        let Some(hit) = hit_node(scene, provider, node, ray) else {
+        let Some(hit) = hit_node(scene, provider, node, ray, filter) else {
             continue;
         };
         let better = match &best {
@@ -206,8 +280,24 @@ pub fn pick_from_screen<P>(
 where
     P: MeshProvider + ?Sized,
 {
+    pick_from_screen_filtered(scene, provider, x, y, width, height, PickFilter::ANY)
+}
+
+/// 同 [`pick_from_screen`]，带过滤（悬停 / 点选的入口）。
+pub fn pick_from_screen_filtered<P>(
+    scene: &Scene,
+    provider: &P,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    filter: PickFilter,
+) -> Option<PickHit>
+where
+    P: MeshProvider + ?Sized,
+{
     let ray = scene.camera.screen_ray(x, y, width, height);
-    pick_nearest(scene, provider, &ray)
+    pick_nearest_filtered(scene, provider, &ray, filter)
 }
 
 /// 屏幕像素 → 射线 → 全部命中（距离升序），供「穿透选择」用。
@@ -222,16 +312,38 @@ pub fn pick_all_from_screen<P>(
 where
     P: MeshProvider + ?Sized,
 {
-    let ray = scene.camera.screen_ray(x, y, width, height);
-    pick_all(scene, provider, &ray)
+    pick_all_from_screen_filtered(scene, provider, x, y, width, height, PickFilter::ANY)
 }
 
-/// 单节点判定：可见性 → 局部盒 → 世界盒 → 射线相交。
-fn hit_node<P>(scene: &Scene, provider: &P, node: &Node, ray: &Ray) -> Option<PickHit>
+/// 同 [`pick_all_from_screen`]，带过滤。
+pub fn pick_all_from_screen_filtered<P>(
+    scene: &Scene,
+    provider: &P,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    filter: PickFilter,
+) -> Vec<PickHit>
 where
     P: MeshProvider + ?Sized,
 {
-    if !node_visible(scene, node) {
+    let ray = scene.camera.screen_ray(x, y, width, height);
+    pick_all_filtered(scene, provider, &ray, filter)
+}
+
+/// 单节点判定：可见性 → 交互过滤 → 局部盒 → 世界盒 → 射线相交。
+fn hit_node<P>(
+    scene: &Scene,
+    provider: &P,
+    node: &Node,
+    ray: &Ray,
+    filter: PickFilter,
+) -> Option<PickHit>
+where
+    P: MeshProvider + ?Sized,
+{
+    if !node_visible(scene, node) || !filter.accepts(scene, node) {
         return None;
     }
     let local = provider.mesh_aabb(node.mesh)?;
@@ -250,17 +362,24 @@ where
 
 /// 节点自身与全部祖先都 `visible` 才算可见（与渲染侧「父隐藏则子不画」一致）。
 fn node_visible(scene: &Scene, node: &Node) -> bool {
+    parent_chain_all(scene, node, |n| n.visible)
+}
+
+/// 节点自身与全部祖先都满足 `pred` 才算真；父链超上限按 `true`（fail-open）。
+///
+/// fail-open 是刻意的：父链成环属于资产/场景错误，拾取**多给**一个命中的代价
+/// 远低于「整片区域点不到」。可见性与两个交互过滤共用这一条走链逻辑。
+fn parent_chain_all(scene: &Scene, node: &Node, pred: impl Fn(&Node) -> bool) -> bool {
     let mut current = Some(node);
     for _ in 0..MAX_PARENT_DEPTH {
         let Some(n) = current else {
             return true;
         };
-        if !n.visible {
+        if !pred(n) {
             return false;
         }
         current = n.parent.and_then(|id| scene.get(id));
     }
-    // 父链超过防御上限：当作可见（fail-open），拾取比漏掉更安全
     true
 }
 
@@ -429,5 +548,94 @@ mod tests {
         assert!(pick_nearest(&scene, &cache, &ray).is_some());
         // 空盒不登记
         assert!(!cache.insert(key, Aabb::EMPTY));
+    }
+
+    /// 悬停过滤的核心语义：近处不可悬停的物件被**跳过**，不是「就近拒绝」。
+    #[test]
+    fn hover_filter_skips_unhoverable_hit() {
+        let mut scene = scene_with(&[
+            ("near", Vec3::new(0.0, 0.0, 1.0)),
+            ("far", Vec3::new(0.0, 0.0, -1.0)),
+        ]);
+        let near = scene.find_id("near").expect("near");
+        let far = scene.find_id("far").expect("far");
+        scene.get_mut(near).expect("near").hoverable = false;
+        let ray = Ray::new(scene.camera.position, -scene.camera.position);
+
+        // 不过滤时最近命中仍是 near；悬停过滤必须落到 far
+        assert_eq!(
+            pick_nearest(&scene, &ProceduralProvider, &ray).map(|h| h.node),
+            Some(near)
+        );
+        assert_eq!(
+            pick_nearest_filtered(&scene, &ProceduralProvider, &ray, PickFilter::HOVER)
+                .map(|h| h.node),
+            Some(far),
+            "不可悬停的近处物件要被跳过，取后面第一个可悬停的"
+        );
+        // 全量命中同样按过滤裁掉 near
+        let hovered = pick_all_filtered(&scene, &ProceduralProvider, &ray, PickFilter::HOVER);
+        assert_eq!(hovered.len(), 1);
+        assert_eq!(hovered[0].node, far);
+    }
+
+    /// 父链继承：祖先关掉悬停，子节点自己写 true 也没用（扩展明文如此）。
+    #[test]
+    fn interaction_flags_inherit_along_scene_parent_chain() {
+        let mut scene = scene_with(&[("child", Vec3::new(0.0, 0.0, 1.0))]);
+        let parent = scene
+            .spawn(desc("parent", Vec3::ZERO))
+            .expect("spawn parent");
+        let child = scene.find_id("child").expect("child");
+        scene.get_mut(child).expect("child").parent = Some(parent);
+        scene.find_mut("parent").expect("parent").hoverable = false;
+        scene.find_mut("parent").expect("parent").selectable = false;
+        scene.get_mut(child).expect("child").hoverable = true;
+        scene.update_world_transforms();
+
+        let ray = Ray::new(scene.camera.position, -scene.camera.position);
+        assert!(pick_nearest(&scene, &ProceduralProvider, &ray).is_some());
+        assert!(
+            pick_nearest_filtered(&scene, &ProceduralProvider, &ray, PickFilter::HOVER).is_none(),
+            "祖先不可悬停时子节点不可悬停"
+        );
+        // 可选中是独立开关：也能被祖先关掉
+        assert!(
+            pick_nearest_filtered(&scene, &ProceduralProvider, &ray, PickFilter::SELECT).is_none()
+        );
+    }
+
+    /// 不可选中不影响悬停，反之亦然（两个扩展互不牵连）。
+    #[test]
+    fn hover_and_select_filters_are_independent() {
+        let mut scene = scene_with(&[("a", Vec3::new(0.0, 0.0, 1.0))]);
+        let id = scene.find_id("a").expect("a");
+        scene.get_mut(id).expect("a").selectable = false;
+        let ray = Ray::new(scene.camera.position, -scene.camera.position);
+
+        assert!(
+            pick_nearest_filtered(&scene, &ProceduralProvider, &ray, PickFilter::HOVER).is_some()
+        );
+        assert!(
+            pick_nearest_filtered(&scene, &ProceduralProvider, &ray, PickFilter::SELECT).is_none()
+        );
+    }
+
+    /// `ObjectDesc` 的交互字段落到节点上，缺省是「都可交互」。
+    #[test]
+    fn spawn_carries_interaction_flags_from_desc() {
+        let mut scene = Scene::new();
+        let plain = scene.spawn(desc("plain", Vec3::ZERO)).expect("spawn");
+        let quiet = scene
+            .spawn(ObjectDesc {
+                hoverable: Some(false),
+                selectable: Some(false),
+                ..desc("quiet", Vec3::ZERO)
+            })
+            .expect("spawn quiet");
+
+        assert!(scene.get(plain).expect("plain").hoverable);
+        let quiet = scene.get(quiet).expect("quiet");
+        assert!(!quiet.hoverable && !quiet.selectable, "显式 false 要落地");
     }
 }

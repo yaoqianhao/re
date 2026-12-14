@@ -6,65 +6,15 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use r3e_asset::AssetLibrary;
 use r3e_core::anim::{AnimBinding, AnimInstance};
 use r3e_core::{MeshRef, NodeId, ObjectDesc, Scene, SkinInstance};
 
 use crate::app::AssetSpec;
-
-/// 一个「场景里声明了、资产库里却没有」的资产（M2 F16，D5=A 取证口径）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MissingAsset {
-    /// `AssetId::value()`，HUD / 日志按数值对齐。
-    pub(crate) id: u32,
-    /// 声明里的资产路径（原样，便于直接回去改场景）。
-    pub(crate) path: String,
-}
-
-/// 缺失资产登记簿。
-///
-/// D5=A 决定四足资产**本体不入仓**，于是「缺资产」是预期状态而不是异常——但预期
-/// 不等于可以静默：一旦 [`spawn_asset_nodes`] 在 `AssetLibrary::get` 失败时无声
-/// `continue`，场景会退化成一堆缺节点的空壳，取证时会被误读成「加载成功」。
-/// 这里按 **资产 id 每资产只登记一次**（热重载 / F5 会反复调装配函数，重复刷同一条
-/// 告警只会把日志淹掉），计数由 [`missing_asset_count`] 暴露给日志与 HUD。
-static MISSING_ASSETS: OnceLock<Mutex<Vec<MissingAsset>>> = OnceLock::new();
-
-fn missing_assets_guard() -> std::sync::MutexGuard<'static, Vec<MissingAsset>> {
-    let cell = MISSING_ASSETS.get_or_init(|| Mutex::new(Vec::new()));
-    match cell.lock() {
-        Ok(guard) => guard,
-        // 登记簿只做取证计数：毒化了也照常读写，不把一条日志升级成 panic
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
-/// 登记一次「声明了但库里没有」的资产；**首次**登记返回 `true`。
-///
-/// 返回 `false` 表示这个资产已经记过——调用方据此只打一条 `warn!`。
-pub(crate) fn note_missing_asset(id: r3e_core::AssetId, path: &str) -> bool {
-    let mut guard = missing_assets_guard();
-    if guard.iter().any(|m| m.id == id.value()) {
-        return false;
-    }
-    guard.push(MissingAsset {
-        id: id.value(),
-        path: path.to_string(),
-    });
-    true
-}
-
-/// 当前已登记的缺失资产（每资产一条，热重载不重复累加）。
-pub(crate) fn missing_assets() -> Vec<MissingAsset> {
-    missing_assets_guard().clone()
-}
-
-/// 缺失资产计数（**每资产一次**，不随热重载增长）。
-pub(crate) fn missing_asset_count() -> usize {
-    missing_assets_guard().len()
-}
+// 缺失资产登记簿（M2 F16）：为守住 800 行阈值拆到 `asset_missing.rs`。
+use crate::asset_missing::{missing_asset_count, missing_assets, note_missing_asset};
 
 /// 声明的等价键：路径 + 变换位模式。
 ///
@@ -131,6 +81,9 @@ pub(crate) fn spawn_asset_nodes(
         };
         // 网格节点按资产内 mesh 下标对齐（P4 蒙皮要拿它当被驱动对象）
         let mut mesh_nodes: Vec<NodeId> = Vec::new();
+        // `KHR_node_hoverability` / `KHR_node_selectability`：每个网格的有效标志算一次，
+        // 多个实例共用（同一声明不该随实例数重复解析父链）。
+        let interaction = crate::asset_interaction::InteractionLookup::new(entry);
         for (index, mesh) in entry.meshes.iter().enumerate() {
             let base = if mesh.node_path.trim().is_empty() {
                 if mesh.name.trim().is_empty() {
@@ -184,6 +137,10 @@ pub(crate) fn spawn_asset_nodes(
                             .find(|n| n.mesh == Some(index as u32))
                             .is_none_or(|n| n.visible),
                     ),
+                    // 交互标志同口径：资产侧已沿父链解析成有效值，这里原样落到节点上，
+                    // 只在真的声明过时才可能为 false（缺省 true → 旧资产逐位不变）。
+                    hoverable: Some(interaction.mesh_flags(index).0),
+                    selectable: Some(interaction.mesh_flags(index).1),
                     physics: None,
                     material: None,
                     ..ObjectDesc::default()

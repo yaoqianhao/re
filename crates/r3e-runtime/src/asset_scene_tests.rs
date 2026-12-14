@@ -16,7 +16,8 @@ use r3e_core::anim::{AnimClip, AnimKey, AnimTrack};
 use r3e_core::{AnimDecl, NodeId, Scene};
 
 use crate::app::AssetSpec;
-use crate::asset_scene::{missing_asset_count, missing_assets, spawn_asset_nodes, MissingAsset};
+use crate::asset_missing::{missing_asset_count, missing_assets, MissingAsset};
+use crate::asset_scene::spawn_asset_nodes;
 
 /// 真四足资产 `Akita_IP.fbx` 的路径口径（24.8 MiB，`assets/Animation/` 已 gitignore）。
 ///
@@ -627,4 +628,108 @@ fn asset_material_variants_are_registered_but_not_selected() {
         Some(1),
         "序号即声明顺序里的位置"
     );
+}
+
+/// 一张只有路径、没有任何顶点的网格：装配只读 `node_path` / 下标，不碰几何。
+fn empty_mesh(node_path: &str) -> r3e_asset::MeshAsset {
+    r3e_asset::MeshAsset {
+        name: "Body".to_string(),
+        node_path: node_path.to_string(),
+        positions: Vec::new(),
+        normals: Vec::new(),
+        uvs: Vec::new(),
+        uvs1: Vec::new(),
+        colors: Vec::new(),
+        indices: Vec::new(),
+        primitive_mode: 4,
+        instance_trs: Vec::new(),
+        material_parts: Vec::new(),
+        aabb_min: [0.0; 3],
+        aabb_max: [0.0; 3],
+        node_local_matrix: glam::Mat4::IDENTITY.to_cols_array_2d(),
+        source_path: node_path.to_string(),
+        joints: Vec::new(),
+        weights: Vec::new(),
+        skin: None,
+        morph: Default::default(),
+        source_vertex_count: 0,
+        source_face_count: 0,
+        source_triangle_count: 0,
+    }
+}
+
+/// D-3：`KHR_node_hoverability` / `KHR_node_selectability` 必须落到场景节点上。
+///
+/// 夹具刻意让**父节点写 false、子节点自己写 true**：资产层沿 glTF 父链解析出的
+/// 有效值应当是 false，装配只负责搬运，不再重新解释扩展语义。可选中反向
+/// （父不写、子写 false），用来证明两个开关互不牵连。
+#[test]
+fn interaction_flags_land_on_spawned_mesh_nodes() {
+    use r3e_asset::extensions::InteractionFlags;
+    use r3e_asset::NodeAsset;
+
+    let path = "assets/Animation/__interaction_probe__.fbx";
+    let node = |index: u32, name: &str, parent: Option<u32>, mesh: Option<u32>| NodeAsset {
+        index,
+        name: name.to_string(),
+        path: name.to_string(),
+        parent,
+        position: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0; 3],
+        mesh,
+        visible: true,
+    };
+    let mut entry = synthetic_quadruped(path);
+    entry.meshes = vec![empty_mesh("Group/Body")];
+    entry.nodes = vec![
+        node(0, "Group", None, None),
+        node(1, "Group/Body", Some(0), Some(0)),
+    ];
+    entry.extensions.interaction =
+        InteractionFlags::from_declarations(vec![Some(false), Some(true)], vec![None, Some(false)]);
+
+    let mut library = AssetLibrary::new();
+    library.insert(entry);
+    let mut scene = Scene::new();
+    let mut out: Vec<NodeId> = Vec::new();
+    let spawned = spawn_asset_nodes(&mut scene, &library, &[spec(path)], &mut out, false);
+    assert_eq!(spawned, 1, "一个网格应装配成一个节点");
+
+    let id = scene.find_id("Group/Body").expect("网格节点名取 node_path");
+    let spawned_node = scene.get(id).expect("节点");
+    assert!(
+        !spawned_node.hoverable,
+        "祖先写了 hoverable: false，有效值必须是 false（子节点自己写 true 也没用）"
+    );
+    assert!(!spawned_node.selectable, "子节点自己写了 selectable: false");
+}
+
+/// 没有交互扩展的资产：装配路径一行都不该改（零迁移守卫）。
+#[test]
+fn interaction_flags_default_true_without_extension() {
+    let path = "assets/Animation/__interaction_plain__.fbx";
+    let mut entry = synthetic_quadruped(path);
+    entry.meshes = vec![empty_mesh("Group/Body")];
+    entry.nodes = vec![r3e_asset::NodeAsset {
+        index: 0,
+        name: "Group/Body".to_string(),
+        path: "Group/Body".to_string(),
+        parent: None,
+        position: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0; 3],
+        mesh: Some(0),
+        visible: true,
+    }];
+
+    let mut library = AssetLibrary::new();
+    library.insert(entry);
+    let mut scene = Scene::new();
+    let mut out: Vec<NodeId> = Vec::new();
+    spawn_asset_nodes(&mut scene, &library, &[spec(path)], &mut out, false);
+
+    let id = scene.find_id("Group/Body").expect("网格节点");
+    let n = scene.get(id).expect("节点");
+    assert!(n.hoverable && n.selectable, "缺省都必须可交互");
 }

@@ -32,6 +32,18 @@ pub struct InteractionFlags {
 }
 
 impl InteractionFlags {
+    /// 从「每节点声明」直接构造（`None` = 该节点没写）。
+    ///
+    /// glTF 导入走 [`parse_flags`]；这个构造器是给**非 glTF 来源**（场景 / 预制体里
+    /// 手写的交互声明）和夹具用的——两种来源语义完全一样，消费方（拾取）只看
+    /// [`Self::hoverable`] / [`Self::selectable`] 的结果，不必知道它是从哪解析来的。
+    pub fn from_declarations(hoverable: Vec<Option<bool>>, selectable: Vec<Option<bool>>) -> Self {
+        Self {
+            hoverable,
+            selectable,
+        }
+    }
+
     /// 整份资产是否有节点声明过交互标志。
     ///
     /// 注意判断口径是「有没有人声明」而不是「向量空不空」：`parse_flags`
