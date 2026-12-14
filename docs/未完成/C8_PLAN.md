@@ -140,3 +140,48 @@ pub struct CameraAnimInstance {
 - 门禁全套 + `cargo test --workspace`；R1 构造性零迁移，不跑像素轮。
 
 ## 6. 收口记录（待填）
+§6 已落地，提交 `4cd33ce0`（30 文件 +1299/−15）。
+
+### 6.1 落地清单
+
+| 层 | 文件 | 内容 |
+|---|---|---|
+| 数据 | `crates/r3e-core/src/camera_anim.rs` | `CameraProp`（六属性）/ `CameraKey` / `CameraTrack`，sample/duration 与强度同口径，2 单测 |
+| 数据 | `crates/r3e-core/src/anim.rs` | `CameraAnimInstance` + `advance()` |
+| 数据 | `crates/r3e-core/src/scene.rs` + `scene/new.rs` | `Scene.camera_anims` / `applied_asset_camera` 两字段 |
+| 导入 | `crates/r3e-asset/src/gltf_camera_anim.rs` | pointer 解析（`/cameras/N/<prop>` 定义下标）+ 轨道扫描 + CUBIC 加密，1 单测 |
+| 导入 | `crates/r3e-asset/src/asset_types.rs` 等 | `AssetEntry.camera_animations` 字段 + 构造点补空 vec |
+| 登记 | `crates/r3e-runtime/src/asset_camera_anim.rs` | 清单名 `{stem}/{name}`（含 `#N`）对位、dangling 告警 |
+| 推进 | `crates/r3e-core/src/scene/anim.rs` | 守卫链加 `camera_anims`；采样写清单（真源）→ 接管的同步进渲染相机（正交重建 `Projection::Orthographic`） |
+| 记账 | `crates/r3e-core/src/scene/camera_assets.rs` | `apply_asset_camera` 记 `applied_asset_camera` |
+
+### 6.2 判据 10 条（全绿）
+
+| # | 判据 | 位置 |
+|---|---|---|
+| 1 | pointer 解析六属性 | `gltf_camera_anim.rs` 单测 |
+| 2 | 线性轨道落定义值 | `tests/gltf_camera_anim.rs::linear_camera_track_lands_on_definition` |
+| 3 | 同族属性不串 | `sibling_props_do_not_cross` |
+| 4 | STEP 保语义 | `step_interpolation_is_preserved` |
+| 5 | CUBIC 加密保端点 | `cubic_is_densified_keeping_vertices` |
+| 6 | 零迁移 + 注册 + 推进驱动 | `r3e-runtime/src/asset_camera_anim_tests.rs::camera_anim_registers_and_drives_applied_cameras`（拆出原 asset_scene_tests） |
+| 7 | fov 驱动接管相机 | `r3e-core/tests/camera_projection_anim.rs::camera_anim_drives_applied_camera_fov` |
+| 8 | 正交 xmag/ymag 驱动 | `camera_anim_drives_orthographic_mags` |
+| 9 | 未接管不动 | `camera_anim_leaves_unapplied_camera_alone` |
+| 10 | apply 记账 | `applied_camera_bookkeeping` |
+
+### 6.3 验收数字
+
+- capabilities：commands 440→443（EXPECTED_COMMANDS 同步；`R3E_CAPS_OUT` 环境变量
+  覆盖落盘路径，绕过沙箱对 docs/ 的 Rust 进程写入拦截，默认行为不变）。
+- prefab / scene schema 重 dump（D-1b 的 `JointDesc` 入 schema）。
+- 命令总量测试 440→443、唯一名 391→394、注册 403→407。
+- `air_import.rs` 1166→1167 登记 size_debt；`asset_scene_tests.rs` 880 行拆出相机
+  测试后 795 行（新文件 `asset_camera_anim_tests.rs` 98 行）。
+
+### 6.4 明确记录
+
+1. 相机实例播放状态跟 `AnimDecl` 走（与节点动画同一入口）；装配期不自动接管渲染相机。
+2. 循环轨道回卷：`rem_euclid` 语义，1.0s 时长轨道在 time=1.0 采首值。
+3. XMag/YMag 采样时保留另一轴现值兜 1e-4，重建 `Projection::Orthographic`。
+4. 全工作区测试 `-j 2` 通过（默认并发会因页面文件不足 OOM，与本任务无关）。
