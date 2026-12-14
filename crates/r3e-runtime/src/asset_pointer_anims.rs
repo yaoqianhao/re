@@ -30,4 +30,7 @@ pub(crate) fn register_pointer_anims(
         scene, entry, spec, path_str, mesh_nodes, decl,
     );
     crate::asset_intensity_anim::register_intensity_anims(scene, entry, spec, path_str, decl);
+    // 相机投影轨道（C-8）：相机在装配序里已落地（spawn_asset_cameras 在前），这里
+    // 只按清单名对位登记；驱动落点由推进循环按 applied_asset_camera 决定。
+    crate::asset_camera_anim::register_camera_anims(scene, entry, spec, path_str, decl);
 }

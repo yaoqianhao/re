@@ -12,6 +12,7 @@ pub mod anim_ik;
 pub mod anim_root_motion;
 pub mod blend_space;
 pub mod camera;
+pub mod camera_anim;
 pub mod character;
 pub mod cmd_spec;
 pub mod color_anim;

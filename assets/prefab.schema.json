@@ -1,5 +1,43 @@
 {
   "$defs": {
+    "JointDesc": {
+      "description": "关节描述（D-1b）：类型 + 锁定轴 + 限位。\n\n类型由 KHR_physics_joints 的逐轴 limit 声明映射而来（映射表见\n`r3e-asset::gltf_physics`）：六轴全锁 = `fixed`、单角轴解锁 = `revolute`、\n单线性轴解锁 = `prismatic`、多角轴解锁或无声明 = `spherical`。",
+      "properties": {
+        "connectTo": {
+          "description": "对端刚体所在物件的名字（场景内寻址）。",
+          "type": "string"
+        },
+        "enableCollision": {
+          "description": "被同一关节约束的两物体是否互相碰撞；缺省 `false`。",
+          "type": "boolean"
+        },
+        "kind": {
+          "description": "\"fixed\" | \"revolute\" | \"prismatic\" | \"spherical\"。",
+          "type": "string"
+        },
+        "limit_max": {
+          "description": "限位上界；省略 = 不限。",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "limit_min": {
+          "description": "限位下界（revolute/prismatic：弧度或米）；省略 = 不限。",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "connectTo",
+        "kind"
+      ],
+      "type": "object"
+    },
     "ObjectDesc": {
       "description": "单个物件在场景文件 / 脚本 `spawn` 中的描述。",
       "properties": {
@@ -179,6 +217,17 @@
             "array",
             "null"
           ]
+        },
+        "joint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JointDesc"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "关节（D-1b）：把这个刚体约束到对端刚体上。\n\n写在**子节点**（声明约束的一方）的 `physics` 段里；对端按名字寻址。\n后端不申报 `joints` 能力时该字段无效（装配记 skipped）。"
         },
         "mass": {
           "format": "float",

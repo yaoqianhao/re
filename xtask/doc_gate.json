@@ -153,6 +153,12 @@
       "note": "灯强度动画登记：写 Scene::intensity_anims（受控出口）"
     },
     {
+      "path": "crates/r3e-runtime/src/asset_camera_anim.rs",
+      "needle": "pub(crate) fn register_camera_anims(",
+      "count": 1,
+      "note": "相机投影动画登记（C-8）：写 Scene::camera_anims（受控出口）"
+    },
+    {
       "path": "crates/r3e-runtime/src/asset_pointer_anims.rs",
       "needle": "pub(crate) fn register_pointer_anims(",
       "count": 1,

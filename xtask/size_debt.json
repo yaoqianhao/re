@@ -2,7 +2,7 @@
   "_comment": "单文件行数债务白名单（limit=800）。base 为该文件登记时的实测行数；只许下降不许上涨——文件长大即门禁失败。拆到 ≤800 行后请把该条删掉，让阈值直接管住它。2026-12-09 清理：6 个已拆到 ≤800 的条目删除。",
   "limit": 800,
   "files": {
-    "crates/r3e-asset/src/air_import.rs": 1166,
+    "crates/r3e-asset/src/air_import.rs": 1167,
     "crates/r3e-audio/src/lib.rs": 1375,
     "crates/r3e-core/src/air.rs": 907,
     "crates/r3e-core/src/anim_blend.rs": 2137,

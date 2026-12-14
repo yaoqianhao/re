@@ -337,6 +337,9 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     // 建轨道，运行时再展开成「所有挂了这盏灯的节点」。
     let intensity_animations =
         crate::gltf_intensity_anim::import_intensity_tracks(&document, &buffers);
+    // 相机投影动画（`KHR_animation_pointer` → `cameras/*/…`）：按相机**定义**下标
+    // 建轨道（C-8），运行时按已接管的相机名展开。
+    let camera_animations = crate::gltf_camera_anim::import_camera_tracks(&document, &buffers);
     Ok(AssetEntry {
         id,
         source_path: display,
@@ -353,6 +356,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         uv_animations,
         visibility_animations,
         intensity_animations,
+        camera_animations,
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),

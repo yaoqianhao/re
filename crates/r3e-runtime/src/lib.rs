@@ -21,6 +21,9 @@ mod asset_physics;
 mod asset_physics_tests;
 mod asset_scene;
 // 装配单测单独成文件：`asset_scene.rs` 已逼近 size_debt 阈值，测试不宜再塞回去。
+mod asset_camera_anim;
+#[cfg(test)]
+mod asset_camera_anim_tests;
 mod asset_cameras;
 mod asset_graphs;
 mod asset_intensity_anim;

@@ -45,6 +45,8 @@ impl Scene {
             log::warn!("场景里没有相机 `{name}`");
             return false;
         };
+        // 记账（C-8）：相机投影动画据此判断要不要把采样值同步进渲染相机。
+        self.applied_asset_camera = Some(name.to_string());
         self.camera = Camera {
             position: cam.position,
             target: cam.target,

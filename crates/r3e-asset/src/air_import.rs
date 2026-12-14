@@ -622,6 +622,7 @@ pub fn to_asset_entry(
         uv_animations: Vec::new(),
         visibility_animations: Vec::new(),
         intensity_animations: Vec::new(),
+        camera_animations: Vec::new(),
         soft_chains,
         colliders,
         garment_groups,

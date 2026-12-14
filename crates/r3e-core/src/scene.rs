@@ -373,6 +373,14 @@ pub struct Scene {
     /// 相机节点没有几何，自动套用会改掉所有带相机资产的构图；启用走
     /// [`Scene::apply_asset_camera`]。运行期表，不进场景文件 / state_hash。
     pub asset_cameras: Vec<crate::camera::SceneCamera>,
+    /// 相机投影动画实例表（`KHR_animation_pointer` → `cameras/*/…`，C-8）。
+    /// 推进循环采样后写 `asset_cameras` 清单条目，已接管的那台同步进 `camera`。
+    /// 运行期表，不进场景文件 / state_hash。
+    pub camera_anims: Vec<crate::anim::CameraAnimInstance>,
+    /// 当前正由哪台资产相机接管渲染（`asset_cameras.name`）。
+    /// `None` = 用户手动设过相机或从未接管——动画只写清单，不碰渲染相机。
+    /// 运行期记账，不进场景文件 / state_hash。
+    pub applied_asset_camera: Option<String>,
     /// `KHR_interactivity` 行为图实例表（B8-D2）。
     ///
     /// 每条 = 一份图运行态 + 「glTF 节点下标 → 场景节点」映射；映射只能在装配期建立

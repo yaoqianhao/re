@@ -38,6 +38,7 @@ impl Scene {
             && self.uv_anims.is_empty()
             && self.visibility_anims.is_empty()
             && self.intensity_anims.is_empty()
+            && self.camera_anims.is_empty()
         {
             return;
         }
@@ -313,6 +314,69 @@ impl Scene {
             for (key, intensity) in light_writes {
                 if let Some(l) = self.lights.iter_mut().find(|l| l.key == key) {
                     l.intensity = intensity;
+                }
+            }
+        }
+
+        // 相机投影动画（C-8）：采样 → 写 `asset_cameras` 清单条目；清单相机正被
+        // `applied_asset_camera` 指向时同步进渲染相机。未接管的相机只更新清单
+        // ——与「登记不启用」的零迁移口径一致。
+        if !self.camera_anims.is_empty() {
+            for inst in &mut self.camera_anims {
+                inst.advance(dt);
+                let Some(value) = inst.track.sample(inst.time) else {
+                    continue;
+                };
+                let prop = inst.track.prop;
+                for name in &inst.camera_names {
+                    // 先写清单条目（这份动画在驱动哪台相机的真源）
+                    if let Some(cam) = self.asset_cameras.iter_mut().find(|c| &c.name == name) {
+                        match prop {
+                            crate::camera_anim::CameraProp::YFov => cam.fov_deg = value,
+                            crate::camera_anim::CameraProp::ZNear => cam.znear = value,
+                            crate::camera_anim::CameraProp::ZFar => cam.zfar = value,
+                            crate::camera_anim::CameraProp::Aspect => cam.aspect = Some(value),
+                            crate::camera_anim::CameraProp::XMag => {
+                                // ymag 未被本轨道驱动：保留现值，无现值时兜 1e-4
+                                let y = cam.orthographic.map(|(_, y)| y).unwrap_or(1e-4);
+                                cam.orthographic = Some((value, y));
+                            }
+                            crate::camera_anim::CameraProp::YMag => {
+                                let x = cam.orthographic.map(|(x, _)| x).unwrap_or(1e-4);
+                                cam.orthographic = Some((x, value));
+                            }
+                        }
+                    }
+                    // 再同步渲染相机：只动「正被这台清单相机接管」的那一份
+                    if self.applied_asset_camera.as_deref() == Some(name.as_str()) {
+                        let c = &mut self.camera;
+                        match prop {
+                            crate::camera_anim::CameraProp::YFov => c.fov_deg = value,
+                            crate::camera_anim::CameraProp::ZNear => c.znear = value,
+                            crate::camera_anim::CameraProp::ZFar => c.zfar = value,
+                            crate::camera_anim::CameraProp::Aspect => c.aspect = value,
+                            crate::camera_anim::CameraProp::XMag => {
+                                if let crate::camera::Projection::Orthographic { ymag, .. } =
+                                    &mut c.projection
+                                {
+                                    let xmag = value;
+                                    let ymag = ymag.max(1e-4);
+                                    c.projection =
+                                        crate::camera::Projection::Orthographic { xmag, ymag };
+                                }
+                            }
+                            crate::camera_anim::CameraProp::YMag => {
+                                if let crate::camera::Projection::Orthographic { xmag, .. } =
+                                    &mut c.projection
+                                {
+                                    let ymag = value;
+                                    let xmag = xmag.max(1e-4);
+                                    c.projection =
+                                        crate::camera::Projection::Orthographic { xmag, ymag };
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

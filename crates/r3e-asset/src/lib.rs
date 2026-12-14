@@ -31,6 +31,7 @@ pub mod air_import;
 pub(crate) mod air_textures;
 pub mod extensions;
 pub(crate) mod gltf_axes;
+pub(crate) mod gltf_camera_anim;
 pub(crate) mod gltf_cameras;
 pub(crate) mod gltf_color_anim;
 pub(crate) mod gltf_data_uri;
@@ -469,6 +470,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         uv_animations: Vec::new(),
         visibility_animations: Vec::new(),
         intensity_animations: Vec::new(),
+        camera_animations: Vec::new(),
         soft_chains: Vec::new(),
         colliders: Vec::new(),
         garment_groups: Vec::new(),

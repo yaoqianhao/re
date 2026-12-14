@@ -568,6 +568,10 @@ pub struct AssetEntry {
     /// 一条轨道驱动**一个灯定义**（`light_index`，不是节点下标）：所有引用该定义的
     /// 节点上的灯一起变。为空表示资产没有强度动画。
     pub intensity_animations: Vec<r3e_core::intensity_anim::IntensityTrack>,
+    /// `KHR_animation_pointer` → `cameras/N/<prop>` 的相机投影参数轨道（C-8）。
+    /// 一条轨道驱动**一个相机定义**的一个投影标量（`camera_index` = `cameras[]`
+    /// 定义下标）。为空表示资产没有相机动画。
+    pub camera_animations: Vec<r3e_core::camera_anim::CameraTrack>,
     /// AIR v2：morph 权重动画（与节点 TRS 分开）。
     pub morph_animations: Vec<r3e_core::MorphClip>,
     /// AIR v2：软链（发束 / 裙摆 / 衣摆）。
