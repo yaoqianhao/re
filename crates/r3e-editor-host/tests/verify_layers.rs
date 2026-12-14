@@ -12,19 +12,17 @@ use r3e_core::{ObjectDesc, PhysicsDesc, Scene, SpawnDecl, TerrainPatch};
 use r3e_doc::Category;
 use r3e_editor_host::{Layer, VerifyReport};
 use r3e_nav::Nav;
-use r3e_physics::{BuiltinBackend, Physics};
+use r3e_physics::{Physics, PhysicsKind};
 
 // ------------------------------------------------------------------ 夹具
 
 /// 一份「物理开着、后端申报 shape_cast / overlap」的世界。
 ///
-/// 用内置后端而不是 rapier：内置后端的查询是解析法真实可查（`BackendCaps::BASIC`），
-/// 且零外部依赖，跑测试不用等 20 秒链接。
+/// 只剩 rapier 一个真后端（内置后端已移除），本夹具就按它来建；
+/// 断言一律走公开查询面，不依赖具体后端的能力位细节。
 fn physics_on() -> Physics {
-    Physics::with_backend(Box::new(BuiltinBackend::new(
-        Vec3::new(0.0, -9.81, 0.0),
-        0.0,
-    )))
+    Physics::with_kind(PhysicsKind::Rapier, Vec3::new(0.0, -9.81, 0.0), 0.0)
+        .expect("rapier 后端应可用")
 }
 
 fn phys(collider: &str, half: [f32; 3]) -> PhysicsDesc {
@@ -210,10 +208,8 @@ fn unbaked_nav_is_unchecked_not_passed() {
 
 /// 开着物理的桩：悬空判定的前置条件，导航测试只关心导航结论。
 fn value_physics() -> Physics {
-    Physics::with_backend(Box::new(BuiltinBackend::new(
-        Vec3::new(0.0, -9.81, 0.0),
-        0.0,
-    )))
+    Physics::with_kind(PhysicsKind::Rapier, Vec3::new(0.0, -9.81, 0.0), 0.0)
+        .expect("rapier 后端应可用")
 }
 
 #[test]
@@ -462,21 +458,29 @@ fn nav_from_another_backend_is_mismatch() {
     spawn_at(&mut scene, "start", [2.5, 0.0, 2.5]);
     scene.update_world_transforms();
 
-    let mut nav = Nav::bake_scene(&scene).expect("场景应可烘焙");
+    let physics = value_physics();
+    let current = physics.backend_name();
     // 贴一个和校验后端不同的名字：这份网格出自另一套采样实现。
-    nav.attach_backend("rapier");
+    // 不作 hardcode——只剩一个真后端（rapier）时，写死「rapier 对立面」会随选装变化失效。
+    let other = if current == "rapier" {
+        "null"
+    } else {
+        "rapier"
+    };
+    let mut nav = Nav::bake_scene(&scene).expect("场景应可烘焙");
+    nav.attach_backend(other);
 
-    let report = VerifyReport::collect(&scene, &value_physics(), Some(&nav));
+    let report = VerifyReport::collect(&scene, &physics, Some(&nav));
     assert!(
         has_code(&report, "nav.backend.mismatch"),
-        "烘焙后端与校验后端不同时必须报产物不可信"
+        "烘焙后端与校验后端不同时必须报产物不可信（{other} vs {current}）"
     );
     let issue = find(&report, "nav.backend.mismatch").expect("应报后端不一致");
-    assert!(issue.msg.contains("rapier"), "文案要点名烘焙后端");
-    assert!(issue.msg.contains("builtin"), "文案要点名校验后端");
+    assert!(issue.msg.contains(other), "文案要点名烘焙后端");
+    assert!(issue.msg.contains(current), "文案要点名校验后端");
 
     // 同一后端重贴一遍就不该再报——判据是名字是否相等，不是「有没有贴过名字」。
-    nav.attach_backend("builtin");
+    nav.attach_backend(current);
     let same = VerifyReport::collect(&scene, &value_physics(), Some(&nav));
     assert!(
         !has_code(&same, "nav.backend.mismatch"),

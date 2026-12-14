@@ -14,7 +14,7 @@
 use glam::Vec3;
 use r3e_core::procedural::{cube, ProceduralProvider};
 use r3e_core::{Aabb, MeshData, MeshProvider, MeshRef, ObjectDesc, PhysicsDesc, Scene, Vertex};
-use r3e_physics::{BindReport, BuiltinBackend, NullBackend, Physics, Ray};
+use r3e_physics::{BindReport, NullBackend, Physics, PhysicsKind, Ray};
 
 fn dynamic() -> PhysicsDesc {
     PhysicsDesc {
@@ -30,10 +30,8 @@ fn dynamic() -> PhysicsDesc {
 
 fn builtin_physics() -> Physics {
     // 地面放到 -100：本文件只关心装配，不关心落地。
-    Physics::with_backend(Box::new(BuiltinBackend::new(
-        Vec3::new(0.0, -9.81, 0.0),
-        -100.0,
-    )))
+    Physics::with_kind(PhysicsKind::Rapier, Vec3::new(0.0, -9.81, 0.0), -100.0)
+        .expect("rapier 后端应可用")
 }
 
 /// 「装配 → 写回」的完整一步：照运行时的做法，把报告里的句柄表落到 `Node::body`。

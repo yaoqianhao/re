@@ -39,7 +39,7 @@ const SMOKE_SCENE: &str = r#"{
     "name": "smoke",
     "camera": { "position": [0, 2, 6], "target": [0, 1, 0], "fov": 60 },
     "light": { "direction": [-0.4, -1, -0.3], "intensity": 1.2 },
-    "physics": { "enabled": true, "backend": "builtin", "gravity": [0, -9.81, 0], "ground": 0 },
+    "physics": { "enabled": true, "backend": "rapier", "gravity": [0, -9.81, 0], "ground": 0 },
     "objects": [
         { "name": "floor", "mesh": "builtin:plane", "scale": [8, 1, 8], "physics": { "body": "static" } },
         { "name": "crate", "mesh": "builtin:cube", "position": [0, 3, 0], "physics": { "body": "dynamic", "mass": 1 } },
@@ -201,8 +201,8 @@ fn check_tools(harness: &mut Harness) -> Check {
     if info["engine"]["name"] != json!("rust3d-engine") {
         return Err("engine_info 缺 engine.name".to_string());
     }
-    if info["physics"]["backends"].as_array().map(Vec::len) != Some(3) {
-        return Err("engine_info 应当列出 null / builtin / rapier 三个后端".to_string());
+    if info["physics"]["backends"].as_array().map(Vec::len) != Some(2) {
+        return Err("engine_info 应当列出 null / rapier 两个后端".to_string());
     }
     // 插件不链物理 crate，后端**可用性**只有引擎知道：自述里不许出现断言。
     for backend in info["physics"]["backends"]

@@ -90,11 +90,6 @@ fn walk_does_not_sink_rapier() {
     walk_does_not_sink(PhysicsKind::Rapier);
 }
 
-#[test]
-fn walk_does_not_sink_builtin() {
-    walk_does_not_sink(PhysicsKind::Builtin);
-}
-
 // ---------------------------------------------------------------- ② 不掉离地面
 
 fn never_leaves_ground(kind: PhysicsKind) {
@@ -115,11 +110,6 @@ fn never_leaves_ground(kind: PhysicsKind) {
 #[test]
 fn never_leaves_ground_rapier() {
     never_leaves_ground(PhysicsKind::Rapier);
-}
-
-#[test]
-fn never_leaves_ground_builtin() {
-    never_leaves_ground(PhysicsKind::Builtin);
 }
 
 // ---------------------------------------------------------------- ③ 吸附距离内贴地
@@ -146,11 +136,6 @@ fn snaps_within_distance(kind: PhysicsKind) {
 #[test]
 fn snaps_within_distance_rapier() {
     snaps_within_distance(PhysicsKind::Rapier);
-}
-
-#[test]
-fn snaps_within_distance_builtin() {
-    snaps_within_distance(PhysicsKind::Builtin);
 }
 
 // ---------------------------------------------------------------- ④ 吸附距离外不硬拉
@@ -181,11 +166,6 @@ fn beyond_snap_keeps_falling_rapier() {
     beyond_snap_keeps_falling(PhysicsKind::Rapier);
 }
 
-#[test]
-fn beyond_snap_keeps_falling_builtin() {
-    beyond_snap_keeps_falling(PhysicsKind::Builtin);
-}
-
 // ---------------------------------------------------------------- ⑤ 无输入原地不动
 
 fn idle_keeps_position(kind: PhysicsKind) {
@@ -211,11 +191,6 @@ fn idle_keeps_position_rapier() {
     idle_keeps_position(PhysicsKind::Rapier);
 }
 
-#[test]
-fn idle_keeps_position_builtin() {
-    idle_keeps_position(PhysicsKind::Builtin);
-}
-
 // ---------------------------------------------------------------- ⑥ 低帧率下仍贴地
 
 fn low_fps_stays_grounded(kind: PhysicsKind) {
@@ -239,11 +214,6 @@ fn low_fps_stays_grounded(kind: PhysicsKind) {
 #[test]
 fn low_fps_stays_grounded_rapier() {
     low_fps_stays_grounded(PhysicsKind::Rapier);
-}
-
-#[test]
-fn low_fps_stays_grounded_builtin() {
-    low_fps_stays_grounded(PhysicsKind::Builtin);
 }
 
 // ---------------------------------------------------------------- ⑦ 斜向行走 Y 不变
@@ -276,11 +246,6 @@ fn diagonal_keeps_height_rapier() {
     diagonal_keeps_height(PhysicsKind::Rapier);
 }
 
-#[test]
-fn diagonal_keeps_height_builtin() {
-    diagonal_keeps_height(PhysicsKind::Builtin);
-}
-
 // ---------------------------------------------------------------- ⑧ dt = 0 幂等
 
 fn zero_dt_is_idempotent(kind: PhysicsKind) {
@@ -308,11 +273,6 @@ fn zero_dt_is_idempotent_rapier() {
     zero_dt_is_idempotent(PhysicsKind::Rapier);
 }
 
-#[test]
-fn zero_dt_is_idempotent_builtin() {
-    zero_dt_is_idempotent(PhysicsKind::Builtin);
-}
-
 // ---------------------------------------------------------------- ⑨ 巨大 dt 不穿透
 
 fn huge_dt_does_not_tunnel(kind: PhysicsKind) {
@@ -334,11 +294,6 @@ fn huge_dt_does_not_tunnel(kind: PhysicsKind) {
 #[test]
 fn huge_dt_does_not_tunnel_rapier() {
     huge_dt_does_not_tunnel(PhysicsKind::Rapier);
-}
-
-#[test]
-fn huge_dt_does_not_tunnel_builtin() {
-    huge_dt_does_not_tunnel(PhysicsKind::Builtin);
 }
 
 // ---------------------------------------------------------------- ⑩ 被墙挡住时仍着地
@@ -373,9 +328,4 @@ fn blocked_still_grounded(kind: PhysicsKind) {
 #[test]
 fn blocked_still_grounded_rapier() {
     blocked_still_grounded(PhysicsKind::Rapier);
-}
-
-#[test]
-fn blocked_still_grounded_builtin() {
-    blocked_still_grounded(PhysicsKind::Builtin);
 }

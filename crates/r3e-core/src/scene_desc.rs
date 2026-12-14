@@ -97,13 +97,18 @@ pub struct PhysicsDesc {
 /// 场景级物理配置：对应场景 JSON 顶层 `physics` 字段。
 ///
 /// 所有字段都是可选的，缺省值由 `r3e_physics::PhysicsConfig` 决定：
-/// 默认 enabled=false（物理关闭）、backend="builtin"、重力 -9.81、地面 y=0。
+/// 默认 enabled=false（物理关闭）、backend 由构建决定（有 rapier 就是 "rapier"，否则 "null"）、
+/// 重力 -9.81、地面 y=0。
+///
+/// `"builtin"` 已移除：旧场景写它会在加载时告警并改用 `"rapier"`（见
+/// `PhysicsConfig::from_scene`），不会静默沿用旧近似实现。
 #[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct PhysicsSceneDesc {
     /// 是否启用物理模拟。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
-    /// "builtin"（内置最简物理）| "null"（空转，只登记刚体）| "rapier"（需构建时启用）
+    /// "null"（空转，只登记刚体）| "rapier"（真物理，需构建时启用）。
+    /// 已移除的 "builtin" 会被加载期告警并映射到 "rapier"。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
     /// 重力加速度向量，缺省 [0.0, -9.81, 0.0]。

@@ -43,7 +43,7 @@ pub const TERRAIN_NODE: u64 = u64::MAX;
 
 /// 一块规则网格高度场。
 ///
-/// 只装数据与采样，不装任何后端句柄：`BuiltinBackend` 直接用它做解析查询，
+/// 只装数据与采样，不装任何后端句柄：各后端直接用它做解析查询，
 /// `RapierBackend` 拿它建一块 `HeightField3d` 静态碰撞体，两者读的是同一份数组。
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeightField {

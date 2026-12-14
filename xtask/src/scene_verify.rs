@@ -15,8 +15,9 @@
 //!    按 S4-E 的口径是 `warn` 级：必须报出、但不拦 `passed`，所以 `floating_bad` 的期望是
 //!    「报出悬空 + `passed = true`」，而不是想当然地写成红。
 //!
-//! 物理后端用内置 [`BuiltinBackend`] 而不是 rapier：它的 `shape_cast` / `overlap` 是
-//! 解析法真实可查，且零外部依赖——门禁跑在每次 `verify` 里，不能为此多等链接时间。
+//! 物理后端用具编译了 Rapier 的门面：`shape_cast` / `overlap` 都由真窄相回答。
+//! 唯一的近似后端已移除——早先为省链接时间选它的理由，换来的是「同一场景换后端
+//! 结论不同」，在内容门禁上不可接受。
 
 use std::fs;
 use std::path::Path;
@@ -24,7 +25,7 @@ use std::path::Path;
 use r3e_core::Vec3;
 use r3e_editor_host::{Layer, VerifyReport};
 use r3e_nav::Nav;
-use r3e_physics::{BuiltinBackend, Physics};
+use r3e_physics::{Physics, PhysicsKind};
 
 use crate::read_json;
 
@@ -118,7 +119,7 @@ fn check_case(dir: &Path, case: &serde_json::Value, file: &str) -> Vec<String> {
     // 口径 1：门禁条件下不许有「没检查」——除非夹具显式声明该层「本来就检查不了」。
     //
     // `allow_unchecked` 只收层名，不收敛原因：夹具里刻意放了旋转几何（15° 斜坡）时，
-    // `BuiltinBackend` 的轴对齐解析式确实给不出结论，这是**预期**而不是门禁退化。
+    // 夹具刻意放了旋转几何时，静态层的近似结论确实给不出，这是**预期**而不是门禁退化。
     // 风险由两点钉住：① 必须写在该 case 的 `why` 里，评审看得见；② 只放行点名的层，
     // 其余层漏检照样红。不加这一条，唯一出路是把夹具改成「没有旋转」，那等于为了
     // 门禁好看而删掉要测的几何。
@@ -179,10 +180,8 @@ fn codes(report: &VerifyReport) -> Vec<&'static str> {
 ///
 /// `ground = 0.0`：地面高度是场景级真值，与夹具里地形的高度一致。
 fn physics() -> Physics {
-    Physics::with_backend(Box::new(BuiltinBackend::new(
-        Vec3::new(0.0, -9.81, 0.0),
-        0.0,
-    )))
+    Physics::with_kind(PhysicsKind::Rapier, Vec3::new(0.0, -9.81, 0.0), 0.0)
+        .expect("rapier 后端应可用")
 }
 
 /// 报错文案里指代夹具目录的名字（避免与 `DIR` 常量重复拼接）。

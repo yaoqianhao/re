@@ -1,8 +1,14 @@
 ﻿# r3e 物理系统
 
-> 状态：**已接入两个后端**。内置最简后端（重力 / 地面碰撞 / 弹性 / 摩擦 / 休眠，零依赖）+
-> Rapier3D 后端（物件互撞、堆叠、旋转、碰撞事件，由 `--features rapier` 隔离）。
-> 默认**关闭**、默认后端仍是 `builtin`；后端可运行时切换，`PhysicsBackend` 契约对上层零变化。
+> 状态：**只有一个真后端 Rapier3D**（物件互撞、堆叠、旋转、碰撞事件、CCD），另有一个
+> `null` 空转后端（只登记句柄、不模拟）。物理默认**关闭**，开闸后默认后端是 `rapier`
+> （构建时没编 rapier 则退到 `null`，即「开着但什么都不动」的诚实降级）。
+>
+> **`builtin` 已移除（2026-12-14）**。它曾是零依赖的解析近似（AABB + 地面平面），
+> 与真物理给出不同结论——同一场景换个后端就不是同一个答案，而它占一个槽位就得在
+> 能力申报、内容验证器、每个夹具里多维护一套口径。旧场景文件里写 `backend: "builtin"`
+> 会在加载期告警并映射到 `rapier`（不静默沿用近似实现）；脚本/CLI 显式写它则直接报
+> 「已移除，请改用 rapier」。本文中 `builtin` 一列均为**历史对照**，不再是现役后端。
 
 ---
 
@@ -52,7 +58,7 @@ cargo run --features rapier -- assets/scene_physics.json scripts/physics_demo.rh
 
 几条关键语义：
 
-- **开启但没指定后端** → 自动升级到 `builtin`。不会出现「开关开了、后端还是 null、什么都不动」的困惑。
+- **开启但没指定后端** → 自动升级到 `rapier`（没编 rapier 的构建退到 `null`）。不会出现「开关开了、后端还是 null、什么都不动」的困惑。
 - **关闭时**：`step` 直接返回、`attach_body` 返回 `false`、`body_count()` 恒为 `0`，物件完全由脚本驱动。
 - **命令行粘性**：`--physics on` 之后即使脚本热重载（重放场景 JSON，其中写的是 `enabled:false`），物理仍保持开启。
 - **脚本改动是易失的**：脚本里 `physics_set_enabled(false)` 后热重载，物理状态回到场景文件声明的值。
@@ -63,7 +69,7 @@ cargo run --features rapier -- assets/scene_physics.json scripts/physics_demo.rh
 {
   "physics": {
     "enabled": true,
-    "backend": "builtin",
+    "backend": "rapier",
     "gravity": [0, -9.81, 0],
     "ground": 0.0,
     "ccd": true
@@ -115,7 +121,14 @@ cargo run --features rapier -- assets/scene_physics.json scripts/physics_demo.rh
 
 ---
 
-## 5. 内置后端的物理规则
+## 5. 内置后端的物理规则（**已移除，本节为历史记录**）
+
+> `BuiltinBackend` 已于 2026-12 删除，现行构建只有 `rapier`（真后端）与 `null`（空转）。
+> 本节保留，是因为「为什么删」需要让人看见它当年到底做了什么：它只解「刚体 vs 无限地面平面」，
+> 物件之间不碰撞、不旋转、无 CCD —— 与 Rapier 共存时，同一份场景在两套后端下给出两个答案，
+> 而契约（`PhysicsBackend` + `BackendCaps`）本来就不要求有第二套语义。删掉它，`rapier` 成为唯一
+> 真后端，判定口径才收敛成一条。旧场景文件里的 `backend: "builtin"` 仍能读入并映射到 `rapier`
+> （加载期 warn），RPC / 脚本 / 插件侧一律拒绝并提示改名。
 
 `BuiltinBackend` 是纯 Rust 自实现（零外部依赖）。每帧先按 1/60 秒切子步（总时长 clamp 到 0.1s、最多 6 步），
 每个子步对动态刚体做一次半隐式欧拉积分：
@@ -168,11 +181,11 @@ else:
 | --- | --- | --- |
 | `physics_enabled()` | bool | 当前开关状态 |
 | `physics_set_enabled(on)` | bool | 返回**操作后的**开关状态 |
-| `physics_backend()` | string | `null` / `builtin` / `rapier` |
+| `physics_backend()` | string | `null` / `rapier`（`builtin` 已移除，写它会返回 false 并提示改用 rapier） |
 | `physics_set_backend(name)` | bool | 运行时切后端，会**清空已有刚体**；`rapier` 未编译时返回 false |
 | `physics_capabilities()` | string | 当前后端能力位，逗号分隔（见 7.3） |
 | `physics_has_capability(name)` | bool | 单个能力位查询，脚本据此分支而非硬编码后端名 |
-| `physics_set_ccd(on)` | bool | 设置**缺省** CCD 并批量应用到现存刚体；返回后端是否支持（`builtin` 返回 false 并打印「未支持」） |
+| `physics_set_ccd(on)` | bool | 设置**缺省** CCD 并批量应用到现存刚体；返回后端是否支持（`null` 返回 false 并打印「未支持」） |
 | `physics_ccd_default()` | bool | 当前缺省 CCD 开关（新建刚体继承该值） |
 | `physics_take_events()` | array | 取走本帧碰撞事件（每条形如 `started:2-3`），无 events 能力时恒为空数组 |
 | `physics_raycast(ox,oy,oz, dx,dy,dz, max_dist)` | array | 射线查询，命中返回 `[node, 距离, x, y, z]`，未命中返回空数组（见 7.4） |
@@ -237,17 +250,20 @@ rapier = ["dep:rapier3d"]
 rapier = ["r3e-physics/rapier"]
 ```
 
-| 构建方式 | `builtin` | `rapier` | 说明 |
+| 构建方式 | `null` | `rapier` | 说明 |
 | --- | --- | --- | --- |
-| `cargo run` | 可用 | **不可用**（`set_kind(Rapier)` 报错，`set_backend("rapier")` 返回 false） | 默认构建，二进制不带物理引擎 |
-| `cargo run --features rapier` | 可用 | 可用 | 两后端同在一个二进制里，可运行时互切 |
+| `cargo run` | 可用 | **不可用**（`set_kind(Rapier)` 报错，`set_backend("rapier")` 返回 false） | `--no-default-features` 构建，二进制不带物理引擎 |
+| `cargo run --features rapier` | 可用 | 可用 | 默认构建即如此，可运行时互切 |
 
-「未编译就明确报错、不静默降级」是刻意行为：`PhysicsKind::available_names()` 会按当前构建返回 `builtin / null` 或 `builtin / null / rapier`，
-命令行帮助、未知后端提示、脚本报错都用它，避免用户以为切了后端其实没切。
+「未编译就明确报错、不静默降级」是刻意行为：`PhysicsKind::available_names()` 会按当前构建返回 `null`
+或 `null / rapier`，命令行帮助、未知后端提示、脚本报错都用它，避免用户以为切了后端其实没切。
 
-### 7.2 与内置后端的行为差异
+### 7.2 Rapier 后端行为
 
-| 行为 | `builtin` | `rapier` |
+`builtin` 已移除，下表左半是历史对照（保留是为了让读旧文档/旧日志的人能对上），
+现役只有右半边：
+
+| 行为 | `builtin`（已移除） | `rapier`（现役） |
 | --- | --- | --- |
 | 刚体 vs 地面 | 有（无限平面） | 有（`halfspace`，随 `ground` 平移） |
 | 刚体 vs 刚体 | **无** | 有，可堆叠、可互相推挤 |
@@ -270,20 +286,21 @@ rapier = ["r3e-physics/rapier"]
 
 `PhysicsBackend::capabilities()` 用 7 个布尔位申报真实能力，**这是脚本做兼容分支的唯一正确姿势**：
 
-| 位 / 脚本名 | builtin | rapier |
-| --- | --- | --- |
-| `body_body`（`body_body_contacts`） | false | true |
-| `rotation`（`rotational_dynamics`） | false | true |
-| `joints` | false | **false** |
-| `ccd` | false | **true** |
-| `events`（`collision_events`） | false | true |
-| `raycast` | true | true |
-| `overlap` | true | true |
-| `shape_cast` | true | true |
+| 位 / 脚本名 | null | rapier | builtin（已移除，历史对照） |
+| --- | --- | --- | --- |
+| `body_body`（`body_body_contacts`） | false | true | false |
+| `rotation`（`rotational_dynamics`） | false | true | false |
+| `joints` | false | **false** | false |
+| `ccd` | false | **true** | false |
+| `events`（`collision_events`） | false | true | false |
+| `raycast` | false | true | true |
+| `overlap` | false | true | true |
+| `shape_cast` | false | true | true |
 
-`raycast` / `overlap` / `shape_cast` 是查询层能力：builtin 用解析法查 AABB（`shape_cast` 靠
-Minkowski 展开 + slab），rapier 走 parry 的 `cast_ray_and_get_normal` / `intersection_test` /
-`cast_shapes`，两侧都真能查出结果，因此都如实报 `true`。
+`raycast` / `overlap` / `shape_cast` 是查询层能力：rapier 走 parry 的
+`cast_ray_and_get_normal` / `intersection_test` / `cast_shapes`，真能查出结果，因此如实报 `true`。
+`null` 一位都不申报（它不模拟、不查询）。历史上 `builtin` 用解析法查 AABB 也报过这三位，
+那条实现已移除——它对旋转体给不出正确结论，报 `true` 反而让上游以为结果可信。
 
 申报口径：**能力位只报门面真能用到的能力**（`BackendCaps::EXPOSED` = `CONTACT_CCD`）。
 Rapier 底层确实还有 `impulse_joints` / `multibody_joints`，但 `PhysicsBackend` 契约里没有建关节的方法，
@@ -315,15 +332,15 @@ Rapier 底层确实还有 `impulse_joints` / `multibody_joints`，但 `PhysicsBa
 `CastShape` 是查询形状（不是刚体形状）：`CastShape::Sphere { radius }` / `CastShape::Box { half }`，
 未来加胶囊/圆柱只扩这个枚举，不动 trait。
 
-两个后端的实现差异：
+现役实现只有 rapier（`builtin` 列是历史对照）：
 
-| | builtin | rapier |
+| | rapier | builtin（已移除） |
 | --- | --- | --- |
-| 射线 | 刚体世界 AABB 做 slab 测试，取最近 | parry `cast_ray_and_get_normal` 逐碰撞体窄相，取最近 |
-| 覆盖形状 | 精确（builtin 不旋转，AABB 即包围体；球按半径立方体近似） | 精确（球 / 盒 / 胶囊 / 圆柱真实窄相） |
-| 球重叠 | 球心到 AABB 最近距离 ≤ 半径 | parry `intersection_test`（Ball vs 碰撞体） |
-| 扫掠 | Minkowski 展开：把目标 AABB 各轴外扩查询形状半尺寸后复用 slab，取 `t_enter` | parry `cast_shapes`，`vel = dir × max_distance`、`max_toi = 1`，`time_of_impact` 再折回世界距离 |
-| 地面 | 不参与（地面不是刚体） | 不参与（半空间不在 `records` 里） |
+| 射线 | parry `cast_ray_and_get_normal` 逐碰撞体窄相，取最近 | 刚体世界 AABB 做 slab 测试，取最近 |
+| 覆盖形状 | 精确（球 / 盒 / 胶囊 / 圆柱真实窄相） | 近似（AABB 即包围体；球按半径立方体） |
+| 球重叠 | parry `intersection_test`（Ball vs 碰撞体） | 球心到 AABB 最近距离 ≤ 半径 |
+| 扫掠 | parry `cast_shapes`，`vel = dir × max_distance`、`max_toi = 1`，`time_of_impact` 再折回世界距离 | Minkowski 展开复用 slab，取 `t_enter` |
+| 地面 | 不参与（半空间不在 `records` 里） | 不参与 |
 
 约定：
 
@@ -332,16 +349,16 @@ Rapier 底层确实还有 `impulse_joints` / `multibody_joints`，但 `PhysicsBa
 - 射线起点在物体内部时 `distance = 0`、法线取 `-dir`（与常见引擎口径一致）；
 - **扫掠起点已经重叠**时同样 `distance = 0`、`started_inside = true`、法线 `-dir`。
   Rapier 的穿透法线是「最小平移方向」，与推进方向无关（球心正对盒心时甚至可能朝上），
-  门面统一改写成 `-dir`，保证两后端只认一条规则；
+  门面统一改写成 `-dir`，保证调用方只认一条规则；
 - 扫掠的 `distance` / `max_distance` 都是**沿推进方向的世界距离**（不是时间比例），
   脚本拿它和实际米数比较即可；方向由 `dir` 自动归一化，零向量直接返回未命中；
-- builtin 的球扫掠用**立方膨胀**近似：沿盒面推进与 Rapier 完全一致，只在对角线方向略保守
-  （提前一点点命中），属内置后端的已知口径；
+- 球扫掠由 parry `cast_shapes` 精确求解，没有「立方膨胀近似」那层历史口径；
 - 查不到返回 `None` / 空数组，不返回哨兵节点；
 - 暂不支持过滤（layers / mask / 排除自身），需要在脚本里拿 `node` 二筛。
 - **位姿一致性**：`attach_body` 会先 `update_world_transforms()` 再取 `world_position()`。脚本里
   「`create_node` → `attach_body`」连写时节点世界矩阵还没刷新，少了这一步刚体会停在原点
-  （踩坑：builtin 查询按节点世界位姿算 AABB，rapier 按刚体位姿，一旦刚体落错位置，两后端命中结果会不一致）。
+  （踩坑历史：解析后端按节点世界位姿算 AABB、rapier 按刚体位姿，曾出现「刚体落错位置时两后端命中不一致」；
+  该后端已移除，现在只有一条位姿来源）。
 
 脚本示例见 `scripts/query_demo.rhai`：
 
@@ -365,7 +382,7 @@ if physics_has_capability("shape_cast") {
 
 ### 7.5 运行时切换
 
-`physics_set_backend("builtin")` / `("rapier")` / `("null")`，语义与 `set_kind` 一致：
+`physics_set_backend("rapier")` / `("null")`，语义与 `set_kind` 一致（`("builtin")` 会返回 false 并提示改用 rapier）：
 
 1. 清空**全部**刚体并 bump `generation`；
 2. `app` 在下一代重新把「场景声明了 physics 的物件」绑成刚体；
@@ -457,6 +474,9 @@ Rapier 专属的堆叠 + 碰撞事件用例单独用 `#[cfg(feature = "rapier")]
 
 ## 10. 已实测行为
 
+> 下表含 `builtin` 的行是**历史记录**（该后端已移除）。现役可复现的是 `rapier` / `null` 两行；
+> 保留旧数字是为了让读过旧版文档的人能对上「当时为什么这么写」，不是当前的验收依据。
+
 | 场景 | 观测 |
 | --- | --- |
 | `assets/scene_physics.json`，默认配置 | 场景 `enabled:true` → 日志「物理: 启用 / 后端 builtin」，绑定 5 个场景刚体 |
@@ -489,13 +509,17 @@ Rapier 专属的堆叠 + 碰撞事件用例单独用 `#[cfg(feature = "rapier")]
 
 按后端分列，都属于「该后端的定位」，不是待修 bug：
 
-**`builtin`（刻意保持 ~400 行可读）**
+**`builtin`（已移除，以下为它当年的定位记录）**
+
+它被移除的**理由**正是下面这几条被当成「定位」而不是 bug：
 
 - 物件互不碰撞，所以「一堆球掉进箱子」只会全部穿到地面。
-- 无旋转，盒子落地不会侧翻，斜坡上不会滚动。
-- 高速度（>~50 m/s）可能单帧穿过地面（无 CCD，能力位如实 `false`）；需要防穿透请切 `rapier` 后端。
-- 扫掠查询只有球 / 盒两种形状，且球按立方 Minkowski 膨胀近似：沿盒面对齐方向与 Rapier 一致，
-  斜向略保守（提前一点命中）。
+- 无旋转，盒子落地不会侧翻，斜坡上不会滚动——于是斜坡判据只能靠解析世界另算一套口径。
+- 高速度（>~50 m/s）可能单帧穿过地面（无 CCD，能力位如实 `false`）。
+- 扫掠查询只有球 / 盒两种形状，且球按立方 Minkowski 膨胀近似。
+
+同一个场景换个后端就换一套物理结论，这在内容验证器和可玩性回归上是不可接受的：
+门禁与回归都在问「这个物件到底会不会掉下去」，而答案取决于后端，等于没有答案。
 
 **`rapier`**
 

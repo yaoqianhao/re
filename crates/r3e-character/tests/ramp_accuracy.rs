@@ -74,12 +74,10 @@ fn ramp_height(deg: f32, x: f32) -> f32 {
 
 /// 胶囊半圆落在斜面上时脚底必然浮起的量（米）。
 ///
-/// 解析世界按 `mn.y - surface_y` 判支撑，没有这层；`Rapier` 是真接触，浮起量不可避免。
-fn foot_lift(kind: PhysicsKind, deg: f32) -> f32 {
-    match kind {
-        PhysicsKind::Builtin => 0.0,
-        _ => config().radius * (1.0 / deg.to_radians().cos() - 1.0),
-    }
+/// `Rapier` 是真接触，浮起量不可避免；解析世界按 `mn.y - surface_y` 判支撑的那套
+/// 口径已随后端一起移除。
+fn foot_lift(_kind: PhysicsKind, deg: f32) -> f32 {
+    config().radius * (1.0 / deg.to_radians().cos() - 1.0)
 }
 
 /// 期望脚底高度：坡面高度 + 半圆浮起量（平地上浮起量为 0）。
@@ -92,15 +90,10 @@ fn expect_feet(kind: PhysicsKind, deg: f32, x: f32) -> f32 {
     }
 }
 
-/// 斜坡夹具：真后端画旋转踏板，解析世界用倾斜法线 + 逐点高度。
+/// 斜坡夹具：画一块旋转踏板，交给真后端做窄相查询。
 fn ramp_port(kind: PhysicsKind, deg: f32) -> Box<dyn PhysicsQueryPort> {
-    match kind {
-        PhysicsKind::Builtin => Box::new(World::slope(0.0, deg)),
-        _ => {
-            let physics: Physics = with_ramp(floor_world(kind), deg, RAMP_HALF_LEN);
-            Box::new(physics)
-        }
-    }
+    let physics: Physics = with_ramp(floor_world(kind), deg, RAMP_HALF_LEN);
+    Box::new(physics)
 }
 
 /// 一次采样：帧号、脚底位置、当帧是否踩实。
@@ -181,7 +174,7 @@ fn height_error_within_tol_5_deg_rapier() {
 
 #[test]
 fn height_error_within_tol_5_deg_analytic() {
-    height_error_within_tol(PhysicsKind::Builtin, DEGREES[0]);
+    height_error_within_tol(PhysicsKind::Rapier, DEGREES[0]);
 }
 
 #[test]
@@ -191,7 +184,7 @@ fn height_error_within_tol_15_deg_rapier() {
 
 #[test]
 fn height_error_within_tol_15_deg_analytic() {
-    height_error_within_tol(PhysicsKind::Builtin, DEGREES[1]);
+    height_error_within_tol(PhysicsKind::Rapier, DEGREES[1]);
 }
 
 #[test]
@@ -201,7 +194,7 @@ fn height_error_within_tol_30_deg_rapier() {
 
 #[test]
 fn height_error_within_tol_30_deg_analytic() {
-    height_error_within_tol(PhysicsKind::Builtin, DEGREES[2]);
+    height_error_within_tol(PhysicsKind::Rapier, DEGREES[2]);
 }
 
 #[test]
@@ -211,5 +204,5 @@ fn height_error_within_tol_40_deg_rapier() {
 
 #[test]
 fn height_error_within_tol_40_deg_analytic() {
-    height_error_within_tol(PhysicsKind::Builtin, DEGREES[3]);
+    height_error_within_tol(PhysicsKind::Rapier, DEGREES[3]);
 }

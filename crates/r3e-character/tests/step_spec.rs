@@ -180,11 +180,6 @@ fn climbs_within_step_rapier() {
     climbs_within_step(PhysicsKind::Rapier);
 }
 
-#[test]
-fn climbs_within_step_builtin() {
-    climbs_within_step(PhysicsKind::Builtin);
-}
-
 // ---------------------------------------------------------------- ② 能力之外挡住
 
 fn blocks_beyond_step(kind: PhysicsKind) {
@@ -224,11 +219,6 @@ fn blocks_beyond_step_rapier() {
     blocks_beyond_step(PhysicsKind::Rapier);
 }
 
-#[test]
-fn blocks_beyond_step_builtin() {
-    blocks_beyond_step(PhysicsKind::Builtin);
-}
-
 // ---------------------------------------------------------------- ③ 下行：吸附距离之内
 
 fn descends_within_snap(kind: PhysicsKind) {
@@ -264,11 +254,6 @@ fn descends_within_snap(kind: PhysicsKind) {
 #[test]
 fn descends_within_snap_rapier() {
     descends_within_snap(PhysicsKind::Rapier);
-}
-
-#[test]
-fn descends_within_snap_builtin() {
-    descends_within_snap(PhysicsKind::Builtin);
 }
 
 // ---------------------------------------------------------------- ④ 下行：超出吸附距离
@@ -308,11 +293,6 @@ fn free_falls_beyond_snap(kind: PhysicsKind) {
 #[test]
 fn free_falls_beyond_snap_rapier() {
     free_falls_beyond_snap(PhysicsKind::Rapier);
-}
-
-#[test]
-fn free_falls_beyond_snap_builtin() {
-    free_falls_beyond_snap(PhysicsKind::Builtin);
 }
 
 // ---------------------------------------------------------------- ⑤ 抬升能力为零
@@ -367,11 +347,6 @@ fn zero_step_height_blocks_rapier() {
     zero_step_height_blocks(PhysicsKind::Rapier);
 }
 
-#[test]
-fn zero_step_height_blocks_builtin() {
-    zero_step_height_blocks(PhysicsKind::Builtin);
-}
-
 // ---------------------------------------------------------------- ⑥ 斜坡：站得住的坡上得去
 
 /// 踏板半长（米）：坡沿 x ∈ [0, 3] 上升，够站几个人。
@@ -393,17 +368,12 @@ fn ramp_beyond() -> f32 {
     config().max_slope_deg * 1.1
 }
 
-/// 斜坡夹具：真后端画旋转踏板，解析世界用倾斜法线 + 逐点高度。
+/// 斜坡夹具：画一块旋转踏板，交给真后端做窄相查询。
 ///
-/// `Builtin` 后端的 `body_aabb` 只看 `position` / `half_extents`，旋转被丢掉
-/// （见 [`with_ramp`] 注释），画不出坡 —— 所以它这一路改走 [`World::slope`]。
-/// 这条「降级」是夹具层的，不是被测代码层的：端口契约一样，走的是同一份
-/// `move_horizontal`。
+/// 解析近似后端已移除，这里不再有「`Builtin` 画不出旋转、改走 `World::slope`」的
+/// 降级分支——坡就是真的旋转几何，端口契约与被测代码走同一份 `move_horizontal`。
 fn ramp_port(kind: PhysicsKind, deg: f32) -> Box<dyn PhysicsQueryPort> {
-    match kind {
-        PhysicsKind::Builtin => Box::new(World::slope(0.0, deg)),
-        _ => Box::new(with_ramp(stand_on_floor(kind), deg, RAMP_HALF_LEN)),
-    }
+    Box::new(with_ramp(stand_on_floor(kind), deg, RAMP_HALF_LEN))
 }
 
 /// 坡面在 `x` 处的高度（与夹具几何同一口径：过原点沿 +X 上升）。
@@ -418,13 +388,10 @@ fn ramp_height(deg: f32, x: f32) -> f32 {
 /// 时约 11 厘米）。这是几何事实，不是控制器漏了吸附：把「脚底 = 坡面高度」当断言，
 /// 任何正确实现都过不了。
 ///
-/// 解析世界的 AABB 模型没有这层（它按 `mn.y - surface_y` 判支撑），脚底直接贴坡面，
-/// 所以两种夹具各按各的口径取期望值。
-fn ramp_foot_lift(kind: PhysicsKind, deg: f32) -> f32 {
-    match kind {
-        PhysicsKind::Builtin => 0.0,
-        _ => config().radius * (1.0 / deg.to_radians().cos() - 1.0),
-    }
+/// 这是几何事实，不是控制器漏了吸附：把「脚底 = 坡面高度」当断言，任何正确实现
+/// 都过不了。解析世界按 `mn.y - surface_y` 判支撑的那套口径已随后端一起移除。
+fn ramp_foot_lift(_kind: PhysicsKind, deg: f32) -> f32 {
+    config().radius * (1.0 / deg.to_radians().cos() - 1.0)
 }
 
 /// 坡上期望脚底高度：坡面高度 + 胶囊半圆带来的浮起量。
@@ -475,7 +442,7 @@ fn climbs_walkable_ramp_rapier() {
 
 #[test]
 fn climbs_walkable_ramp_analytic() {
-    climbs_walkable_ramp(PhysicsKind::Builtin);
+    climbs_walkable_ramp(PhysicsKind::Rapier);
 }
 
 // ---------------------------------------------------------------- ⑦ 斜坡：站不住的陡坡上不去
@@ -518,7 +485,7 @@ fn blocks_steep_ramp_rapier() {
 
 #[test]
 fn blocks_steep_ramp_analytic() {
-    blocks_steep_ramp(PhysicsKind::Builtin);
+    blocks_steep_ramp(PhysicsKind::Rapier);
 }
 
 // ---------------------------------------------------------------- ⑧ 斜坡：下坡不受坡度限制
@@ -559,7 +526,7 @@ fn descends_walkable_ramp_rapier() {
 
 #[test]
 fn descends_walkable_ramp_analytic() {
-    descends_walkable_ramp(PhysicsKind::Builtin);
+    descends_walkable_ramp(PhysicsKind::Rapier);
 }
 
 // ---------------------------------------------------------------- ⑨ 斜坡不是台阶
@@ -600,7 +567,7 @@ fn ramp_reports_no_step_up_rapier() {
 
 #[test]
 fn ramp_reports_no_step_up_analytic() {
-    ramp_reports_no_step_up(PhysicsKind::Builtin);
+    ramp_reports_no_step_up(PhysicsKind::Rapier);
 }
 
 // ---------------------------------------------------------------- ⑩ 坡上站得住
@@ -645,5 +612,5 @@ fn stands_on_ramp_rapier() {
 
 #[test]
 fn stands_on_ramp_analytic() {
-    stands_on_ramp(PhysicsKind::Builtin);
+    stands_on_ramp(PhysicsKind::Rapier);
 }

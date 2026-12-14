@@ -13,7 +13,7 @@ use r3e_asset::extensions::{
 };
 use r3e_asset::{AssetEntry, AssetLibrary, NodeAsset};
 use r3e_core::{NodeId, PhysicsDesc, Scene};
-use r3e_physics::{BuiltinBackend, Physics};
+use r3e_physics::{Physics, PhysicsKind};
 
 use crate::app::AssetSpec;
 use crate::asset_physics::PhysicsLookup;
@@ -298,10 +298,8 @@ fn bind_scene_turns_asset_bodies_into_registered_bodies() {
         false,
     );
 
-    let mut physics = Physics::with_backend(Box::new(BuiltinBackend::new(
-        Vec3::new(0.0, -9.81, 0.0),
-        0.0,
-    )));
+    let mut physics = Physics::with_kind(PhysicsKind::Rapier, Vec3::new(0.0, -9.81, 0.0), 0.0)
+        .expect("rapier 后端应可用");
     let provider = crate::physics_bind::SceneMeshProvider::new(Arc::clone(&library));
     scene.update_world_transforms();
     let report = physics.bind_scene(&scene, &provider);

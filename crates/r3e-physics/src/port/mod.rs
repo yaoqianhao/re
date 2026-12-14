@@ -145,7 +145,8 @@ impl Capsule {
             || !self.half_height.is_finite()
     }
 
-    /// 胶囊的轴对齐包围盒 `(min, max)`；内置后端用它做解析近似查询。
+    /// 胶囊的轴对齐包围盒 `(min, max)`。后端拿它做胶囊查询的宽相位（已移除的内置
+    /// 后端当年只用它做解析近似）；默认 trait 方法里的粗筛也靠它。
     pub fn aabb(&self) -> (Vec3, Vec3) {
         let r = self.radius.abs();
         let h = Vec3::new(r, self.half_height.abs() + r, r);

@@ -55,7 +55,12 @@ fn rapier_slot_matches_build_feature() {
     // 未开 feature 时必须诚实报不可用，而不是「编译得过但跑起来静默降级」
     assert_eq!(PhysicsKind::Rapier.is_available(), cfg!(feature = "rapier"));
     let names = PhysicsKind::available_names();
-    assert!(names.contains(&"builtin"));
+    // `builtin` 已移除：它不能再出现在可用名单里，否则旧客户端会照着选它。
+    assert!(
+        !names.contains(&"builtin"),
+        "已移除的后端不该出现在可用名单：{names:?}"
+    );
+    assert!(names.contains(&"null"), "空转后端永远可用：{names:?}");
     if cfg!(feature = "rapier") {
         assert!(names.contains(&"rapier"));
     } else {
@@ -102,10 +107,10 @@ fn every_backend_destroys_bodies_and_clears_on_switch() {
 
         // 切到别的后端会清空刚体并 bump generation（app 层据此重绑）
         let before = physics.generation();
-        let other = if kind == PhysicsKind::Builtin {
+        let other = if kind == PhysicsKind::Rapier {
             PhysicsKind::Null
         } else {
-            PhysicsKind::Builtin
+            PhysicsKind::Rapier
         };
         let _ = physics.try_create_body(id, ball_desc(3.0));
         physics.set_kind(other).expect("switch");
@@ -139,16 +144,6 @@ fn capability_matrix_is_honest() {
     assert_eq!(null.capabilities(), BackendCaps::NONE);
     assert_eq!(null.capabilities().summary(), "none");
     assert!(null.drain_events().is_empty());
-
-    let builtin = physics_of(PhysicsKind::Builtin);
-    let caps = builtin.capabilities();
-    assert!(!caps.body_body_contacts, "内置后端不互撞");
-    assert!(!caps.rotational_dynamics, "内置后端不旋转");
-    assert!(!caps.collision_events, "内置后端不产事件");
-    assert!(
-        caps.raycast && caps.overlap && caps.shape_cast,
-        "内置后端用解析法查 AABB，必须申报 raycast/overlap/shape_cast"
-    );
 
     #[cfg(feature = "rapier")]
     {
@@ -482,5 +477,71 @@ fn every_backend_shape_cast_reports_nearest_surface() {
                 .is_none(),
             "{kind:?}: 关闭后不查"
         );
+    }
+}
+
+// ---------------------------------------------------------------- 已移除的后端
+
+/// `builtin` 已从 `PhysicsKind` 删除，但它留下的三种痕迹都要按「说清楚」处理，
+/// 而不是让调用方撞上一句莫名其妙的「未知后端」。
+#[test]
+fn removed_builtin_backend_is_reported_not_silently_accepted() {
+    // ① 枚举里没有它了：`parse` 不认，`ALL` 不含，`available_names()` 也不含。
+    assert_eq!(PhysicsKind::parse("builtin"), None);
+    assert_eq!(PhysicsKind::parse("internal"), None);
+    assert_eq!(PhysicsKind::parse("basic"), None);
+    assert_eq!(PhysicsKind::parse("simple"), None);
+    assert!(!PhysicsKind::ALL.iter().any(|k| k.name() == "builtin"));
+    assert!(!PhysicsKind::available_names().contains(&"builtin"));
+
+    // ② 但「它曾经存在」这件事必须能查到替代名，否则上层只能报「未知」。
+    assert_eq!(PhysicsKind::removed_alias("builtin"), Some("rapier"));
+    assert_eq!(PhysicsKind::removed_alias("  BuiltIn "), Some("rapier"));
+    assert_eq!(PhysicsKind::removed_alias("rapier"), None);
+    assert_eq!(PhysicsKind::removed_alias("jolt"), None);
+}
+
+/// 旧场景里写着 `backend: "builtin"` 时不能打不开，也不能静默沿用旧近似实现：
+/// 加载期映射到 `rapier`，并留下一条告警。
+#[test]
+fn legacy_scene_backend_builtin_maps_to_rapier() {
+    let desc = r3e_core::PhysicsSceneDesc {
+        enabled: Some(true),
+        backend: Some("builtin".to_string()),
+        ..Default::default()
+    };
+    let cfg = r3e_physics::PhysicsConfig::from_scene(&desc);
+    assert_eq!(
+        cfg.kind,
+        Some(PhysicsKind::Rapier),
+        "旧场景的 builtin 应映射到 rapier，而不是被忽略后落到默认"
+    );
+
+    // 不认识的第三方名字仍然只是「不指定」，不许悄悄替换成某个后端。
+    let unknown = r3e_core::PhysicsSceneDesc {
+        backend: Some("jolt".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(r3e_physics::PhysicsConfig::from_scene(&unknown).kind, None);
+}
+
+/// `with_kind` 是测试与工具构造门面的入口：它**不绕过**可用性校验，
+/// 且不会被 `set_enabled(true)` 的自动升级改写掉显式选择的 `Null`。
+#[test]
+fn with_kind_respects_explicit_choice_and_availability() {
+    let null = Physics::with_kind(PhysicsKind::Null, Vec3::new(0.0, -9.81, 0.0), 0.0)
+        .expect("null 永远可用");
+    assert_eq!(null.kind(), PhysicsKind::Null, "显式选空转不许被自动升级");
+    assert!(null.enabled(), "with_kind 造出来就是开着的");
+
+    if cfg!(feature = "rapier") {
+        let rapier = Physics::with_kind(PhysicsKind::Rapier, Vec3::new(0.0, -9.81, 0.0), 0.0)
+            .expect("编译了 rapier 就该可用");
+        assert_eq!(rapier.kind(), PhysicsKind::Rapier);
+        assert_eq!(rapier.backend_name(), "rapier");
+    } else {
+        let err = Physics::with_kind(PhysicsKind::Rapier, Vec3::new(0.0, -9.81, 0.0), 0.0)
+            .expect_err("没编译 rapier 时必须报错而不是降级");
+        assert!(err.contains("rapier"), "错误文案要点名后端：{err}");
     }
 }

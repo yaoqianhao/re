@@ -85,8 +85,10 @@ fn engine_info_lists_backends_and_tools_without_faking_availability() {
     assert_eq!(info["plugin"]["id"], json!(crate::spec::PLUGIN_ID));
     assert_eq!(info["plugin"]["compute"], json!("engine-rpc"));
     let backends = info["physics"]["backends"].as_array().expect("backends");
-    assert!(backends.iter().any(|item| item["name"] == json!("builtin")));
+    assert!(backends.iter().any(|item| item["name"] == json!("null")));
     assert!(backends.iter().any(|item| item["name"] == json!("rapier")));
+    // `builtin` 已移除：插件自述里不许再出现，否则旧客户端会照着选它。
+    assert!(!backends.iter().any(|item| item["name"] == json!("builtin")));
     // 后端可用性只有引擎知道：插件自述里不允许出现凭空断言的 available。
     for backend in backends {
         let available = backend.get("available");
@@ -187,7 +189,7 @@ fn physics_simulate_forwards_simulation_params() {
             "steps": 12,
             "dt": 0.02,
             "maxBodies": 3,
-            "backend": "builtin",
+            "backend": "rapier",
             "gravity": [0.0, -9.81, 0.0],
             "ground": -0.5
         }),
@@ -198,7 +200,7 @@ fn physics_simulate_forwards_simulation_params() {
     let params = &seen[0]["params"];
     assert_eq!(params["steps"], json!(12));
     assert_eq!(params["maxBodies"], json!(3));
-    assert_eq!(params["backend"], json!("builtin"));
+    assert_eq!(params["backend"], json!("rapier"));
     assert_eq!(params["gravity"], json!([0.0, -9.81, 0.0]));
     let dt = params["dt"].as_f64().expect("dt");
     assert!((dt - 0.02).abs() < 1e-6, "dt 应为 0.02，实际 {dt}");
@@ -219,7 +221,20 @@ fn physics_simulate_rejects_unknown_backend_before_connecting() {
     )
     .expect_err("未知后端必须报错");
     assert_eq!(error.code, -32602);
-    assert!(error.message.contains("builtin"), "{}", error.message);
+    // 报错要直接给出可选清单，客户端不必去翻文档。
+    assert!(error.message.contains("null"), "{}", error.message);
+    assert!(error.message.contains("rapier"), "{}", error.message);
+
+    // 已移除的 `builtin` 同样在参数前置这一层被拦下：插件不链物理 crate，
+    // 拿不到引擎侧的「旧名 → rapier」映射，所以宁可报错并给出新名。
+    let legacy = invoke(
+        "physics_simulate",
+        &json!({ "scene": "{}", "backend": "builtin", "endpoint": { "port": 1 } }),
+    )
+    .expect_err("已移除的 builtin 必须报错，不能悄悄转发");
+    assert_eq!(legacy.code, -32602);
+    assert!(legacy.message.contains("builtin"), "{}", legacy.message);
+    assert!(legacy.message.contains("rapier"), "{}", legacy.message);
 }
 
 #[test]

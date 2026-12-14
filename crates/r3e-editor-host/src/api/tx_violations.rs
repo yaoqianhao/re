@@ -178,10 +178,12 @@ fn probe_layers(api: &LocalEngineApi<'_>, scene: &Scene) -> LayerProbe {
 /// 有没有地板跟物理开关、后端种类无关）。重力不搬——本世界只做 `shape_cast` /
 /// overlap 查询，不跑模拟，重力既不改变「此刻有没有东西挡着」，也不该被顺手改写。
 fn shadow_world(source: &r3e_physics::Physics) -> r3e_physics::Physics {
-    let mut world = r3e_physics::Physics::with_backend(Box::new(r3e_physics::BuiltinBackend::new(
+    let mut world = r3e_physics::Physics::with_kind(
+        r3e_physics::PhysicsKind::Rapier,
         r3e_core::Vec3::ZERO,
         source.ground(),
-    )));
+    )
+    .expect("rapier 后端应可用");
     world.set_ground(source.ground());
     world
 }

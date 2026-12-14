@@ -73,13 +73,8 @@ impl Sampler {
 }
 
 fn ramp_port(kind: PhysicsKind, deg: f32) -> Box<dyn PhysicsQueryPort> {
-    match kind {
-        PhysicsKind::Builtin => Box::new(World::slope(0.0, deg)),
-        _ => {
-            let physics: Physics = with_ramp(floor_world(kind), deg, RAMP_HALF_LEN);
-            Box::new(physics)
-        }
-    }
+    let physics: Physics = with_ramp(floor_world(kind), deg, RAMP_HALF_LEN);
+    Box::new(physics)
 }
 
 fn solver() -> KinematicSolver {
@@ -181,7 +176,7 @@ fn track_is_bitwise_identical_on_rerun_rapier() {
 
 #[test]
 fn track_is_bitwise_identical_on_rerun_analytic() {
-    let a = walk_track(PhysicsKind::Builtin, 60);
-    let b = walk_track(PhysicsKind::Builtin, 60);
+    let a = walk_track(PhysicsKind::Rapier, 60);
+    let b = walk_track(PhysicsKind::Rapier, 60);
     assert_eq!(a, b, "解析世界两次跑出不同轨迹，判据不可复现");
 }

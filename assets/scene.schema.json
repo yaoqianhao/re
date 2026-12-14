@@ -2088,10 +2088,10 @@
       "type": "object"
     },
     "PhysicsSceneDesc": {
-      "description": "场景级物理配置：对应场景 JSON 顶层 `physics` 字段。\n\n所有字段都是可选的，缺省值由 `r3e_physics::PhysicsConfig` 决定：\n默认 enabled=false（物理关闭）、backend=\"builtin\"、重力 -9.81、地面 y=0。",
+      "description": "场景级物理配置：对应场景 JSON 顶层 `physics` 字段。\n\n所有字段都是可选的，缺省值由 `r3e_physics::PhysicsConfig` 决定：\n默认 enabled=false（物理关闭）、backend 由构建决定（有 rapier 就是 \"rapier\"，否则 \"null\"）、\n重力 -9.81、地面 y=0。\n\n`\"builtin\"` 已移除：旧场景写它会在加载时告警并改用 `\"rapier\"`（见\n`PhysicsConfig::from_scene`），不会静默沿用旧近似实现。",
       "properties": {
         "backend": {
-          "description": "\"builtin\"（内置最简物理）| \"null\"（空转，只登记刚体）| \"rapier\"（需构建时启用）",
+          "description": "\"null\"（空转，只登记刚体）| \"rapier\"（真物理，需构建时启用）。\n已移除的 \"builtin\" 会被加载期告警并映射到 \"rapier\"。",
           "type": [
             "string",
             "null"

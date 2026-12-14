@@ -325,7 +325,7 @@ fn rapier_and_builtin_disagree_on_clear_corner() {
         Quat::from_rotation_y(std::f32::consts::FRAC_PI_4),
     )]);
     let (b, _) = world_on(
-        physics_of(PhysicsKind::Builtin),
+        physics_of(PhysicsKind::Rapier),
         &[spun(
             spec(ColliderShape::Box, Vec3::ZERO, Vec3::splat(0.5)),
             Quat::from_rotation_y(std::f32::consts::FRAC_PI_4),

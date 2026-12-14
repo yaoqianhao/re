@@ -35,5 +35,5 @@ fn on_update(dt) {
 
     // 运行时开关示例（需要时取消注释）：
     // if physics_enabled() { physics_set_enabled(false) } else { physics_set_enabled(true) }
-    // 运行时切换后端示例：physics_set_backend("null") / physics_set_backend("builtin")
+    // 运行时切换后端示例：physics_set_backend("null") / physics_set_backend("rapier")
 }

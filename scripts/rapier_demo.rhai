@@ -4,7 +4,7 @@
 //   cargo run --features rapier -- assets/scene_rapier.json scripts/rapier_demo.rhai
 //
 // 本脚本刻意不写任何「后端是 rapier 就怎样」的分支：只按能力位问「你能做什么」，
-// 于是同一份脚本在 builtin / rapier / 将来任何后端上都能跑，只是可做的事多少不同。
+// 于是同一份脚本在 rapier / null / 将来任何后端上都能跑，只是可做的事多少不同。
 
 fn on_start() {
     log("物理后端 = " + physics_backend()
@@ -46,7 +46,7 @@ fn on_update(dt) {
 
     // 运行时切换示例（需要时取消注释）：
     // if physics_has_capability("body_body") {
-    //     physics_set_backend("builtin");   // 降级：会清空刚体，物件只与地面相交
+    //     physics_set_backend("null");      // 关到空转：会清空刚体，物件停在原地
     //     physics_set_backend("rapier");    // 升回真实物理
     // }
 }

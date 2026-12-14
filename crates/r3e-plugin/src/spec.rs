@@ -126,8 +126,8 @@ fn simulate_schema() -> Value {
             },
             "backend": {
                 "type": "string",
-                "enum": ["builtin", "null", "rapier"],
-                "description": "物理后端；缺省沿用场景声明，再缺省 builtin。后端未编进二进制时报错而不是悄悄降级"
+                "enum": ["null", "rapier"],
+                "description": "物理后端；缺省沿用场景声明，再缺省由引擎决定（编译了 rapier 就是 rapier，否则 null）。后端未编进二进制时报错而不是悄悄降级"
             },
             "gravity": {
                 "type": "array",

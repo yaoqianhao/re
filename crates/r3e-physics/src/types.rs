@@ -214,35 +214,52 @@ pub fn infer_shape(data: &MeshData) -> ColliderShape {
 // 后端选择与配置
 // ---------------------------------------------------------------------------
 
-/// 物理后端种类。`Rapier` 由 `feature = "rapier"` 决定是否真的可用：
-/// 未编译进来时选择它会返回错误而不是静默降级。
+/// 物理后端种类。
+///
+/// 只有两个槽位：`Rapier` 是**唯一**真正模拟的后端，`Null` 是空转。
+/// 原 `Builtin`（纯 Rust 解析近似：轴对齐 AABB + 地面平面，不旋转、不互撞）
+/// 已移除——它和真实物理的结论会分叉（同一场景换个后端就不是同一个答案），
+/// 而它占一个槽位就得在能力申报、验证器、每个夹具里多维护一套口径。
+///
+/// `Rapier` 是否真的可用由 `feature = "rapier"` 决定：未编译进来时选择它
+/// 返回错误而不是静默降级。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhysicsKind {
     /// 空转：只登记句柄，不做任何模拟（等价于「物理关闭」）。
     Null,
-    /// 内置最简物理（本 crate 自实现）。
-    Builtin,
     /// Rapier 后端（`feature = "rapier"`）。
     Rapier,
 }
 
 impl PhysicsKind {
     /// 全部后端槽位，顺序即日志/帮助里的展示顺序。
-    pub const ALL: [PhysicsKind; 3] = [Self::Null, Self::Builtin, Self::Rapier];
+    pub const ALL: [PhysicsKind; 2] = [Self::Null, Self::Rapier];
+
+    /// 已移除的后端名。写在这里而不是直接 `_ => None`：解析失败时上层要把
+    /// 「这个名字曾经存在、现在该换成什么」说清楚，否则旧场景文件只会得到
+    /// 一句「未知后端」，用户得自己猜。
+    pub const REMOVED: [(&'static str, &'static str); 1] = [("builtin", "rapier")];
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "" | "none" | "off" | "null" => Some(Self::Null),
-            "builtin" | "internal" | "basic" | "simple" => Some(Self::Builtin),
             "rapier" | "rapier3d" => Some(Self::Rapier),
             _ => None,
         }
     }
 
+    /// 该名字是否是已移除的后端；是则返回替代名。
+    pub fn removed_alias(s: &str) -> Option<&'static str> {
+        let key = s.trim().to_ascii_lowercase();
+        Self::REMOVED
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, to)| *to)
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::Null => "null",
-            Self::Builtin => "builtin",
             Self::Rapier => "rapier",
         }
     }
@@ -250,21 +267,22 @@ impl PhysicsKind {
     /// 当前构建是否真的能提供该后端。
     pub fn is_available(&self) -> bool {
         match self {
-            Self::Null | Self::Builtin => true,
+            Self::Null => true,
             Self::Rapier => cfg!(feature = "rapier"),
         }
     }
 
-    /// 当前构建的**默认后端**：编译了 rapier 就用 rapier，否则退到内置后端。
+    /// 当前构建的**默认后端**：编译了 rapier 就用 rapier，否则退到空转。
     ///
-    /// D1=B 之后「默认物理」不再是内置近似后端：能上真引擎就上真引擎，
-    /// 内置后端退居「无 rapier 构建时的降级实现」。
+    /// 没有 rapier 就没有真物理：退到 `Null` 是「物理关闭、物件全由脚本驱动」，
+    /// 这是诚实的降级——不再拿近似的解析模型顶替，那只会让「物理开着」变成
+    /// 一句不成立的承诺。
     /// 只在**没有显式指定后端**时使用 —— 场景/命令行显式给出的 kind 永远优先。
     pub fn preferred_default() -> Self {
         if cfg!(feature = "rapier") {
             Self::Rapier
         } else {
-            Self::Builtin
+            Self::Null
         }
     }
 
@@ -292,9 +310,28 @@ pub struct PhysicsConfig {
 
 impl PhysicsConfig {
     pub fn from_scene(desc: &PhysicsSceneDesc) -> Self {
+        // 场景文件里可能还写着已移除的 `builtin`。这条路径**不报错**：旧场景照常
+        // 加载，但后端换成 `rapier` 并告警——静默换实现会让人以为「行为没变」，
+        // 而报错又会让一堆既有场景突然打不开，两者都比「说明白再继续」差。
+        let kind = match desc.backend.as_deref() {
+            Some(name) => match PhysicsKind::parse(name) {
+                Some(kind) => Some(kind),
+                None => match PhysicsKind::removed_alias(name) {
+                    Some(to) => {
+                        log::warn!(
+                            "场景 physics.backend `{name}` 已移除，改用 `{to}`（两者不是同一个实现，\
+                             真物理会互撞/堆叠/旋转，行为必然与旧后端不同）"
+                        );
+                        PhysicsKind::parse(to)
+                    }
+                    None => None,
+                },
+            },
+            None => None,
+        };
         Self {
             enabled: desc.enabled,
-            kind: desc.backend.as_deref().and_then(PhysicsKind::parse),
+            kind,
             gravity: desc.gravity.map(Vec3::from),
             ground: desc.ground,
             ccd: desc.ccd,

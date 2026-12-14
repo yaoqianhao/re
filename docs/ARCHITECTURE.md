@@ -18,7 +18,7 @@ r3e 是一个用纯 Rust 实现的**最小可用 3D 游戏引擎**，核心命�
 | --- | --- | --- |
 | 零外部资源依赖 | 不需要任何 `.obj` / `.gltf` / 贴图文件即可跑起来 | `r3e-render/src/mesh.rs` 全程序化生成 4 种内置网格 |
 | 文本即接口 | 场景、行为、调试全部可由文本表达，且改动即时可见 | 场景 JSON + Rhai 脚本 + stdin REPL，三者写同一份 `Scene` |
-| 物理可插拔 | 物理是抽象层，不是硬依赖；有实现也可整体关掉 | `PhysicsBackend` trait + Null / Builtin 双实现 + 运行时开关 |
+| 物理可插拔 | 物理是抽象层，不是硬依赖；有实现也可整体关掉 | `PhysicsBackend` trait + Rapier 真后端 / Null 空转 + 运行时开关（内置 `Builtin` 实现已于 2026-12 移除，理由见 `docs/PHYSICS.md` 开头） |
 
 这决定了引擎当前的技术形态：**单 pass 前向渲染 + 程序化几何 + 实例化绘制 + 脚本驱动状态**，而不是一个追求画面效果的完整渲染器。
 
@@ -251,7 +251,7 @@ M1 的第一块地基：把 `r3e-doc` 里早已实现的 `Transaction`（一次�
 | r3e-plugin | 3,703 | — | 47 | `main.rs` / `host.rs`（宿主与 ABI）/ `protocol.rs` / `rpc.rs` / `spec.rs`（工具 schema）/ `tools.rs`（读写侧工具集）/ `locate.rs` / `smoke.rs` |
 | r3e-protocol | 2,518 | 1,037 | 49 | `msg.rs` / `patch.rs` / `query.rs`（M1-S2-B：`QuerySpec` DTO）/ `api.rs`（`EngineApi` trait）/ `caps.rs`（能力清单 DTO）/ `dispatch/`（5 文件：`mod.rs` 路由 + `scene.rs` + `media.rs` + `tx.rs` 事务面（M1-S1 从 `mod.rs` 拆出、M1-S3-A 增 `tx.intent` 臂）+ `query.rs` 查询面（M1-S2-B）；行数以 `cargo xtask lint-size` 为准）/ `tests/rpc_contract.rs`（`RPC_METHODS` 与 dispatch 臂双向对齐 + 清单 DTO 契约）/ `tests/tx_contract.rs`（`tx.*` 六方法分发与参数整形） |
 | r3e-editor | 505 | 1,875 | 72 | `lib.rs`（35：只做 `pub use r3e_protocol::*` 再导出，保证旧 `use r3e_editor::` 调用方零改动）/ `server.rs`（470：TCP / NDJSON 传输 + 资源上限单测）；协议数据层已于 M0-S5 迁往 `r3e-protocol` |
-| r3e-physics | 2,548 | 660 | 28 | `lib.rs`（契约 + 内置后端）/ `rapier_backend.rs`（Rapier 后端，feature 可选） |
+| r3e-physics | 2,548 | 660 | 28 | `lib.rs`（契约 + `Physics` 门面）/ `null_backend.rs`（空转）/ `rapier_backend.rs`（Rapier 后端，`rapier` feature 才编译） |
 | r3e-nav | 1,682 | 572 | 35 | `lib.rs`（`Nav` 门面 / `NavConfig` / `NavReport` / `RegionStat` / `bake_scene`）/ `bake.rs`（体素化：地形高度场 + 障碍 AABB 盖章）/ `grid.rs`（`NavGrid`：可走位图 / 高度场 / `flood_regions`）/ `path.rs`（A\* + 视线拉直 + `frontier` 断点定位）；M1-S4-B 新建，口径为「运行时按场景几何自动生成」 |
 | r3e-audio | 2,335 | — | 29 | `lib.rs`（门面 / 账本 / 空间化覆盖层）/ `backend.rs`（rodio + silent，含 `set_speed`）/ `spatial.rs`（衰减 / 多普勒 / 听者纯函数） |
 | **r3e-doc** | 3,045 | 1,924 | 109 | `lib.rs`（315：`Document` 唯一真值持有 / `Deref` 只读 / `DocError` / `parse_scene` 解析入口）、`state_hash.rs`（604：`StateHash` 唯一实现 + 13 组字段覆盖表 + 哈希缓存）、`transaction.rs`（198：`begin` / `preview` / `commit` / `rollback` + `RollbackFailed`）、`tx.rs`（M1-S1 会话式事务，`TxSession` 影子场景 + `TX_BUSY` 单笔约束；M1-S3-A 增意图记账 `tx_apply_intent`——一次意图的 N 条命令共用一格撤销）、`undo.rs`（168：`UndoStack` 一事务一格 + `rollback_to` 水位）、`write.rs`（80：写入口 + `version` / `dirty` / `writes`）、`command/`（`mod.rs` 337 最大，`Command` trait；`scene` / `env` / `ui` 共 14 条声明式命令）、`validate/`（`refs` 引用存在 / `bounds` 越界与唯一性，24 个 issue code，M0-S5 补齐最后 10 条的反例测试） |
@@ -2937,7 +2937,9 @@ core 侧给了成品 mip 链（§4.16），渲染侧负责三件事：**上传�
 物理层被切成**两层**，互不耦合：
 
 1. **契约层**：`PhysicsBackend` trait，让场景格式（`physics` 段）与脚本 API（`attach_body` 等）先能写。
-2. **实现层**：默认 `NullBackend`（空转）/ `BuiltinBackend`（自实现最简物理）/ `RapierBackend`（真实后端，`rapier` feature 才编译）。
+2. **实现层**：`NullBackend`（空转）/ `RapierBackend`（真实后端，`rapier` feature 才编译）。
+   曾有的 `BuiltinBackend`（自实现最简物理）已于 2026-12 移除：它与 Rapier 共用同一份契约却只覆盖「刚体 vs 地面」，
+   两套实现的判定差异持续制造「同一场景两个答案」的噪音，留着比删掉贵。
 
 好处是「有没有物理」变成**运行时开关**，而不是编译期分叉：同一份场景与脚本，开物理会掉、关物理由脚本驱动。
 
@@ -2981,7 +2983,7 @@ pub trait PhysicsBackend {
 | 后端 | 状态 | 行为 |
 | --- | --- | --- |
 | `NullBackend` | 默认 | 只分配句柄并登记，`step` / `sync_to_scene` 空转。用于「只想在脚本里表达物理意图、暂不模拟」 |
-| `BuiltinBackend` | 可用 | 半隐式欧拉 + 无限地面平面碰撞 + 弹性 + 摩擦 + 休眠，纯自实现零依赖，约 400 行 |
+| `BuiltinBackend` | **已移除（2026-12）** | 历史行为：半隐式欧拉 + 无限地面平面碰撞 + 弹性 + 摩擦 + 休眠，纯自实现零依赖，约 400 行。旧名 `builtin` 在场景 `physics.backend` 里仍会读入并映射到 `rapier`（附警告），RPC / 脚本 / 插件侧一律拒绝并提示改用 `rapier` |
 | `RapierBackend` | 可用（`--features rapier`） | Rapier3D 真实物理：物件互撞 / 堆叠 / 旋转动力学 / 碰撞事件 / CCD / 射线-重叠-扫掠查询，约 520 行。未用该 feature 构建时 `physics_set_backend("rapier")` 返回 false 并打印「未编译进本构建」，不静默降级 |
 
 `NullBackend` 的 `take_all_handles` 返回 `Some(列表)`，让 `Physics::clear_bodies` 能整体清空——热重载不留幽灵句柄。
@@ -2991,7 +2993,7 @@ pub trait PhysicsBackend {
 ```rust
 pub struct Physics {
     backend: Box<dyn PhysicsBackend>,   // 动态分发，运行时可换
-    kind: PhysicsKind,                  // Null / Builtin / Rapier
+    kind: PhysicsKind,                  // Null / Rapier（Builtin 已移除）
     enabled: bool,                      // 总开关
     pub gravity: Vec3,                  // 默认 (0, -9.81, 0)
     ground: f32,                        // 地面平面高度，默认 0
@@ -3002,7 +3004,8 @@ pub struct Physics {
 
 - **`enabled=false` 时**：`step` 立即返回、`create_body` 直接返回 `false`、`body_count()` 报 0。
   上层无需到处写 `if`，开关语义收敛在门面里。
-- **`set_enabled(true)` 且后端仍是 `null`** → 自动升级到 `builtin`。避免「开了却没动」。
+- **`set_enabled(true)` 且后端仍是 `null`** → 自动升级到 `rapier`（未编译 rapier 的构建停在 `null`）。
+  避免「开了却没动」。`builtin` 近似后端已移除。
 - **`generation` 自增**于开关切换、后端重建、`clear_bodies`。`app` 只在世代变化时重绑场景刚体，
   所以脚本手动 `attach_body` 的刚体不会被每帧覆盖。
 - **`overrides` 记命令行值**，热重载重放场景 JSON 后重新合并，实现「命令行粘性、场景层随文件变、脚本改动易失」。
@@ -3022,7 +3025,7 @@ pub struct Physics {
 3. 纯装饰物件（无 `physics` 段）永远不由引擎自动绑，只能脚本显式 `attach_body`。
 
 这条规则让「场景是静态描述、脚本是行为」的分工成立：场景写 `"physics": {...}` 就该掉，
-没写就归脚本管。窗口标题实时显示 `物理 builtin / N 刚体` 或 `物理关`。
+没写就归脚本管。窗口标题实时显示 `物理 rapier / N 刚体` 或 `物理关`。
 
 ### 6.6 外部后端接入：Rapier（已落地）
 
@@ -3037,7 +3040,8 @@ pub struct Physics {
 3. `Cargo.toml` 把 `rapier3d` 挂成**可选依赖**（`rapier = ["dep:rapier3d"]`），默认构建仍然零物理依赖。
 
 场景格式、脚本 API、`app` 层、`core::Scene` **均无需改动**。
-唯一语义差异：外部后端做物件间碰撞与旋转动力学，内置后端不做——属能力升级，不是接口破坏。
+外部后端（Rapier）做物件间碰撞与旋转动力学，已移除的内置后端不做——当时属能力升级，不是接口破坏；
+内置后端退场后这条差异彻底消失，只剩「一种物理语义」。
 
 ---
 
@@ -3526,7 +3530,7 @@ key 已存在时只刷新几何/颜色，**保留** `layer` / `visible` / `uv` /
 | `body_impulse(name, x, y, z)` | 施加瞬时冲量，会唤醒休眠体 |
 | `body_count()` | 当前刚体数（物理关闭时恒为 0） |
 | `physics_enabled()` / `physics_set_enabled(on)` | 读 / 写总开关，写入返回操作后的状态 |
-| `physics_backend()` / `physics_set_backend(name)` | 读 / 换后端（`null` / `builtin` / `rapier`；`rapier` 需 `--features rapier` 构建，否则返回 false），换后端会清空已有刚体 |
+| `physics_backend()` / `physics_set_backend(name)` | 读 / 换后端（`null` / `rapier`；`rapier` 需 `--features rapier` 构建，否则返回 false；`builtin` 已移除，写它返回 false 并提示改用 rapier），换后端会清空已有刚体 |
 | `physics_gravity()` / `physics_set_gravity(x,y,z)` | 读 / 写重力 |
 | `physics_ground()` / `physics_set_ground(y)` | 读 / 写地面平面高度 |
 
@@ -6311,7 +6315,7 @@ target/x86_64-pc-windows-gnu/debug/r3e.exe assets/scene_anim.json scripts/blend_
                    ▼                              ▼
    ┌──────────────────────────────┐   ┌──────────────────────────────┐
    │ r3e-render                   │   │ r3e-physics                  │
-   │ 分组实例 → 4 条 draw_indexed  │   │ Null / Builtin（可关开关）     │
+   │ 分组实例 → 4 条 draw_indexed  │   │ Rapier / Null（可关开关）      │
    └───────────────┬──────────────┘   └──────────────────────────────┘
                    │ wgpu
                    ▼
@@ -6344,7 +6348,7 @@ target/x86_64-pc-windows-gnu/debug/r3e.exe assets/scene_anim.json scripts/blend_
 | 内置图元归属 | `r3e-core::procedural` + `ProceduralProvider` | 留在渲染层特判 `MeshRef::Builtin` | 输出侧禁止来源分支；内置与外部资产共用同一条上传/绘制/碰撞体推断路径（`architecture_guard` 测试守门） |
 | 脚本引擎 | Rhai | Lua (mlua) / WASM | 纯 Rust 无 C 依赖，`cargo build` 即可，跨平台零配置 |
 | 脚本命名 | `create_node` / `remove_node` | `spawn` / `despawn` | `spawn` 是 Rhai 保留字，被迫妥协并保持对称 |
-| 物理 | trait + Null/Builtin 双实现 + 运行时开关 | 直接硬依赖 Rapier | 契约先钉死；内置实现只做「刚体 vs 地面」，够用且零依赖；换成 Rapier 时场景与脚本零改动 |
+| 物理 | trait + Rapier/Null 实现 + 运行时开关（内置实现已移除） | 直接硬依赖 Rapier | 契约先钉死，场景与脚本不认后端名；内置实现当年只做「刚体 vs 地面」（零依赖够用），Rapier 落地后它成了第二套语义的来源，遂删除 |
 | 投影矩阵 | DirectX 风格（NDC 0..1） | OpenGL 风格（-1..1） | wgpu 的 NDC 定义如此，用错深度全错 |
 | 色彩 | sRGB surface + 线性光照计算 | 手写 gamma 校正 | 让 surface 格式自动完成编码，着色器保持简单 |
 | 热重载 | 重放基础场景 + 重跑脚本 | 增量应用脚本 diff | 脚本是命令式的，无法 diff；干净重建是唯一可靠做法 |
@@ -6365,7 +6369,7 @@ target/x86_64-pc-windows-gnu/debug/r3e.exe assets/scene_anim.json scripts/blend_
 | 抗锯齿 | **MSAA 4×**（扩展十九，固定采样数，主通道 4× 附件 resolve 进 HDR 目标）；后处理末端另有 FXAA（扩展十三） | 采样数写死为 `MSAA_SAMPLE_COUNT = 4`，不可运行时切换；MSAA 只作用于几何边缘，后处理之后画的文本 / UI 走自己的通道、边际改善有限；无 TAA（需要历史缓冲） |
 | 透明 | alpha blend + 半透明批次**按相机深度由远及近**排序（扩展十九），半透明不写深度、最后绘制 | 排序粒度是**实例**（世界位置到相机的距离平方，稳定排序），不做逐三角形 / 逐像素排序，也无 OIT；同一网格内的相交半透明、或一个物件内部自遮挡仍可能出错；不透明与半透明之间靠深度测试、半透明之间靠绘制顺序 |
 | 剔除 | 视锥剔除（AABB × 6 平面）+ **遮挡剔除**（扩展二十二：上一帧深度金字塔 + 两阶段 AABB 判定，缺省关闭）；两者都按场景树层级预筛（扩展二十九视锥 / 扩展三十遮挡：子树盒被判不可见则整枝跳过） | 逐实例用网格局部 AABB 变换到世界后与视锥测试，蒙皮网格按 `SKIN_CULL_MARGIN`（0.25）放大包围盒避免形变越界被误剔；取不到包围盒时保守绘制（树里登记 `fail_open_bounds` 巨盒，所在整枝都不许剪）。遮挡剔除只剔**不透明**批次（半透明不写深度，判了也不准），金字塔低频读回（默认 4 帧）因而滞后几帧，且只按 AABB 粗判——细长物 / 栅栏类遮挡体效果有限；层级预筛只省「被剪枝里的实例判定」，扁平场景（实例都挂在根下）净收益为 0；无 GPU 遮挡查询、无「连续 N 帧才剔」的迟滞 |
-| 物理 | 默认关闭；`builtin` 后端仅刚体 vs 地面平面；`rapier` 后端（`--features rapier`）为完整刚体动力学 | `builtin` 下物件互不碰撞、无旋转动力学、无地形碰撞，物件不会堆叠或翻滚；切到 `rapier` 才有互撞 / 堆叠 / 翻滚 / 碰撞事件 / CCD，但**仍无关节、无布娃娃、无角色控制器**，也**没有地形/网格三角面碰撞体**（只有 box / sphere / capsule / cylinder 四种基本体） |
+| 物理 | 默认关闭；开闸后唯一真后端是 `rapier`（`--features rapier`），另有 `null` 空转（只登记句柄、不模拟）。原 `builtin` 解析近似后端已移除 | `rapier` 提供互撞 / 堆叠 / 翻滚 / 碰撞事件 / CCD，但**仍无关节、无布娃娃、无角色控制器**，也**没有地形/网格三角面碰撞体**（只有 box / sphere / capsule / cylinder 四种基本体）；`null` 下物件完全由脚本驱动，不产生任何物理响应 |
 | 动画 | 脚本改 transform + FBX 节点级 TRS 动画（P3）+ 线性混合蒙皮（P4）+ 交叉淡入/脚本状态机（阶段三 C）+ 分层混合树（十八 A：最多 8 层、override / additive、骨骼遮罩） | 有关键帧插值、速度/循环/片段切换、smoothstep 双片段加权混合（位置/缩放 lerp、旋转 slerp）、脚本层状态机；分层侧有骨骼遮罩（`BoneMask`）、每层权重淡入淡出、`override` / `additive` 两种合成模式，26 个 `anim_layer*` 脚本 API 与 2 条编辑器 RPC（`scene.anim_layers` / `scene.anim_layer_set`，后者的 patch 带 `sync` / `phaseOffset` / `syncSource` / `clip_speed` / `clip_looping` 五个字段，见 §4.11 / §4.22 / §4.23 / §8.15）；**形变（扩展三十六 ~ 四十二：blend shape）支持位置 / 法线 / 切线增量、每实例上限 12 个形状（三组 `vec4` 权重）、逐实例形状集（掩码 → 紧凑槽序号列表，≤12 个槽）、互斥组按和归一**（§4.20 / §5.29）；**1D / 2D / 3D 混合空间（扩展四十五 + 四十九：层内片段摆到参数轴上，1D 线性插值与端点钳制 + 2D Bowyer–Watson 剖分与重心插值 + 3D 四面体剖分与三级兜底、32 样本 / 空间、按名字合并归一，10 个 `anim_layer_blend*` 脚本 API；扩展五十二再让每个样本自带速率、层时间推进 = 层 `speed` × 份额加权倍率（走 → 跑步频连续），见 §4.21 / §4.25 / §4.28 / §8.32 / §8.36 / §8.39；扩展五十三再把剖分成本按样本计价 —— 盒内补点只插新点、不重剖整表，`inc=` / `full=` 账本可查，见 §4.29 / §8.40）；**相位锁与相位组（扩展四十六 / 四十七：层内每路按 `相位 × 本片段时长` 采样、单路可加错步偏移、层可跟随另一层的相位，5 + 5 个脚本 API，见 §4.22 / §4.23 / §8.33 / §8.34）；**片段自带播放参数（扩展四十八：每路片段可设 `speed`（负值倒放、`0` 定格首帧）与 `looping`（`false` 到末帧停住），只在未开相位锁的层生效，5 个脚本 API，见 §4.24 / §8.35）；仍无 IK、无根运动提取、无混合空间的逐层遮罩（遮罩按骨骼走，不按空间轴走）、剖分只做插入不做删除（删单样本仍是整表重剖）**
 | 拾取 | **屏幕射线拾取**（扩展三十四）：脚本按像素坐标 / 光标位置取最近命中物件，或取同一射线上全部命中列表（含节点号、名字、距离、交点），几何用网格局部 AABB × 世界矩阵（见 §5.26） | 判定粒度是**包围盒**，不是三角形——凹形 / 镂空资产会出现「点在洞里也算命中」；不要求刚体、也不走物理（与 `raycast` 两条独立通路，`raycast` 只答物理世界）；取不到包围盒的网格视为透明，不做单位盒兜底；隐藏节点不参与；UI 遮挡需脚本自己用 `ui_hit` 先判；线性遍历全部可见节点，无空间加速结构 |
 | 多相机 | 单相机 + 1 台阴影正交相机（渲染器内部，非场景可操作对象） | 无分屏、无后视镜；阴影相机不可由脚本直接摆位 |
@@ -6497,7 +6501,7 @@ target/x86_64-pc-windows-gnu/debug/r3e.exe assets/scene_anim.json scripts/blend_
 | **四（已完成：D）** | **D 方向光阴影贴图**：`ShadowSettings` 进 `Light`、场景 `light.shadow` 段、`ShadowPassUniform` 独立绑定、`vs_shadow` 深度 pass、3×3 PCF + 法线偏移、4 个脚本 API | `core/light.rs` 加 `ShadowSettings` / `shadow_view_projection`；`render` 加深度纹理 + 第二 pass + 独立 pipeline layout；`script/api.rs` 注册 `set_shadow*` / `shadow_enabled`；`assets/scene_shadow.json` + `scripts/shadow_demo.rhai` | 着色器与 uniform 布局变化（场景 JSON 向后兼容：`light.shadow` 缺省即默认开启阴影，可用 `enabled:false` 关闭） |
 | **五（已完成：P0–P4）** | **FBX 资产加载**：模型 / 贴图 / 材质 / 节点级动画 / 骨骼蒙皮 | 新增 `r3e-asset` crate；`Vertex`/`MeshData` 下沉 `r3e-core`；`MeshKind` 扩展为资源句柄；render 分组键改为 `MeshKey` 并新增材质 bind group；场景 JSON `assets` 段；脚本新增 `load_asset` / `play_anim` | **需改 `MeshKind` 语义**（枚举 → 资源句柄）；场景 JSON 向后兼容 |
 | 六（已完成，并入阶段五 P4） | 骨骼蒙皮 | 顶点属性加 `joints`/`weights`、关节层级 + 逆绑定矩阵、顶点着色器 skinning 路径 | 着色器与顶点布局变化（阶段五已预留位置） |
-| **七（已完成：P-CCD）** | **CCD 连续碰撞检测**：契约 `set_ccd`/`ccd_of`/`set_ccd_default`、门面批量接口、场景 `physics.ccd`（全局 + 逐物件，缺省开）、脚本 4 个 API、`--ccd` 命令行、`BackendCaps::EXPOSED` 升到 `CONTACT_CCD`（只留 `joints` 一个禁区）、穿透对照测试 | `r3e-physics` 契约 + 门面 + `rapier_backend` 建体时 `enable_ccd`；`core/scene.rs` 加 `ccd` 字段；`script/api.rs` 实现 `physics_set_ccd` 并新增 `physics_ccd_default`/`body_set_ccd`/`body_ccd`；新增 `tests/ccd_penetration.rs` | 无（场景 JSON 向后兼容：缺省即开；`builtin` 仍如实报 `ccd=false`） |
+| **七（已完成：P-CCD）** | **CCD 连续碰撞检测**：契约 `set_ccd`/`ccd_of`/`set_ccd_default`、门面批量接口、场景 `physics.ccd`（全局 + 逐物件，缺省开）、脚本 4 个 API、`--ccd` 命令行、`BackendCaps::EXPOSED` 升到 `CONTACT_CCD`（只留 `joints` 一个禁区）、穿透对照测试 | `r3e-physics` 契约 + 门面 + `rapier_backend` 建体时 `enable_ccd`；`core/scene.rs` 加 `ccd` 字段；`script/api.rs` 实现 `physics_set_ccd` 并新增 `physics_ccd_default`/`body_set_ccd`/`body_ccd`；新增 `tests/ccd_penetration.rs` | 无（场景 JSON 向后兼容：缺省即开；`null` 后端不申报 `ccd`，查询如实返回 false） |
 | **八（已完成：编辑器桥）** | **编辑器协议**：从 stdin REPL 升级为 TCP + JSON-RPC 2.0（NDJSON）。新增 `r3e-editor` crate（协议 + `EngineApi` + `RpcServer`），`r3e-app::editor::LocalEngineApi` 作为唯一实现者桥接 `Scene`/`Physics`/`ScriptHost`，主循环每帧限流消化。资源上限：有界队列 64、并发连接 16、单行 1 MiB、等回包 5 s | 新增 `crates/r3e-editor`；`r3e-app` 加 `editor.rs` + `--rpc-port/--rpc-token/--rpc-max-per-frame` | 无（不传 `--rpc-port` 时行为与之前完全一致，端口占用只警告不阻断） |
 
 | **九（已完成：M1 收尾）** | **非空间化音频**：后端 `rodio`（cpal + symphonia），`r3e-audio` 门面（key 账本 / 单条 × 总音量 / 通道开关 / 错误记账 / 静默降级），21 个 `audio_*` 脚本 API，`assets/audio/` 两个合成 wav + `main.rhai` 按键演示 | 新增 `crates/r3e-audio`；`r3e-script` 加 `new_with_audio` 与音频绑定；`r3e-app` 持句柄并每帧 `update()` | 无（`ScriptHost::new` 仍为静默后端，旧调用不受影响） |

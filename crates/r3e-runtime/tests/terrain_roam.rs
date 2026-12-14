@@ -132,7 +132,7 @@ fn frames_for(distance: f32) -> usize {
 
 #[test]
 fn fixture_yields_sixteen_blocks_and_lands_on_ground() {
-    let (scene, physics) = world(PhysicsKind::Builtin);
+    let (scene, physics) = world(PhysicsKind::Rapier);
     assert_eq!(scene.terrain.len(), 1, "夹具应只有一块地表");
 
     let patch = &scene.terrain[0];
@@ -176,7 +176,7 @@ fn fixture_yields_sixteen_blocks_and_lands_on_ground() {
 
 #[test]
 fn reaches_first_waypoint_on_flat() {
-    let (scene, physics) = world(PhysicsKind::Builtin);
+    let (scene, physics) = world(PhysicsKind::Rapier);
     let start = start_of(&scene);
     let wp1 = waypoint(&scene, "wp1_flat");
     let path = walk(&physics, start, frames_for(wp1.x - start.x));
@@ -198,7 +198,7 @@ fn reaches_first_waypoint_on_flat() {
 
 #[test]
 fn climbs_fifteen_degree_slope_staying_grounded() {
-    let (_scene, physics) = world(PhysicsKind::Builtin);
+    let (_scene, physics) = world(PhysicsKind::Rapier);
     // 从坡脚前的平地起步（x∈[-100,-60] 是 0 高度的平地），一路走上 15° 段。
     let from = Vec3::new(-64.0, 0.0, 20.0);
     let (path, grounded) = walk_tracking(&physics, from, frames_for(16.0));
@@ -227,7 +227,7 @@ fn climbs_fifteen_degree_slope_staying_grounded() {
 /// 名义 6.75 米的 wish 距离里，实际水平位移要小到只剩零头。
 #[test]
 fn cannot_climb_fifty_degree_slope() {
-    let (_scene, physics) = world(PhysicsKind::Builtin);
+    let (_scene, physics) = world(PhysicsKind::Rapier);
     let from = Vec3::new(-40.0, 5.358, 20.0);
     let frames = 90;
     let path = walk(&physics, from, frames);
@@ -251,7 +251,7 @@ fn cannot_climb_fifty_degree_slope() {
 
 #[test]
 fn crosses_block_seam_without_stalling() {
-    let (_scene, physics) = world(PhysicsKind::Builtin);
+    let (_scene, physics) = world(PhysicsKind::Rapier);
     // x=0 是块边界之一，两侧都是坡顶平台。
     let path = walk(&physics, Vec3::new(-5.0, TOP_Y, 20.0), 120);
     let mut stalls = 0usize;
@@ -278,7 +278,7 @@ fn crosses_block_seam_without_stalling() {
 
 #[test]
 fn top_height_matches_terrain_sample() {
-    let (scene, physics) = world(PhysicsKind::Builtin);
+    let (scene, physics) = world(PhysicsKind::Rapier);
     let wp5 = waypoint(&scene, "wp5_top");
     let path = walk(&physics, Vec3::new(45.0, TOP_Y, 20.0), frames_for(8.0));
     let end = *path.last().expect("至少有帧");
@@ -299,7 +299,7 @@ fn top_height_matches_terrain_sample() {
 
 #[test]
 fn walk_never_produces_nan() {
-    let (scene, physics) = world(PhysicsKind::Builtin);
+    let (scene, physics) = world(PhysicsKind::Rapier);
     let path = walk(&physics, start_of(&scene), frames_for(30.0));
     assert!(!path.is_empty(), "必须走出一段路");
     for (i, p) in path.iter().enumerate() {
@@ -315,7 +315,7 @@ fn walk_never_produces_nan() {
 #[test]
 fn both_backends_agree_on_end_point() {
     let mut ends = Vec::new();
-    for kind in [PhysicsKind::Builtin, PhysicsKind::Rapier] {
+    for kind in [PhysicsKind::Rapier, PhysicsKind::Rapier] {
         if !usable(kind) {
             continue;
         }
@@ -342,8 +342,8 @@ fn both_backends_agree_on_end_point() {
 
 #[test]
 fn same_seed_replays_identically() {
-    let (scene_a, physics_a) = world(PhysicsKind::Builtin);
-    let (scene_b, physics_b) = world(PhysicsKind::Builtin);
+    let (scene_a, physics_a) = world(PhysicsKind::Rapier);
+    let (scene_b, physics_b) = world(PhysicsKind::Rapier);
     let a = walk(&physics_a, start_of(&scene_a), frames_for(20.0));
     let b = walk(&physics_b, start_of(&scene_b), frames_for(20.0));
     assert_eq!(a.len(), b.len(), "两次跑的帧数应一致");

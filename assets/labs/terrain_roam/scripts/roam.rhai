@@ -11,7 +11,7 @@
 // 不存在「代理盒比视觉面高半格」的对账问题。
 //
 // 后端限制：只有真物理后端（rapier）会把高度场建成 collider，射线才打得到地形；
-// 内置后端（builtin）只做解析式查询，`physics_raycast` 打高度场会返回空。
+// 空转后端（null）不申报任何查询能力，`physics_raycast` 会返回空。
 // 所以本脚本必须配 `--physics-backend rapier` 跑（tools/drive_roam.py 已写死）。
 //
 // 键位：W/A/S/D 移动（W = -Z）、Shift 冲刺、按住 C 切高位俯视、

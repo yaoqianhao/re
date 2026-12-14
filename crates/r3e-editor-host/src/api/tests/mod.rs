@@ -12,7 +12,7 @@ use r3e_core::light::{MAX_LOCAL_SHADOW_BIAS, MIN_LIGHT_RANGE};
 use r3e_core::{AnimClip, AnimKey, AnimTrack, InputState, MeshProvider};
 use r3e_doc::Document;
 use r3e_physics::PhysicsFacade;
-use r3e_physics::{BuiltinBackend, Physics};
+use r3e_physics::{Physics, PhysicsKind};
 use r3e_runtime::time::FrameTimeWindow;
 use std::sync::Arc;
 
@@ -32,10 +32,8 @@ fn nodes(items: Value) -> Value {
 /// 一份「物理开着、后端申报 shape_cast / overlap」的世界（与 `tests/verify_layers.rs`
 /// 同一口径：内置后端零外部依赖，查询是解析法真实可查）。
 fn physics_on() -> Physics {
-    Physics::with_backend(Box::new(BuiltinBackend::new(
-        glam::Vec3::new(0.0, -9.81, 0.0),
-        0.0,
-    )))
+    Physics::with_kind(PhysicsKind::Rapier, glam::Vec3::new(0.0, -9.81, 0.0), 0.0)
+        .expect("rapier 后端应可用")
 }
 
 /// `fixture` 的那份场景，但不带脚本宿主：物理层复核要自己决定世界开不开。

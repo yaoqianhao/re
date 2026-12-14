@@ -5,8 +5,10 @@
 //! 1. **真值链唯一**：真值链是 `TerrainPatch::sample_height` → `HeightField` →
 //!    `NavGrid.heights`，中间不许再有第二份插值。`bake_with_field` 是唯一烘焙入口，
 //!    网格范围与格长一律来自场，`NavConfig::bounds` / `cell_size` 不再能覆盖它。
-//! 2. **双后端同产物**：两个后端各装一次场、各烘一次，产物**逐位**相等。
-//!    一致不是「比出来的」，是构造出来的（唯一入口吃同一份场）。
+//! 2. **换后端同产物**：每个可用真实后端各装一次场、各烘一次，产物与本地解析法
+//!    基准**逐位**相等。一致不是「比出来的」，是构造出来的（唯一入口吃同一份场）。
+//!    内置后端移除后本仓只剩 `rapier` 一个真实后端，「两个真后端互比」这条见证
+//!    退化为「真后端 vs 本地基准」——降级写在这里，不靠旧口径假装还有个后端。
 //! 3. **产物可序列化**：`to_bytes` / `from_bytes` 往返不丢位，坏输入一律报错不静默容忍。
 //! 4. **逐格分类与可走位图同源**：`CellClass::Blocked` ⟺ `!is_walkable_cell`，
 //!    坡度/台阶判定与 `can_step` 共用同一个函数。
@@ -229,13 +231,12 @@ fn every_available_backend_bakes_the_same_product() {
 
     let kinds = real_backends();
     assert!(!kinds.is_empty(), "至少要有一个真实后端可用");
-    if !PhysicsKind::Rapier.is_available() {
-        eprintln!("本构建未编译 rapier：只能用 {} 烘一次", kinds.len());
-    } else {
-        assert_eq!(kinds.len(), 2, "双后端口径要求 builtin + rapier 都在");
-    }
 
-    let mut baked = Vec::new();
+    // 第一个见证者是**本地解析法基准**（`bake_with`：不经任何后端造场）。
+    // 每个真后端都对它逐位对账——只剩一个后端时，这条通路仍然有断言，不会退化成
+    // 一个「循环体跑不到」的空测试。
+    let local = Nav::bake_with(&scene, cfg.clone()).expect("本地烘焙");
+    let mut baked = vec![("local", local.product(), local.product_hex())];
     for kind in kinds {
         let mut physics = physics_with(kind);
         let nav = Nav::bake_with_backend(&scene, cfg.clone(), &mut physics)
@@ -263,7 +264,7 @@ fn switching_backend_keeps_field_bit_identical() {
         return;
     }
     let field = crafted_field(0.5, 6, 6, |i, j| i as f32 * 1.5 - j as f32 * 0.25);
-    let mut physics = physics_with(PhysicsKind::Builtin);
+    let mut physics = physics_with(PhysicsKind::Rapier);
     physics.set_heightfield(Some(field.clone()));
     assert_eq!(
         physics.heightfield().map(|f| heights_bits(f.heights())),
@@ -282,9 +283,7 @@ fn switching_backend_keeps_field_bit_identical() {
     );
     assert_eq!((carried.cols(), carried.rows()), (6, 6), "场的维度也不许变");
 
-    physics
-        .set_kind(PhysicsKind::Builtin)
-        .expect("切回内置后端");
+    physics.set_kind(PhysicsKind::Rapier).expect("切回内置后端");
     let back = physics.heightfield().expect("切回来场还在");
     assert_eq!(heights_bits(back.heights()), heights_bits(field.heights()));
 }

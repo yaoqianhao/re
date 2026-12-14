@@ -334,8 +334,8 @@ pub fn floor_world(kind: PhysicsKind) -> Physics {
 
 /// 一级台阶：左立面在 `x = x0`，顶面 `y = top`，向 +X 延伸 3 米、z 方向 8 米。
 ///
-/// 只用轴对齐盒子 —— `BuiltinBackend` 的碰撞模型就是 AABB（`builtin_backend.rs`
-/// 开篇写明的边界：无旋转动力学），所以台阶判据能在两个后端上都跑。
+/// 只用轴对齐盒子：台阶是竖直面 + 水平面，任何窄相实现都该给出同一结论，
+/// 判据不依赖某个后端特有的近似口径。
 pub fn with_step(mut physics: Physics, x0: f32, top: f32) -> Physics {
     let mut scene = Scene::new();
     let id = scene
@@ -358,9 +358,8 @@ pub fn with_step(mut physics: Physics, x0: f32, top: f32) -> Physics {
 
 /// 一段斜面：上表面过原点、沿 +X 升高，坡度 `deg`（法线与竖直的夹角）。
 ///
-/// **只有 `Rapier` 能表达它**：`BuiltinBackend` 的 `body_aabb` 只看 `position` /
-/// `half_extents`，旋转信息是被忽略的（见 B03 实测），所以斜坡判据在 `Builtin`
-/// 侧改走本模块的解析世界 [`World::slope`]（它直接给出倾斜法线）。
+/// 这是一块**真的旋转几何**：交给后端的窄相查询，不再有「解析世界近似」那条降级路
+/// （近似后端已移除），所以斜坡判据验的就是引擎真实表达力。
 pub fn with_ramp(mut physics: Physics, deg: f32, half_len: f32) -> Physics {
     let rad = deg.to_radians();
     let normal = Vec3::new(-rad.sin(), rad.cos(), 0.0);

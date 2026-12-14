@@ -298,8 +298,11 @@ pub fn simulate(mut scene: Scene, options: SimulateOptions<'_>) -> Result<Value,
     let mut config = PhysicsConfig::from_scene(&scene.physics).with_enabled(true);
     if let Some(name) = options.backend {
         let kind = PhysicsKind::parse(name).ok_or_else(|| {
+            let removed = PhysicsKind::removed_alias(name)
+                .map(|to| format!("；`{name}` 已移除，请改用 `{to}`"))
+                .unwrap_or_default();
             InspectError::InvalidParams(format!(
-                "backend `{name}` 不认识；可选：null / builtin / rapier"
+                "backend `{name}` 不认识{removed}；可选：null / rapier"
             ))
         })?;
         if !kind.is_available() {

@@ -36,7 +36,7 @@ fn scene_config_then_cli_override_wins() {
     physics
         .apply_config(PhysicsConfig {
             enabled: Some(false),
-            kind: Some(PhysicsKind::Builtin),
+            kind: Some(PhysicsKind::Rapier),
             ..Default::default()
         })
         .unwrap();
@@ -182,13 +182,13 @@ fn disabled_by_default_and_ignores_bodies() {
 }
 
 #[test]
-fn builtin_enabled_falls_and_rests_on_ground() {
+fn enabled_falls_and_rests_on_ground() {
     let mut physics = Physics::new();
     physics
         .apply_config(
             PhysicsConfig::default()
                 .with_enabled(true)
-                .with_kind(PhysicsKind::Builtin),
+                .with_kind(PhysicsKind::Rapier),
         )
         .unwrap();
     let (mut scene, id) = scene_with_ball();
@@ -210,7 +210,7 @@ fn restitution_bounces_before_settling() {
         .apply_config(
             PhysicsConfig::default()
                 .with_enabled(true)
-                .with_kind(PhysicsKind::Builtin),
+                .with_kind(PhysicsKind::Rapier),
         )
         .unwrap();
     let (mut scene, id) = scene_with_ball();
@@ -236,7 +236,7 @@ fn script_move_wakes_sleeping_body() {
         .apply_config(
             PhysicsConfig::default()
                 .with_enabled(true)
-                .with_kind(PhysicsKind::Builtin),
+                .with_kind(PhysicsKind::Rapier),
         )
         .unwrap();
     let (mut scene, id) = scene_with_ball();
@@ -260,7 +260,7 @@ fn switching_backend_clears_bodies() {
         .apply_config(
             PhysicsConfig::default()
                 .with_enabled(true)
-                .with_kind(PhysicsKind::Builtin),
+                .with_kind(PhysicsKind::Rapier),
         )
         .unwrap();
     let (mut scene, id) = scene_with_ball();
@@ -281,7 +281,7 @@ fn ground_height_is_configurable() {
     physics
         .apply_config(PhysicsConfig {
             enabled: Some(true),
-            kind: Some(PhysicsKind::Builtin),
+            kind: Some(PhysicsKind::Rapier),
             gravity: None,
             ground: Some(2.0),
             ccd: None,
@@ -309,25 +309,6 @@ fn exposed_caps_allow_ccd_but_still_forbid_joints() {
     assert!(BackendCaps::CONTACT_CCD.has("ccd"));
     assert!(!BackendCaps::CONTACT.has("ccd"));
     assert!(BackendCaps::CONTACT_CCD.has("body_body"));
-}
-
-#[test]
-fn builtin_backend_honestly_reports_no_ccd() {
-    let mut physics = Physics::new();
-    // 显式点内置后端：默认后端已是 rapier（D1=B），这条测试只对内置口径负责
-    physics
-        .apply_config(
-            PhysicsConfig::default()
-                .with_enabled(true)
-                .with_kind(PhysicsKind::Builtin),
-        )
-        .unwrap();
-    assert_eq!(physics.kind(), PhysicsKind::Builtin);
-    assert!(!physics.capabilities().ccd);
-    // 不支持就得如实回 false，别让脚本以为设置成功
-    assert!(!physics.set_ccd_default(true));
-    assert!(!physics.ccd_default() || !physics.capabilities().ccd);
-    assert_eq!(physics.set_ccd_all(true), 0);
 }
 
 #[test]

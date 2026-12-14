@@ -12,17 +12,11 @@
 //! scene-verify`（静态层体检：不该报 `character.*`），也在这里被读进真后端。夹具只有
 //! 一份，就不会出现「测试里那条路」和「验收时那条路」两条路各说各话。
 //!
-//! ## 为什么斜坡只有 Rapier 跑全程
+//! ## 斜坡为什么能整条跑
 //!
-//! `BuiltinBackend` 的碰撞模型是轴对齐 AABB，**忽略旋转**（B03 实测）。夹具里的斜坡
-//! 必须带旋转，否则它就是一块水平凸台。所以：
-//!
-//! * 全程路线（含斜坡）只在 `Rapier` 上跑；
-//! * `Builtin` 上跑同一份夹具的**台阶段**（从坡顶平台起，三级台阶到收尾平台），
-//!   这段全是轴对齐盒子，两个后端口径一致；
-//! * 斜坡上的贴地判据在 `Builtin` 侧走解析世界 [`World::slope`]（它直接给出倾斜法线），
-//!   与 B03 的既定口径一致，不因为后端表达不了就把坡地判据整段放弃。
-//!
+//! 夹具里的斜坡是**真旋转几何**，后端做真窄相查询。早先那套「解析近似后端画不出旋转、
+//! 斜坡判据改走解析世界」的降级分支已随后端一起移除，所以现在全程路线（含坡段、
+//! 台阶段）都在同一个真后端上跑，不存在「某段换个口径」的例外。
 //! ## 留证
 //!
 //! [`route_log_is_parseable`] 把路点写成 `assets/verify/evidence/character_walk.log`：
@@ -73,7 +67,7 @@ fn usable(kind: PhysicsKind) -> bool {
 
 /// 按夹具装配一个物理世界（地形矩形装成顶面 y=0 的盒，物件按 position/rotation/scale 装盒）。
 ///
-/// 这里刻意**不复用** `scene-verify` 的装配：那边用 `BuiltinBackend` 的解析查询，
+/// 这里刻意**不复用** `scene-verify` 的装配：那个入口只做静态层体检、不跑模拟，
 /// 差的是「谁算接触」；几何来自同一份 JSON，装配代码各写一份反而更容易看出夹具写错。
 fn route_physics(kind: PhysicsKind) -> (Scene, Physics) {
     let mut scene = Scene::from_json_str(ROUTE_JSON).expect("路线夹具必须合法");
@@ -210,7 +204,7 @@ fn last(points: &[Point]) -> Point {
 
 #[test]
 fn fixture_declares_full_route() {
-    let (scene, physics) = route_physics(PhysicsKind::Builtin);
+    let (scene, physics) = route_physics(PhysicsKind::Rapier);
     let names: Vec<&str> = scene.iter().map(|n| n.name.as_str()).collect();
     for want in ["ramp", "step1", "step2", "step3", "platform_end"] {
         assert!(names.contains(&want), "夹具缺 {want}：{names:?}");
@@ -434,11 +428,6 @@ fn walks_three_steps_rapier() {
     walk_steps_only(PhysicsKind::Rapier);
 }
 
-#[test]
-fn walks_three_steps_builtin() {
-    walk_steps_only(PhysicsKind::Builtin);
-}
-
 // ---------------------------------------------------------------- ④ 斜坡贴地（双后端）
 
 /// 15° 坡上走 1 秒：全程贴地，且脚底跟着坡面走（每帧抬 ≈2 厘米）。
@@ -469,9 +458,13 @@ fn walks_ramp_rapier() {
     slope_walk(PhysicsKind::Rapier);
 }
 
-/// `Builtin` 表达不了旋转体，斜坡改走解析世界（槽面法线与真后端同口径）。
+/// 控制器的理想斜坡单元判据：解析世界给倾斜法线 + 逐点高度，排除窄相查询的噪声，
+/// 只验「上坡时脚底贴面」这条控制器逻辑本身。
+///
+/// 与 [`walks_ramp_rapier`] 互补：那条用真旋转几何验引擎表达力，这条验控制器；
+/// 它不再承担「替代某个后端」的职责（近似后端已移除）。
 #[test]
-fn walks_ramp_builtin_analytical() {
+fn walks_ramp_on_analytical_slope() {
     let world = World::slope(0.0, 15.0);
     let points = walk(&world, Vec3::new(-2.0, 0.0, 0.0), 60);
     let end = last(&points);

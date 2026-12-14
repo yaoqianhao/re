@@ -113,8 +113,11 @@ impl PhysicsHost for PhysicsFacade {
             PhysReq::Backend => PhysRsp::Text(self.inner.borrow().kind().name().to_string()),
             PhysReq::SetBackend(name) => {
                 let Some(kind) = PhysicsKind::parse(name) else {
+                    let removed = PhysicsKind::removed_alias(name)
+                        .map(|to| format!("；`{name}` 已移除，请改用 `{to}`"))
+                        .unwrap_or_default();
                     println!(
-                        "[script] 未知物理后端 `{name}`（当前构建可用：{}）",
+                        "[script] 未知物理后端 `{name}`{removed}（当前构建可用：{}）",
                         PhysicsKind::available_names().join(" / ")
                     );
                     return PhysRsp::Bool(false);

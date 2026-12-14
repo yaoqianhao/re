@@ -25,7 +25,10 @@ const BUILTIN_MESHES: [&str; 4] = ["cube", "sphere", "plane", "cylinder"];
 
 /// 物理后端名。**可用性一律由引擎侧裁决**：插件不链 `r3e-physics`，
 /// 也就无从知道宿主编进了哪些后端，猜一个 `available` 等于编。
-const PHYSICS_BACKENDS: [&str; 3] = ["null", "builtin", "rapier"];
+///
+/// `builtin` 已从引擎里移除（只剩 `rapier` 一个真后端 + `null` 空转），
+/// 这里也必须同步摘掉——否则旧客户端会照着插件自述挑一个装不上的后端。
+const PHYSICS_BACKENDS: [&str; 2] = ["null", "rapier"];
 
 /// 工具层错误：直接映射成 JSON-RPC 错误帧。
 #[derive(Debug)]
@@ -135,7 +138,7 @@ fn engine_info() -> Result<Value, ToolError> {
             "crates": [
                 { "name": "r3e-core", "role": "场景图 / 网格 / 动画 / AIR 校验，无图形依赖（插件不链接：计算走引擎侧 RPC）" },
                 { "name": "r3e-render", "role": "渲染后端（插件不链接，headless 用不上）" },
-                { "name": "r3e-physics", "role": "物理门面：null / builtin / rapier 三种后端（插件不链接）" },
+                { "name": "r3e-physics", "role": "物理门面：rapier 真后端 + null 空转（插件不链接）" },
                 { "name": "r3e-asset", "role": "资产导入（FBX/glTF 等，插件不链接）" },
                 { "name": "r3e-script", "role": "脚本运行时（插件不链接）" },
                 { "name": "r3e-app", "role": "引擎主程序 r3e.exe" },

@@ -39,7 +39,7 @@
   },
   "physics": {
     "enabled": true,
-    "backend": "builtin",
+    "backend": "rapier",
     "gravity": [
       0.0,
       -9.81,

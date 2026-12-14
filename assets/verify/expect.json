@@ -70,7 +70,7 @@
    "allow_unchecked": [
     "physics"
    ],
-   "why": "M2-B05 路线夹具（平地→15°斜坡→三级台阶→平台→1m 超限台阶）：全是合法静态几何，两条 character.* 码都不该出现（反向对照由 r3e-doc/tests/character_issues.rs 钉住）。physics 层声明允许未检查——斜坡必须带旋转，而 BuiltinBackend 的轴对齐解析式对旋转体给不出精确结论，这是夹具的刻意选择；斜坡上的接触判据由 r3e-character 的 Rapier 路点测试负责。"
+   "why": "M2-B05 路线夹具（平地→15°斜坡→三级台阶→平台→1m 超限台阶）：全是合法静态几何，两条 character.* 码都不该出现（反向对照由 r3e-doc/tests/character_issues.rs 钉住）。physics 层声明允许未检查——斜坡必须带旋转，而验证层（`verify/physics.rs`）用的是轴对齐解析式，对带世界旋转的穿模候选给不出精确结论；这是夹具的刻意选择，与运行时后端无关（后端只影响模拟，验证层始终是静态解析）；斜坡上的接触判据由 r3e-character 的 Rapier 路点测试负责。"
   }
  ]
 }

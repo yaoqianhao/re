@@ -6,6 +6,17 @@
 [source.crates-io]
 registry = "sparse+https://index.crates.io/"
 
+[env]
+# 本机 Windows（10.0.26300）上，rustc 编译出的进程调用 DeleteFileW / RemoveDirectoryW /
+# fs::remove_dir_all 一律返回 os error 5（连空目录都如此），而系统程序与 WorkBuddy 自带
+# python 正常 —— 是「按进程」的拦截，不是 ACL 或文件占用（四个路径各 3 轮验证）。
+#
+# proc-macro2 / thiserror 的 build script 会在 probe 编译完后 fs::remove_dir_all 清理
+# probe 目录，失败即 process::exit(1)，于是 cargo 构建直接死在这里。两者都在拿 probe 之前
+# 先检查 RUSTC_STAGE：proc-macro2 视为「支持」直接返回 true，thiserror 直接返回 false，
+# 整段 probe 连同清理都不执行。代价只有 thiserror 的 backtrace 探测降级（不影响正确性）。
+RUSTC_STAGE = "1"
+
 [alias]
 # 仓库级工程门禁，用法：cargo xtask verify / lint-size / check-tests / dep-check
 xtask = "run --package xtask --"

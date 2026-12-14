@@ -1,16 +1,19 @@
-//! r3e-physics —— 物理抽象层 + 可插拔后端（内置最简 / Rapier / 空转）。
+//! r3e-physics —— 物理抽象层 + 可插拔后端（Rapier / 空转）。
 //!
 //! 设计分两层：
 //!
 //! * **抽象层**：`Physics` 门面持有 `Box<dyn PhysicsBackend>`，场景与脚本只认这套接口。
-//!   后端名（`null` / `builtin` / `rapier`）只是实现细节，**能力由 [`BackendCaps`] 申报**，
+//!   后端名（`null` / `rapier`）只是实现细节，**能力由 [`BackendCaps`] 申报**，
 //!   上层按能力分支而不是按后端名分支，因此换后端不牵动上层逻辑。
 //! * **后端实现**：
-//!   - `BuiltinBackend`：纯 Rust 自实现的最简规则（零外部依赖），只做「刚体 vs 地面平面」：
-//!     重力积分、弹性反弹、摩擦、静止休眠。物件之间不碰撞、不做旋转动力学、无关节与堆叠。
 //!   - `RapierBackend`（`feature = "rapier"`）：Rapier3D 真实物理，互撞 / 堆叠 / 旋转动力学 /
-//!     碰撞事件。默认不编译，`--features rapier` 构建才可用。
+//!     碰撞事件，是**唯一**真正模拟的后端。默认编译，`--no-default-features` 下不可用。
 //!   - `NullBackend`：空转，只登记句柄。
+//!
+//! 原 `BuiltinBackend`（零依赖的解析近似：轴对齐 AABB + 地面平面）已移除。
+//! 它和真实物理会给出不同结论——同一场景换个后端就不是同一个答案，而它占一个槽位
+//! 就得在能力申报、内容验证器、每个夹具里多维护一套口径。没有 rapier 的构建
+//! 退到 `Null`（物理关闭），不再用近似模型顶替真物理。
 //!
 //! 物理默认**关闭**（`Physics::new()` 即 Null 后端 + enabled=false），三层任一入口可开：
 //! 命令行 `--physics on` / 场景 `physics.enabled` / 脚本 `physics_set_enabled(true)`。
@@ -35,9 +38,9 @@ pub use backend::*;
 mod bind;
 pub use bind::BindReport;
 
-/// 内置 / 空后端（零 rapier 依赖，`--no-default-features` 下唯一可用的实现）。
-mod builtin_backend;
-pub use builtin_backend::{BuiltinBackend, NullBackend};
+/// 空后端（零 rapier 依赖，`--no-default-features` 下唯一可用的实现）。
+mod null_backend;
+pub use null_backend::NullBackend;
 
 mod host_adapter;
 /// 物理查询端口：上层与具体后端的唯一查询边界（M2 · A03），拿 `&dyn PhysicsQueryPort` 即可。
@@ -153,13 +156,41 @@ impl Physics {
         }
     }
 
-    pub fn with_backend(mut backend: Box<dyn PhysicsBackend>) -> Self {
+    /// 直接注入一个后端（测试与特殊装配用），`enabled = true`。
+    ///
+    /// `kind` 只是**标签**（日志、`set_kind` 短路判断用），能力一律以后端
+    /// `capabilities()` 申报为准；注入非默认后端请用 [`Physics::with_backend_kind`]
+    /// 把标签写准，否则日志里的后端名会与真实实现不符。
+    pub fn with_backend(backend: Box<dyn PhysicsBackend>) -> Self {
+        Self::with_backend_kind(backend, PhysicsKind::preferred_default())
+    }
+
+    /// 按后端种类构造一个**已开闸**的门面（测试、工具与内容验证器用）。
+    ///
+    /// 与 `Physics::new()` 只差「已启用」；与 `with_backend(Box::new(...))` 的差别是
+    /// **不绕过** [`Physics::set_kind`] 的可用性校验：`--no-default-features` 下请求
+    /// `rapier` 会返回 `Err`，调用方据此跳过用例，不会拿到一个假的「开着」。
+    ///
+    /// 顺序是「先开闸再设 kind」：`set_enabled(true)` 会把 `Null` 自动升级到当前构建的
+    /// 默认后端，随后 `set_kind` 再显式设回请求值——这样 `with_kind(Null, ..)` 得到的
+    /// 就是「显式选空转 + 开闸」，而不是被自动升级覆盖。
+    pub fn with_kind(kind: PhysicsKind, gravity: Vec3, ground: f32) -> Result<Self, String> {
+        let mut this = Self::new();
+        this.gravity = gravity;
+        this.ground = ground;
+        this.set_enabled(true);
+        this.set_kind(kind)?;
+        Ok(this)
+    }
+
+    /// 同 [`Physics::with_backend`]，但显式指定标签。
+    pub fn with_backend_kind(mut backend: Box<dyn PhysicsBackend>, kind: PhysicsKind) -> Self {
         backend.set_gravity(Vec3::new(0.0, -9.81, 0.0));
         Self {
             backend,
             gravity: Vec3::new(0.0, -9.81, 0.0),
             enabled: true,
-            kind: PhysicsKind::Builtin,
+            kind,
             ground: 0.0,
             overrides: PhysicsConfig::default(),
             ccd_default: true,
@@ -294,7 +325,6 @@ impl Physics {
     fn rebuild_backend(&mut self) {
         let terrain = self.backend.heightfield().cloned();
         self.backend = match self.kind {
-            PhysicsKind::Builtin => Box::new(BuiltinBackend::new(self.gravity, self.ground)),
             PhysicsKind::Rapier => Self::external_backend(self.gravity, self.ground),
             PhysicsKind::Null => Box::new(NullBackend::new()),
         };

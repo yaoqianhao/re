@@ -37,8 +37,9 @@ const DOC_CRATE: &str = "crates/r3e-doc/";
 /// `//` 之前的代码，因为注释里提到 `RefCell<Scene>` 只是解释历史；而这里注释里
 /// 写 `r3e_physics::Physics` 就是在教下一个人走错路，所以连文档注释一起算。
 ///
-/// 例外只有一处：**本 crate 的 `tests/`**。B02 的判据是「builtin 与 rapier 双后端
-/// 各验一遍」，装配真后端（`Physics::with_backend` / `PhysicsKind`）正是测试的职责，
+/// 例外只有一处：**本 crate 的 `tests/`**。B02 的判据是「换后端各验一遍」
+/// （建卡时是 `builtin` 与 `rapier` 双后端，`builtin` 已移除），装配真后端
+/// （`Physics::with_backend` / `PhysicsKind`）正是测试的职责，
 /// 不给测试口子就只能验一套后端。产品代码（`src/`）依旧只认 `port`。
 const PORT_ONLY_CRATE: &str = "crates/r3e-character/";
 const PORT_ONLY_HOST: &str = "r3e_physics";

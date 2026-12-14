@@ -938,7 +938,7 @@ if hp <= 0 && !scene_command_pending() {
 | `body_count() -> int` | 刚体数量（物理关闭时恒为 0） |
 | `physics_enabled() -> bool` | 物理是否开启 |
 | `physics_set_enabled(on) -> bool` | 开关物理，返回操作后的状态 |
-| `physics_backend() -> string` | 当前后端名：`null` / `builtin` / `rapier` |
+| `physics_backend() -> string` | 当前后端名：`null` / `rapier` |
 | `physics_set_backend(name) -> bool` | 运行时换后端（会清空已有刚体） |
 | `physics_gravity() -> f64` | 重力 y 分量 |
 | `physics_set_gravity(x, y, z)` | 设置重力向量 |
@@ -970,7 +970,7 @@ cargo run --release -- --physics on --gravity 0,-3,0 --ground 0.5
 cargo run --release -- assets\scene_physics.json scripts\physics_demo.rhai
 
 # 3) 脚本运行时
-#    physics_set_enabled(true);  physics_set_backend("builtin");
+#    physics_set_enabled(true);  physics_set_backend("rapier");
 ```
 
 命令行参数：
@@ -978,7 +978,7 @@ cargo run --release -- assets\scene_physics.json scripts\physics_demo.rhai
 | 参数 | 取值 | 说明 |
 | --- | --- | --- |
 | `--physics` | `on` / `off` | 物理总开关，缺省沿用场景文件，都没有则关闭 |
-| `--physics-backend` | `builtin` / `null` / `rapier` | 后端；`rapier` 需 `--features rapier` 构建，未编译进当前构建时选它会提示并拒绝 |
+| `--physics-backend` | `null` / `rapier` | 后端；`rapier` 需 `--features rapier` 构建，未编译进当前构建时选它会提示并拒绝。旧名 `builtin` 已移除，传入会提示改用 `rapier` |
 | `--gravity` | `x,y,z` | 重力加速度，默认 `0,-9.81,0` |
 | `--ground` | 浮点数 | 地面平面高度，默认 `0` |
 | `--ccd` | `on` / `off` | CCD 连续碰撞检测缺省值，默认 `on`（仅 `rapier` 后端支持） |
@@ -987,7 +987,7 @@ cargo run --release -- assets\scene_physics.json scripts\physics_demo.rhai
 
 ```json
 {
-  "physics": { "enabled": true, "backend": "builtin", "gravity": [0, -9.81, 0], "ground": 0.0, "ccd": true },
+  "physics": { "enabled": true, "backend": "rapier", "gravity": [0, -9.81, 0], "ground": 0.0, "ccd": true },
   "objects": [
     { "name": "ball", "mesh": "sphere", "position": [-3, 6, 0],
       "physics": { "body": "dynamic", "mass": 1.0, "restitution": 0.85, "friction": 0.3, "ccd": true } }
@@ -1005,7 +1005,7 @@ cargo run --release -- assets\scene_physics.json scripts\physics_demo.rhai
 ### 换成 Rapier
 
 Rapier 后端已落地（`crates/r3e-physics/src/rapier_backend.rs`，`rapier = ["dep:rapier3d"]` feature），
-加 `--features rapier` 构建后 `--physics-backend rapier` 即可切换，随时切回 `builtin`：
+加 `--features rapier` 构建后 `--physics-backend rapier` 即可切换（内置后端已移除，只剩 `rapier` 真后端与 `null` 空转）：
 
 ```powershell
 cargo run --release --features rapier -- --physics on --physics-backend rapier
