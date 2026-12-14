@@ -357,19 +357,40 @@ pub fn mdex_channel_cpu(ch: [f32; 4], time: f32) -> f32 {
 
 /// MDEX D6：12 槽的静态 base 值，与 shader `pack_channels_with_base` 同源。
 /// 引擎打包与编辑器曲线预览都从这张表取 base，避免两处口径分叉。
+/// 对标量做与 `SceneMaterialDecl::sanitized` 同口径的第二道收敛，防止绕过文档层
+/// 直接构造的 NaN / 越界值经通道表进入 GPU。
 pub fn channel_bases(decl: &crate::SceneMaterialDecl) -> [f32; 12] {
+    let surface = decl.params().sanitized();
+    let unit = |v: f32, max_v: f32| {
+        if !v.is_finite() || v < 0.0 {
+            0.0
+        } else {
+            v.min(max_v)
+        }
+    };
+    let rim_power = if !decl.rim_power.is_finite() {
+        crate::RIM_POWER_MIN
+    } else {
+        decl.rim_power
+            .clamp(crate::RIM_POWER_MIN, crate::RIM_POWER_MAX)
+    };
+    let edge_softness = if !decl.edge_softness.is_finite() || decl.edge_softness < 0.0 {
+        0.05
+    } else {
+        decl.edge_softness.min(1.0)
+    };
     [
         1.0, // 槽0 emissive 强度倍率（mul，base=1 表示不放大）
-        decl.metallic,
-        decl.roughness,
-        decl.alpha_cutoff,
-        decl.rim_intensity,
-        decl.rim_power,
-        decl.edge_threshold,
-        decl.edge_softness,
+        surface.metallic,
+        surface.roughness,
+        unit(decl.alpha_cutoff, crate::ALPHA_CUTOFF_MAX),
+        unit(decl.rim_intensity, crate::RIM_INTENSITY_MAX),
+        rim_power,
+        unit(decl.edge_threshold, crate::RIM_INTENSITY_MAX),
+        edge_softness,
         0.0, // 槽8 uv_u（add）
         0.0, // 槽9 uv_v
-        decl.parallax_strength,
+        unit(decl.parallax_strength, crate::PARALLAX_STRENGTH_MAX),
         0.0, // 槽11 tint_hue（add）
     ]
 }

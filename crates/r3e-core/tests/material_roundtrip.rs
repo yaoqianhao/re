@@ -381,6 +381,12 @@ fn mdex_d5_trigger_time_table_roundtrip() {
     assert_eq!(mdex_triggered_time_cpu(15.0, 12.5), 2.5);
     assert_eq!(mdex_triggered_time_cpu(10.0, 12.5), 0.0, "触发前不得为负");
 
+    // 单槽清除：切回非 envelope 周期波时只清该槽触发时刻，不伤其他槽。
+    assert!(scene.set_material_trigger_time("hit", 4, 20.0));
+    scene.clear_material_trigger_time("hit", 0);
+    assert_eq!(scene.material_trigger_times("hit")[0], f32::MIN);
+    assert_eq!(scene.material_trigger_times("hit")[4], 20.0);
+
     scene.reset_material_trigger_times("hit");
     assert_eq!(scene.material_trigger_times("hit"), [f32::MIN; 12]);
 }

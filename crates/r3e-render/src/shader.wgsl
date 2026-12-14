@@ -1627,7 +1627,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let mdex_time_9 = mdex_triggered_time(mdex_now, mdex_trigger_at(9u));
     let mdex_time_10 = mdex_triggered_time(mdex_now, mdex_trigger_at(10u));
     let mdex_time_11 = mdex_triggered_time(mdex_now, mdex_trigger_at(11u));
-    let dyn_emissive = mdex_channel(u_material.channels[0], mdex_time_0); // mul 语义，base=1
+    let dyn_emissive = max(mdex_channel(u_material.channels[0], mdex_time_0), 0.0); // mul 语义，base=1，钳制非负防负自发光
     let dyn_metallic = mdex_channel(u_material.channels[1], mdex_time_1); // set
     let dyn_roughness = mdex_channel(u_material.channels[2], mdex_time_2); // set
     let dyn_alpha = mdex_channel(u_material.channels[3], mdex_time_3);     // set
@@ -1678,7 +1678,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
 
     // base color：贴图（若存在）乘以材质染色因子，再乘物件颜色。
     // 贴图是 sRGB 纹理，采样后已是线性值；材质因子按线性因子直接相乘。
-    var albedo = mdex_hue_rotate(in.color.rgb * u_material.base_color.rgb, dyn_tint_hue);
+    var albedo = in.color.rgb * u_material.base_color.rgb;
     // alphaTest：阈值 0（缺省）时底色贴图 A 完全不参与，输出 alpha 仍走旧公式。
     // 开启后按 glTF MASK 语义乘上贴图 A：顶点色.a × 染色.a × 贴图.a。
     var surface_alpha = in.color.a * u_material.base_color.a;
@@ -1690,7 +1690,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let progress = select(0.0, u_camera.frame_time.x * u_material.edge.w, u_material.edge.w > 0.0);
         let threshold = dyn_dissolve + progress;
         // mask 源：mode 4 = 边缘距离（从边缘向中心）；mode 1/2 = E4 随机噪声。
-        var mask = edge_noise_threshold(uv_tiled, 0.5, dyn_dissolve_soft);
+        // 软度下限 1e-4 防 smoothstep(low >= high) 触发 WGSL 未定义行为。
+        var mask = edge_noise_threshold(uv_tiled, 0.5, max(dyn_dissolve_soft, 1e-4));
         if edge_mode == 4u {
             mask = edge_inset_mask(in.uv);
         }
@@ -1715,6 +1716,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     if alpha_cutoff > 0.0 && surface_alpha < alpha_cutoff {
         discard;
     }
+    // MDEX 槽 11 色相旋转放在底色贴图采样之后：无贴图时与原式等价，
+    // 挂了 albedo 贴图且物件色为白色时贴图色相也能正常旋转（angle=0 逐位直通）。
+    albedo = mdex_hue_rotate(albedo, dyn_tint_hue);
     // 反照率为负会把光"减掉"，与 CPU 侧一样按 0 处理
     albedo = max(albedo, vec3<f32>(0.0));
 

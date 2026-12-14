@@ -188,6 +188,9 @@ impl EngineApp {
                     if ok {
                         if let Some(t) = trigger_time {
                             scene.set_material_trigger_time(material, *slot, t);
+                        } else if !*trigger_now && decl.wave != 5 {
+                            // 切回非 envelope 波形时清除该槽旧触发时刻，防止周期波残留时间偏移。
+                            scene.clear_material_trigger_time(material, *slot);
                         }
                     }
                     ok

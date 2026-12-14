@@ -717,7 +717,7 @@ impl MaterialCache {
                 uv_anim: Vec::new(),
                 uv_static,
                 _uniform: buffer,
-                channels: new_channels.unwrap_or([[0.0; 4]; 12]),
+                channels,
                 triggers: new_triggers.unwrap_or([f32::MIN; 12]),
                 double_sided: data.double_sided,
                 _wrap_buffer: self.wrap.buffer.take(),

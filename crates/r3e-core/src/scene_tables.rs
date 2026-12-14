@@ -147,6 +147,16 @@ impl Scene {
             .unwrap_or([f32::MIN; 12])
     }
 
+    /// MDEX D5：清除单槽触发时刻（切回非 envelope 周期波时恢复为 `f32::MIN`，避免残留旧触发偏移）。
+    pub fn clear_material_trigger_time(&mut self, name: &str, slot: u32) {
+        if slot >= 12 {
+            return;
+        }
+        if let Some(entry) = self.material_trigger_times.get_mut(name) {
+            entry[slot as usize] = f32::MIN;
+        }
+    }
+
     /// MDEX D5：清除触发时刻（与 reset 覆盖一起调用）。
     pub fn reset_material_trigger_times(&mut self, name: &str) {
         self.material_trigger_times.remove(name);

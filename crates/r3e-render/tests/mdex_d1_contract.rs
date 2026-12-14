@@ -433,3 +433,90 @@ fn static_channels_preserves_asset_pbr_scalars() {
         "material.rs 必须用 static_channels 填充非场景材质通道"
     );
 }
+
+#[test]
+fn mdex_all_twelve_slots_defensive_wiring_contract() {
+    // 审计回归锁定：全部 12 槽求值与消费完整，且关键防御到位。
+    let shader = include_str!("../src/shader.wgsl");
+    // 1) 槽 0 emissive 夹紧非负，防止周期波 amp>1 时产生负自发光。
+    assert!(
+        shader.contains(
+            "let dyn_emissive = max(mdex_channel(u_material.channels[0], mdex_time_0), 0.0);"
+        ),
+        "槽 0 dyn_emissive 必须做非负钳制"
+    );
+    // 2) 槽 7 dissolveSoftness 进 smoothstep 前夹下限 1e-4，防 WGSL smoothstep UB。
+    assert!(
+        shader.contains("edge_noise_threshold(uv_tiled, 0.5, max(dyn_dissolve_soft, 1e-4))"),
+        "槽 7 dyn_dissolve_soft 传给 edge_noise_threshold 时必须有下限保护"
+    );
+    // 3) 槽 11 tintHue 必须在底色贴图采样之后旋转，保证挂 albedo 贴图的材质也能变色。
+    let sample_pos = shader
+        .find("let sampled = textureSample(t_base_color, s_uv, uv_bc);")
+        .expect("应存在底色贴图采样");
+    let hue_pos = shader
+        .find("albedo = mdex_hue_rotate(albedo, dyn_tint_hue);")
+        .expect("应存在槽 11 色相旋转调用");
+    assert!(
+        hue_pos > sample_pos,
+        "槽 11 mdex_hue_rotate 必须在底色贴图采样之后，否则白底贴图材质色相旋转无效"
+    );
+    // 4) 12 槽的消费者全部接通。
+    for consumer in [
+        "* dyn_emissive",
+        "clamp(dyn_metallic, 0.0, 1.0)",
+        "var roughness_scalar = dyn_roughness;",
+        "let alpha_cutoff = dyn_alpha;",
+        "if dyn_rim > 0.0",
+        "edge_apply_rim(ndv, dyn_rim_power)",
+        "let threshold = dyn_dissolve + progress;",
+        "edge_burn_band(mask, threshold, dyn_dissolve_soft)",
+        "edge_toon_coverage(lum, dyn_dissolve_soft)",
+        "+ vec2<f32>(mdex_uv_u, mdex_uv_v)",
+        "let parallax_strength = dyn_parallax;",
+        "albedo = mdex_hue_rotate(albedo, dyn_tint_hue);",
+    ] {
+        assert!(shader.contains(consumer), "MDEX 消费点缺失：{consumer}");
+    }
+}
+
+#[test]
+fn channel_bases_sanitizes_unsanitized_decl() {
+    // 绕过 SceneMaterialDecl::sanitized() 直接构造非法值，pack_channels_with_base 不得把 NaN/越界传给 GPU。
+    let bad = SceneMaterialDecl {
+        name: "bad".to_string(),
+        metallic: f32::NAN,
+        roughness: f32::INFINITY,
+        alpha_cutoff: -2.0,
+        rim_intensity: 9.0,
+        rim_power: f32::NAN,
+        edge_threshold: 5.0,
+        edge_softness: -1.0,
+        parallax_strength: 99.0,
+        ..Default::default()
+    };
+    let ch = r3e_render::pbr::pack_channels_with_base(&bad.animations, &bad);
+    for (i, slot) in ch.iter().enumerate() {
+        assert!(slot[0].is_finite(), "槽 {i} base 必须有限");
+    }
+    assert_eq!(ch[0][0], 1.0);
+    assert_eq!(ch[1][0], 0.0);
+    // SurfaceMaterial::sanitized() 将 +inf clamp 到 1.0，NaN 退回 DEFAULT_ROUGHNESS。
+    assert_eq!(ch[2][0], 1.0);
+    assert_eq!(ch[3][0], 0.0);
+    assert_eq!(ch[4][0], r3e_core::RIM_INTENSITY_MAX);
+    assert_eq!(ch[5][0], r3e_core::RIM_POWER_MIN);
+    assert_eq!(ch[6][0], r3e_core::RIM_INTENSITY_MAX);
+    assert_eq!(ch[7][0], 0.05);
+    assert_eq!(ch[10][0], r3e_core::PARALLAX_STRENGTH_MAX);
+    // 与 SceneMaterialDecl::sanitized() 口径严格一致；NaN roughness 退回 DEFAULT_ROUGHNESS。
+    assert_eq!(
+        r3e_core::channel_bases(&bad),
+        r3e_core::channel_bases(&bad.clone().sanitized())
+    );
+    let nan_rough = SceneMaterialDecl {
+        roughness: f32::NAN,
+        ..Default::default()
+    };
+    assert!((r3e_core::channel_bases(&nan_rough)[2] - r3e_core::DEFAULT_ROUGHNESS).abs() < 1e-6);
+}
