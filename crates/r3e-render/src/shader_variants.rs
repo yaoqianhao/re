@@ -625,13 +625,13 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
 
     // 2) 采样注入。每类扩展替换它自己那段 factor 计算。
     //
-    // clearcoat：`.r` 乘 clearcoat factor。
+    // clearcoat：`.r` 乘 clearcoat factor（同时驱动直射、IBL 和 emissive 衰减）。
     if key.has(VariantKey::CLEARCOAT) {
         s = s.replace(
-            "specular = specular + vec3<f32>(cc * u_material.pbr_extras.x);",
+            "let cc_factor = clamp(u_material.pbr_extras.x, 0.0, 1.0);",
             "let cc_tex = textureSample(t_ext_clearcoat, s_base_color, \
              slot_uv(in.uv, UV_SLOT_CLEARCOAT)).r;\n        \
-             specular = specular + vec3<f32>(cc * u_material.pbr_extras.x * cc_tex);",
+             let cc_factor = clamp(u_material.pbr_extras.x * cc_tex, 0.0, 1.0);",
         );
     }
     // anisotropy：`.xy` 给方向、`.z` 给强度。
@@ -694,21 +694,21 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
              let rr_mix = clamp(u_material.pbr_extras7.y * rr_tex, 0.0, 1.0);",
         );
     }
-    // sheen：颜色 `.rgb` 调制 sheen 颜色，粗糙度 `.a` 调制 sheen roughness。
+    // sheen：颜色贴图 `.rgb` 逐通道乘 `sheenColorFactor`（规范语义：tex × factor）。
     if key.has(VariantKey::SHEEN_COLOR) {
         s = s.replace(
-            "diffuse = diffuse + sheen_tint_c * sh * u_material.pbr_extras2.y;",
+            "diffuse = diffuse + sheen_color * sh;",
             "let sheen_col_tex = textureSample(t_ext_sheen_color, s_base_color, \
              slot_uv(in.uv, UV_SLOT_SHEEN_COLOR)).rgb;\n        \
-             diffuse = diffuse + sheen_tint_c * sh * u_material.pbr_extras2.y * sheen_col_tex;",
+             diffuse = diffuse + sheen_color * sheen_col_tex * sh;",
         );
     }
     if key.has(VariantKey::SHEEN_ROUGHNESS) {
         s = s.replace(
-            "let sheen_r = clamp(u_material.pbr_extras2.z, 0.0, 1.0);",
+            "let sheen_r = clamp(u_material.scatter_color.w, 0.0, 1.0);",
             "let sheen_r_tex = textureSample(t_ext_sheen_roughness, s_base_color, \
              slot_uv(in.uv, UV_SLOT_SHEEN_ROUGHNESS)).a;\n        \
-             let sheen_r = clamp(u_material.pbr_extras2.z * sheen_r_tex, 0.0, 1.0);",
+             let sheen_r = clamp(u_material.scatter_color.w * sheen_r_tex, 0.0, 1.0);",
         );
     }
     // iridescence：`.r` 乘 iridescenceFactor；厚度图 `.g` 作 mix 的插值参数。
@@ -718,20 +718,21 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
     // 两者写反倒之后 mix 外插出负厚度。
     if key.has(VariantKey::IRIDESCENCE) {
         s = s.replace(
-            "let irid = clamp(u_material.pbr_extras6.x, 0.0, 1.0);",
+            "irid_factor = select(clamp(u_material.pbr_extras6.x, 0.0, 1.0), 0.0, thick <= 0.0);",
             "let irid_tex = textureSample(t_ext_iridescence, s_base_color, \
              slot_uv(in.uv, UV_SLOT_IRIDESCENCE)).r;\n        \
-             let irid = clamp(u_material.pbr_extras6.x * irid_tex, 0.0, 1.0);",
+             irid_factor = select(clamp(u_material.pbr_extras6.x * irid_tex, 0.0, 1.0), 0.0, thick <= 0.0);",
         );
     }
     if key.has(VariantKey::IRIDESCENCE_THICKNESS) {
         s = s.replace(
-            "let thick = clamp(u_material.pbr_extras6.z, 0.0, 1e4);",
+            "let thick = clamp(u_material.pbr_extras6.z, 0.0, 1e4);\n        irid_thick = thick;",
             "let thick_tex = textureSample(t_ext_iridescence_thickness, s_base_color, \
              slot_uv(in.uv, UV_SLOT_IRIDESCENCE_THICKNESS)).g;\n        \
              let thick_lo = min(u_material.pbr_extras7.x, u_material.pbr_extras6.z);\n        \
              let thick_hi = max(u_material.pbr_extras7.x, u_material.pbr_extras6.z);\n        \
-             let thick = clamp(mix(thick_lo, thick_hi, thick_tex), 0.0, 1e4);",
+             let thick = clamp(mix(thick_lo, thick_hi, thick_tex), 0.0, 1e4);\n        \
+             irid_thick = thick;",
         );
     }
     // clearcoat 的两张附加贴图。
@@ -742,10 +743,10 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
     // （主法线贴图的 scale 也一直没接，两者保持同一口径）。
     if key.has(VariantKey::CLEARCOAT_ROUGHNESS) {
         s = s.replace(
-            "let cc_r = clamp(u_material.pbr_extras.y, 0.07, 1.0);",
+            "let cc_r_val = clamp(u_material.pbr_extras.y, 0.07, 1.0);",
             "let cc_r_tex = textureSample(t_ext_clearcoat_roughness, s_base_color, \
              slot_uv(in.uv, UV_SLOT_CLEARCOAT_ROUGHNESS)).g;\n        \
-             let cc_r = clamp(u_material.pbr_extras.y * cc_r_tex, 0.07, 1.0);",
+             let cc_r_val = clamp(u_material.pbr_extras.y * cc_r_tex, 0.07, 1.0);",
         );
     }
     // KHR_materials_diffuse_transmission：两张图各自独立，一个材质可能只挂其中一张。
@@ -771,13 +772,13 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
     }
     if key.has(VariantKey::CLEARCOAT_NORMAL) {
         s = s.replace(
-            "let cc_n = n;",
+            "let cc_n_val = geometric_n;",
             "let cc_s = textureSample(t_ext_clearcoat_normal, s_base_color, \
              slot_uv(in.uv, UV_SLOT_CLEARCOAT_NORMAL)).xyz * 2.0 - 1.0;\n        \
              let cc_tbn = tangent_basis(geometric_n, in.world_tangent, \
              in.tangent_handedness);\n        \
-             let cc_n = normalize(cc_tbn * \
-             vec3<f32>(cc_s.xy, max(cc_s.z, 0.05)));",
+             let cc_n_val = normalize(cc_tbn * normalize(\
+             vec3<f32>(cc_s.xy * u_material.surface_scale.z, max(cc_s.z, 0.05))));",
         );
     }
     s

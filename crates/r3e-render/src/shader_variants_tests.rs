@@ -273,7 +273,8 @@ fn variant_ext_sampling_channels_match_khronos() {
         let idx = src
             .find(&needle)
             .unwrap_or_else(|| panic!("{name} 没有采样"));
-        let tail = &src[idx..(idx + 260).min(src.len())];
+        // 按字符切（源码里有中文注释，按字节切会落在多字节字符中间）。
+        let tail: String = src[idx..].chars().take(260).collect();
         assert!(
             tail.contains(channel),
             "{name} 应取 {channel} 通道，实际：{tail}"
@@ -436,9 +437,7 @@ fn retroreflection_appears_only_in_the_factor_variant() {
     assert!(key.needs_variant(), "回反射必须走变体路径");
     let src = generate_variant(key);
     assert!(src.contains("let retro_dir = mix(v, n, roughness * roughness);"));
-    assert!(
-        src.contains("let retro_spec = env_radiance(retro_dir, roughness) * (f0 * ab.x + ab.y);")
-    );
+    assert!(src.contains("let retro_spec = env_radiance(retro_dir, roughness) * f_ibl;"));
     assert!(src.contains("specular_ibl = mix(specular_ibl, retro_spec, rr_mix);"));
     // 门控留在片段里，因子 0 的路径仍是一分钱不算。
     assert!(src.contains("if rr_mix > 0.0 {"));

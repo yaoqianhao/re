@@ -366,8 +366,7 @@ impl ProbeCapturePass {
                 0.0
             };
             let alpha = (roughness * roughness).max(1e-4);
-            let exponent = (2.0 / (alpha * alpha) - 2.0).max(0.0);
-            let theta_power = 1.0 / (exponent + 1.0);
+            let a2 = alpha * alpha;
 
             for face in 0..envprobe::CUBE_FACES {
                 // 目标 view 锁定单层单 mip（wgpu 要求 storage view 只有 1 个 mip level）。
@@ -384,7 +383,7 @@ impl ProbeCapturePass {
                 // 两者相同（源就是 6 面 RTT 的 6 层）——y 漏传会永远采样 layer 0。
                 let params = [
                     roughness,
-                    theta_power,
+                    a2,
                     size as f32,
                     samples as f32,
                     face as f32,

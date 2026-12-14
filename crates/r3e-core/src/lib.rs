@@ -18,6 +18,7 @@ pub mod color_anim;
 pub mod edge;
 pub mod env;
 pub mod envmap;
+mod envmap_prefilter;
 pub mod fog_volume;
 pub mod frustum;
 pub mod glyph_atlas;

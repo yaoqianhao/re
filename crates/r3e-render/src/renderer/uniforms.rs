@@ -243,7 +243,7 @@ impl Default for CameraUniform {
             planar_extra: [[0.0; 4]; 4],
             planar_view_proj: [[0.0; 16]; 4],
             reflection_enhance: [0.0; 4],
-            pbr_improve: [0.0; 4],
+            pbr_improve: [1.0, 0.0, 0.0, 0.0],
             inv_view_proj: [[0.0; 4]; 4],
         }
     }

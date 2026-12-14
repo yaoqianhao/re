@@ -33,25 +33,38 @@ pub struct PbrExtras {
     pub clearcoat: f32,
     /// 清漆层粗糙度 0..1。
     pub clearcoat_roughness: f32,
+    /// 清漆层法线贴图缩放（`KHR_materials_clearcoat.clearcoatNormalTexture.scale`，缺省 1.0）。
+    pub clearcoat_normal_scale: f32,
     /// 各向异性强度 0..1（0 = 各向同性 GGX）。
     pub anisotropy: f32,
     /// 透射强度 0..1（0 = 不透明）。
     pub transmission: f32,
-    /// 折射率 IOR 1..2.5（缺省 1.5）。
+    /// 折射率 IOR 1..3（缺省 1.5）。
     pub ior: f32,
-    /// 布料绒感强度 0..1。
+    /// 布料绒感强度 0..1（glTF 路径 = `sheenColorFactor` 的最大分量）。
+    ///
+    /// **已不再上传到 uniform**：着色器用 `sheen_color` 任一通道 > 0 判定是否算
+    /// Charlie 瓣。字段保留只为 serde 兼容与导入侧作总开关。
     pub sheen: f32,
-    /// 绒感粗糙度 0..1。
+    /// 绒感粗糙度 0..1。放在 `scatter_color.w`（`pbr_extras1.yzw` 让给了 sheenColor）。
     pub sheen_roughness: f32,
-    /// 绒感色调强度 0..1。
+    /// 绒感色调强度 0..1（Disney 风格「绒毛染底色」比例，glTF 无此概念）。
+    ///
+    /// **已不再上传**：字段保留只为旧场景 JSON 反序列化不报错；旧场景写
+    /// `sheenTint: 1.0` 请改成 `sheenColor: [1,1,1]`。
     pub sheen_tint: f32,
+    /// `KHR_materials_sheen.sheenColorFactor`（线性 RGB，缺省黑 = 无绒感）。
+    ///
+    /// 规范里颜色本身就是强度：`[1,0,0]` = 红色绒毛满强度。旧实现把它塌缩成
+    /// 最大分量的标量，红绒毛渲染成灰白。连续放在 `pbr_extras2.yzw`，uniform 不涨尺寸。
+    pub sheen_color: [f32; 3],
     /// B 级：厚度（世界单位），用于双界面折射与 Beer-Lambert 吸收。0 = 自动（退化为 1）。
     pub thickness: f32,
     /// B 级：衰减颜色（线性 RGB），光在介质中每单位厚度的透射色。缺省白 = 不吸收。
     pub attenuation_color: [f32; 3],
     /// B 级：衰减距离（世界单位），0 = 无限（无吸收）。
     pub attenuation_distance: f32,
-    /// B 级：色散强度 0..1，RGB 三通道 IOR 偏移量。
+    /// B 级：色散强度（规范无上界；spread = dispersion·0.025·(ior-1)），RGB 三通道 IOR 偏移量。
     pub dispersion: f32,
     /// 自发光强度倍率（KHR_materials_emissive_strength）。1 = 不变；缺省 0 表示未声明（按 1 处理）。
     pub emissive_strength: f32,
@@ -63,7 +76,7 @@ pub struct PbrExtras {
     pub specular_color: [f32; 3],
     /// KHR_materials_iridescence：iridescenceFactor（0..1，缺省 0）。
     pub iridescence: f32,
-    /// KHR_materials_iridescence：iridescenceIOR（1..2.5，缺省 1.3）。
+    /// KHR_materials_iridescence：iridescenceIOR（1..3，缺省 1.3）。
     pub iridescence_ior: f32,
     /// KHR_materials_iridescence：薄膜**最大**厚度（nm，缺省 400）。
     /// 无厚度贴图时它就是实际厚度；有贴图时按 `mix(最小, 最大, tex.g)` 插值。
@@ -112,12 +125,14 @@ impl Default for PbrExtras {
         Self {
             clearcoat: 0.0,
             clearcoat_roughness: 0.0,
+            clearcoat_normal_scale: 1.0,
             anisotropy: 0.0,
             transmission: 0.0,
             ior: 1.5,
             sheen: 0.0,
             sheen_roughness: 0.0,
             sheen_tint: 0.0,
+            sheen_color: [0.0; 3],
             thickness: 0.0,
             attenuation_color: [1.0, 1.0, 1.0],
             attenuation_distance: 0.0,
@@ -142,13 +157,17 @@ impl Default for PbrExtras {
 impl PbrExtras {
     pub fn is_neutral(&self) -> bool {
         self.clearcoat <= 0.0
+            && (self.clearcoat_normal_scale - 1.0).abs() <= 1e-6
             && self.anisotropy <= 0.0
             && self.transmission <= 0.0
+            && (self.ior - 1.5).abs() <= 1e-6
             && self.sheen <= 0.0
+            && self.sheen_color.iter().all(|c| *c <= 0.0)
             && self.dispersion <= 0.0
-            && self.emissive_strength <= 1.0
+            && (self.emissive_strength - 1.0).abs() <= 1e-6
             && self.anisotropy_rotation.abs() <= 1e-6
-            && self.specular_factor <= 1.0
+            && (self.specular_factor - 1.0).abs() <= 1e-6
+            && self.specular_color.iter().all(|c| (*c - 1.0).abs() <= 1e-6)
             && self.iridescence <= 0.0
             && self.diffuse_transmission <= 0.0
             && self.retroreflection <= 0.0
@@ -164,10 +183,12 @@ impl PbrExtras {
                 c(self.transmission, 0., 1.),
             ],
             [
-                c(self.ior, 1., 2.5),
-                c(self.sheen, 0., 1.),
-                c(self.sheen_roughness, 0., 1.),
-                c(self.sheen_tint, 0., 1.),
+                c(self.ior, 1., 3.),
+                // yzw = sheenColor.rgb（连续三通道；旧 `sheen` 标量与 `sheen_tint`
+                // 不再上传，见字段注释）。着色器用任一通道 > 0 判定是否算 Charlie 瓣。
+                c(self.sheen_color[0], 0., 1.),
+                c(self.sheen_color[1], 0., 1.),
+                c(self.sheen_color[2], 0., 1.),
             ],
             [
                 c(self.thickness, 0., 1e4),
@@ -177,7 +198,7 @@ impl PbrExtras {
             ],
             [
                 c(self.attenuation_distance, 0., 1e4),
-                c(self.dispersion, 0., 1.),
+                c(self.dispersion, 0., 1e3),
                 c(self.emissive_strength, 0., 100.),
                 c(
                     self.anisotropy_rotation,
@@ -193,8 +214,9 @@ impl PbrExtras {
             ],
             [
                 c(self.iridescence, 0., 1.),
-                c(self.iridescence_ior, 1., 2.5),
+                c(self.iridescence_ior, 1., 3.),
                 c(self.iridescence_thickness, 0., 1e4),
+                // w 保留：KHR_materials_unlit 开关在 material.rs 装配时写入，pack 不碰。
                 0.0,
             ],
             [
@@ -216,13 +238,14 @@ impl PbrExtras {
                 c(self.diffuse_transmission_color[2], 0., 1.),
             ],
             [
-                // B4 散射颜色：rgb = multiscatterColorFactor（缺省白），w 保留。
+                // B4 散射颜色：rgb = multiscatterColorFactor（缺省白），w = sheenRoughness
+                // （从 pbr_extras2.z 挪过来给 sheenColor.g 让位）。
                 // 缺省值必须是白而不是黑 —— 黑会在「因子 > 0 但没写颜色」的
                 // 资产上把散射抹成零，比不接还难查。
                 c(self.multiscatter_color[0], 0., 1.),
                 c(self.multiscatter_color[1], 0., 1.),
                 c(self.multiscatter_color[2], 0., 1.),
-                0.0,
+                c(self.sheen_roughness, 0., 1.),
             ],
         )
     }

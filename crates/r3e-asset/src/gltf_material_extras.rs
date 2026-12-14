@@ -15,6 +15,13 @@ fn num(v: Option<&serde_json::Value>, key: &str) -> Option<f32> {
 ///
 /// 用 `extension_value` 直读原始 JSON（无校验回退路径下 gltf 1.4 的 typed extension 可能未填充）。
 pub(crate) fn apply_phase_b_extras(material: &gltf::Material<'_>, e: &mut PbrExtras) {
+    if let Some(cc) = material.extension_value("KHR_materials_clearcoat") {
+        if let Some(v) = num(cc.get("clearcoatNormalTexture"), "scale") {
+            if v.is_finite() && v >= 0.0 {
+                e.clearcoat_normal_scale = v;
+            }
+        }
+    }
     if let Some(em) = material.extension_value("KHR_materials_emissive_strength") {
         if let Some(v) = num(Some(em), "emissiveStrength") {
             e.emissive_strength = v.max(0.0);
@@ -112,7 +119,7 @@ pub(crate) fn apply_phase_b_extras(material: &gltf::Material<'_>, e: &mut PbrExt
         // 写成 `iridescenceIOR` 会永远读不到，折射率静默停在缺省 1.3 ——
         // IridescenceLamp 的两份材质分别声明了 2.0 / 1.8，全都丢掉了。
         if let Some(v) = num(Some(ir), "iridescenceIor") {
-            e.iridescence_ior = v.clamp(1.0, 2.5);
+            e.iridescence_ior = v.clamp(1.0, 3.0);
         }
         // 无厚度贴图时，规范规定薄膜厚度就是 `iridescenceThicknessMaximum`
         // （缺省 400nm），不是 Minimum。取 Minimum 会让干涉色整体偏到蓝紫端
@@ -130,6 +137,29 @@ pub(crate) fn apply_phase_b_extras(material: &gltf::Material<'_>, e: &mut PbrExt
         // 不纠正的话 mix 会外插出负厚度。
         if e.iridescence_thickness_min > e.iridescence_thickness {
             e.iridescence_thickness_min = e.iridescence_thickness;
+        }
+    }
+    // KHR_materials_sheen：现行规范没有 strength，颜色本身就是强度。
+    // sheenColorFactor 逐通道进 `sheen_color`（旧实现塌缩成 max 分量，红绒毛变灰白）；
+    // `sheen` 标量取最大分量作总开关。只有 sheenRoughness 没颜色 = 无绒感。
+    if let Some(sh) = material.extension_value("KHR_materials_sheen") {
+        if let Some(c) = sh.get("sheenColorFactor").and_then(|x| x.as_array()) {
+            let arr: Vec<f32> = c
+                .iter()
+                .filter_map(|x| x.as_f64())
+                .map(|x| x as f32)
+                .collect();
+            if arr.len() == 3 {
+                e.sheen = arr.iter().cloned().fold(0.0_f32, f32::max).clamp(0.0, 1.0);
+                e.sheen_color = [
+                    arr[0].clamp(0.0, 1.0),
+                    arr[1].clamp(0.0, 1.0),
+                    arr[2].clamp(0.0, 1.0),
+                ];
+            }
+        }
+        if let Some(v) = num(Some(sh), "sheenRoughnessFactor") {
+            e.sheen_roughness = v.clamp(0.0, 1.0);
         }
     }
 }

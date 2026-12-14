@@ -71,6 +71,45 @@ pub fn pack_channels_with_base(
     out
 }
 
+/// 非场景材质（glTF 资产 / 物件 surface 覆盖 / 默认材质）的 12 槽静态通道基值。
+///
+/// `shader.wgsl` 的 `dyn_emissive / dyn_metallic / dyn_roughness / dyn_alpha /
+/// dyn_parallax` 等全部经 `u_material.channels[i]` 求值。若非场景材质留全零，
+/// 会把所有 glTF 资产的金属度、粗糙度、alphaCutoff、视差强度全部抹成 0
+/// （此前 cf6f0a83 只补了槽 0 emissive，遗漏了槽 1/2/3/5/7/10）。
+pub fn static_channels(
+    metallic: f32,
+    roughness: f32,
+    alpha_cutoff: f32,
+    parallax_strength: f32,
+) -> [[f32; 4]; 12] {
+    let surface = r3e_core::SurfaceMaterial {
+        metallic,
+        roughness,
+        emissive: [0.0; 3],
+    }
+    .sanitized();
+    let cutoff = if !alpha_cutoff.is_finite() || alpha_cutoff < 0.0 {
+        0.0
+    } else {
+        alpha_cutoff.min(r3e_core::ALPHA_CUTOFF_MAX)
+    };
+    let parallax = if !parallax_strength.is_finite() || parallax_strength < 0.0 {
+        0.0
+    } else {
+        parallax_strength.min(r3e_core::PARALLAX_STRENGTH_MAX)
+    };
+    let mut out = [[0.0_f32; 4]; 12];
+    out[0][0] = 1.0; // emissive 乘算基值
+    out[1][0] = surface.metallic;
+    out[2][0] = surface.roughness;
+    out[3][0] = cutoff;
+    out[5][0] = 3.0; // rim_power 缺省
+    out[7][0] = 0.05; // edge_softness 缺省
+    out[10][0] = parallax;
+    out
+}
+
 /// `PbrMapFlags` 的三个「写入保留位」标志。
 ///
 /// 从 `pbr.rs` 搬到这里，是为了让那个文件留在 800 行门禁之下 —— 它们只是
@@ -146,9 +185,20 @@ impl MaterialUniform {
             } else {
                 1.0
             },
-            0.0,
+            self.surface_scale[2],
             0.0,
         ];
+        self
+    }
+
+    /// 写入 `KHR_materials_clearcoat.clearcoatNormalTexture.scale`（存入 `surface_scale.z`）。
+    /// 未挂清漆法线图或非法值回落 1.0；`0.0` 原样保留（清漆法线全平）。
+    pub fn with_clearcoat_normal_scale(mut self, has_map: bool, scale: f32) -> Self {
+        self.surface_scale[2] = if has_map && scale.is_finite() && scale >= 0.0 {
+            scale
+        } else {
+            1.0
+        };
         self
     }
 

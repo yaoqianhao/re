@@ -40,9 +40,11 @@ fn g5_pbr_phase1_data_model_and_zero_migration() {
 
 #[test]
 fn g5_pbr_phase1_four_improvements() {
-    // PBR-1 多散射能量补偿
-    assert!(SHADER.contains("fn multiscatter_factor"));
-    assert!(SHADER.contains("let ms = multiscatter_factor(roughness, f0_lum)"));
+    // PBR-1 多散射能量补偿（Fdez-Agüera FmsEms，对齐参考 getIBLGGXFresnel）
+    assert!(SHADER.contains("fn multiscatter_fms_ems"));
+    assert!(
+        SHADER.contains("let fms_ems = multiscatter_fms_ems(ab, f0_ibl, spec_weight_ibl, f_ibl)")
+    );
     // PBR-2 Burley 漫反射
     assert!(SHADER.contains("fn burley_diffuse_factor"));
     assert!(SHADER.contains("diffuse_shape = mix(1.0, burley_diffuse_factor"));
@@ -56,8 +58,8 @@ fn g5_pbr_phase1_four_improvements() {
 
 #[test]
 fn g5_pbr_phase1_order_and_interaction() {
-    // 顺序契约：多散射补偿在 specular_ibl 之后、掠射增强之前。
-    let ms = SHADER.find("let ms = multiscatter_factor").unwrap();
+    // 顺序契约：多散射补偿在掠射增强之前。
+    let ms = SHADER.find("let fms_ems = multiscatter_fms_ems").unwrap();
     let grazing = SHADER.find("u_camera.reflection_enhance.y > 0.0").unwrap();
     assert!(ms < grazing, "多散射必须在掠射增强之前，保持能量门控顺序");
     // 漫反射钳制在 IBL 计算之前。

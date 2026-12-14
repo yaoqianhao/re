@@ -599,64 +599,19 @@ pub fn prefilter_specular(base: &Cubemap, mip_levels: u32) -> PrefilteredEnv {
     let levels = mip_levels.clamp(1, MAX_SPECULAR_MIPS).min(max_by_size);
     let mut mips = Vec::with_capacity(levels as usize);
     mips.push(base.clone());
-    for level in 1..levels {
-        let roughness = PrefilteredEnv::roughness_of(level, levels);
-        let size = (base.face_size() >> level).max(1).next_power_of_two();
-        mips.push(prefilter_level(base, size, roughness));
+    if levels > 1 {
+        let source_mips = crate::envmap_prefilter::build_source_mips(base);
+        for level in 1..levels {
+            let roughness = PrefilteredEnv::roughness_of(level, levels);
+            let size = (base.face_size() >> level).max(1).next_power_of_two();
+            mips.push(crate::envmap_prefilter::prefilter_level(
+                &source_mips,
+                size,
+                roughness,
+            ));
+        }
     }
     PrefilteredEnv { mips }
-}
-
-/// 单独一层：每个像素用余弦幂重要采样卷积原图。
-///
-/// 权重指数由 GGX 的 `α = r²` 反解成 Phong 指数 `k = 2/α² - 2`，
-/// 即「同样粗糙度的 GGX 旁瓣宽度」。`r = 0` 时直接拷贝原图（重要采样退化成单点）。
-fn prefilter_level(base: &Cubemap, size: usize, roughness: f32) -> Cubemap {
-    let inv = 2.0 / size as f32;
-    let alpha = (roughness * roughness).max(1e-4);
-    // k = 2/α² - 2；α → 1（r = 1）时 k → 0，退化为余弦加权半球
-    let exponent = (2.0 / (alpha * alpha) - 2.0).max(0.0);
-    // 余弦幂重要采样：θ = acos(u1^(1/(k+1)))
-    let theta_power = 1.0 / (exponent + 1.0);
-    let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
-    let mut faces = Vec::with_capacity(CUBE_FACES);
-    for face in 0..CUBE_FACES {
-        let mut pixels = Vec::with_capacity(size * size);
-        for y in 0..size {
-            for x in 0..size {
-                let u = (x as f32 + 0.5) * inv - 1.0;
-                let v = (y as f32 + 0.5) * inv - 1.0;
-                let n = cube_face_dir(face, (u + 1.0) * 0.5, (v + 1.0) * 0.5);
-                let (tangent, bitangent) = tangent_frame(n);
-                let mut acc = Vec3::ZERO;
-                for i in 0..PREFILTER_SAMPLES {
-                    // 分层抖动：两层错开取样，避免同一 φ 上全落在格点造成条纹
-                    let u1 = (i as f32 + 0.5) / PREFILTER_SAMPLES as f32;
-                    let u2 = ((i as f32 * golden) / (2.0 * std::f32::consts::PI)
-                        + 0.5 / PREFILTER_SAMPLES as f32)
-                        .fract();
-                    let theta = u1.powf(theta_power).clamp(0.0, 1.0).acos();
-                    let phi = 2.0 * std::f32::consts::PI * u2;
-                    let l = tangent * (theta.sin() * phi.cos())
-                        + bitangent * (theta.sin() * phi.sin())
-                        + n * theta.cos();
-                    acc += base.sample_dir(l);
-                }
-                let c = acc / PREFILTER_SAMPLES as f32;
-                pixels.push([c.x, c.y, c.z]);
-            }
-        }
-        faces.push(HdrImage::new(size, size, pixels).expect("预滤波层尺寸与像素数一致"));
-    }
-    Cubemap::new(size, faces).expect("预滤波层尺寸为 2 的幂且面数恒为 6")
-}
-
-/// 绕法线构造正交基：优先用 +Y 做参考，接近极点时换 +X，避免叉积退化。
-fn tangent_frame(n: Vec3) -> (Vec3, Vec3) {
-    let up = if n.y.abs() < 0.99 { Vec3::Y } else { Vec3::X };
-    let tangent = up.cross(n).normalize();
-    let bitangent = n.cross(tangent).normalize();
-    (tangent, bitangent)
 }
 
 /// 把已解码的 HDR 图直接做成探针：重采样 + 预滤波一步到位。
@@ -864,7 +819,9 @@ pub struct PbrImprovements {
 impl Default for PbrImprovements {
     fn default() -> Self {
         Self {
-            multiscatter: 0.0,
+            // 缺省启用 Fdez-Agüera 多散射能量补偿（对齐 glTF-Sample-Renderer getIBLGGXFresnel），
+            // 避免粗糙金属单散射损失 27–55% IBL 能量；显式设 0.0 可回退单散射做 A/B 对比。
+            multiscatter: 1.0,
             burley_diffuse: 0.0,
             brdf_lut: 0.0,
             diffuse_clamp: 0.0,
@@ -874,7 +831,7 @@ impl Default for PbrImprovements {
 
 impl PbrImprovements {
     pub fn is_neutral(&self) -> bool {
-        self.multiscatter <= 0.0
+        (self.multiscatter - 1.0).abs() < 1e-6
             && self.burley_diffuse <= 0.0
             && self.brdf_lut <= 0.0
             && self.diffuse_clamp <= 0.0

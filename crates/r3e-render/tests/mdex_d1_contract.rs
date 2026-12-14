@@ -407,3 +407,29 @@ fn g2_uv_transform_identity_is_noop_and_key_distinguishes_changes() {
     assert_eq!(t - b, 352);
     assert_eq!(std::mem::size_of::<MaterialUniform>(), 1312);
 }
+
+#[test]
+fn static_channels_preserves_asset_pbr_scalars() {
+    // 回归锁定：资产/物件/默认材质没有 SceneMaterialKey，其 MDEX 通道表必须携带
+    // 静态 metallic / roughness / alpha_cutoff / parallax，不能退回全零把 glTF 标量抹掉。
+    let ch = r3e_render::pbr::static_channels(0.85, 0.35, 0.5, 0.04);
+    assert_eq!(ch[0], [1.0, 0.0, 0.0, 0.0], "emissive 乘算基值必须为 1");
+    assert_eq!(ch[1], [0.85, 0.0, 0.0, 0.0], "metallic 槽基值");
+    assert_eq!(ch[2], [0.35, 0.0, 0.0, 0.0], "roughness 槽基值");
+    assert_eq!(ch[3], [0.5, 0.0, 0.0, 0.0], "alphaCutoff 槽基值");
+    assert_eq!(ch[5][0], 3.0, "rim_power 缺省基值");
+    assert_eq!(ch[7][0], 0.05, "edge_softness 缺省基值");
+    assert_eq!(ch[10], [0.04, 0.0, 0.0, 0.0], "parallax 槽基值");
+    // 非法输入收敛与 build_full 同口径
+    let bad = r3e_render::pbr::static_channels(f32::NAN, f32::NAN, -1.0, f32::INFINITY);
+    assert_eq!(bad[1][0], 0.0);
+    assert!((bad[2][0] - r3e_core::DEFAULT_ROUGHNESS).abs() < 1e-6);
+    assert_eq!(bad[3][0], 0.0);
+    assert_eq!(bad[10][0], 0.0);
+    // material.rs 必须经 static_channels 构造非场景材质通道
+    let mat_rs = include_str!("../src/renderer/material.rs");
+    assert!(
+        mat_rs.contains("crate::pbr_pack::static_channels("),
+        "material.rs 必须用 static_channels 填充非场景材质通道"
+    );
+}

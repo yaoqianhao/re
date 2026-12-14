@@ -53,7 +53,7 @@ fn g5_pbr_phase2_zero_migration() {
         "u_material.pbr_extras.x > 0.0",
         "u_material.pbr_extras.z > 0.0",
         "u_material.pbr_extras.w > 0.0",
-        "u_material.pbr_extras2.y > 0.0",
+        "u_material.pbr_extras2.y + u_material.pbr_extras2.z + u_material.pbr_extras2.w > 0.0",
     ] {
         assert!(SHADER.contains(gate), "缺少守卫: {gate}");
     }
@@ -63,9 +63,11 @@ fn g5_pbr_phase2_zero_migration() {
 
 #[test]
 fn g5_pbr_phase2_four_brdfs() {
-    // PBR-5 clearcoat
+    // PBR-5 clearcoat（对齐 glTF-Sample-Renderer：IOR 推导 F0、mix 替换式、IBL + emissive 衰减）
     assert!(SHADER.contains("fn clearcoat_specular"));
-    assert!(SHADER.contains("vec3<f32>(cc * u_material.pbr_extras.x)"));
+    assert!(SHADER.contains("cc_weight = cc_factor * cc_fresnel;"));
+    assert!(SHADER
+        .contains("ambient_term = mix(ambient_term, cc_env * u_camera.env_zenith.w, cc_weight);"));
     // PBR-6 anisotropy：切线基取自导入期按 UV 补算的 mesh TANGENT，
     // 与法线贴图同源；屏幕导数切线会随视角漂，不许回退到它。
     assert!(SHADER.contains("fn distribution_ggx_aniso"));
@@ -77,9 +79,17 @@ fn g5_pbr_phase2_four_brdfs() {
     // PBR-7 transmission
     assert!(SHADER.contains("fn fresnel_ior"));
     assert!(SHADER.contains("refract(-v, n, 1.0 / ior)"));
-    // PBR-8 sheen
+    // PBR-8 sheen：对齐 glTF-Sample-Renderer BRDF_specularSheen（Charlie·V_Sheen，逐通道颜色）。
     assert!(SHADER.contains("fn sheen_brdf"));
-    assert!(SHADER.contains("sheen_tint_c * sh * u_material.pbr_extras2.y"));
+    assert!(SHADER.contains("fn d_charlie"));
+    assert!(SHADER.contains("fn v_sheen"));
+    assert!(SHADER.contains("diffuse = diffuse + sheen_color * sh;"));
+    // sheenColorFactor 连续放在 pbr_extras2.yzw（uniform 不涨尺寸），粗糙度挪到 scatter_color.w。
+    assert!(SHADER.contains("let sheen_color = u_material.pbr_extras2.yzw;"));
+    assert!(SHADER.contains("clamp(u_material.scatter_color.w, 0.0, 1.0)"));
+    // 旧实现把颜色塌成标量再乘 `extras2.y`，红绒毛会变灰白。
+    assert!(!SHADER.contains("sheen_tint_c"));
+    assert!(!SHADER.contains("* sh * u_material.pbr_extras2.y"));
 }
 
 #[test]

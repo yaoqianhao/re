@@ -181,7 +181,7 @@ fn the_algorithm_lives_only_in_the_variant() {
         "变体必须把因子乘上图值并夹到 [0,1]"
     );
     // ② 镜面 IBL 的那一行（算法只能挂在它后面，换采样方向再 mix）。
-    assert!(SHADER.contains("var specular_ibl = env_specular * (f0 * ab.x + ab.y);"));
+    assert!(SHADER.contains("var specular_ibl = env_specular * f_ibl;"));
 }
 
 #[test]
@@ -189,11 +189,11 @@ fn ibl_sample_direction_swaps_and_mixes_by_factor() {
     // 参考：`v_retro = reflect(-v, n)`，`getIBLRadianceGGX(n, v_retro, ·)`
     // 内部再反射一次回到 `v` —— 净效果是「沿视线采环境」，物理上光沿原路返回。
     // 本仓的等价写法：方向取 `mix(v, n, r²)`（粗糙度拉向法线，与正面同口径），
-    // 系数复用同一个 split-sum `ab`（`v → v_retro` 下 n·v 不变）。
+    // 系数复用同一个 IBL 菲涅尔 `f_ibl`（`v → v_retro` 下 n·v 不变）。
     let dir = find_in(INJECT, "let retro_dir = mix(v, n, roughness * roughness);");
     let spec = find_in(
         INJECT,
-        "let retro_spec = env_radiance(retro_dir, roughness) * (f0 * ab.x + ab.y);",
+        "let retro_spec = env_radiance(retro_dir, roughness) * f_ibl;",
     );
     let mix = find_in(
         INJECT,

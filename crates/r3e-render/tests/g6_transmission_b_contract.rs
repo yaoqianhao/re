@@ -49,17 +49,26 @@ fn g6_b_four_physics_features() {
     // B-1 屏幕空间折射：用 framebuffer 坐标 / viewport 求 uv。
     assert!(SHADER.contains("in.clip_position.xy / viewport"));
     assert!(SHADER.contains("textureSampleLevel(scene_color_tex, s_transmission"));
-    // B-2 双界面（进/出菲涅尔）。
-    assert!(SHADER.contains("let f_in = fresnel_ior(ndv, ior)"));
-    assert!(SHADER.contains("let f_out = fresnel_ior"));
-    // B-3 Beer-Lambert 吸收。
-    assert!(SHADER.contains("var absorb = vec3<f32>(1.0)"));
-    assert!(SHADER.contains("exp(-vec3<f32>(1.0) - atten_color"));
+    // B-2 折射射线长度（对齐参考 getVolumeTransmissionRay 的 length，供 Beer-Lambert 用）。
+    assert!(SHADER
+        .contains("let refr_thickness = select(thickness, length(back_world - in.world_position)"));
+    // B-3 Beer-Lambert 吸收 —— 对齐参考 applyVolumeAttenuation：pow(attenColor, rayLength/attDist)，
+    // attDist==0 不衰减。旧的 `exp(-1 - c·x)` 把 attenColor 当吸收系数，语义反了
+    // （DragonAttenuation 琥珀龙渲染成近黑），且 atten_color 在 mix 处被二次施加。
+    assert!(SHADER.contains("pow(atten_color, vec3<f32>(refr_thickness / atten_dist))"));
+    assert!(SHADER.contains("atten_dist > 0.0"));
+    assert!(!SHADER.contains("exp(-vec3<f32>(1.0) - atten_color"));
+    assert!(!SHADER.contains("* through * atten_color"));
+    // 末尾乘 baseColor（参考 getIBLVolumeRefraction 返回 attenuatedColor * baseColor）。
+    assert!(SHADER.contains("mix(ambient_term, transmitted * albedo, trans_mix)"));
     // B-4 色散（RGB 三 IOR 分别采样）。
     assert!(SHADER.contains("let spread = dispersion * 0.02"));
     assert!(SHADER.contains("r_uv"), "色散必须分通道采样");
     // B-5 粗糙透射 mip。
     assert!(SHADER.contains("let trans_lod = clamp(roughness, 0.0, 1.0) * 3.0"));
+    // 直射 BTDF 半程向量退化兜底：WGSL select(f, t, cond) 仅在 length(h_t) <= 1e-5 时退回 n，
+    // 条件写反（> 1e-5）会让非退化像素全钉死 |n·h|=1 导致整条龙爆亮成明黄。
+    assert!(SHADER.contains("h_t = select(normalize(h_t), n, length(h_t) <= 1e-5);"));
 }
 
 #[test]

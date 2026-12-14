@@ -17,7 +17,7 @@ use r3e_core::{AssetId, SceneMaterialDecl, SurfaceMaterial};
 
 // 通道打包与槽位表打包已拆到 `pbr_pack.rs`（本文件贴着 800 行门禁）。
 // 转发导出保持 `r3e_render::pbr::pack_channels*` 这条既有路径不变。
-pub use crate::pbr_pack::{pack_channels, pack_channels_with_base};
+pub use crate::pbr_pack::{pack_channels, pack_channels_with_base, static_channels};
 
 /// 材质 uniform：base color + PBR 标量 + 自发光 + 贴图开关 + uv 缩放 + alpha 裁剪
 /// + 换边 + 12 通道动态表 + 12 槽触发时刻 + 逐槽位 UV 变换。1168 字节，16 字节对齐。
@@ -382,8 +382,8 @@ impl MaterialUniform {
             ext_map_flags2: [0.0; 4],
             ext_map_flags3: [0.0; 4],
             diffuse_transmission: [0.0, 1.0, 1.0, 1.0], // factor 关、颜色白
-            // 缺省 1.0（规范值）：装配点会覆盖，给 1.0 保证「忘了覆盖」也不抹平法线。
-            surface_scale: [1.0, 1.0, 0.0, 0.0],
+            // 缺省 1.0（规范值）：x=normalScale, y=occlusionStrength, z=clearcoatNormalScale。
+            surface_scale: [1.0, 1.0, 1.0, 0.0],
             ext_map_flags4: [0.0; 4],
             // B4：散射颜色缺省白（因子为 0 时不参与，但白比黑安全）。
             scatter_color: [1.0, 1.0, 1.0, 0.0],

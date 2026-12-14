@@ -118,7 +118,7 @@ fn direct_light_gives_up_front_diffuse_and_adds_backface_btdf() {
     // 正面让位插在 `var diffuse` 之后：而 `var diffuse` 在 sheen 累加之前，
     // 所以 sheen 不会被透射吃掉（sheen 是独立的叶）。
     let diffuse_decl = find("var diffuse = kd * albedo / PI;");
-    let sheen = find("diffuse = diffuse + sheen_tint_c * sh * u_material.pbr_extras2.y;");
+    let sheen = find("diffuse = diffuse + sheen_color * sh;");
     assert!(diffuse_decl < sheen, "sheen 累加必须在正面漫反射之后");
     assert!(
         INJECT.contains("\"    var diffuse = kd * albedo / PI;\\n\""),

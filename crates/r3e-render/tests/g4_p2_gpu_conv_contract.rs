@@ -4,6 +4,7 @@
 const CONV: &str = include_str!("../src/probe_conv.wgsl");
 const CAPTURE: &str = include_str!("../src/renderer/probe_capture.rs");
 const CORE: &str = include_str!("../../r3e-core/src/envmap.rs");
+const PREFILTER: &str = include_str!("../../r3e-core/src/envmap_prefilter.rs");
 const SHADER: &str = include_str!("../src/shader.wgsl");
 
 #[test]
@@ -25,20 +26,21 @@ fn g4_p2_conv_shader_validates() {
 
 #[test]
 fn g4_p2_conv_formula_matches_cpu() {
-    // 采样数、golden 增量、cosine-power 公式必须与 core 逐字同源。
+    // 采样数、Hammersley 序列、GGX NDF 重要性采样 + NdotL 加权必须与 CPU 逐字同源。
     assert!(CORE.contains("pub const PREFILTER_SAMPLES: usize = 32;"));
-    assert!(CONV.contains("const GOLDEN: f32 = 2.399963229728653;"));
-    assert!(CONV.contains("let u1 = (f32(i) + 0.5) / f32(samples);"));
-    assert!(CONV.contains("let u2 = fract(f32(i) * GOLDEN / (2.0 * PI) + 0.5 / f32(samples));"));
-    assert!(CONV.contains("let theta = acos(pow(u1, theta_power));"));
-    assert!(CONV.contains("let phi = 2.0 * PI * u2;"));
-    assert!(CORE.contains("let theta = u1.powf(theta_power).clamp(0.0, 1.0).acos();"));
+    assert!(CONV.contains("let u1 = f32(i) / f32(samples);"));
+    assert!(CONV.contains("let u2 = f32(reverseBits(i)) * 2.3283064365386963e-10;"));
+    assert!(CONV
+        .contains("let cos_theta = sqrt(clamp((1.0 - u2) / (1.0 + (a2 - 1.0) * u2), 0.0, 1.0));"));
+    assert!(CONV.contains("let l = normalize(2.0 * dot(n, h) * h - n);"));
+    assert!(CONV.contains("weight += ndl;"));
+    assert!(PREFILTER.contains("let u1 = i as f32 / PREFILTER_SAMPLES as f32;"));
+    assert!(PREFILTER.contains("(i as u32).reverse_bits() as f32 * 2.328_306_4e-10"));
+    assert!(PREFILTER.contains("weight += ndl;"));
 
-    // alpha = roughness²; exponent = 2/α²-2; theta_power = 1/(exponent+1)
-    // 在 Rust 侧 encode_conv 计算后通过 uniform 传给 shader，CPU/GPU 必须同式。
+    // alpha = roughness²; a2 = alpha²，在 Rust 侧 encode_conv 计算后通过 uniform 传给 shader，CPU/GPU 同式。
     assert!(CAPTURE.contains("let alpha = (roughness * roughness).max(1e-4);"));
-    assert!(CAPTURE.contains("let exponent = (2.0 / (alpha * alpha) - 2.0).max(0.0);"));
-    assert!(CAPTURE.contains("let theta_power = 1.0 / (exponent + 1.0);"));
+    assert!(CAPTURE.contains("let a2 = alpha * alpha;"));
 }
 
 #[test]

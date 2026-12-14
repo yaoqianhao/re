@@ -7,7 +7,7 @@
     "crates/r3e-core/src/air.rs": 907,
     "crates/r3e-core/src/anim_blend.rs": 2137,
     "crates/r3e-core/src/blend_space.rs": 2759,
-    "crates/r3e-core/src/envmap.rs": 1220,
+    "crates/r3e-core/src/envmap.rs": 1177,
     "crates/r3e-core/src/input.rs": 974,
     "crates/r3e-core/src/light.rs": 1686,
     "crates/r3e-core/src/morph.rs": 1651,

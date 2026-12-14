@@ -119,7 +119,11 @@
    "extras": {
     "sheen": 1.0,
     "sheenRoughness": 0.3,
-    "sheenTint": 1.0
+    "sheenColor": [
+     1.0,
+     1.0,
+     1.0
+    ]
    }
   }
  ],

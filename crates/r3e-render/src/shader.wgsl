@@ -91,7 +91,7 @@ struct Material {
     uv_transform: vec4<f32>,
     // PBR-5~8：x=clearcoat, y=clearcoatRough, z=anisotropy, w=transmission。
     pbr_extras: vec4<f32>,
-    // PBR-5~8：x=ior, y=sheen, z=sheenRough, w=sheenTint。
+    // PBR-5~8：x=ior, y/z/w=sheenColor.rgb（KHR_materials_sheen，颜色即强度）。
     pbr_extras2: vec4<f32>,
     // B 级：x=thickness, y/z/w=attenuationColor；下一 vec4 x=attenuationDistance, y=dispersion, z=emissiveStrength, w=anisoRotation。
     pbr_extras3: vec4<f32>,
@@ -121,7 +121,7 @@ struct Material {
     // 扩展贴图挂载标志（第四组）：x = diffuseTransmission，y = diffuseTransmissionColor，
     // z = retroreflection，w 保留（0/1）。
     ext_map_flags4: vec4<f32>,
-    // KHR_materials_scatter：rgb = multiscatterColorFactor（线性，缺省白）。
+    // KHR_materials_scatter：rgb = multiscatterColorFactor（线性，缺省白），w = sheenRoughness。
     // 强度因子与各向异性不单独开一组 —— 它们借 `pbr_extras7.z` / `.w`
     // 这两个一直空着的尾位（见 `PbrExtras::pack`）。
     scatter_color: vec4<f32>,
@@ -842,10 +842,12 @@ fn local_lighting(
         let ndv = max(clamp(dot(n, v), 0.0, 1.0), 1e-4);
         let ndh = clamp(dot(n, h), 0.0, 1.0);
         let vdh = clamp(dot(v, h), 0.0, 1.0);
-        let f = fresnel_schlick(vdh, f0);
+        // 掠射上限与主光同口径（f90 = specularWeight，金属 1），specularFactor=0 时局部光镜面也精确归零。
+        let f90_l = mix(vec3<f32>(u_material.pbr_extras5.x), vec3<f32>(1.0), metallic);
+        let f = fresnel_schlick_f90(vdh, f0, f90_l);
         let d = distribution_ggx(ndh, roughness);
-        let g = geometry_smith(ndv, ndl, roughness);
-        let specular = f * d * g / (4.0 * ndv * ndl);
+        let vis = geometry_smith(ndv, ndl, roughness); // V = G/(4 ndv ndl)
+        let specular = f * d * vis;
         let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
         let diffuse = kd * albedo / PI;
         let radiance = light.color_power.rgb * light.color_power.w;
@@ -1049,30 +1051,77 @@ fn env_brdf_precise(roughness: f32, ndv: f32) -> vec2<f32> {
     return vec2<f32>(scale, bias);
 }
 
-/// PBR-5：清漆层 GGX 镜面项（固定 F0=0.04，粗糙度独立）。
-fn clearcoat_specular(roughness: f32, ndv: f32, ndl: f32, ndh: f32, vdh: f32) -> f32 {
-    let a = max(roughness * roughness, 1e-4);
-    let a2 = a * a;
-    let d = a2 / max(PI * pow(ndh * ndh * (a2 - 1.0) + 1.0, 2.0), 1e-6);
-    let k = a * 0.5;
-    let gv = ndv / max(ndv * (1.0 - k) + k, 1e-6);
-    let gl = ndl / max(ndl * (1.0 - k) + k, 1e-6);
-    let f = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
-    return d * gv * gl * f / max(4.0 * ndv * ndl, 1e-6);
+/// PBR-5：清漆层 GGX 镜面项（D·V，不含 F；对齐参考 getPunctualRadianceClearCoat）。
+/// 菲涅尔由调用方按材质 IOR 推导并作为 `mix(base, clearcoat, ccFactor·ccFresnel)` 权重。
+fn clearcoat_specular(roughness: f32, ndv: f32, ndl: f32, ndh: f32) -> f32 {
+    return distribution_ggx(ndh, roughness) * geometry_smith(ndv, ndl, roughness);
 }
 
-/// PBR-6：各向异性 GGX 分布（用切线/副切线投影拉伸半角向量）。
-fn distribution_ggx_aniso(ndh: f32, tdh: f32, bdh: f32, ax: f32, ay: f32) -> f32 {
-    let d = tdh * tdh / max(ax * ax, 1e-6) + bdh * bdh / max(ay * ay, 1e-6) + ndh * ndh;
-    return 1.0 / max(PI * ax * ay * d * d, 1e-6);
+/// PBR-6：各向异性 GGX 分布（对齐参考 brdf.glsl D_GGX_anisotropic）。
+/// at = mix(α, 1, aniso²)（切线粗糙度），ab = clamp(α, 0.001, 1)（副切线粗糙度）。
+fn distribution_ggx_aniso(ndh: f32, tdh: f32, bdh: f32, at: f32, ab: f32) -> f32 {
+    let a2 = at * ab;
+    let f = vec3<f32>(ab * tdh, at * bdh, a2 * ndh);
+    let w2 = a2 / max(dot(f, f), 1e-8);
+    return a2 * w2 * w2 / PI;
+}
+
+/// PBR-6：各向异性 Smith 联合可见项（对齐参考 brdf.glsl V_GGX_anisotropic）。
+fn visibility_ggx_aniso(
+    ndl: f32,
+    ndv: f32,
+    bdv: f32,
+    tdv: f32,
+    tdl: f32,
+    bdl: f32,
+    at: f32,
+    ab: f32,
+) -> f32 {
+    let ggx_v = ndl * length(vec3<f32>(at * tdv, ab * bdv, ndv));
+    let ggx_l = ndv * length(vec3<f32>(at * tdl, ab * bdl, ndl));
+    let s = ggx_v + ggx_l;
+    return select(clamp(0.5 / s, 0.0, 1.0), 0.0, s <= 0.0);
 }
 
 /// PBR-8：Charlie 布料绒感分布（掠射角柔和高光）。
-fn sheen_brdf(ndv: f32, ndl: f32, vdh: f32, roughness: f32) -> f32 {
-    let r = max(roughness, 0.07);
-    let inv = 1.0 / r;
-    let base = (2.0 + inv) * pow(1.0 - vdh, inv) / (2.0 * PI);
-    return base * smoothstep(0.0, 0.1, ndl) * smoothstep(0.0, 0.1, ndv);
+/// 布料绒感 BRDF —— 对齐 glTF-Sample-Renderer brdf.glsl：
+/// `BRDF_specularSheen = sheenColor · D_Charlie(NdotH) · V_Sheen(NdotL, NdotV, r)`。
+/// 颜色由调用方逐通道乘（sheenColorFactor 是 RGB，不能塌成标量）。
+fn lambda_sheen_helper(x: f32, alpha_g: f32) -> f32 {
+    let one_minus_alpha_sq = (1.0 - alpha_g) * (1.0 - alpha_g);
+    let a = mix(21.5473, 25.3245, one_minus_alpha_sq);
+    let b = mix(3.82987, 3.32435, one_minus_alpha_sq);
+    let c = mix(0.19823, 0.16801, one_minus_alpha_sq);
+    let d = mix(-1.97760, -1.27393, one_minus_alpha_sq);
+    let e = mix(-4.32054, -4.85967, one_minus_alpha_sq);
+    return a / (1.0 + b * pow(x, c)) + d * x + e;
+}
+
+fn lambda_sheen(cos_theta: f32, alpha_g: f32) -> f32 {
+    if abs(cos_theta) < 0.5 {
+        return exp(lambda_sheen_helper(cos_theta, alpha_g));
+    }
+    return exp(2.0 * lambda_sheen_helper(0.5, alpha_g) - lambda_sheen_helper(1.0 - cos_theta, alpha_g));
+}
+
+/// Charlie 分布（Estevez-Kulla）：`(2 + 1/α) · sin^{1/α}(NdotH) / 2π`，α = r²。
+fn d_charlie(sheen_roughness: f32, ndh: f32) -> f32 {
+    let r = max(sheen_roughness, 0.000001);
+    let alpha_g = r * r;
+    let inv_r = 1.0 / alpha_g;
+    let sin2h = 1.0 - ndh * ndh;
+    return (2.0 + inv_r) * pow(sin2h, inv_r * 0.5) / (2.0 * PI);
+}
+
+/// 绒感可见项（Smith 遮蔽近似，lambdaSheen 数值拟合）。
+fn v_sheen(ndl: f32, ndv: f32, sheen_roughness: f32) -> f32 {
+    let r = max(sheen_roughness, 0.000001);
+    let alpha_g = r * r;
+    return clamp(1.0 / ((1.0 + lambda_sheen(ndv, alpha_g) + lambda_sheen(ndl, alpha_g)) * (4.0 * ndv * ndl)), 0.0, 1.0);
+}
+
+fn sheen_brdf(ndv: f32, ndl: f32, ndh: f32, roughness: f32) -> f32 {
+    return d_charlie(roughness, ndh) * v_sheen(ndl, ndv, roughness);
 }
 
 /// PBR-7：Schlick 菲涅尔（按 IOR 计算 F0）。
@@ -1081,12 +1130,98 @@ fn fresnel_ior(cos_theta: f32, ior: f32) -> f32 {
     return f0 + (1.0 - f0) * pow(1.0 - cos_theta, 5.0);
 }
 
-/// KHR_materials_iridescence：薄膜干涉近似。
-/// 用 cos(theta) 与厚度/ior 构造相位，输出 RGB 彩虹偏移（0..1）。
-fn iridescence_tint(cos_theta: f32, ior: f32, thickness_nm: f32) -> vec3<f32> {
-    let phase = thickness_nm * ior * cos(cos_theta * 1.5707963) * 0.0174533;
-    let rgb = vec3<f32>(0.0, 2.0943951, 4.1887902) + phase;
-    return 0.5 + 0.5 * cos(rgb);
+/// KHR_materials_iridescence：薄膜干涉（Belcour 2017）。
+/// 逐行移植 glTF-Sample-Renderer iridescence.glsl —— 输出是 RGB 菲涅尔（0..1），
+/// 调用方用它**替换**基础层菲涅尔（mix 替换语义，不是叠加）。
+///
+/// XYZ 敏感度曲线在傅里叶空间的展开（参考 evalSensitivity）。
+fn eval_sensitivity(opd: f32, shift: vec3<f32>) -> vec3<f32> {
+    let phase = 2.0 * PI * opd * 1.0e-9;
+    let val = vec3<f32>(5.4856e-13, 4.4201e-13, 5.2481e-13);
+    let pos = vec3<f32>(1.6810e+06, 1.7953e+06, 2.2084e+06);
+    let variance = vec3<f32>(4.3278e+09, 9.3046e+09, 6.6121e+09);
+    var xyz = val * sqrt(2.0 * PI * variance) * cos(pos * phase + shift) * exp(-vec3<f32>(phase * phase) * variance);
+    xyz.x = xyz.x + 9.7470e-14 * sqrt(2.0 * PI * 4.5282e+09)
+        * cos(2.2399e+06 * phase + shift.x) * exp(-4.5282e+09 * phase * phase);
+    xyz = xyz / 1.0685e-7;
+    // XYZ -> sRGB(Rec.709)
+    let x = xyz.x;
+    let y = xyz.y;
+    let z = xyz.z;
+    return vec3<f32>(
+        3.2404542 * x - 1.5371385 * y - 0.4985314 * z,
+        -0.9692660 * x + 1.8760108 * y + 0.0415560 * z,
+        0.0556434 * x - 0.2040259 * y + 1.0572252 * z,
+    );
+}
+
+fn ior_to_f0_f(ior: f32, incident: f32) -> f32 {
+    return pow((ior - incident) / (ior + incident), 2.0);
+}
+fn ior_to_f0_v(ior: vec3<f32>, incident: f32) -> vec3<f32> {
+    let d = (ior - vec3<f32>(incident)) / (ior + vec3<f32>(incident));
+    return d * d;
+}
+fn f0_to_ior(f0: vec3<f32>) -> vec3<f32> {
+    let s = sqrt(clamp(f0, vec3<f32>(0.0), vec3<f32>(0.9999)));
+    return (vec3<f32>(1.0) + s) / (vec3<f32>(1.0) - s);
+}
+fn f_schlick_f(f0: f32, cos_t: f32) -> f32 {
+    return f0 + (1.0 - f0) * pow(1.0 - cos_t, 5.0);
+}
+fn f_schlick_v(f0: vec3<f32>, cos_t: f32) -> vec3<f32> {
+    return f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cos_t, 5.0);
+}
+
+/// 薄膜干涉菲涅尔（参考 evalIridescence）。
+/// `outside_ior` 恒 1.0（空气）；`eta2` = iridescenceIor；`thin_film_nm` = 薄膜厚度；
+/// `base_f0` = 基础层 F0（介质 0.04·sw·specColor / 金属 albedo）。
+fn eval_iridescence(outside_ior: f32, eta2: f32, cos_theta1: f32, thin_film_nm: f32, base_f0: vec3<f32>) -> vec3<f32> {
+    // 薄膜厚度趋 0 时 iridescenceIor 退回外部介质 —— 无薄膜就无干涉。
+    let irid_ior = mix(outside_ior, eta2, smoothstep(0.0, 0.03, thin_film_nm));
+    let sin2_t2 = pow(outside_ior / irid_ior, 2.0) * (1.0 - cos_theta1 * cos_theta1);
+    let cos2_t2 = 1.0 - sin2_t2;
+    if cos2_t2 < 0.0 {
+        return vec3<f32>(1.0); // 全反射
+    }
+    let cos_t2 = sqrt(cos2_t2);
+
+    // 第一界面（空气 -> 薄膜）
+    let r0 = ior_to_f0_f(irid_ior, outside_ior);
+    let r12 = f_schlick_f(r0, cos_theta1);
+    let t121 = 1.0 - r12;
+    var phi12 = 0.0;
+    if irid_ior < outside_ior { phi12 = PI; }
+    let phi21 = PI - phi12;
+
+    // 第二界面（薄膜 -> 基础层），逐通道
+    let base_ior = f0_to_ior(base_f0);
+    let r1 = ior_to_f0_v(base_ior, irid_ior);
+    let r23 = f_schlick_v(r1, cos_t2);
+    var phi23 = vec3<f32>(0.0);
+    if base_ior.x < irid_ior { phi23.x = PI; }
+    if base_ior.y < irid_ior { phi23.y = PI; }
+    if base_ior.z < irid_ior { phi23.z = PI; }
+
+    // 光程差与相位
+    let opd = 2.0 * irid_ior * thin_film_nm * cos_t2;
+    let phi = vec3<f32>(phi21) + phi23;
+
+    // 复合项
+    let r123 = clamp(r12 * r23, vec3<f32>(1e-5), vec3<f32>(0.9999));
+    let r123s = sqrt(r123);
+    let rs = vec3<f32>(t121 * t121) * r23 / (vec3<f32>(1.0) - r123);
+
+    // m = 0（DC）
+    var i_ = r12 + rs;
+    // m = 1, 2（狄拉克对）
+    var cm = rs - vec3<f32>(t121);
+    for (var m = 1; m <= 2; m++) {
+        cm = cm * r123s;
+        let sm = 2.0 * eval_sensitivity(f32(m) * opd, f32(m) * phi);
+        i_ = i_ + cm * sm;
+    }
+    return max(i_, vec3<f32>(0.0));
 }
 
 /// 透射优化：屏幕 uv + NDC 深度 → 世界位置（复刻 volfog.wgsl::world_at）。
@@ -1118,16 +1253,20 @@ fn ext_tex_factor(flag: f32, tex: texture_2d<f32>, uv: vec2<f32>) -> f32 {
     return textureSample(tex, s_base_color, uv).r;
 }
 
-/// PBR-1：Kulla-Conty 多散射能量补偿的简化因子。
-/// GGX 单次散射在粗糙度升高时丢失能量；用 (1 - (1-E)^2) 形式的补偿因子
-/// 把丢失部分以漫反射色回补，保持总能量不超 1。
-/// 返回乘到镜面项上的补偿倍率（≥1）。
-fn multiscatter_factor(roughness: f32, f0_lum: f32) -> f32 {
-    let r = clamp(roughness, 0.0, 1.0);
-    let e = 1.0 - r * r * 0.75; // 单次散射保留能量的一阶近似
-    let f = clamp(f0_lum, 0.0, 1.0);
-    let lost = (1.0 - e) * (1.0 - f);
-    return 1.0 + lost * 0.5;
+/// PBR-1：Fdez-Agüera (2019) 多散射能量补偿项（对齐参考 getIBLGGXFresnel）：
+///   Ems    = 1 - (A + B)
+///   F_avg  = sw · (F0 + (1 - F0) / 21)
+///   FmsEms = Ems · FssEss · F_avg / (1 - F_avg · Ems)
+/// 当 F0 = 1, sw = 1 时 FssEss + FmsEms == 1.0，补回 GGX 高粗糙度丢失的能量。
+fn multiscatter_fms_ems(
+    ab: vec2<f32>,
+    f0: vec3<f32>,
+    spec_weight: f32,
+    fss_ess: vec3<f32>,
+) -> vec3<f32> {
+    let ems = clamp(1.0 - (ab.x + ab.y), 0.0, 1.0);
+    let f_avg = spec_weight * (f0 + (vec3<f32>(1.0) - f0) / 21.0);
+    return ems * fss_ess * f_avg / max(vec3<f32>(1.0) - f_avg * ems, vec3<f32>(1e-4));
 }
 
 /// PBR-2：Burley diffuse 相对 Lambert 的形状修正（不含 albedo/π）。
@@ -1236,8 +1375,6 @@ fn planar_specular(world_pos: vec3<f32>, roughness: f32, n: vec3<f32>) -> vec3<f
 const PI: f32 = 3.141592653589793;
 // 粗糙度下限：α = r²，r→0 时 D 项分母趋零会爆白，夹到与 CPU 侧一致的 0.045。
 const MIN_ROUGHNESS: f32 = 0.045;
-// 绝缘体基础反射率（4%）。
-const DIELECTRIC_F0: f32 = 0.04;
 
 fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
     let r = clamp(roughness, MIN_ROUGHNESS, 1.0);
@@ -1249,20 +1386,34 @@ fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
     return a2 / (PI * d * d);
 }
 
-fn geometry_schlick_ggx(n_dot_x: f32, roughness: f32) -> f32 {
-    let r = clamp(roughness, MIN_ROUGHNESS, 1.0);
-    let k = (r + 1.0) * (r + 1.0) / 8.0;
-    let nx = clamp(n_dot_x, 0.0, 1.0);
-    return nx / (nx * (1.0 - k) + k);
-}
-
+/// Smith 联合几何项 —— 对齐 glTF-Sample-Renderer brdf.glsl `V_GGX`（Heitz 2014
+/// height-correlated）。**返回的是 V = G/(4·n·v·n·l)**，调用方写 `D·V·F` 即可，
+/// 不要再除 `4·n·v·n·l`。旧实现是 Schlick-GGX `k=(r+1)²/8` 的分离式 G1 乘积，
+/// 中低粗糙度下 D·G·F 比参考暗 30–46%（审计 #10）。
+/// `roughness` 是感知粗糙度 r，内部 α = r²（与 distribution_ggx 同口径）。
 fn geometry_smith(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
-    return geometry_schlick_ggx(n_dot_v, roughness) * geometry_schlick_ggx(n_dot_l, roughness);
+    let r = clamp(roughness, MIN_ROUGHNESS, 1.0);
+    let a = r * r;
+    let a2 = a * a;
+    let ndv = max(n_dot_v, 0.0);
+    let ndl = max(n_dot_l, 0.0);
+    let ggx_v = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
+    let ggx_l = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
+    let s = ggx_v + ggx_l;
+    return select(0.5 / s, 0.0, s <= 0.0);
 }
 
 fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     let c = clamp(1.0 - cos_theta, 0.0, 1.0);
     return f0 + (vec3<f32>(1.0) - f0) * pow(c, 5.0);
+}
+
+/// 带掠射上限 f90 的 Schlick（对齐 glTF-Sample-Renderer material_info.glsl：
+/// `f90_dielectric = specularWeight`，于是 KHR_materials_specular factor=0 时
+/// 整条菲涅尔曲线精确为 0，而不是残留 `(1-vdh)^5` 的白边）。
+fn fresnel_schlick_f90(cos_theta: f32, f0: vec3<f32>, f90: vec3<f32>) -> vec3<f32> {
+    let c = clamp(1.0 - cos_theta, 0.0, 1.0);
+    return f0 + (f90 - f0) * pow(c, 5.0);
 }
 
 // 造边原语 E6（P9）：函数体逐字来自 edge_common.wgsl 真源，由契约测试锁定。
@@ -1652,27 +1803,39 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let ndh = clamp(dot(n, h), 0.0, 1.0);
     let vdh = clamp(dot(v, h), 0.0, 1.0);
 
-    // 绝缘体 F0 = 0.04，金属用 base color 染色；
+    // 绝缘体 F0 由材质 IOR 推导（缺省 1.5 → 0.04），金属用 base color 染色；
     // KHR_materials_specular 调整绝缘体 F0（缺省 factor=1,color=白 → 零迁移）。
     let spec_factor = u_material.pbr_extras5.x;
     let spec_color = clamp(u_material.pbr_extras5.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
-    let dielectric_f0 = vec3<f32>(DIELECTRIC_F0) * spec_factor * spec_color;
+    let mat_ior = clamp(u_material.pbr_extras2.x, 1.0, 3.0);
+    let ior_f0 = pow((mat_ior - 1.0) / (mat_ior + 1.0), 2.0);
+    let dielectric_f0_base = min(vec3<f32>(ior_f0) * spec_color, vec3<f32>(1.0));
+    let dielectric_f0 = dielectric_f0_base * spec_factor;
     let f0 = mix(dielectric_f0, albedo, metallic);
-    let f = fresnel_schlick(vdh, f0);
+    // 掠射上限：介质随 specularWeight 缩（factor=0 → 整条曲线为 0），金属恒 1。
+    let f90 = mix(vec3<f32>(spec_factor), vec3<f32>(1.0), metallic);
+    let f = fresnel_schlick_f90(vdh, f0, f90);
     let d = distribution_ggx(ndh, roughness);
-    let g = geometry_smith(ndv, ndl, roughness);
+    // Smith 联合可见项：V = G/(4·(n·v)·(n·l))，镜面 = D·V·F（对齐参考 BRDF_specularGGX）。
+    let vis = geometry_smith(ndv, ndl, roughness);
 
-    // 镜面项：D·G·F / (4·(n·v)·(n·l))；背面（n·l ≤ 0）直接给零，
-    // 否则除以 0 会把 0·inf 变成 NaN
+    // 背面（n·l ≤ 0）直接给零，否则 V 在 n·l→0 时趋于 ∞ 会把 0·inf 变成 NaN
+    var spec_dv = d * vis;
     var specular = vec3<f32>(0.0);
     if ndl > 0.0 {
-        specular = f * d * g / (4.0 * ndv * ndl);
+        specular = f * spec_dv;
     }
     var kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
     var diffuse = kd * albedo / PI;
 
-    // PBR-6 各向异性：在切线上拉伸 GGX 分布。
-    if u_material.pbr_extras.z > 0.0 && ndl > 0.0 {
+    // PBR-6 各向异性（对齐 glTF-Sample-Renderer material_info.glsl + brdf.glsl + ibl.glsl）：
+    //   ① 切线基 t 由 mesh TANGENT 按 aniso_dir 旋转，副切线 b = cross(geometric_n, t)；
+    //   ② 参数化 at = mix(α, 1, aniso²), ab = clamp(α, 0.001, 1)，α = roughness²；
+    //   ③ 直射走 D_GGX_anisotropic·V_GGX_anisotropic，IBL 沿 aniso_b 弯曲法线（bend⁴）。
+    // 放在 ndl > 0 之外：背光面仍需 aniso_b / aniso_strength 驱动 IBL 各向异性。
+    var aniso_strength = 0.0;
+    var aniso_b = geometric_n;
+    if u_material.pbr_extras.z > 0.0 {
         // 切线基与法线贴图同源：用导入期按 UV 补算的 mesh TANGENT。
         // 不用屏幕导数 —— `dpdx` 给的切线随视角/像素位置变化，各向异性轴向
         // 会跟着漂，且与法线贴图用的那套基不一致。
@@ -1685,44 +1848,96 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         // 挂了 anisotropyTexture 时，变体注入把它换成贴图的 (rg*2-1) 再转 ang，
         // 并按规范用贴图 B 通道调制强度。
         let aniso_dir = vec2<f32>(cos(ang), sin(ang));
-        let t = normalize(t0 * aniso_dir.x + bitan0 * aniso_dir.y);
-        let bitan = normalize(cross(n, t));
         let aniso = clamp(u_material.pbr_extras.z, 0.0, 1.0);
-        let ax = max(roughness * roughness * (1.0 + aniso * 0.9), 1e-4);
-        let ay = max(roughness * roughness * (1.0 - aniso * 0.9), 1e-4);
-        let da = distribution_ggx_aniso(
-            ndh, dot(t, h), dot(bitan, h), ax, ay,
-        );
-        // 各向异性分布替换同向 GGX 的 D 项（能量归一由 ax·ay 保证）。
-        let aniso_weight = clamp(da / max(d, 1e-6), 0.0, 4.0);
-        specular = specular * mix(1.0, aniso_weight, u_material.pbr_extras.z);
+        let t_raw = t0 * aniso_dir.x + bitan0 * aniso_dir.y;
+        let t = select(normalize(t_raw), t0, length(t_raw) < 1e-5);
+        // 规范 material_info.glsl:458：anisotropicB = cross(ng, anisotropicT)。
+        let b_raw = cross(geometric_n, t);
+        let bitan = select(normalize(b_raw), bitan0, length(b_raw) < 1e-5);
+        aniso_strength = aniso;
+        aniso_b = bitan;
+        if ndl > 0.0 && aniso > 0.0 {
+            let alpha_r = roughness * roughness;
+            let at = mix(alpha_r, 1.0, aniso * aniso);
+            let ab_r = clamp(alpha_r, 0.001, 1.0);
+            let ndh_a = clamp(dot(n, h), 0.001, 1.0);
+            let da = distribution_ggx_aniso(ndh_a, dot(t, h), dot(bitan, h), at, ab_r);
+            let va = visibility_ggx_aniso(
+                ndl,
+                ndv,
+                dot(bitan, v),
+                dot(t, v),
+                dot(t, l),
+                dot(bitan, l),
+                at,
+                ab_r,
+            );
+            spec_dv = da * va;
+            specular = f * spec_dv;
+        }
     }
-    // KHR_materials_iridescence：薄膜干涉彩色高光，按 factor 混合进 specular。
-    if u_material.pbr_extras6.x > 0.0 && ndl > 0.0 {
-        let irid = clamp(u_material.pbr_extras6.x, 0.0, 1.0);
-        let ior = clamp(u_material.pbr_extras6.y, 1.0, 2.5);
+    // KHR_materials_iridescence：薄膜干涉彩色高光。对齐 glTF-Sample-Renderer
+    // pbr.frag:585-587：算出 iridescenceFresnel 后**替换**基础层菲涅尔重算 BRDF，
+    // 再按 factor mix 回去（替换语义，不是叠加 —— 叠加会让镜面能量翻倍）。
+    // 厚度 <= 0 时 factor 归零（无薄膜就无干涉）。
+    var irid_factor = 0.0;
+    var irid_thick = 0.0;
+    if u_material.pbr_extras6.x > 0.0 {
         let thick = clamp(u_material.pbr_extras6.z, 0.0, 1e4);
-        let tint = iridescence_tint(ndv, ior, thick);
-        specular = specular + f * d * g / (4.0 * ndv * ndl) * tint * irid;
+        irid_thick = thick;
+        irid_factor = select(clamp(u_material.pbr_extras6.x, 0.0, 1.0), 0.0, thick <= 0.0);
     }
-    // PBR-8 sheen：布料掠射角绒感，加在漫反射上。
-    if u_material.pbr_extras2.y > 0.0 {
-        let sheen_r = clamp(u_material.pbr_extras2.z, 0.0, 1.0);
-        let sh = sheen_brdf(ndv, ndl, vdh, sheen_r);
-        let sheen_tint_c = mix(vec3<f32>(1.0), albedo, u_material.pbr_extras2.w);
-        diffuse = diffuse + sheen_tint_c * sh * u_material.pbr_extras2.y;
+    if irid_factor > 0.0 && ndl > 0.0 {
+        let irid_ior = clamp(u_material.pbr_extras6.y, 1.0, 3.0);
+        let thick = irid_thick;
+        // 介质与金属各算一份：基础层 F0 不同（iorF0·sw·specColor vs albedo）。
+        let irid_f_diel = eval_iridescence(1.0, irid_ior, ndv, thick, dielectric_f0);
+        let irid_f_metal = eval_iridescence(1.0, irid_ior, ndv, thick, albedo);
+        // 薄膜分支的 BRDF：镜面 = iridF·D·V（继承各向异性 spec_dv）；介质漫反射按 rgb_mix 让位。
+        let spec_irid = mix(irid_f_diel, irid_f_metal, metallic) * spec_dv;
+        let a_max = max(irid_f_diel.x, max(irid_f_diel.y, irid_f_diel.z));
+        let diff_irid = (1.0 - a_max) * (1.0 - metallic) * albedo / PI;
+        // 替换语义：按 factor 在「基础 BRDF」与「薄膜 BRDF」之间 mix。
+        diffuse = mix(diffuse, diff_irid, irid_factor);
+        specular = mix(specular, spec_irid, irid_factor);
     }
-    // PBR-5 clearcoat：独立粗糙度的高光叶，乘菲涅尔后叠加。
-    if u_material.pbr_extras.x > 0.0 && ndl > 0.0 {
-        let cc_r = clamp(u_material.pbr_extras.y, 0.07, 1.0);
+    // PBR-8 sheen：布料掠射角绒感，加在漫反射上。对齐 glTF-Sample-Renderer：
+    // `sheenColorFactor` 是 RGB（颜色即强度），逐通道乘 Charlie·V_Sheen。
+    // 颜色在 pbr_extras2.yzw（连续），粗糙度挪到 scatter_color.w。
+    if u_material.pbr_extras2.y + u_material.pbr_extras2.z + u_material.pbr_extras2.w > 0.0 {
+        let sheen_r = clamp(u_material.scatter_color.w, 0.0, 1.0);
+        let sh = sheen_brdf(ndv, ndl, ndh, sheen_r);
+        let sheen_color = u_material.pbr_extras2.yzw;
+        diffuse = diffuse + sheen_color * sh;
+    }
+    // PBR-5 clearcoat（对齐 glTF-Sample-Renderer material_info.glsl + pbr.frag）：
+    //   ① F0 = ((ior - 1) / (ior + 1))² 由材质 IOR 推导（缺省 1.5 → 0.04）；
+    //   ② 默认法线为几何法线 geometric_n（挂 clearcoatNormalTexture 时由变体注入扰动）；
+    //   ③ 权重 cc_weight = cc_factor · F_Schlick(cc_f0, 1.0, cc_ndv)，统一驱动直射替换、
+    //      IBL 替换与自发光衰减。放在 ndl > 0 之外：背光面仍有 IBL 清漆和自发光衰减。
+    var cc_weight = 0.0;
+    var cc_r = 0.07;
+    var cc_n = geometric_n;
+    var cc_direct = vec3<f32>(0.0);
+    if u_material.pbr_extras.x > 0.0 {
+        let cc_factor = clamp(u_material.pbr_extras.x, 0.0, 1.0);
+        let cc_r_val = clamp(u_material.pbr_extras.y, 0.07, 1.0);
+        cc_r = cc_r_val;
         // 清漆层法线：默认与几何法线一致。挂了 clearcoatNormalTexture 时变体
-        // 注入会用切线基扰动它 —— 只影响清漆高光叶，不碰底材法线。
-        let cc_n = n;
+        // 注入会用切线基与 surface_scale.z 扰动它 —— 只影响清漆叶，不碰底材法线。
+        let cc_n_val = geometric_n;
+        cc_n = cc_n_val;
         let cc_ndv = max(clamp(dot(cc_n, v), 0.0, 1.0), 1e-4);
+        let cc_ior = clamp(u_material.pbr_extras2.x, 1.0, 3.0);
+        let cc_f0 = pow((cc_ior - 1.0) / (cc_ior + 1.0), 2.0);
+        let cc_fresnel = cc_f0 + (1.0 - cc_f0) * pow(1.0 - cc_ndv, 5.0);
+        cc_weight = cc_factor * cc_fresnel;
         let cc_ndl = clamp(dot(cc_n, l), 0.0, 1.0);
-        let cc_ndh = clamp(dot(cc_n, h), 0.0, 1.0);
-        let cc = clearcoat_specular(cc_r, cc_ndv, cc_ndl, cc_ndh, vdh);
-        specular = specular + vec3<f32>(cc * u_material.pbr_extras.x);
+        if cc_ndl > 0.0 {
+            let cc_ndh = clamp(dot(cc_n, h), 0.0, 1.0);
+            let cc = clearcoat_specular(cc_r, cc_ndv, cc_ndl, cc_ndh);
+            cc_direct = vec3<f32>(cc * cc_ndl);
+        }
     }
 
     // 阶段 D：只有直接光（漫反射 + 镜面）被遮挡，环境光不衰减，
@@ -1752,11 +1967,20 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
                 u_camera.pbr_improve.y);
         }
         let diffuse_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;
-        // 镜面 IBL：粗糙表面看不到清晰的环境轮廓，先把反射方向按 roughness² 拉向法线。
-        // R·n = n·v ≥ 0，理论上不会退化到零向量，仍留一道兜底防 normalize(0)
-        let reflect_dir = reflect(-v, n);
-        var dominant = mix(reflect_dir, n, roughness * roughness);
-        dominant = select(normalize(dominant), n, length(dominant) < 1e-4);
+        // 镜面 IBL：各向异性启用时按参考 getIBLRadianceAnisotropy 沿 aniso_b 弯曲法线（bend⁴），
+        // 粗糙表面再把反射方向按 roughness² 拉向法线。
+        var ibl_n = n;
+        if aniso_strength > 0.0 {
+            let aniso_tan = cross(aniso_b, v);
+            let aniso_norm = cross(aniso_tan, aniso_b);
+            let bend = 1.0 - aniso_strength * (1.0 - roughness);
+            let bend4 = bend * bend * bend * bend;
+            let bent_raw = mix(aniso_norm, n, bend4);
+            ibl_n = select(normalize(bent_raw), n, length(bent_raw) < 1e-5);
+        }
+        let reflect_dir = reflect(-v, ibl_n);
+        var dominant = mix(reflect_dir, ibl_n, roughness * roughness);
+        dominant = select(normalize(dominant), ibl_n, length(dominant) < 1e-4);
         var ab = env_brdf(roughness, ndv);
         // PBR-3：精确 Split-Sum 拟合替代 Karis 移动近似（掠射角更准）。
         if u_camera.pbr_improve.z > 0.0 {
@@ -1773,12 +1997,36 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             env_specular = mix(env_specular,
                 planar_specular(in.world_position, roughness, n), 0.5);
         }
-        var specular_ibl = env_specular * (f0 * ab.x + ab.y);
-        // PBR-1：多散射能量补偿，把 GGX 高粗糙度丢失的能量回补到镜面项。
+        // KHR_materials_specular 的 weight 整体乘在 IBL 镜面上（对齐参考
+        // getIBLGGXFresnel 的 `specularWeight * (...)`），factor=0 时 IBL 镜面精确为 0。
+        // f0_ibl 取未乘 spec_factor 的介质基底 F0，避免 spec_factor 在 0<sw<1 时二次相乘。
+        let spec_weight_ibl = mix(spec_factor, 1.0, metallic);
+        let f0_ibl = mix(dielectric_f0_base, albedo, metallic);
+        // IBL 菲涅尔 —— 对齐参考 getIBLGGXFresnel（Fdez-Agüera 2019）：
+        //   kS     = F0 + (max(1-r, F0) - F0)·(1-NdV)^5   粗糙度相关的掠射色漂
+        //   FssEss = sw · (kS·A + B)                      单散射
+        //   FmsEms = Ems·FssEss·F_avg / (1 - F_avg·Ems)   多散射（缺省开启，pbr_improve.x=1）
+        let k_s = f0_ibl + (max(vec3<f32>(1.0 - roughness), f0_ibl) - f0_ibl) * pow(1.0 - ndv, 5.0);
+        var f_ibl = (k_s * ab.x + ab.y) * spec_weight_ibl;
+        // PBR-1：多散射能量补偿，把 GGX 高粗糙度丢失的能量逐通道回补到镜面菲涅尔。
         if u_camera.pbr_improve.x > 0.0 {
-            let f0_lum = dot(f0, vec3<f32>(0.2126, 0.7152, 0.0722));
-            let ms = multiscatter_factor(roughness, f0_lum);
-            specular_ibl = specular_ibl * mix(1.0, ms, u_camera.pbr_improve.x);
+            let fms_ems = multiscatter_fms_ems(ab, f0_ibl, spec_weight_ibl, f_ibl);
+            f_ibl = f_ibl + fms_ems * u_camera.pbr_improve.x;
+        }
+        var specular_ibl = env_specular * f_ibl;
+        // KHR_materials_iridescence 的 IBL 分支（对齐参考 pbr.frag:416, 419-420）：
+        // 基础介质漫反射按 (1 - f_ibl) 让位（等价 mix(diffuse_ibl, spec, f_ibl)），
+        // 薄膜启用时用 eval_iridescence 替换菲涅尔重算镜面、漫反射按 rgb_mix 让位。
+        var diffuse_ibl_irid = diffuse_ibl * max(vec3<f32>(1.0) - f_ibl, vec3<f32>(0.0));
+        if irid_factor > 0.0 {
+            let irid_ior = clamp(u_material.pbr_extras6.y, 1.0, 3.0);
+            let thick = irid_thick;
+            let irid_f_diel = eval_iridescence(1.0, irid_ior, ndv, thick, dielectric_f0);
+            let irid_f_metal = eval_iridescence(1.0, irid_ior, ndv, thick, albedo);
+            let spec_irid_ibl = mix(irid_f_diel, irid_f_metal, metallic) * env_specular;
+            let a_max = max(irid_f_diel.x, max(irid_f_diel.y, irid_f_diel.z));
+            diffuse_ibl_irid = mix(diffuse_ibl_irid, (1.0 - a_max) * diffuse_ibl, irid_factor);
+            specular_ibl = mix(specular_ibl, spec_irid_ibl, irid_factor);
         }
         // G4-P4 掠射增强：按 (1-n·v)² 放大掠射角镜面项（水面 / 金属边缘）。
         // 0 = 关闭，逐像素与旧版一致。
@@ -1786,11 +2034,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             let grazing = 1.0 - clamp(ndv, 0.0, 1.0);
             specular_ibl = specular_ibl * (1.0 + u_camera.reflection_enhance.y * grazing * grazing);
         }
-        ambient_term = (diffuse_ibl + specular_ibl) * u_camera.env_zenith.w;
+        ambient_term = (diffuse_ibl_irid + specular_ibl) * u_camera.env_zenith.w;
         // B 级完全版 transmission：屏幕空间折射 + 双界面 + Beer-Lambert 吸收 + 色散。
         // PBR-7 原始环境近似版在 dispersion=0 且无 snapshot 时仍保留（零迁移）。
         if u_material.pbr_extras.w > 0.0 {
-            let ior = clamp(u_material.pbr_extras2.x, 1.0, 2.5);
+            let ior = clamp(u_material.pbr_extras2.x, 1.0, 3.0);
             // KHR_texture_transform 同样作用于透射贴图（槽位 UV_SLOT_TRANSMISSION）。
             let uv_trans = slot_uv(in.uv, UV_SLOT_TRANSMISSION);
             let strength = clamp(u_material.pbr_extras.w
@@ -1799,7 +2047,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             let material_thickness = clamp(u_material.pbr_extras3.x, 0.0, 1e4);
             let atten_color = clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
             let atten_dist = u_material.pbr_extras4.x;
-            let dispersion = clamp(u_material.pbr_extras4.y, 0.0, 1.0);
+            let dispersion = max(u_material.pbr_extras4.y, 0.0);
 
             // 屏幕 uv：fs 的 @builtin(position) 是 framebuffer 像素坐标，除以视口尺寸。
             // 视口尺寸存在 frame_time.yz（原保留位）。
@@ -1842,21 +2090,31 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
                 transmitted = textureSampleLevel(scene_color_tex, s_transmission, uv, trans_lod).rgb;
             }
 
-            // B-2 双界面近似：进界面菲涅尔 + 出界面（按厚度衰减）菲涅尔。
-            let f_in = fresnel_ior(ndv, ior);
-            let f_out = fresnel_ior(clamp(1.0 - thickness * 0.01, 0.0, 1.0), 1.0 / ior);
-            let through = (1.0 - f_in) * (1.0 - f_out);
-
-            // B-3 Beer-Lambert 体积吸收。
-            var absorb = vec3<f32>(1.0);
-            if atten_dist > 0.0 && thickness > 0.0 {
-                absorb = exp(-vec3<f32>(1.0) - atten_color * (thickness / atten_dist));
-            }
+            // B-3 Beer-Lambert 体积吸收 —— 对齐 glTF-Sample-Renderer applyVolumeAttenuation：
+            // attDist==0 不衰减；否则 pow(attenColor, rayLength/attDist)。
+            // attenColor 语义是「透过 1 个衰减距离后的剩余」（pow 基数），不是吸收系数。
+            let absorb = select(vec3<f32>(1.0),
+                pow(atten_color, vec3<f32>(refr_thickness / atten_dist)),
+                atten_dist > 0.0);
             transmitted = transmitted * absorb;
 
             // 透射材质：透射项取代原 IBL（而非相加），否则自身高光会掩盖折射背景。
+            // 对齐参考 getIBLVolumeRefraction：末尾乘 baseColor；不再额外做双界面 Fresnel
+            // （ambient_term 的镜面项已含 Fresnel 分配，through 是重复扣减）。
             let trans_mix = strength * (1.0 - metallic);
-            ambient_term = mix(ambient_term, transmitted * through * atten_color, trans_mix);
+            ambient_term = mix(ambient_term, transmitted * albedo, trans_mix);
+        }
+        // PBR-5 clearcoat IBL（对齐参考 pbr.frag:448, 458）：
+        // 清漆覆盖在底层（含透射）之上、AO 之前；用清漆法线与粗糙度独立采环境并 mix 替换。
+        if cc_weight > 0.0 {
+            let cc_reflect = reflect(-v, cc_n);
+            var cc_dom = mix(cc_reflect, cc_n, cc_r * cc_r);
+            cc_dom = select(normalize(cc_dom), cc_n, length(cc_dom) < 1e-4);
+            var cc_env = env_radiance(cc_dom, cc_r);
+            if u_camera.env_probe.x > 0.5 {
+                cc_env = probe_specular(cc_reflect, cc_r, in.world_position);
+            }
+            ambient_term = mix(ambient_term, cc_env * u_camera.env_zenith.w, cc_weight);
         }
     }
     // 扩展二十一：AO 只压环境光（直接光已由阴影负责），emissive 不受影响
@@ -1879,11 +2137,62 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         emissive_map_term = etex.rgb * mask;
     }
 
+    // KHR_materials_transmission 的直射光分支（对齐参考 pbr.frag:538-568 + 646-648）：
+    //   ① 透射光穿过厚度后出射，等效于把光源平移 transmissionRay；
+    //   ② BTDF = baseColor·D(|n·h|)·V(|n·l_mirror|,|n·v|)，粗糙度按 ior 缩放；
+    //   ③ 体积衰减走 pow(atten, rayLen/attDist)；
+    //   ④ 正面漫反射按 (1 - transmissionFactor) 让位（能量守恒）；
+    //   ⑤ 透射项乘正面透射率 (1 - F(n·v))，不乘反射菲涅尔。
+    // 透射强度 t 乘贴图因子（与 IBL 分支同一 ext_tex_factor）。
+    // 透射强度 t 复用 IBL 分支已算好的 `transmission_strength`（含贴图因子，
+    // 且 IBL 分支在前执行）；不在主 shader 里再开一个 ext_tex_factor 调用点。
+    var trans_direct = vec3<f32>(0.0);
+    if transmission_strength > 0.0 {
+        let t_str = transmission_strength;
+        // 正面漫反射让位（金属不透射）。
+        diffuse = diffuse * (1.0 - t_str * (1.0 - metallic));
+        if t_str > 0.0 && metallic < 1.0 {
+            let ior_t = clamp(u_material.pbr_extras2.x, 1.0, 3.0);
+            let thick_t = clamp(u_material.pbr_extras3.x, 0.0, 1e4);
+            let atten_c = clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
+            let atten_d = u_material.pbr_extras4.x;
+            // ① 光源平移：沿折射方向走 thick_t。
+            let refr_dir = refract(-v, n, 1.0 / ior_t);
+            let ray_len = select(thick_t, length(refr_dir * thick_t), thick_t > 0.0);
+            let l_shift = normalize(l * 100.0 - refr_dir * thick_t);
+            // ② BTDF（参考 getPunctualRadianceTransmission）。
+            let l_mirror = normalize(l_shift + 2.0 * n * dot(-l_shift, n));
+            var h_t = l_mirror + v;
+            h_t = select(normalize(h_t), n, length(h_t) <= 1e-5);
+            let tr = clamp(roughness * sqrt(clamp(ior_t * 2.0 - 2.0, 0.0, 1.0)), MIN_ROUGHNESS, 1.0);
+            let d_t = distribution_ggx(abs(dot(n, h_t)), tr);
+            let vis_t = geometry_smith(abs(dot(n, l_mirror)), ndv, tr);
+            // ③ 体积衰减（与 IBL 分支同一 pow 语义）。
+            let absorb_t = select(vec3<f32>(1.0), pow(atten_c, vec3<f32>(ray_len / atten_d)), atten_d > 0.0);
+            // ⑤ 正面透射率门（与漫透射同口径，不乘反射菲涅尔）。
+            let transmittance = vec3<f32>(1.0) - fresnel_schlick_f90(ndv, dielectric_f0, f90);
+            trans_direct = albedo * d_t * vis_t * absorb_t * t_str * transmittance * (1.0 - metallic);
+        }
+    }
+
+    // PBR-5 clearcoat 替换语义（对齐参考 pbr.frag:652, 706）：
+    //   l_color = mix(l_base, l_clearcoat, cc_weight)
+    //   emissive *= (1 - cc_weight)
+    // 底层直射项先乘 (1 - cc_weight)，lit 保留第一行锚点供漫透射/散射注入，再加 cc_direct*cc_weight。
+    if cc_weight > 0.0 {
+        let cc_keep = 1.0 - cc_weight;
+        diffuse = diffuse * cc_keep;
+        specular = specular * cc_keep;
+        trans_direct = trans_direct * cc_keep;
+    }
+
     let lit = (diffuse + specular) * radiance * ndl * shadow
-        + local_term
+        + trans_direct * radiance * shadow
+        + cc_direct * cc_weight * radiance * shadow
+        + local_term * (1.0 - cc_weight)
         + ambient_term
         + u_material.emissive.rgb * emissive_map_term * dyn_emissive
-            * max(u_material.pbr_extras4.z, 0.0);
+            * max(u_material.pbr_extras4.z, 0.0) * (1.0 - cc_weight);
 
     // L3 场景雾：主 pass fragment 末尾按视深/高度一次 mix（覆盖不透明+半透明网格）。
     // 远处偏色：把吸收色按雾因子混进散射色，再 mix(lit, fog_color, factor)。

@@ -531,12 +531,21 @@ impl MaterialCache {
         let (edge_mode, edge_threshold, edge_softness, edge_speed) = scene_material
             .map(|m| m.edge())
             .unwrap_or((0, 0.0, 0.05, 0.0));
-        // MDEX 通道（D2）：随 scene key 携带但不参与身份。
-        let mut channels = scene_material
-            .map(|m| m.channels())
-            .unwrap_or([[0.0; 4]; 12]);
-        // emissive 通道是 mul 语义（base=1）：资产材质没有 scene key，若留全零
-        // 则 shader 的 dyn_emissive=0，把整个 emissive 乘没（D2 引入的回归）。
+        let parallax = if maps.normal {
+            data.parallax_strength
+        } else {
+            0.0
+        };
+        // MDEX 通道：场景材质带 12 槽基值与波形；资产/物件/默认材质按 data 静态值填充，
+        // 避免 channels[1/2/3/10]=0 把 glTF 的 metallic / roughness / alphaCutoff / parallax 全清零。
+        let mut channels = scene_material.map(|m| m.channels()).unwrap_or_else(|| {
+            crate::pbr_pack::static_channels(
+                data.metallic,
+                data.roughness,
+                data.alpha_cutoff,
+                parallax,
+            )
+        });
         if channels[0] == [0.0; 4] {
             channels[0][0] = 1.0;
         }
@@ -555,13 +564,7 @@ impl MaterialCache {
             has_texture,
             maps,
             data.uv_scale,
-            // normal A 视差强度：只在挂了 normal 贴图时有意义，走 params.w 原保留位。
-            if maps.normal {
-                data.parallax_strength
-            } else {
-                0.0
-            },
-            // alphaTest 阈值：0 时 shader 完全不读底色贴图 alpha，旧画面逐像素一致。
+            parallax,
             data.alpha_cutoff,
             // 造边 RIM（P9）：0 时 shader 一段都不执行，旧画面逐像素一致。
             rim_intensity,
@@ -593,7 +596,12 @@ impl MaterialCache {
         // glTF 的两个标量包装器属性（此前被静默忽略）：`normalTexture.scale` 与
         // `occlusionTexture.strength`。`occlusion_strength` 的 0.0 必须原样传下去
         // （= 完全不遮蔽），不能当「未声明」归一掉 —— 见 `with_surface_scale`。
-        uniform = uniform.with_surface_scale(maps, data.normal_scale, data.occlusion_strength);
+        uniform = uniform
+            .with_surface_scale(maps, data.normal_scale, data.occlusion_strength)
+            .with_clearcoat_normal_scale(
+                data.ext_clearcoat_normal_texture.is_some(),
+                data.pbr_extras.clearcoat_normal_scale,
+            );
         // PBR-5~8：扩展参数优先取场景材质 key（场景 JSON 的 materials[].extras），
         // 否则回退到资产导入得到的 MaterialData.pbr_extras（glTF KHR_materials_*）。
         // 两条路径都缺省中性，旧资产逐字节一致。

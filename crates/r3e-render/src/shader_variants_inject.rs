@@ -89,13 +89,13 @@ pub(super) fn retroreflection(src: &str, key: VariantKey) -> String {
     }
     let mut s = src.to_string();
     s = s.replace(
-        "        var specular_ibl = env_specular * (f0 * ab.x + ab.y);",
-        "        var specular_ibl = env_specular * (f0 * ab.x + ab.y);\n        \
+        "        var specular_ibl = env_specular * f_ibl;",
+        "        var specular_ibl = env_specular * f_ibl;\n        \
          // KHR_materials_retroreflection：光沿原路返回，等效于「沿视线采环境」。\n        \
-         // 只换采样方向、复用同一个 split-sum 系数 —— `v → v_retro` 下 n·v 不变。\n        \
+         // 只换采样方向、复用同一个 IBL 菲涅尔（含多散射）—— `v → v_retro` 下 n·v 不变。\n        \
          if rr_mix > 0.0 {\n            \
          let retro_dir = mix(v, n, roughness * roughness);\n            \
-         let retro_spec = env_radiance(retro_dir, roughness) * (f0 * ab.x + ab.y);\n            \
+         let retro_spec = env_radiance(retro_dir, roughness) * f_ibl;\n            \
          specular_ibl = mix(specular_ibl, retro_spec, rr_mix);\n        \
          }",
     );
@@ -246,9 +246,9 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
     let mut s = src.to_string();
     // ① 参数块。插在 `dielectric_f0` 之后：后面 `sc_direct` 要用它算正面透射率。
     s = s.replace(
-        "    let dielectric_f0 = vec3<f32>(DIELECTRIC_F0) * spec_factor * spec_color;\n",
+        "    let dielectric_f0 = dielectric_f0_base * spec_factor;\n",
         &format!(
-            "    let dielectric_f0 = vec3<f32>(DIELECTRIC_F0) * spec_factor * spec_color;\n\
+            "    let dielectric_f0 = dielectric_f0_base * spec_factor;\n\
              // B4 散射参数：强度 = 因子 × 强度图.a，颜色 = 因子 × 颜色图.rgb。\n\
              {strength}{color}\
              // 各向异性一个参数管两件事：两半球的能量分割（薄壁），\n\
@@ -301,15 +301,16 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
          }\n",
     );
 
-    // ④ IBL：把镜面透射换成散射。前向项乘 `through`（穿过表面）与 `absorb`
-    //    （体积模式下的 Beer-Lambert）；后向项不穿表面，两样都不乘。
+    // ④ IBL：把镜面透射换成散射。前向项乘 `absorb`（体积模式下的 Beer-Lambert，
+    //    与主路径同一变量）；后向项不穿表面，不乘。主路径已去掉双界面 `through`
+    //    （对齐参考 getIBLVolumeRefraction），这里同步。
     s = s.replace(
-        "            ambient_term = mix(ambient_term, transmitted * through * atten_color, trans_mix);",
-        "            let sc_ibl_fwd = sc_color * env_irradiance(-n) * sc_fwd * through * absorb \
+        "            ambient_term = mix(ambient_term, transmitted * albedo, trans_mix);",
+        "            let sc_ibl_fwd = sc_color * env_irradiance(-n) * sc_fwd * absorb \
          * diffuse_shape / PI;\n            \
          let sc_ibl_bwd = sc_color * irradiance * sc_bwd * diffuse_shape / PI;\n            \
          // B4：`mix(specular_btdf, scatter, scatterStrength)`。\n            \
-         let sc_trans = mix(transmitted * through * atten_color, sc_ibl_fwd + sc_ibl_bwd, \
+         let sc_trans = mix(transmitted * albedo, sc_ibl_fwd + sc_ibl_bwd, \
          sc_weight);\n            \
          ambient_term = mix(ambient_term, sc_trans, trans_mix);",
     );

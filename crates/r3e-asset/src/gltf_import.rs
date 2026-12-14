@@ -65,7 +65,7 @@ fn parse_pbr_extras(material: &gltf::Material<'_>) -> r3e_core::scene_material::
 
     // gltf 原生扩展。
     if let Some(ior) = material.ior() {
-        e.ior = ior.clamp(1.0, 2.5);
+        e.ior = ior.clamp(1.0, 3.0);
     }
     if let Some(t) = material.transmission() {
         e.transmission = t.transmission_factor().clamp(0.0, 1.0);
@@ -96,7 +96,7 @@ fn parse_pbr_extras(material: &gltf::Material<'_>) -> r3e_core::scene_material::
     }
     if let Some(i) = material.extension_value("KHR_materials_ior") {
         if let Some(v) = num(Some(i), "ior") {
-            e.ior = v.clamp(1.0, 2.5);
+            e.ior = v.clamp(1.0, 3.0);
         }
     }
     if let Some(vv) = material.extension_value("KHR_materials_volume") {
@@ -129,21 +129,6 @@ fn parse_pbr_extras(material: &gltf::Material<'_>) -> r3e_core::scene_material::
             e.clearcoat_roughness = v.clamp(0.0, 1.0);
         }
     }
-    if let Some(sh) = material.extension_value("KHR_materials_sheen") {
-        if let Some(v) = num(Some(sh), "sheenStrengthFactor") {
-            e.sheen = v.clamp(0.0, 1.0);
-        } else if let Some(c) = sh.get("sheenColorFactor").and_then(|x| x.as_array()) {
-            // 无 sheenStrengthFactor 时（旧版扩展）用颜色的最大分量作为强度。
-            let m = c
-                .iter()
-                .filter_map(|x| x.as_f64())
-                .fold(0.0_f64, |a, b| a.max(b));
-            e.sheen = (m as f32).clamp(0.0, 1.0);
-        }
-        if let Some(v) = num(Some(sh), "sheenRoughnessFactor") {
-            e.sheen_roughness = v.clamp(0.0, 1.0);
-        }
-    }
     if let Some(an) = material.extension_value("KHR_materials_anisotropy") {
         if let Some(v) = num(Some(an), "anisotropyStrength") {
             e.anisotropy = v.clamp(0.0, 1.0);
@@ -151,7 +136,9 @@ fn parse_pbr_extras(material: &gltf::Material<'_>) -> r3e_core::scene_material::
     }
     if let Some(d) = material.extension_value("KHR_materials_dispersion") {
         if let Some(v) = num(Some(d), "dispersion") {
-            e.dispersion = (v / 10.0).clamp(0.0, 1.0);
+            // 规范 dispersion 无上界，参考实现直接用原始值。
+            // 旧代码 (v/10).clamp(0,1) 让所有样例色散恒弱 10 倍。
+            e.dispersion = v.max(0.0);
         }
     }
     crate::gltf_material_extras::apply_phase_b_extras(material, &mut e);

@@ -32,12 +32,12 @@ fn surface_scale_defaults_to_unit() {
     let uniform = MaterialUniform::default();
     assert_eq!(
         uniform.surface_scale,
-        [1.0, 1.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0, 0.0],
         "缺省必须是规范值 1.0（0.0 会抹平法线 / 关掉遮蔽）"
     );
     // 用 `build` / `build_with_maps` 走一遍，确认没有哪条构造路径漏掉它。
     let built = MaterialUniform::build([1.0; 4], 0.0, 0.6, [0.0; 3], false);
-    assert_eq!(built.surface_scale, [1.0, 1.0, 0.0, 0.0]);
+    assert_eq!(built.surface_scale, [1.0, 1.0, 1.0, 0.0]);
     let mapped = MaterialUniform::build_with_maps(
         [1.0; 4],
         0.0,
@@ -50,7 +50,7 @@ fn surface_scale_defaults_to_unit() {
             ..PbrMapFlags::default()
         },
     );
-    assert_eq!(mapped.surface_scale, [1.0, 1.0, 0.0, 0.0]);
+    assert_eq!(mapped.surface_scale, [1.0, 1.0, 1.0, 0.0]);
 }
 
 /// 装配：挂了图就送达真实值，没挂图写 1.0（着色器不进分支，读数自解释）。
@@ -62,7 +62,7 @@ fn assembly_carries_values_only_for_mounted_maps() {
         ..PbrMapFlags::default()
     };
     let u = MaterialUniform::default().with_surface_scale(both, 0.5, 0.35);
-    assert_eq!(u.surface_scale, [0.5, 0.35, 0.0, 0.0]);
+    assert_eq!(u.surface_scale, [0.5, 0.35, 1.0, 0.0]);
 
     // 只挂法线：AO 分量回 1.0，不能把 0.35 带出去（没挂图时写 0.35 会误导抓帧）
     let only_normal = PbrMapFlags {
@@ -72,9 +72,16 @@ fn assembly_carries_values_only_for_mounted_maps() {
     let u = MaterialUniform::default().with_surface_scale(only_normal, 0.5, 0.35);
     assert_eq!(
         u.surface_scale,
-        [0.5, 1.0, 0.0, 0.0],
+        [0.5, 1.0, 1.0, 0.0],
         "没挂 AO 图时 AO 分量应回 1.0"
     );
+    // clearcoatNormalTexture.scale 走 surface_scale.z：挂图送达，未挂图回 1.0，0.0 原样保留。
+    let cc = MaterialUniform::default().with_clearcoat_normal_scale(true, 0.25);
+    assert_eq!(cc.surface_scale[2], 0.25);
+    let cc_zero = MaterialUniform::default().with_clearcoat_normal_scale(true, 0.0);
+    assert_eq!(cc_zero.surface_scale[2], 0.0);
+    let cc_unmounted = MaterialUniform::default().with_clearcoat_normal_scale(false, 0.25);
+    assert_eq!(cc_unmounted.surface_scale[2], 1.0);
 }
 
 /// **`occlusion_strength = 0` 必须原样保留**：它是「完全不遮蔽」的合法值。
@@ -117,7 +124,7 @@ fn non_finite_and_negative_fall_back_to_unit() {
         let u = MaterialUniform::default().with_surface_scale(flags, bad, bad);
         assert_eq!(
             u.surface_scale,
-            [1.0, 1.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0, 0.0],
             "非法值 {bad} 必须回落到缺省 1.0"
         );
     }
