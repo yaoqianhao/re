@@ -100,3 +100,48 @@ fn sh_projection_is_deterministic() {
     assert_eq!(a.coeffs, b.coeffs);
     assert!(a.is_finite());
 }
+
+/// 方案 B 契约：`EnvironmentSettings` 反序列化同时接受 camelCase 与 snake_case，
+/// 避免 `skyZenith`/`skyHorizon` 等写法被 `#[serde(default)]` 静默忽略；
+/// 序列化输出保持 snake_case 以兼容既有场景与 schema。
+#[test]
+fn camel_case_aliases_match_snake_case_and_serialize_as_snake_case() {
+    let camel = scene_json_with_env(
+        r#"{
+          "skyZenith": [0.9, 0.1, 0.2],
+          "skyHorizon": [0.2, 0.8, 0.3],
+          "ground": [0.1, 0.2, 0.7],
+          "sunDir": [0.0, 0.6, 0.8],
+          "sunColor": [1.0, 0.85, 0.6],
+          "sunIntensity": 2.25,
+          "intensity": 1.4
+        }"#,
+    );
+    let snake = scene_json_with_env(
+        r#"{
+          "sky_zenith": [0.9, 0.1, 0.2],
+          "sky_horizon": [0.2, 0.8, 0.3],
+          "ground": [0.1, 0.2, 0.7],
+          "sun_dir": [0.0, 0.6, 0.8],
+          "sun_color": [1.0, 0.85, 0.6],
+          "sun_intensity": 2.25,
+          "intensity": 1.4
+        }"#,
+    );
+    let scene_camel = Scene::from_json_str(&camel).expect("camelCase 载入");
+    let scene_snake = Scene::from_json_str(&snake).expect("snake_case 载入");
+    let env_camel = scene_camel.environment.expect("Some");
+    let env_snake = scene_snake.environment.expect("Some");
+
+    assert_eq!(env_camel, env_snake, "camelCase 与 snake_case 必须等价");
+    assert_eq!(env_camel.sky_zenith, [0.9, 0.1, 0.2]);
+    assert_eq!(env_camel.sky_horizon, [0.2, 0.8, 0.3]);
+    assert_eq!(env_camel.sun_dir, [0.0, 0.6, 0.8]);
+    assert_eq!(env_camel.sun_color, [1.0, 0.85, 0.6]);
+    assert_eq!(env_camel.sun_intensity, 2.25);
+
+    let out = scene_camel.to_json_string().expect("序列化");
+    assert!(out.contains("\"sky_zenith\""), "序列化保持 snake_case");
+    assert!(out.contains("\"sky_horizon\""), "序列化保持 snake_case");
+    assert!(!out.contains("\"skyZenith\""), "序列化不改写为 camelCase");
+}

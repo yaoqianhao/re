@@ -56,22 +56,22 @@ const LAMBERT_A2: f32 = PI / 4.0;
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct EnvironmentSettings {
     /// 天顶辐亮度（线性 RGB）。
-    #[serde(default = "default_zenith")]
+    #[serde(default = "default_zenith", alias = "skyZenith")]
     pub sky_zenith: [f32; 3],
     /// 地平线辐亮度（线性 RGB）。天与地的过渡都经过它，通常最亮。
-    #[serde(default = "default_horizon")]
+    #[serde(default = "default_horizon", alias = "skyHorizon")]
     pub sky_horizon: [f32; 3],
     /// 地面辐亮度（线性 RGB），只影响朝下的方向。
     #[serde(default = "default_ground")]
     pub ground: [f32; 3],
     /// 太阳方向（世界空间，指向太阳）。写入前会被归一化，零向量回退为正上方。
-    #[serde(default = "default_sun_dir")]
+    #[serde(default = "default_sun_dir", alias = "sunDir")]
     pub sun_dir: [f32; 3],
     /// 太阳颜色（线性 RGB）。
-    #[serde(default = "default_sun_color")]
+    #[serde(default = "default_sun_color", alias = "sunColor")]
     pub sun_color: [f32; 3],
     /// 太阳强度：0 表示阴天（只剩三色天空），数值越大太阳盘越亮。
-    #[serde(default = "default_sun_intensity")]
+    #[serde(default = "default_sun_intensity", alias = "sunIntensity")]
     pub sun_intensity: f32,
     /// IBL 总强度：最终环境项的整体乘数，1.0 为物理值，调它是给美术留的旋钮。
     #[serde(default = "default_intensity")]
