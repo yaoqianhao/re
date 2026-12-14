@@ -95,8 +95,10 @@ pub(super) fn import_materials(
             slot_uv: [r3e_core::UvTransform::IDENTITY; r3e_core::UV_SLOT_COUNT],
             // B3：逐贴图槽的 `texCoord` 位图，下面登记完贴图后统一填（见 `note_uv_sets`）。
             uv_set_mask: 0,
-            // 逐贴图 `wrapS/wrapT`，同样在登记完贴图后统一填（见 `note_wrap_modes`）。
+            // 逐贴图 `wrapS/wrapT` 与 `magFilter/minFilter`，同样在登记完贴图后统一填
+            // （见 `note_sampler_modes`）。
             wrap_modes: [r3e_core::texture_wrap::WRAP_UNDECLARED; r3e_core::UV_SLOT_COUNT],
+            filter_modes: [r3e_core::texture_filter::FILTER_UNDECLARED; r3e_core::UV_SLOT_COUNT],
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
             double_sided: material.double_sided(),
@@ -282,7 +284,7 @@ pub(super) fn import_materials(
         // 位图必须按**换完之后**的材质状态登记（不过 SG 版没有 texCoord 字段，
         // 这一步实际不影响它）。
         note_uv_sets(&mut info, &material);
-        note_wrap_modes(document, &mut info, &material);
+        note_sampler_modes(document, &mut info, &material);
         materials.push(info);
     }
     (materials, textures)
@@ -454,32 +456,57 @@ fn note_uv_sets(info: &mut MaterialInfo, material: &gltf::Material<'_>) {
     }
 }
 
-/// 一张 glTF 贴图的环绕模式槽位值（见 `r3e_core::texture_wrap`）。
+/// 一张 glTF 贴图的采样器状态槽位值：`(wrap, filter)`。
 ///
-/// 贴图没有 `sampler` 时返回 `WRAP_UNDECLARED`：规范缺省虽然是 `REPEAT`，但
-/// 「没写」必须与「写了 REPEAT」区分开 —— 渲染层只对**显式声明**的槽位切到
-/// 逐槽采样路径，未声明的沿用历史采样器，旧画面才不会迁移。
-fn wrap_of(texture: gltf::texture::Texture<'_>) -> u8 {
+/// 贴图没有 `sampler` 时两个都返回「未声明」：规范缺省虽然是 `REPEAT` +
+/// `LINEAR/LINEAR_MIPMAP_LINEAR`，但「没写」必须与「写了缺省」区分开 ——
+/// 渲染层只对**显式声明**的槽位切到新采样路径，未声明的沿用历史采样器，
+/// 旧画面才不会迁移。
+///
+/// `magFilter` / `minFilter` 各自独立可选（规范允许只写一个），缺的那一半取
+/// 规范缺省；两个都没写 = 这个采样器没有 filter 声明，仍记「未声明」。
+fn sampler_modes_of(texture: gltf::texture::Texture<'_>) -> (u8, u8) {
+    use r3e_core::texture_filter::{filter_id, MagFilter, MinFilter};
     let sampler = texture.sampler();
     if sampler.index().is_none() {
-        return r3e_core::texture_wrap::WRAP_UNDECLARED;
+        return (
+            r3e_core::texture_wrap::WRAP_UNDECLARED,
+            r3e_core::texture_filter::FILTER_UNDECLARED,
+        );
     }
-    use gltf::texture::WrappingMode;
-    let axis = |mode: WrappingMode| match mode {
-        WrappingMode::Repeat => r3e_core::texture_wrap::WrapAxis::Repeat,
-        WrappingMode::ClampToEdge => r3e_core::texture_wrap::WrapAxis::ClampToEdge,
-        WrappingMode::MirroredRepeat => r3e_core::texture_wrap::WrapAxis::MirroredRepeat,
+    let wrap = {
+        use gltf::texture::WrappingMode;
+        let axis = |mode: WrappingMode| match mode {
+            WrappingMode::Repeat => r3e_core::texture_wrap::WrapAxis::Repeat,
+            WrappingMode::ClampToEdge => r3e_core::texture_wrap::WrapAxis::ClampToEdge,
+            WrappingMode::MirroredRepeat => r3e_core::texture_wrap::WrapAxis::MirroredRepeat,
+        };
+        r3e_core::texture_wrap::wrap_id(axis(sampler.wrap_s()), axis(sampler.wrap_t()))
     };
-    r3e_core::texture_wrap::wrap_id(axis(sampler.wrap_s()), axis(sampler.wrap_t()))
+    let filter = match (sampler.mag_filter(), sampler.min_filter()) {
+        (None, None) => r3e_core::texture_filter::FILTER_UNDECLARED,
+        (mag, min) => {
+            let mag = mag
+                .and_then(|f| MagFilter::from_gltf(f.as_gl_enum()))
+                .unwrap_or(MagFilter::Linear);
+            let min = min
+                .and_then(|f| MinFilter::from_gltf(f.as_gl_enum()))
+                .unwrap_or(MinFilter::LinearMipmapLinear);
+            filter_id(mag, min)
+        }
+    };
+    (wrap, filter)
 }
 
-/// 逐贴图 `wrapS` / `wrapT`（`textureInfo.sampler → samplers[i]`）。
+/// 逐贴图采样器状态：`wrapS/wrapT` 与 `magFilter/minFilter`
+/// （`textureInfo.sampler → samplers[i]`）。
 ///
 /// 与 [`note_uv_sets`] 同形状：采样器挂在**每张贴图**上，同一个材质里
 /// baseColor 可以是 `CLAMP_TO_EDGE`、metallicRoughness 是 `REPEAT`
-/// （`ChronographWatch` 的表带、`PlaysetLightTest` 都是这样），只能逐槽记。
+/// （`ChronographWatch` 的表带、`PlaysetLightTest` 都是这样），只能逐槽记；
+/// 过滤模式同理（有的资产 baseColor 用 `NEAREST`、AO 用带 mipmap 的线性）。
 /// 扩展贴图没有 typed 包装，沿用同一份 [`EXT_TEXTURE_SLOTS`] 清单走 JSON。
-fn note_wrap_modes(
+fn note_sampler_modes(
     document: &gltf::Document,
     info: &mut MaterialInfo,
     material: &gltf::Material<'_>,
@@ -509,7 +536,9 @@ fn note_wrap_modes(
     ];
     for (slot, texture) in base {
         if let Some(texture) = texture {
-            info.wrap_modes[slot] = wrap_of(texture);
+            let (wrap, filter) = sampler_modes_of(texture);
+            info.wrap_modes[slot] = wrap;
+            info.filter_modes[slot] = filter;
         }
     }
     for &(slot, ext_name, key) in &EXT_TEXTURE_SLOTS {
@@ -520,7 +549,9 @@ fn note_wrap_modes(
             .and_then(|v| v.as_u64())
             .and_then(|idx| document.textures().nth(idx as usize));
         if let Some(texture) = texture {
-            info.wrap_modes[slot] = wrap_of(texture);
+            let (wrap, filter) = sampler_modes_of(texture);
+            info.wrap_modes[slot] = wrap;
+            info.filter_modes[slot] = filter;
         }
     }
 }

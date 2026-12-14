@@ -75,10 +75,6 @@ pub(crate) struct GpuMaterial {
 /// 而是回退到「默认白色 + 纯色」的兜底材质，保证画面继续跑。
 pub(crate) struct MaterialCache {
     pub(crate) layout: wgpu::BindGroupLayout,
-    pub(crate) sampler: wgpu::Sampler,
-    /// 扩展 S4-A：平铺用的 Repeat 采样器。`sampler` 是 ClampToEdge（存量画面靠它
-    /// 保证 uv 越界时不出现接缝），平铺场景必须要 Repeat，所以两者并存、按 uv_scale 分支。
-    pub(crate) repeat_sampler: wgpu::Sampler,
     pub(crate) white: wgpu::TextureView,
     /// 未挂法线贴图时绑定的中性法线（0.5, 0.5, 1.0）。着色器按开关跳过采样，
     /// 这里只是让 bind group 永远填满 —— 万一开关与绑定不同步，中性法线也不会改外观。
@@ -115,32 +111,6 @@ impl MaterialCache {
             entries: &material_layout_entries(&all_bindings),
         });
 
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("r3e-material-sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            // G3：各向异性过滤，斜视角/远景更清晰。设备不支持时保持 None。
-            anisotropy_clamp: ANISOTROPY_CLAMP,
-            ..Default::default()
-        });
-        // 扩展 S4-A：与上面同参数，只有寻址方式换成 Repeat —— 平铺时 uv 会超出 0..1，
-        // ClampToEdge 会把边缘像素拉成条带，Repeat 才是正确的平铺语义。
-        let repeat_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("r3e-material-repeat-sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: ANISOTROPY_CLAMP,
-            ..Default::default()
-        });
-
         let white = create_white_texture(device);
         let flat_normal = create_flat_normal_texture(device, queue);
         let env_cube = create_black_cube_texture(device, queue);
@@ -151,8 +121,9 @@ impl MaterialCache {
 
         let mut cache = Self {
             layout,
-            sampler,
-            repeat_sampler,
+            // 材质采样器（binding 2 / 8）由 `WrapState` 按过滤类持有：历史类在
+            // `WrapState::new` 里预建，参数与改造前逐字段相同（零迁移）。
+            wrap: WrapState::new(device),
             white,
             flat_normal,
             env_cube,
@@ -163,7 +134,6 @@ impl MaterialCache {
             materials: HashMap::new(),
             uv_overrides: HashMap::new(),
             variant_layouts: HashMap::new(),
-            wrap: WrapState::new(device),
             textures: HashMap::new(),
             max_texture_dim: 8192,
         };
@@ -664,13 +634,13 @@ impl MaterialCache {
                 resource: buffer.as_entire_binding(),
             },
             tex_entry(1, &view),
-            sampler_binding(2, &self.sampler),
+            sampler_binding(2, self.wrap.clamp_sampler()),
             tex_entry(3, &normal_view),
             tex_entry(4, &roughness_view),
             tex_entry(5, &occlusion_view),
             tex_entry(6, &self.env_cube),
             tex_entry(7, &emissive_view),
-            sampler_binding(8, &self.repeat_sampler),
+            sampler_binding(8, self.wrap.repeat_sampler()),
             tex_entry(9, &self.env_cube_array),
             tex_entry(10, &self.planar_views[0]),
             tex_entry(11, &self.planar_views[1]),

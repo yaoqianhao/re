@@ -110,6 +110,8 @@ pub(super) fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path
         // B3：FBX 的第二套 UV 暂不导入，全部走 TEXCOORD_0。
         uv_set_mask: 0,
         wrap_modes: [r3e_core::texture_wrap::WRAP_UNDECLARED; r3e_core::UV_SLOT_COUNT],
+        // FBX 的采样器状态不进这条通道（与 wrap 同口径）。
+        filter_modes: [r3e_core::texture_filter::FILTER_UNDECLARED; r3e_core::UV_SLOT_COUNT],
         index,
         name: mat.element.name.to_string(),
         base_color: [base.x as f32, base.y as f32, base.z as f32, base.w as f32],

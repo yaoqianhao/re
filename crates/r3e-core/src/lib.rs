@@ -63,6 +63,7 @@ pub mod ssao;
 pub mod tangent;
 pub mod terrain;
 pub mod text;
+pub mod texture_filter;
 pub mod texture_slot;
 pub mod texture_wrap;
 pub mod transform;

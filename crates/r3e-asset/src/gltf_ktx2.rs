@@ -8,13 +8,16 @@
 //!
 //! - **纯 Rust**：`basisu` 自带 UASTC / ETC1S / BasisLZ 的解码，Zstd 侧走 `ruzstd`，
 //!   没有 C/C++ 绑定（与 `draco-oxide`、`meshopt-rs` 同一口径）。
-//! - **只取基准层**：KTX2 可以带完整 mip 链（60 个样本文件里 36 个只有 1 层），
-//!   引擎的贴图接口不收 mip，取 level 0 是唯一自洽的选择；真要 mip 得先扩 `TextureImage`。
+//! - **保留自带 mip 链**（B-2）：`TextureImage` 的 `mips` 收 level 1 起；
+//!   一条链要么整条用、要么整条不用 —— 任何一层转码失败就退回「只有 level 0」，
+//!   由渲染层按 CPU 盒式滤波补链，不交半截链给 `write_texture`。
 //! - **色彩空间不在这里转**：Basis 的码流存的是**编码后**的值，sRGB 贴图转出来就是
 //!   sRGB 值，与 PNG 路径进管线时的值域一致 —— 所以不做 gamma 变换，否则会与
 //!   `image` crate 解出的 PNG 差一整个 transfer function。
 
 use std::sync::Arc;
+
+use r3e_core::mesh::MipLevel;
 
 use crate::TextureImage;
 
@@ -63,11 +66,55 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Arc<TextureImage>, String> {
             pixels.len()
         ));
     }
-    Ok(Arc::new(TextureImage::new(
-        width,
-        height,
-        pixels[..expected].to_vec(),
-    )))
+    let base = TextureImage::new(width, height, pixels[..expected].to_vec());
+    Ok(Arc::new(base.with_mips(mip_levels(&texture))))
+}
+
+/// 解出 level 1 起的整条 mip 链；**任何一层失败就整条放弃**（返回空表）。
+///
+/// 半截链比没有链更糟：`mip_level_count` 由链长决定，缺层会让贴图在远距离
+/// 采到一个不存在的层（或者采到上一层的内容），比 CPU 重新生成更不可控。
+fn mip_levels(texture: &basisu::Transcoder) -> Vec<MipLevel> {
+    let count = texture.level_count();
+    if count <= 1 {
+        return Vec::new();
+    }
+    let mut levels = Vec::with_capacity((count - 1) as usize);
+    for level in 1..count {
+        let info = match texture.image_level_info(level) {
+            Ok(info) => info,
+            Err(err) => {
+                log::warn!("KTX2 level {level} 尺寸读不出（{err:?}），放弃自带 mip 链");
+                return Vec::new();
+            }
+        };
+        let pixels = match texture.transcode(
+            level,
+            basisu::TargetFormat::Rgba32,
+            basisu::DecodeFlags::NONE,
+        ) {
+            Ok(pixels) => pixels,
+            Err(err) => {
+                log::warn!("KTX2 level {level} 转码失败（{err:?}），放弃自带 mip 链");
+                return Vec::new();
+            }
+        };
+        let (w, h) = (info.width, info.height);
+        let expected = w as usize * h as usize * 4;
+        if w == 0 || h == 0 || pixels.len() < expected {
+            log::warn!(
+                "KTX2 level {level} 转码输出偏短：{} < {expected}（{w}x{h}），放弃自带 mip 链",
+                pixels.len()
+            );
+            return Vec::new();
+        }
+        levels.push(MipLevel {
+            width: w,
+            height: h,
+            rgba: pixels[..expected].to_vec(),
+        });
+    }
+    levels
 }
 
 #[cfg(test)]
@@ -117,6 +164,48 @@ mod tests {
                 nonzero * 100 > image.rgba.len() / 4,
                 "{case} 超过 99% 的像素是纯黑，转码没生效"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod mip_chain_tests {
+    use super::*;
+
+    /// 判据 13：KTX2 自带的 mip 链要原样收进 `TextureImage::mips`（level 1 起），
+    /// 且每层尺寸逐层减半。样例资产不在时按既有约定跳过 —— 这条判据没有合成
+    /// 码流可用（构造一条合法 KTX2 等于自己写编码器）。
+    #[test]
+    fn ktx2_keeps_its_own_mip_chain() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("glTF-Sample-Assets/Models");
+        let cases = [
+            "AnisotropyBarnLamp/glTF-KTX-BasisU/AnisotropyBarnLamp_basecolor.ktx2",
+            "ChronographWatch/glTF-KTX-BasisU/band_occlusion.ktx2",
+        ];
+        let mut checked = 0;
+        for case in cases {
+            let Ok(bytes) = std::fs::read(root.join(case)) else {
+                eprintln!("跳过：缺少 {case}");
+                continue;
+            };
+            let xml = basisu::Transcoder::new(&bytes).expect("KTX2 应能解析");
+            let expected = xml.level_count().saturating_sub(1) as usize;
+            let image = decode(&bytes).unwrap_or_else(|err| panic!("{case} 解码失败: {err}"));
+            assert_eq!(image.mips.len(), expected, "{case} 的 mip 层数不符");
+            let mut w = image.width;
+            let mut h = image.height;
+            for level in &image.mips {
+                assert!(level.width <= w && level.height <= h, "{case} 层尺寸反弹了");
+                assert!(level.is_valid(), "{case} 某层字节数不足");
+                w = level.width;
+                h = level.height;
+            }
+            checked += 1;
+        }
+        if checked == 0 {
+            eprintln!("跳过：两个 KTX2 样例都不在本机");
         }
     }
 }

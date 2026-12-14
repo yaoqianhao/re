@@ -217,7 +217,7 @@ pub(crate) fn upload_texture(
         TextureColorSpace::Linear => r3e_core::MipColorSpace::Linear,
         TextureColorSpace::Normal => r3e_core::MipColorSpace::Normal,
     };
-    let mut levels = r3e_core::generate_mip_levels(image, space_for_mip);
+    let mut levels = texture_levels(image, space_for_mip);
     if levels.is_empty() {
         levels.push(image.clone());
     }
@@ -254,6 +254,29 @@ pub(crate) fn upload_texture(
         );
     }
     Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))
+}
+
+/// 上传用的层级表：**资产自带的 mip 链优先**，否则走 G3 的 CPU 盒式滤波。
+///
+/// 自带链只在整条链自洽时采用（`TextureImage::mips_are_valid`）：
+/// 尺寸乱或半截的链会让 `mip_level_count` 与实际内容不符，比没有 mip 更糟，
+/// 因此这类资产退回 CPU 生成。判据见 `upload_prefers_bundled_levels`。
+pub(crate) fn texture_levels(
+    image: &TextureImage,
+    space: r3e_core::MipColorSpace,
+) -> Vec<TextureImage> {
+    if image.mips.is_empty() || !image.mips_are_valid() {
+        return r3e_core::generate_mip_levels(image, space);
+    }
+    let mut levels = Vec::with_capacity(1 + image.mips.len());
+    levels.push(image.clone());
+    levels.extend(
+        image
+            .mips
+            .iter()
+            .map(|m| TextureImage::new(m.width, m.height, m.rgba.clone())),
+    );
+    levels
 }
 
 /// 阶段 D / 扩展十六：创建正方形阴影深度**数组**（`MAX_CASCADES` 层，可作渲染目标，
@@ -559,4 +582,83 @@ pub(crate) fn create_black_cube_array_texture(
         dimension: Some(wgpu::TextureViewDimension::CubeArray),
         ..Default::default()
     })
+}
+
+#[cfg(test)]
+mod mip_source_tests {
+    use super::*;
+    use r3e_core::mesh::MipLevel;
+    use r3e_core::MipColorSpace;
+
+    fn solid(w: u32, h: u32) -> TextureImage {
+        TextureImage::new(w, h, vec![90; (w * h * 4) as usize])
+    }
+
+    /// 判据 14：自带链优先 —— 层级数 = 1 + 链长，level 0 与原子图逐位相同，
+    /// 且**不再**被 CPU 盒式滤波改写（4×4 的常数图 CPU 生成也只有 3 级，
+    /// 这里给 4 级，生成路径不可能凑出来）。
+    #[test]
+    fn upload_prefers_bundled_levels() {
+        let image = solid(8, 8).with_mips(vec![
+            MipLevel {
+                width: 4,
+                height: 4,
+                rgba: vec![7; 4 * 4 * 4],
+            },
+            MipLevel {
+                width: 2,
+                height: 2,
+                rgba: vec![5; 2 * 2 * 4],
+            },
+            MipLevel {
+                width: 1,
+                height: 1,
+                rgba: vec![3; 4],
+            },
+        ]);
+        let levels = texture_levels(&image, MipColorSpace::Linear);
+        assert_eq!(levels.len(), 4);
+        assert_eq!(levels[0].rgba, image.rgba, "level 0 必须是原图逐位相同");
+        assert_eq!(levels[1].rgba, vec![7; 4 * 4 * 4], "自带层不许被重新滤波");
+        assert_eq!((levels[3].width, levels[3].height), (1, 1));
+    }
+
+    /// 没有自带链 → 仍走 G3 的 CPU 生成（旧行为零迁移）。
+    #[test]
+    fn upload_generates_mips_when_no_chain_is_bundled() {
+        let image = solid(8, 8);
+        let levels = texture_levels(&image, MipColorSpace::Linear);
+        assert_eq!(levels.len(), 4, "8→4→2→1");
+        assert_eq!(levels[0].rgba, image.rgba);
+        assert_ne!(levels[1].rgba, vec![7; 4 * 4 * 4]);
+    }
+
+    /// 尺寸不自洽的链整条弃用、退回 CPU 生成：半截链比没有链更糟。
+    #[test]
+    fn invalid_bundled_chain_falls_back_to_generated() {
+        // 第二层比第一层还大 —— 编码器不该产出，但这里必须挡住。
+        let image = solid(8, 8).with_mips(vec![
+            MipLevel {
+                width: 4,
+                height: 4,
+                rgba: vec![1; 4 * 4 * 4],
+            },
+            MipLevel {
+                width: 6,
+                height: 6,
+                rgba: vec![1; 6 * 6 * 4],
+            },
+        ]);
+        assert!(!image.mips_are_valid());
+        let levels = texture_levels(&image, MipColorSpace::Linear);
+        assert_eq!(levels.len(), 4, "退回 CPU 生成（8→4→2→1）");
+
+        // 字节数不足同样不算自洽。
+        let short = solid(8, 8).with_mips(vec![MipLevel {
+            width: 4,
+            height: 4,
+            rgba: vec![0; 4 * 4 * 4 - 1],
+        }]);
+        assert!(!short.mips_are_valid());
+    }
 }

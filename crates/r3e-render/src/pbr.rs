@@ -714,6 +714,8 @@ impl SceneMaterialKey {
             slot_uv: [r3e_core::UvTransform::IDENTITY; r3e_core::UV_SLOT_COUNT],
             uv_set_mask: 0,
             wrap_modes: [r3e_core::texture_wrap::WRAP_UNDECLARED; r3e_core::UV_SLOT_COUNT],
+            // 独立图片资产的材质键里没有采样器状态（与 wrap 同口径）。
+            filter_modes: [r3e_core::texture_filter::FILTER_UNDECLARED; r3e_core::UV_SLOT_COUNT],
             metallic: params.metallic,
             roughness: params.roughness,
             base_color_texture: slot(self.textures[0]),

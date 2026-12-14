@@ -55,6 +55,10 @@ pub struct MaterialInfo {
     /// 编码见 `r3e_core::texture_wrap`；非 glTF 路径与未写采样器的槽位恒为
     /// `WRAP_UNDECLARED`（零迁移）。
     pub wrap_modes: r3e_core::texture_wrap::WrapSlots,
+    /// glTF 逐贴图槽位的过滤模式（`samplers[].magFilter/minFilter`），下标同 `slot_uv`。
+    /// 编码见 `r3e_core::texture_filter`；未写采样器 / 采样器没写 filter 时恒为
+    /// `FILTER_UNDECLARED`（零迁移）。
+    pub filter_modes: r3e_core::texture_filter::FilterSlots,
     pub metallic: f32,
     pub roughness: f32,
     pub textures: Vec<TextureInfo>,

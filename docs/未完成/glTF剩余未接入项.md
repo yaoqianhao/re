@@ -15,13 +15,14 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 1 个模型）；`KHR_xmp_json_ld` / `KHR_xmp` 已于 2026-12-14 接入（元数据，渲染零影响）。
 真正的欠账不在「扩展清单」上，而在三处**表外盲区**：
 逐贴图采样器的 `filter`、KTX2 的 GPU 直传与 mip 链、以及「样本内 0 命中、解析已通但运行时没接」
-的一组扩展（物理 / 行为图 / 拾取）。最后这一组是唯一有**功能价值**而非画质价值的一组，
+的一组扩展（物理 / 行为图 / 拾取）。其中 `filter` 与 KTX2 自带 mip 链已于 2026-12-14 接入
+（B-3 / B-2，见 §3），B 组只剩 KTX2 压缩直传（B-1）与两个待拍板项。最后这一组是唯一有**功能价值**而非画质价值的一组，
 其中行为图（D-2）、拾取（D-3）与物理（D-1）已于 2026-12-14 全部接入——D 组清零。
 
 | 组 | 条目数 | 性质 | 影响面 |
 |---|---|---|---|
 | A. 完全未接的扩展 | 1（另 1 项 2026-12-14 已接） | 读取路径不存在 | 1 模型（IBL） |
-| B. 贴图 / 压缩管线 | 5 | 表外盲区，改的是采样与上传 | 6 模型 KTX2、18 模型 filter、43 模型潜在 wrap 迁移 |
+| B. 贴图 / 压缩管线 | 5（B-2 / B-3 已于 2026-12-14 接，剩 3） | 表外盲区，改的是采样与上传 | 6 模型 KTX2、18 模型 filter、43 模型潜在 wrap 迁移 |
 | C. 材质 / 动画 / 资产细节 | 9 | 单点欠账，各有明确「为什么没做」 | 多数样本 0 用例 |
 | D. 运行时未接（样本外五项） | 0（3 项 2026-12-14 已接） | 数据已解析进 `AssetExtensions`，引擎侧没消费 | 样本 0，只能夹具验收 |
 | E. 范式边界 / 设计决定 | 4 | **不是欠账**，写下来防被当成 bug | splat 三条 + Draco 只解不编 |
@@ -68,25 +69,36 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
   即 §A-14 与 PNG 对账的同一口径）；显存与 `decode` 耗时要能量出来。
 - **建议**：**独立工程**，与 B-2 同批做一次。只做画质收益为零，做的是载入时间与显存。
 
-### B-2 KTX2 / 普通贴图的 mip 链
+### B-2 KTX2 自带 mip 链 —— ✅ 已接（2026-12-14）
 
-- **现状**：只取 level 0（§A-14「明确没做」）。
-- **后果**：远处小物件无 mip → 摩尔纹 + 纹理缓存抖动；KTX2 资产本来自带 mip 却被丢掉。
-- **要做的事**：与 B-1 同一批：解码保留 `levels[]` → 上传时逐级 `write_texture` →
-  采样器 `minFilter` 才能真的用上 mipmap（**依赖 B-3**）。
-- **建议**：与 B-1、B-3 一起排，单独做任何一件收益都打折。
+- **前提校正**：归档说的「只取 level 0」描述的是 **KTX2 解码器**；G3 之后所有贴图都会在
+  CPU 侧生成完整 mip 链（`r3e_core::generate_mip_levels`），所以「远处无 mip → 摩尔纹」
+  这条后果**已经不成立**。真实缺口只剩：KTX2 自带的 mip 被丢掉、每次导入白做一遍降采样。
+- **落点**：`TextureImage.mips: Vec<MipLevel>`（level 1 起）+ `with_mips` / `mips_are_valid`；
+  `gltf_ktx2::mip_levels` 逐层 `transcode(level)`，**任一层失败整条放弃**（半截链比没链更糟）；
+  上传 `renderer::buffers::texture_levels()` 自带链优先，链不自洽退回 CPU 生成。
+- **判据**：`ktx2_keeps_its_own_mip_chain`（样例在时逐层尺寸/字节数、level 0 逐位不变）、
+  `upload_prefers_bundled_levels` / `upload_generates_mips_when_no_chain_is_bundled` /
+  `invalid_bundled_chain_falls_back_to_generated`。
+- **零迁移**：PNG / FBX / 独立图片路径 `mips` 恒空 → 仍走 CPU 生成，逐像素不变。
+- **未做**：压缩格式直传（B-1）。
 
-### B-3 逐贴图采样器的 `filter`（`magFilter` / `minFilter`）
+### B-3 逐贴图采样器的 `filter`（`magFilter` / `minFilter`）—— ✅ 已接（2026-12-14）
 
-- **现状**：wrap 已在 §A-19 接完（`WRAP_TEX` 变体 + 逐贴图采样器对象）；`filter` 仍不读，
-  全仓只有两个固定采样器对象。
-- **影响面**：18 个模型的 filter 非缺省，其中 **7 个明确关掉了 mipmap**
-  （`NEAREST` / `LINEAR` 无 mipmap）。这 7 个模型当前采到了本不该采的 mip 级。
-- **要做的事**：贴图缓存键加 `(magFilter, minFilter)`（现在是按 image 下标缓存）→
-  采样器对象按需创建 / 去重 → 与 B-2 的 mip 生成联动。
-- **迁移**：会改像素，**必须单独冻一批基线**（参照 §A-19 的 1663 项五视图做法），
-  不能混进别的批次。
-- **建议**：B 组里**优先级最高**，因为它现在就是「错的」而不只是「慢的」。
+- **实测复核**：18 个模型 filter 非缺省、其中 7 个关掉 mipmap
+  （`MandarinOrange` / `MeshoptCubeTest` / `MorphPrimitivesTest` / `SpecularSilkPouf` /
+  `TextureLinearInterpolationTest` / `TextureTransformTest` / `TrafficCone`），与归档一致。
+- **落点**：`r3e_core::texture_filter`（22 槽编码）+ `MaterialData/MaterialInfo.filter_modes`；
+  渲染侧按**材质级过滤类**建采样器（`SamplerClass` + 逐类 `SamplerSet`），binding 2/8 换绑。
+  详细设计、判据与迁移数字见 `docs/未完成/B3_B2_PLAN.md`。
+- **为什么是材质级**：材质 bind group 只有两个材质采样器槽 + 变体七个，WebGPU 上限 16；
+  逐槽精确要「每张贴图一个 bind group」，记 B-3b。样例里唯一混合声明的是
+  `CarConcept`（normal `NEAREST` + AO `LINEAR`），按 normal 的类采样并 warn 点名。
+- **实测踩坑**：`anisotropy_clamp != 1` 时 WebGPU 要求三处过滤全线性，`(L,nl)` 必须把
+  各向异性降到 1，否则 `create_sampler` 直接校验失败（R1 抓到）。
+- **判据**：14 条（core 3 / asset 3 / render 9），`3424 → 3439`，零删减。
+- **迁移**：18 个模型单独跑 R1 五视图，超差项与逐模型数字见 B3_B2_PLAN §7.3；
+  基线已重冻（`snapshot.prev-20261214-filter` 可回滚），自检 260/260 逐字节一致。
 
 ### B-4 未声明采样器的扩展贴图仍走 `ClampToEdge`（待拍板）
 
@@ -270,8 +282,8 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 ## 7. 若继续推进，建议顺序
 
 1. ~~**D-1 物理装配**~~ ✅ 2026-12-14 已接（D 组清零）。
-2. **B-3 sampler filter** + **B-2 mip 链**（一批做、一批冻基线；B-3 是当前「错的」）。
-3. **B-1 KTX2 直传**（与 B-2 同批，收益是载入/显存，不是画质）。
+2. ~~**B-3 sampler filter** + **B-2 mip 链**~~ ✅ 2026-12-14 已接（见 §3 与 `B3_B2_PLAN.md`）。
+3. **B-1 KTX2 直传**（收益是载入/显存，不是画质；`TextureImage` 要加压缩格式变体）。
 4. **B-4 拍板**：未声明采样器要不要按规范走 `REPEAT`（一次性迁移 43 模型里的越界者）。
 5. **C-7 / C-8** 这类「样本 0 用例」的小口，等有真实资产需求再做。
 6. **A-1 IBL** 最后（扩展已停更，样本仅 1）。

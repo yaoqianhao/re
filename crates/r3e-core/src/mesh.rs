@@ -344,6 +344,29 @@ pub struct TextureImage {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    /// 资产自带的 mip 链（level 1 起；level 0 就是本结构自身）。
+    ///
+    /// 为空 = 走 CPU 生成（历史路径，零迁移）；非空 = 上传时直接用这份链。
+    /// 目前唯一的来源是 KTX2（`KHR_texture_basisu`）：编码器产出的 mip 通常比
+    /// CPU box filter 更贴近压缩数据，丢掉它等于每次导入都白做一遍降采样。
+    pub mips: Vec<MipLevel>,
+}
+
+/// mip 链的一层（`level ≥ 1`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MipLevel {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl MipLevel {
+    /// 尺寸与字节数是否自洽。
+    pub fn is_valid(&self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self.rgba.len() >= self.width as usize * self.height as usize * 4
+    }
 }
 
 impl TextureImage {
@@ -352,7 +375,14 @@ impl TextureImage {
             width,
             height,
             rgba,
+            mips: Vec::new(),
         }
+    }
+
+    /// 挂上资产自带的 mip 链（构建式，避免 decode 处逐字段展开）。
+    pub fn with_mips(mut self, mips: Vec<MipLevel>) -> Self {
+        self.mips = mips;
+        self
     }
 
     /// 尺寸与字节数是否自洽（渲染层上传前必须能通过这道闸）。
@@ -360,6 +390,22 @@ impl TextureImage {
         self.width > 0
             && self.height > 0
             && self.rgba.len() >= self.width as usize * self.height as usize * 4
+    }
+
+    /// 自带 mip 链是否自洽：每层合法、尺寸不超过上一层（逐层减半或到 1）。
+    ///
+    /// 上传路径按「整条链要么用、要么不用」处理，所以这条判据是链的闸：
+    /// 一条半截或尺寸乱的链会让 `write_texture` 越界，比没有 mip 更糟。
+    pub fn mips_are_valid(&self) -> bool {
+        let (mut w, mut h) = (self.width, self.height);
+        for level in &self.mips {
+            if !level.is_valid() || level.width > w.max(1) || level.height > h.max(1) {
+                return false;
+            }
+            w = level.width;
+            h = level.height;
+        }
+        true
     }
 }
 
@@ -441,6 +487,12 @@ pub struct MaterialData {
     /// 全 `WRAP_UNDECLARED`（= 旧资产与未写采样器的 glTF）时渲染层沿用历史采样器，
     /// 逐像素一致；只有**显式声明且与历史采样器不同**的槽位才切到逐槽采样路径。
     pub wrap_modes: crate::texture_wrap::WrapSlots,
+    /// glTF 逐贴图槽位的过滤模式（`samplers[].magFilter/minFilter`），编码见
+    /// [`crate::texture_filter`]。下标与 `slot_uv` 同为 `UV_SLOT_*`。
+    ///
+    /// 全 `FILTER_UNDECLARED`（= 旧资产 / 非 glTF 路径 / 没写 filter 的采样器）时
+    /// 渲染层沿用历史采样器（`Linear` + `LinearMipmapLinear`），逐像素一致。
+    pub filter_modes: crate::texture_filter::FilterSlots,
     pub metallic: f32,
     pub roughness: f32,
     /// base color 贴图：`(资产, 该资产贴图表下标)`。
@@ -540,6 +592,8 @@ impl Default for MaterialData {
                 crate::uv_transform::UV_SLOT_COUNT],
             uv_set_mask: 0,
             wrap_modes: [crate::texture_wrap::WRAP_UNDECLARED; crate::uv_transform::UV_SLOT_COUNT],
+            filter_modes: [crate::texture_filter::FILTER_UNDECLARED;
+                crate::uv_transform::UV_SLOT_COUNT],
             metallic: 0.0,
             roughness: 0.6,
             base_color_texture: None,
