@@ -172,7 +172,9 @@ fn archive_save_and_load_round_trip_on_disk() {
     );
     assert_eq!(back.scene.objects.len(), archive.scene.objects.len());
 
-    std::fs::remove_file(&path).expect("清理临时文件");
+    // 清理是卫生动作、不是被测行为：本机对测试进程的删除系统调用返回 os error 5
+    // （见 `.cargo/config.toml`），清理失败不能把「落盘往返已验过」翻成红。
+    let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

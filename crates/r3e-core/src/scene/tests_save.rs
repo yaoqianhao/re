@@ -219,7 +219,8 @@ fn save_to_path_writes_readable_file() {
     let back = Scene::from_json_str(&text).expect("落盘内容必须能回读");
     assert_scene_equivalent(&scene, &back, "scene_shadow.json/disk");
 
-    std::fs::remove_file(&path).expect("清理临时文件");
+    // 清理是卫生动作、不是被测行为：本机删除被同一拦截拒绝时不翻红。
+    let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

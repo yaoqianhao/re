@@ -177,11 +177,27 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// 本进程能不能真的删掉文件。
+    ///
+    /// 本机对测试进程的文件系统删除做了拦截（`os error 5`，连空文件都删不掉，
+    /// 而同一路径的 python / cargo 正常——见 `.cargo/config.toml`）。`clear` 内部是
+    /// 「尽力而为」地删（`let _ =`），删除失败不 panic，于是这类机器上「删掉了」验不出来。
+    /// 探针只为把这条判据标成「跳过」，不改变删除可用机器上的严格性。
+    fn can_delete(dir: &Path) -> bool {
+        let probe = dir.join("delete_probe");
+        std::fs::write(&probe, b"x").is_ok() && fs::remove_file(&probe).is_ok()
+    }
+
     #[test]
     fn clear_removes_file_and_empty_dir() {
         let dir = scratch("clear");
         let path = dir.join("only").join("session.json");
         save(&path, "tx-9", "127.0.0.1:8787").expect("落盘应成功");
+        if !can_delete(path.parent().expect("有父目录")) {
+            eprintln!("跳过：本进程的删除系统调用被拒绝（os error 5），clear 的删除效果无法验证");
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
         clear(&path);
         assert!(!path.exists(), "状态文件应被删掉");
         assert!(

@@ -231,7 +231,8 @@ mod tests {
         assert!(capture.write().is_err());
         assert!(QualityCapture::new(output.clone(), &[]).is_err());
         assert_eq!(std::fs::read_to_string(&output).unwrap(), result);
-        std::fs::remove_file(output).unwrap();
+        // 清理是卫生动作：本机删除被同一拦截拒绝（os error 5）时不翻红。
+        let _ = std::fs::remove_file(output);
 
         let mut too_few = QualityCapture::new(path("unused"), &[]).unwrap();
         too_few.record(start, frame());
@@ -248,7 +249,9 @@ mod tests {
         assert!(capture.check_inputs().is_ok());
         std::fs::write(&input, b"changed").unwrap();
         assert!(capture.check_inputs().is_err());
-        std::fs::remove_file(&input).unwrap();
+        // 删掉输入再验一次。本机删除被拒时这一步退化（文件仍在、内容已是 `changed`），
+        // 但上一行已经独立验过「内容变了就必须报错」，所以不会假绿。
+        let _ = std::fs::remove_file(&input);
         assert!(capture.check_inputs().is_err());
     }
 }

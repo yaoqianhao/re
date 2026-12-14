@@ -17,6 +17,20 @@ registry = "sparse+https://index.crates.io/"
 # 整段 probe 连同清理都不执行。代价只有 thiserror 的 backtrace 探测降级（不影响正确性）。
 RUSTC_STAGE = "1"
 
+# 同一拦截的第二个面：**测试进程（rustc 产物）在系统 TEMP 下连「创建一级目录」都返回
+# os error 5**（同一路径、同一用户，python / cargo 正常，故不是 ACL、不是盘、不是占用）。
+# 后果是 30+ 条「写临时文件再读回」的单元测试（audio 写 wav、cli 状态文件、编辑器保存、
+# 贴图导入、视觉回归基准图）在本机全红——它们验的是读写逻辑，不是 TEMP 的权限。
+#
+# 把进程 TEMP/TMP 指到本仓 `target/`（cargo 保证存在，且对测试进程可写）即可恢复：
+# 临时文件落在构建产物目录里，本来也不该污染系统 Temp。相对路径以 `.cargo/` 为基准。
+# 非 Windows 平台不看 TMP/TEMP（Linux/macOS 用 TMPDIR），因此这条对 CI 是空操作。
+# 注意：删除仍被同一拦截拒绝，测试里的清理必须「尽力而为」，不能 expect。
+# `force = true` 不可省：`[env]` 默认只设「进程里不存在」的变量，而 TMP/TEMP 一定已有值。
+# `relative` 的基准是 config 文件所在目录的**父目录**（本工作区根），不是 `.cargo/`。
+TMP = { value = "target", relative = true, force = true }
+TEMP = { value = "target", relative = true, force = true }
+
 [alias]
 # 仓库级工程门禁，用法：cargo xtask verify / lint-size / check-tests / dep-check
 xtask = "run --package xtask --"

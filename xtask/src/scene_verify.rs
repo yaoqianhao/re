@@ -41,7 +41,7 @@ pub fn run(root: &Path) -> i32 {
     };
 
     println!(
-        "[scene-verify] {} 个夹具（物理后端 builtin，导航逐场景烘焙）",
+        "[scene-verify] {} 个夹具（物理后端 rapier，导航逐场景烘焙）",
         cases.len()
     );
 

@@ -752,11 +752,14 @@ mod tests {
 
     /// 每个用例一个独立目录，避免并行测试互相踩文件。
     fn test_scratch_dir() -> PathBuf {
+        // 优先级：集成测试的 `CARGO_TARGET_TMPDIR` → 标准临时目录。
+        // 不再回退到 `CARGO_MANIFEST_DIR/target`：那是 crate 级 target，本机对
+        // 测试进程不可写（按进程的文件系统拦截，见 `.cargo/config.toml`）。
         let base = std::env::var("CARGO_TARGET_TMPDIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"))
+            .unwrap_or_else(|_| std::env::temp_dir())
             .join("r3e-test-tmp");
-        std::fs::create_dir_all(&base).expect("create target scratch dir");
+        std::fs::create_dir_all(&base).expect("create scratch dir");
         base
     }
 

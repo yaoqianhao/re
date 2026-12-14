@@ -206,11 +206,18 @@ fn a_scene_without_splat_needs_no_work() {
 ///
 /// 这条判据的关键在于它走的是**整条链路**（`collect_splats` 自己算方向），
 /// 所以「方向传错」「方向不归一化」都会红，而不只是 SH 求值本身。
+///
+/// # 哪一侧更亮
+///
+/// 规范把求值方向定成「相机 → splat 均值」；相机在 +z（`camera()` 的缺省位置）时
+/// 方向是 (0, 0, −1)，所以 +z 侧的 1 阶 m=0 项取到 `−C1` ⇒ **更暗**。反直觉但这是
+/// 规范口径：正的 z 系数描述的是「从 −z 侧看它更亮」。`7a66a14a` 去掉求值方向的
+/// Z 取反后，这两条期望必须跟着互换——互换的是「哪一侧亮」，不是数值。
 #[test]
 fn color_follows_the_view_direction() {
     let (scene, _) = scene_with_splat();
     let mut directional = cloud(&[[0.0, 0.0, 0.0]]);
-    // 1 阶 m=0（z 项）放一个正系数：从 +z 看更亮，从 −z 看更暗
+    // 1 阶 m=0（z 项）放一个正系数：从 −z 看更亮，从 +z 看更暗
     directional.sh_degree = 1;
     directional.sh[0][2] = [1.0, 1.0, 1.0];
 
@@ -225,16 +232,16 @@ fn color_follows_the_view_direction() {
     behind.target = Vec3::ZERO;
     let from_back = collect_splats(&scene, &FakeProvider::one(directional), &behind, (800, 800));
 
-    // 相机在 +z：引擎方向 (0,0,−1) → glTF +z → 加亮
+    // 相机在 +z：方向 (0,0,−1) → z 项取负 ⇒ 暗
     let front = screens(&from_front)[0].color[0];
     let back = screens(&from_back)[0].color[0];
     assert!(
-        (front - (0.5 + 0.488_6)).abs() < 1e-3,
-        "+z 侧应接近 0.9886，实际 {front}"
+        (front - (0.5 - 0.488_6)).abs() < 1e-3,
+        "+z 侧应接近 0.0114，实际 {front}"
     );
     assert!(
-        (back - (0.5 - 0.488_6)).abs() < 1e-3,
-        "−z 侧应接近 0.0114，实际 {back}"
+        (back - (0.5 + 0.488_6)).abs() < 1e-3,
+        "−z 侧应接近 0.9886，实际 {back}"
     );
 }
 

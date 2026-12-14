@@ -139,8 +139,11 @@ fn spot_cone_angles_are_converted_to_degrees() {
         .find(|l| l.name.contains("VisibleLight"))
         .expect("必须找到可见的聚光灯");
     assert_eq!(spot.kind, LightAssetKind::Spot);
-    assert_vec3_close(spot.position, [0.0, 0.0, -1.0], "聚光位置");
-    assert_vec3_close(spot.direction, [0.0, 0.0, 1.0], "聚光朝向");
+    // 样例里 `VisibleLight` 的节点平移就是 (0, 0, 1)，坐标恒等映射后原样带出；
+    // 朝向无旋转 ⇒ 局部 -Z = 世界 (0, 0, -1)。两条互为反向是**样例本身**的写法，
+    // 不是镜像残留：旧的 -Z 镜像口径会把位置写成 -1、朝向写成 +1。
+    assert_vec3_close(spot.position, [0.0, 0.0, 1.0], "聚光位置");
+    assert_vec3_close(spot.direction, [0.0, 0.0, -1.0], "聚光朝向");
     // 0.65 rad / 0.8 rad → 37.2429° / 45.8366°
     assert!(
         (spot.inner_deg - 0.65_f32.to_degrees()).abs() < 1e-4,
