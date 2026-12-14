@@ -80,6 +80,9 @@ impl ExtensionsSource {
         let (graphs, warnings) = crate::gltf_interaction::parse_graphs(json);
         ext.graphs = graphs;
         ext.graph_warnings.extend(warnings);
+        let (xmp_packets, xmp_refs) = crate::gltf_xmp::parse(json);
+        ext.xmp_packets = xmp_packets;
+        ext.xmp_refs = xmp_refs;
         let stats = self.f64.stats();
         ext.float64_accessors = self.f64.len();
         ext.float64_lossy_components = stats.lossy_components;

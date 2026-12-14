@@ -56,6 +56,7 @@ pub(crate) mod gltf_strict_repair;
 pub(crate) mod gltf_uv_anim;
 pub(crate) mod gltf_variants;
 pub(crate) mod gltf_visibility_anim;
+pub(crate) mod gltf_xmp;
 pub mod importer;
 pub(crate) mod meshopt_index;
 pub(crate) mod meshopt_vertex;
@@ -148,8 +149,6 @@ pub enum AssetError {
 // 数据结构拆到 asset_types.rs，pub use 保持调用方路径不变。
 #[path = "asset_types.rs"]
 mod asset_types;
-pub use asset_types::AssetEntry;
-pub use asset_types::AssetExtensions;
 pub use asset_types::AssetMeta;
 pub use asset_types::GarmentGroup;
 pub use asset_types::LightAsset;
@@ -161,6 +160,7 @@ pub use asset_types::NodeAsset;
 pub use asset_types::PhysicsCollider;
 pub use asset_types::SoftChain;
 pub use asset_types::TextureInfo;
+pub use asset_types::{AssetEntry, AssetExtensions};
 pub use asset_types::{CameraAsset, CameraKind};
 pub use asset_types::{SplatCloud, SplatColorSpace, SPLAT_SH_TOTAL};
 /// 资产库：按  索引已导入的资产文件。

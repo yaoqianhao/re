@@ -18,6 +18,7 @@ pub use crate::gltf_physics::{
     PhysicsMaterial, PhysicsScene, RigidBodySpec, Trigger,
 };
 pub use crate::gltf_shapes::{ImplicitShape, ShapeDef};
+pub use crate::gltf_xmp::{XmpPacket, XmpRef};
 
 use crate::AssetEntry;
 
@@ -88,6 +89,23 @@ pub fn render_report(entry: &AssetEntry) -> Option<String> {
             "  float64 accessor（KHR_accessor_float64）: {} 个，窄化后丢精度 {} 个分量，最大绝对值 {:e}",
             ext.float64_accessors, ext.float64_lossy_components, ext.float64_max_abs
         );
+    }
+    if !ext.xmp_packets.is_empty() {
+        let _ = writeln!(
+            out,
+            "  XMP 元数据（KHR_xmp_json_ld）: {} 包，引用 {} 处",
+            ext.xmp_packets.len(),
+            ext.xmp_refs.len()
+        );
+        if let Some(t) = ext.xmp_packets[0].title() {
+            let _ = writeln!(out, "   - 首包标题: {t}");
+        }
+        for r in ext.xmp_refs.iter().take(4) {
+            let _ = writeln!(out, "   - {} → packet {}", r.target, r.packet);
+        }
+        if ext.xmp_refs.len() > 4 {
+            let _ = writeln!(out, "   - ……其余 {} 处略", ext.xmp_refs.len() - 4);
+        }
     }
     Some(out)
 }

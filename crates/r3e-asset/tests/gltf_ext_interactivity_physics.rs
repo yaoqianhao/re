@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use r3e_asset::import_gltf;
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("r3e_ext_{tag}_{}", std::process::id()));
+    // `CARGO_TARGET_TMPDIR` 而不是 `std::env::temp_dir()`：受限沙箱里系统临时目录
+    // 会被拒绝写盘，那是环境问题、不该让契约测试红（断言本身与写盘位置无关）。
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ext_{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("建临时目录");
     dir
