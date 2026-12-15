@@ -24,7 +24,7 @@ C 组的 C-4（scatter 体积扩散 pass）已于 2026-12-15 接入；D 组的�
 |---|---|---|---|
 | A. 完全未接的扩展 | 0（**A 组清零**，A-1 已接） | — | — |
 | B. 贴图 / 压缩管线 | 5（B-1 / B-2 / B-3 / B-4 已于 2026-12-14 接，剩 1 个明确不做项） | 表外盲区，改的是采样与上传 | 6 模型 KTX2、18 模型 filter、B-4 迁移面实测 5 模型 |
-| C. 材质 / 动画 / 资产细节 | 8（C-4 已于 2026-12-15 接，C-1 为笔误订正） | 单点欠账，各有明确「为什么没做」 | 多数样本 0 用例 |
+| C. 材质 / 动画 / 资产细节 | 7（C-2 / C-4 已于 2026-12-15 接，C-1 为笔误订正） | 单点欠账，各有明确「为什么没做」 | 多数样本 0 用例 |
 | D. 运行时未接（样本外五项） | 0（D-1/D-2/D-3 已接，D-1b 关节门面也已接） | 剩余只有 D-1c 三项（见 §5） | 样本 0，只能夹具验收 |
 | E. 范式边界 / 设计决定 | 4 | **不是欠账**，写下来防被当成 bug | splat 三条 + Draco 只解不编 |
 
@@ -145,7 +145,7 @@ C 组的 C-4（scatter 体积扩散 pass）已于 2026-12-15 接入；D 组的�
 
 | # | 项 | 现状 / 缺口 | 影响面 | 来源 |
 |---|---|---|---|---|
-| C-2 | `KHR_materials_volume` × `diffuse_transmission` 厚度耦合 | 参考实现按「模型缩放三轴模长平均」算等效厚度，本仓 fs 无模型缩放这个量 | 样本无此组合 | §A-5「明确没做」 |
+| C-2 | `KHR_materials_volume` × `diffuse_transmission` 厚度耦合 —— ✅ **已接（2026-12-15，`62bdb35`）**：DT 两处出光（IBL 背面辐照 / 直接光背面 BtDF）乘 Beer-Lambert `pow(attenColor, thickness/attenDist)`；thickness 按「挂贴图 `.g` / uniform」两态取值；薄壁（thickness=0）与不吸收（attenDist=0）恒等退回，纯 DT 材质逐像素不变。参考实现按模型缩放算等效厚度，本仓 thickness 本就是世界单位口径，直接用 | 样本 0 用例（345 变体无同材质组合），契约测试验收 | §A-5「明确没做」 |
 | C-3 | retroreflection 与探针 / 平面反射不同源 | 回反射镜面直接采解析天空；开了 HDR 探针或平面反射的场景，正面镜面走另一条路 | 样本用解析天空，暂不影响 | §A-7 |
 | C-4 | `KHR_materials_scatter` 体积模式无扩散 pass —— ✅ **已接（2026-12-15，屏幕空间 Burley 扩散 pass）**：LUT pre-pass（SCATTER_FS 位过滤，4× MSAA 三件套，不透明+半透明段都画）+ 卷积 pass（视深换算半径、Burley 剖面加权均值−中心、alpha 门+遮挡门双防渗漏）；判据 ScatteringSkull/ScatterAnemone 双变体采样点变化 + 6 非散射模型零迁移，见 `C4_PLAN.md` | 4 模型观感提升（仍是屏幕空间近似，非逐材质 Kulla-Conty） | §A-9 |
 | C-5 | specGloss 转换上界 | `specular` 偏离 0.04 的**色相**无法用 `KHR_materials_specular` 补偿（RGB vs 单标量，转换本身有损）；`diffuseTexture` 缺 A 通道时不推断 `alphaMode` | 1 模型，两组样本图都带 A=255 | §A-6「未做」 |
