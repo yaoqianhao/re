@@ -906,6 +906,55 @@ impl ReflectionEnhancements {
     }
 }
 
+/// 自发光/透射合成增强（对齐 asset3d viewport 着色器风格，缺省全 0 = 关闭，零迁移）。
+///
+/// asset3d 的 `fs_main` 在没有 bloom 通道时做两件事来近似「煤火照亮周围」：
+/// 自发光贴图挂载时 `albedo = mix(albedo, emissive, 0.75)`（自发光渗进基色），
+/// 并在输出端 `+ emissive * 2.0`（自发光提亮一档）。
+/// 本仓把这两个旋钮做成**场景级 opt-in**，缺省 0 时不采样顺序、不参与任何算术，
+/// 旧场景逐像素一致；显式开启后只作用于「挂了 emissive 贴图」的材质。
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct EmissiveCompositing {
+    /// 自发光渗入基色的混合系数 `[0, 1]`：0 = 关闭（旧行为）；
+    /// 0.75 ≈ asset3d 的 `mix(albedo, emissive, 0.75)`。
+    #[serde(default)]
+    pub albedo_blend: f32,
+    /// 自发光额外增益 `[0, 4]`：0 = 关闭（保持 1×）；
+    /// 1.0 ≈ asset3d 的 `emissive * 2.0`。
+    #[serde(default)]
+    pub emissive_boost: f32,
+}
+
+impl Default for EmissiveCompositing {
+    fn default() -> Self {
+        Self {
+            albedo_blend: 0.0,
+            emissive_boost: 0.0,
+        }
+    }
+}
+
+impl EmissiveCompositing {
+    /// 两个旋钮都为 0（缺省）时整段跳过，保证零迁移。
+    pub fn is_neutral(&self) -> bool {
+        self.albedo_blend <= 0.0 && self.emissive_boost <= 0.0
+    }
+
+    pub fn sanitized(&self) -> Self {
+        let clamp = |v: f32, lo: f32, hi: f32| {
+            if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                0.0
+            }
+        };
+        Self {
+            albedo_blend: clamp(self.albedo_blend, 0.0, 1.0),
+            emissive_boost: clamp(self.emissive_boost, 0.0, 4.0),
+        }
+    }
+}
+
 /// G4-P3：平面反射（镜像相机 + RTT）。
 ///
 /// 平面方程 `n·p = distance`（世界坐标），`normal` 会被 sanitized 为归一化向量。

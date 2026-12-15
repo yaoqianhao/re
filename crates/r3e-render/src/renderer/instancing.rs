@@ -152,6 +152,13 @@ impl Renderer {
                 scene.pbr_improvements.brdf_lut,
                 scene.pbr_improvements.diffuse_clamp,
             ],
+            // 自发光/透射合成增强（缺省全 0 → 逐像素旧行为）。
+            emissive_composite: [
+                scene.emissive_compositing.albedo_blend,
+                scene.emissive_compositing.emissive_boost,
+                0.0,
+                0.0,
+            ],
         };
         self.last_camera_uniform = uniform;
         self.queue

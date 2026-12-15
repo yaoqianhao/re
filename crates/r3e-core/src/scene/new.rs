@@ -69,6 +69,7 @@ impl Scene {
             planar_reflections: Vec::new(),
             reflection_enhancements: ReflectionEnhancements::default(),
             pbr_improvements: PbrImprovements::default(),
+            emissive_compositing: EmissiveCompositing::default(),
         }
     }
 }

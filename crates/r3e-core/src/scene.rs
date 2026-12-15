@@ -13,8 +13,8 @@ use crate::anim_blend::{
 };
 use crate::blend_space::BlendSpace;
 use crate::envmap::{
-    PbrImprovements, PlanarReflection, ReflectionEnhancements, SceneProbe, MAX_PLANAR_REFLECTIONS,
-    MAX_SCENE_PROBES,
+    EmissiveCompositing, PbrImprovements, PlanarReflection, ReflectionEnhancements, SceneProbe,
+    MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES,
 };
 use crate::light::{self, LocalLight};
 use crate::morph::{MorphInstance, NO_EXCLUSIVE_GROUP};
@@ -256,6 +256,9 @@ pub struct SceneFile {
     /// PBR 第一阶段：物理正确性补齐。缺省全 0，零迁移。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pbr_improvements: Option<PbrImprovements>,
+    /// 自发光/透射合成增强（asset3d 风格：自发光渗进基色 + 提亮）。缺省全 0，零迁移。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emissive_compositing: Option<EmissiveCompositing>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<ObjectDesc>,
     /// Prefab 实例表（M2-E02）。每项 = 实例名 + 模板 ID + 父名 + **相对模板的差异**；
@@ -472,6 +475,8 @@ pub struct Scene {
     pub reflection_enhancements: ReflectionEnhancements,
     /// PBR 第一阶段：物理正确性补齐（运行时副本）。
     pub pbr_improvements: PbrImprovements,
+    /// 自发光/透射合成增强（运行时副本，来自 SceneFile.emissive_compositing）。
+    pub emissive_compositing: EmissiveCompositing,
     /// 场景**结构**的版本号（扩展二十五）：增删节点时自增，变换 / 可见性变化不碰它。
     ///
     /// 渲染层据此缓存遮挡体的层级树——拓扑不变时树可以跨帧复用，只需刷新节点盒。

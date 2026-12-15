@@ -156,6 +156,9 @@ pub(crate) struct CameraUniform {
     pub(crate) pbr_improve: [f32; 4],
     /// 透射优化：view_proj 的逆矩阵，用于屏幕深度反投影求世界坐标。
     pub(crate) inv_view_proj: [[f32; 4]; 4],
+    /// 自发光/透射合成增强：x = 自发光渗入基色的系数，y = 自发光增益（asset3d 风格），
+    /// z/w 保留。缺省全 0 → 逐像素旧行为。
+    pub(crate) emissive_composite: [f32; 4],
 }
 
 /// 把场景雾体积打包成 uniform。关闭态 / 超上限的体积被过滤，count 写实际数量。
@@ -245,6 +248,7 @@ impl Default for CameraUniform {
             reflection_enhance: [0.0; 4],
             pbr_improve: [1.0, 0.0, 0.0, 0.0],
             inv_view_proj: [[0.0; 4]; 4],
+            emissive_composite: [0.0; 4],
         }
     }
 }
@@ -491,7 +495,8 @@ mod fog_tests {
     fn camera_uniform_fog_tail_size_and_neutral_default() {
         // 368 + 场景雾 48 + 雾体积 208 + frame_time 16 + G4-P1 探针 272
         // + G4-P3 平面反射 400 + G4-P4 增强 16 + PBR-1 改进 16 = 1408；16 字节对齐。
-        assert_eq!(std::mem::size_of::<CameraUniform>(), 1408);
+        // + emissive_composite 16 = 1424。
+        assert_eq!(std::mem::size_of::<CameraUniform>(), 1424);
         assert_eq!(std::mem::size_of::<CameraUniform>() % 16, 0);
         let d = CameraUniform::default();
         // 动态消融时间缺省 0：无时间驱动时旧画面逐像素一致。
@@ -541,7 +546,7 @@ mod g4_p1_probe_tests {
     #[test]
     fn g4_p1_camera_uniform_probe_tail() {
         // 17 vec4 探针字段追加在末尾：旧字段偏移不动（现末尾还有 G4-P3 反射字段）。
-        assert_eq!(std::mem::size_of::<CameraUniform>(), 1408);
+        assert_eq!(std::mem::size_of::<CameraUniform>(), 1424);
         let d = CameraUniform::default();
         assert_eq!(d.probe_meta, [0.0; 4], "缺省 0 个探针 → 走旧单探针路径");
         assert_eq!(d.probes, [[0.0; 4]; 16]);

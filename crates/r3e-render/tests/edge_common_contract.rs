@@ -508,7 +508,9 @@ fn main_shader_wires_d2_four_channels() {
                 || l.contains("mdex_uv_u, mdex_uv_v")
         })
         .collect();
-    assert_eq!(lines.len(), 7, "D2 四通道接线被改动：{lines:?}");
+    // 7 = 原四点（channels 0/2/8/9 ×2 + uv 偏移）+ 1 行新的
+    // 「自发光渗进基色」消费点（emissive_composite.x > 0 时才走，缺省 0 零迁移）。
+    assert_eq!(lines.len(), 8, "D2 四通道接线被改动：{lines:?}");
     // 四个替换点必须生效：roughness 与 emissive 走 dyn 值，uv 加偏移。
     assert!(MAIN.contains("var roughness_scalar = dyn_roughness;"));
     assert!(

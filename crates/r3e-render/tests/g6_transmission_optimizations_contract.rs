@@ -39,7 +39,7 @@ fn g6_opt_gaussian_mip() {
 #[test]
 fn g6_opt_inv_view_proj_thickness() {
     assert!(UNIFORMS.contains("pub(crate) inv_view_proj: [[f32; 4]; 4]"));
-    assert!(UNIFORMS.contains("1408"));
+    assert!(UNIFORMS.contains("1424"));
     assert!(SHADER.contains("inv_view_proj: mat4x4<f32>"));
     assert!(SHADER.contains("fn world_at"));
     assert!(SHADER.contains("length(back_world - in.world_position)"));

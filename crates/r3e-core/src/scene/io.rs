@@ -140,6 +140,7 @@ impl Scene {
         scene.reflection_enhancements =
             file.reflection_enhancements.unwrap_or_default().sanitized();
         scene.pbr_improvements = file.pbr_improvements.unwrap_or_default().sanitized();
+        scene.emissive_compositing = file.emissive_compositing.unwrap_or_default().sanitized();
         scene.planar_reflections = file
             .planar_reflections
             .into_iter()
@@ -275,6 +276,11 @@ impl Scene {
                 None
             } else {
                 Some(self.pbr_improvements.sanitized())
+            },
+            emissive_compositing: if self.emissive_compositing.is_neutral() {
+                None
+            } else {
+                Some(self.emissive_compositing.sanitized())
             },
             assets: self.assets.clone(),
             texts: self.texts.clone(),

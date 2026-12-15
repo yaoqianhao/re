@@ -503,6 +503,24 @@
       },
       "type": "object"
     },
+    "EmissiveCompositing": {
+      "description": "自发光/透射合成增强（对齐 asset3d viewport 着色器风格，缺省全 0 = 关闭，零迁移）。\n\nasset3d 的 `fs_main` 在没有 bloom 通道时做两件事来近似「煤火照亮周围」：\n自发光贴图挂载时 `albedo = mix(albedo, emissive, 0.75)`（自发光渗进基色），\n并在输出端 `+ emissive * 2.0`（自发光提亮一档）。\n本仓把这两个旋钮做成**场景级 opt-in**，缺省 0 时不采样顺序、不参与任何算术，\n旧场景逐像素一致；显式开启后只作用于「挂了 emissive 贴图」的材质。",
+      "properties": {
+        "albedo_blend": {
+          "default": 0.0,
+          "description": "自发光渗入基色的混合系数 `[0, 1]`：0 = 关闭（旧行为）；\n0.75 ≈ asset3d 的 `mix(albedo, emissive, 0.75)`。",
+          "format": "float",
+          "type": "number"
+        },
+        "emissive_boost": {
+          "default": 0.0,
+          "description": "自发光额外增益 `[0, 4]`：0 = 关闭（保持 1×）；\n1.0 ≈ asset3d 的 `emissive * 2.0`。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "EnvironmentMapSettings": {
       "description": "场景 `environment_map` 段（扩展二十三）：HDR 立方体反射探针的资产声明与旋钮。\n\n未配置（`Scene::environment_map == None`）、`enabled = false`、或者两种来源都没写\n路径时，[`EnvironmentMapSettings::is_active`] 为 false，渲染层完全沿用扩展十二的\n解析 IBL（三色天空 + SH 9 系数），画面逐像素不变。",
       "properties": {
@@ -3510,6 +3528,17 @@
           "type": "null"
         }
       ]
+    },
+    "emissive_compositing": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EmissiveCompositing"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "自发光/透射合成增强（asset3d 风格：自发光渗进基色 + 提亮）。缺省全 0，零迁移。"
     },
     "environment": {
       "anyOf": [

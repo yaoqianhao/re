@@ -54,6 +54,9 @@ struct Camera {
     pbr_improve: vec4<f32>,
     // 透射优化：view_proj 的逆矩阵（屏幕深度 → 世界坐标）。
     inv_view_proj: mat4x4<f32>,
+    // 自发光/透射合成增强（asset3d 风格）：x = 自发光渗进基色的系数，
+    // y = 自发光增益，z/w 保留。缺省全 0 → 旧行为。
+    emissive_composite: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -1757,6 +1760,27 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         return vec4<f32>(albedo + burn_glow, surface_alpha);
     }
 
+    // 自发光贴图采样提前到光照之前（原在 lit 项前），供下面的 asset3d 风格基色
+    // 渗色使用；未挂贴图（params2.w = 0）时一次都不采，与原先等价。
+    // 扩展 S4-A：自发光贴图是乘性贡献（glTF 语义），未挂时乘 vec3(1) → 与纯标量路径等价。
+    // emissive A 遮罩：emissive.a > 0.5 时把贴图 alpha 乘进 RGB（alpha 走线性 A 通道，
+    // 不受 sRGB 转换影响）；emissive.a = 0 时忽略 alpha → 与旧着色器逐像素一致。
+    var emissive_map_term = vec3<f32>(1.0);
+    if u_material.params2.w > 0.5 {
+        let etex = textureSample(t_emissive_map, s_uv, uv_em);
+        let mask = select(1.0, etex.a, u_material.emissive.a > 0.5);
+        emissive_map_term = etex.rgb * mask;
+    }
+    // 自发光/透射合成增强（asset3d viewport 风格）：把自发光颜色渗进基色
+    // `albedo = mix(albedo, emissive, blend)`，近似「煤火照亮周围」。
+    // 仅场景显式开启（emissive_composite.x > 0）且挂了自发光贴图时生效；
+    // 缺省 0 时整段跳过 → 旧场景逐像素一致。
+    if u_camera.emissive_composite.x > 0.0 && u_material.params2.w > 0.5 {
+        let em_albedo = max(u_material.emissive.rgb * emissive_map_term * dyn_emissive
+            * max(u_material.pbr_extras4.z, 0.0), vec3<f32>(0.0));
+        albedo = mix(albedo, em_albedo, clamp(u_camera.emissive_composite.x, 0.0, 1.0));
+    }
+
     // 扩展二十一：切线空间法线贴图 → 世界空间法线。
     // 未挂贴图（params2.x = 0）时直接沿用几何法线，与扩展十一完全一致。
     var n = geometric_n;
@@ -2140,16 +2164,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let local_term = local_lighting(n, v, in.world_position, albedo, metallic, roughness, f0);
 
     // 自发光只加不减：不乘 n·l、不受阴影影响、不参与光照计算。
-    // 扩展 S4-A：自发光贴图是乘性贡献（glTF 语义），未挂时乘 vec3(1) → 与纯标量路径等价。
-    // emissive A 遮罩：emissive.a > 0.5 时把贴图 alpha 乘进 RGB（alpha 走线性 A 通道，
-    // 不受 sRGB 转换影响）；emissive.a = 0 时忽略 alpha → 与旧着色器逐像素一致。
-    // 只在挂了贴图（params2.w > 0.5）时才采样，未挂路径一次都不碰这张图。
-    var emissive_map_term = vec3<f32>(1.0);
-    if u_material.params2.w > 0.5 {
-        let etex = textureSample(t_emissive_map, s_uv, uv_em);
-        let mask = select(1.0, etex.a, u_material.emissive.a > 0.5);
-        emissive_map_term = etex.rgb * mask;
-    }
+    // 贴图采样已提前到光照之前（见上），这里直接用 `emissive_map_term`。
+    // 自发光/透射合成增强：`emissive_composite.y` 为额外增益（asset3d 的 `emissive * 2.0`），
+    // 缺省 0 → 因子 1.0，旧行为逐像素一致。
 
     // KHR_materials_transmission 的直射光分支（对齐参考 pbr.frag:538-568 + 646-648）：
     //   ① 透射光穿过厚度后出射，等效于把光源平移 transmissionRay；
@@ -2206,7 +2223,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         + local_term * (1.0 - cc_weight)
         + ambient_term
         + u_material.emissive.rgb * emissive_map_term * dyn_emissive
-            * max(u_material.pbr_extras4.z, 0.0) * (1.0 - cc_weight);
+            * max(u_material.pbr_extras4.z, 0.0) * (1.0 - cc_weight)
+            * (1.0 + u_camera.emissive_composite.y);
 
     // L3 场景雾：主 pass fragment 末尾按视深/高度一次 mix（覆盖不透明+半透明网格）。
     // 远处偏色：把吸收色按雾因子混进散射色，再 mix(lit, fog_color, factor)。
