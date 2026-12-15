@@ -19,6 +19,16 @@ use super::VariantKey;
 /// 3. `pbr.frag:522-535` 直接光的背面 BtDF，再按 `pbr.frag:637-644` 与
 ///    镜面透射互斥（同挂时镜面优先，漫透射乘 `1 - transmissionFactor`）。
 ///
+/// C-2（体积耦合，`pbr.frag:346-349 / 372 / 529`）：材质同时声明
+/// `KHR_materials_volume` 时，漫透射的两处出光额外乘 Beer-Lambert 吸收
+/// `pow(attenColor, thickness/attenDist)`。参考实现的等效厚度是
+/// 「thickness × 模型三轴模长平均」（它的 thickness 是 local 单位）；
+/// 本仓 `thickness` 的口径本来就是**世界单位**（见 `pbr_extras.rs` 字段注释、
+/// 透射路径同一直接用法），不需要 fs 再拿模型缩放。挂了厚度贴图的变体
+/// 按贴图 `.g` 调制（与透射路径 `thickness_tex` 同一通道），没挂用 uniform。
+/// `thickness = 0`（薄壁）或 `attenDist = 0`（不吸收）时 `dt_absorb` 恒 1
+/// —— 与参考实现「MATERIAL_VOLUME 未定义时不衰减」语义一致，纯 DT 材质逐像素不变。
+///
 /// 为什么不在主文件里写成 `if dt_factor > 0.0`：fs 里多出一段算术，驱动的
 /// 指令重排会让**不含该扩展**的资产也出现 1 LSB 差（实测 2/921600 像素），
 /// 破坏「默认像素零迁移」。变体路径下主文件逐字节不动，这个保证由构造成立。
@@ -26,26 +36,50 @@ pub(super) fn diffuse_transmission(src: &str, key: VariantKey) -> String {
     if !key.has(VariantKey::DIFFUSE_TRANSMISSION_FS) {
         return src.to_string();
     }
+    // C-2：厚度的两态取值 —— 挂了厚度贴图按 `.g` 调制（THICKNESS 位在时
+    // `t_ext_thickness` 的声明才存在，与 scatter 注入同一模式），没挂用 uniform。
+    let dt_thick = if key.has(VariantKey::THICKNESS) {
+        "    let dt_thick_tex = textureSample(t_ext_thickness, s_base_color, \
+         slot_uv(in.uv, UV_SLOT_THICKNESS)).g;\n    \
+         let dt_thick = clamp(u_material.pbr_extras3.x * dt_thick_tex, 0.0, 1e4);\n"
+    } else {
+        "    let dt_thick = clamp(u_material.pbr_extras3.x, 0.0, 1e4);\n"
+    };
     let mut s = src.to_string();
-    // 1) 正面漫反射让位。放在 sheen 累加之前 —— sheen 是独立的叶，不该被透射吃掉。
+    // 1) 正面漫反射让位 + C-2 体积耦合参数块。放在 sheen 累加之前 —— sheen
+    //    是独立的叶，不该被透射吃掉；dt_absorb 在这里声明，后面 IBL / BtDF
+    //    两处注入点（都在这行之后）都能看到。
     s = s.replace(
         "    var diffuse = kd * albedo / PI;\n",
-        "    var diffuse = kd * albedo / PI;\n    \
-         // 正面漫反射按 (1 - factor) 让出一部分能量给背面（`pbr.frag:523`）。\n    \
-         diffuse = diffuse * (1.0 - clamp(dt_factor, 0.0, 1.0));\n",
+        &format!(
+            "    var diffuse = kd * albedo / PI;\n    \
+             // 正面漫反射按 (1 - factor) 让出一部分能量给背面（`pbr.frag:523`）。\n    \
+             diffuse = diffuse * (1.0 - clamp(dt_factor, 0.0, 1.0));\n    \
+             // C-2 体积耦合：漫透射的出光穿过介质厚度，按 Beer-Lambert 衰减\n    \
+             // （`pbr.frag:372/529` 的 applyVolumeAttenuation）。attenColor 语义\n    \
+             // 与透射路径一致：透过 1 个衰减距离后的剩余色（pow 基数）。\n    \
+             {dt_thick}    \
+             let dt_atten_c = clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0));\n    \
+             let dt_atten_d = u_material.pbr_extras4.x;\n    \
+             let dt_absorb = select(vec3<f32>(1.0),\n        \
+             pow(dt_atten_c, vec3<f32>(dt_thick / max(dt_atten_d, 1e-4))),\n        \
+             dt_atten_d > 0.0 && dt_thick > 0.0);\n"
+        ),
     );
-    // 2) IBL：正面辐照换成背面辐照，再按 factor 混合。
+    // 2) IBL：正面辐照换成背面辐照，再按 factor 混合；背面项乘 C-2 吸收。
     //    背面辐照是解析 SH（`env_irradiance`），没有额外采样。
     s = s.replace(
         "        let diffuse_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;\n",
         "        // 参考实现取 `getDiffuseLight(-n) * colorFactor`，本仓的漫反射项比它\n        \
          // 多乘 `(1 - metallic) / PI`（能量归一），透射项按同一形式写才同量纲。\n        \
+         // dt_absorb：体积模式下漫透射光被介质染深（C-2，pbr.frag:372）。\n        \
          let front_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;\n        \
-         let dt_ibl = dt_color * (1.0 - metallic) * env_irradiance(-n) * diffuse_shape / PI;\n        \
+         let dt_ibl = dt_color * dt_absorb * (1.0 - metallic) * env_irradiance(-n) * diffuse_shape / PI;\n        \
          let diffuse_ibl = mix(front_ibl, dt_ibl, clamp(dt_factor, 0.0, 1.0));\n",
     );
     // 3) 直接光的背面 BtDF。`-n` 就是「光穿过表面」的方向，写成 `n` 会
-    //    变成和正面漫反射同向，物理上等于什么都没做。
+    //    变成和正面漫反射同向，物理上等于什么都没做。出光同样乘 C-2 吸收
+    //    （`pbr.frag:529`）。
     s = s.replace(
         "    let lit = (diffuse + specular) * radiance * ndl * shadow\n",
         "    // 光从背面来时（`dot(n, l) < 0`）主漫反射已经是 0，只能靠 BtDF 透过来。\n    \
@@ -60,7 +94,7 @@ pub(super) fn diffuse_transmission(src: &str, key: VariantKey) -> String {
          // 透射光从正面射出，受**正面透射率**约束而不是反射菲涅尔\n        \
          // （`pbr.frag:630-635`）：正对背光时反射菲涅尔趋近 1，会把透射抹成 0。\n        \
          let transmittance = vec3<f32>(1.0) - fresnel_schlick(ndv, dielectric_f0);\n        \
-         dt_btdf = btdf * dt_scale * transmittance;\n    \
+         dt_btdf = btdf * dt_scale * transmittance * dt_absorb;\n    \
          }\n\n    \
          let lit = (diffuse + specular) * radiance * ndl * shadow + dt_btdf\n",
     );

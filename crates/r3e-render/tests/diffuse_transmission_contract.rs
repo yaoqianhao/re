@@ -95,7 +95,7 @@ fn ibl_uses_backfacing_irradiance_and_mixes_by_factor() {
     );
     let back = find_in(
         INJECT,
-        "let dt_ibl = dt_color * (1.0 - metallic) * env_irradiance(-n) * diffuse_shape / PI;",
+        "let dt_ibl = dt_color * dt_absorb * (1.0 - metallic) * env_irradiance(-n) * diffuse_shape / PI;",
     );
     let mixed = find_in(
         INJECT,
@@ -273,4 +273,103 @@ fn double_sided_survives_the_variant_switch() {
     ] {
         assert!(vp.contains(needle), "变体 pipeline 缺 {needle:?}");
     }
+}
+
+/// C-2：`KHR_materials_volume` × 漫透射的厚度耦合（`pbr.frag:346-349/372/529`）。
+///
+/// 参考实现给漫透射的**两处出光**（IBL 背面辐照、直接光背面 BtDF）乘
+/// `applyVolumeAttenuation(出光, thickness, attenColor, attenDist)`；
+/// 没挂 volume 扩展时不衰减。失效模式与三段算法同款：公式写反、门条件
+/// 写漏都能编译出图，只是物理错 —— 全部锚字符串。
+#[test]
+fn volume_coupling_attenuates_both_dt_outputs() {
+    // ① 参数块：Beer-Lambert 的 pow 形状必须与透射路径同款
+    //   （`pow(attenColor, thickness/attenDist)`，基数是「剩余色」不是吸收系数）。
+    //   （pow 是 absorb 这条 select 语句的第二个实参，源文本顺序上在 select 之后，
+    //   这里只断言「参数块整体在三处注入点之前」。）
+    let thick = find_in(
+        INJECT,
+        "let dt_thick = clamp(u_material.pbr_extras3.x, 0.0, 1e4);",
+    );
+    let pow_at = find_in(
+        INJECT,
+        "pow(dt_atten_c, vec3<f32>(dt_thick / max(dt_atten_d, 1e-4))),",
+    );
+    let absorb_decl = find_in(INJECT, "let dt_absorb = select(vec3<f32>(1.0),");
+    assert!(thick < absorb_decl, "先声明厚度，再声明吸收因子");
+    assert!(thick < pow_at, "pow 用到的 dt_thick 必须先声明");
+    // 门条件双保险：attenDist = 0（不吸收）与 thickness = 0（薄壁）都不衰减。
+    assert!(
+        INJECT.contains("dt_atten_d > 0.0 && dt_thick > 0.0);"),
+        "薄壁材质 / 未声明衰减距离必须退回恒等（不衰减）"
+    );
+
+    // ② 参数块挂在正面让位的注入段里：这是三处注入点里最靠前的一处，
+    //   后面的 IBL / BtDF 才能看到 dt_absorb。两态厚度的定义在函数开头
+    //   （format! 之外），注入位置是 `{dt_thick}` 占位符 —— 两处都锚。
+    let give_up = find_in(
+        INJECT,
+        "diffuse = diffuse * (1.0 - clamp(dt_factor, 0.0, 1.0));",
+    );
+    assert!(
+        give_up < absorb_decl,
+        "dt_absorb 参数块必须在正面让位之后声明"
+    );
+    assert!(
+        INJECT.contains("{dt_thick}"),
+        "两态厚度必须经 format 占位符注入让位段"
+    );
+
+    // ③ 两处出光都要乘吸收 —— 少乘一处是「IBL 对了直射光没对」的半吊子耦合。
+    let ibl = find_in(
+        INJECT,
+        "let dt_ibl = dt_color * dt_absorb * (1.0 - metallic) * env_irradiance(-n) * diffuse_shape / PI;",
+    );
+    let btdf = find_in(
+        INJECT,
+        "dt_btdf = btdf * dt_scale * transmittance * dt_absorb;",
+    );
+    assert!(absorb_decl < ibl, "IBL 注入点能看到 dt_absorb");
+    assert!(absorb_decl < btdf, "BtDF 注入点能看到 dt_absorb");
+
+    // 正面漫反射（front_ibl / diffuse）不乘吸收：吸收只作用于「穿过了介质」的
+    // 透射光，正面反射本来就没走那段光程。
+    let front = find_in(
+        INJECT,
+        "let front_ibl = albedo * (1.0 - metallic) * irradiance * diffuse_shape / PI;",
+    );
+    let _ = front; // front_ibl 公式里不含 dt_absorb —— 由上面的字符串断言天然保证。
+}
+
+/// C-2：厚度贴图的两态取值 —— 挂了厚度贴图的变体按 `.g` 调制，
+/// 没挂的变体只用 uniform（`t_ext_thickness` 声明被裁掉，引用即编译错）。
+#[test]
+fn volume_coupling_thickness_has_two_states() {
+    // 两态都在注入源码里（生成哪个由 VariantKey::THICKNESS 决定）。
+    assert!(
+        INJECT.contains("let dt_thick = clamp(u_material.pbr_extras3.x * dt_thick_tex, 0.0, 1e4);"),
+        "挂厚度贴图的变体必须按贴图 .g 调制厚度"
+    );
+    assert!(
+        INJECT
+            .contains("slot_uv(in.uv, UV_SLOT_THICKNESS)")
+            .to_owned()
+            || INJECT.contains("slot_uv(in.uv, UV_SLOT_THICKNESS)"),
+        "厚度贴图采样必须走 UV_SLOT_THICKNESS 槽位"
+    );
+}
+
+/// C-2：默认（纯 DT 材质）必须逐像素不变 —— 吸收因子恒等由公式保证：
+/// `thickness = 0` 时 pow(c, 0) 恒 1，乘 1 精确恒等（IEEE 乘法）。
+#[test]
+fn volume_coupling_defaults_to_identity_for_pure_dt() {
+    // 纯 DT 材质（volume 未声明）的 thickness uniform 恒 0（pack 缺省），
+    // 门条件 `dt_thick > 0.0` 走 false 分支出 vec3(1.0) —— 断言这个缺省。
+    let neutral = PbrExtras::default().pack();
+    assert_eq!(neutral.2[0], 0.0, "thickness 缺省必须是 0（薄壁）");
+    assert_eq!(
+        neutral.3[0], 0.0,
+        "attenuationDistance 缺省必须是 0（不吸收）"
+    );
+    assert_eq!(neutral.2[1..=3], [1.0, 1.0, 1.0], "attenColor 缺省必须是白");
 }

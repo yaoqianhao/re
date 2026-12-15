@@ -162,6 +162,11 @@ fn representative_keys() -> Vec<u32> {
     }
     // 散射 + 漫透射同挂（规范禁止，但坏资产可能同时写，不能崩）
     out.push(sc | VariantKey::DIFFUSE_TRANSMISSION_FS);
+    // C-2：漫透射 + volume 厚度耦合 —— thickness 贴图在 / 不在两种形态，
+    // 外加与透射同挂（此时透射分支的 material_thickness 也取同一张图）。
+    out.push(dt_fs | VariantKey::THICKNESS);
+    out.push(dt_fs | VariantKey::THICKNESS | VariantKey::TRANSMISSION);
+    out.push(dt_fs | VariantKey::THICKNESS | 0x3c000);
     // B5：环绕模式与真实材质形态组合 —— 基础五图、每类扩展图、第二套 UV、散射图。
     let wr = VariantKey::WRAP_TEX;
     out.push(wr | 0x3c000);
@@ -402,8 +407,10 @@ fn diffuse_transmission_algorithms_live_only_in_the_variant() {
     let src = generate_variant(key);
     // ① 正面让位
     assert!(src.contains("diffuse = diffuse * (1.0 - clamp(dt_factor, 0.0, 1.0));"));
-    // ② IBL 取背面辐照再 mix
-    assert!(src.contains("let dt_ibl = dt_color * (1.0 - metallic) * env_irradiance(-n)"));
+    // ② IBL 取背面辐照再 mix（C-2 后背面项还乘体积吸收 dt_absorb）
+    assert!(
+        src.contains("let dt_ibl = dt_color * dt_absorb * (1.0 - metallic) * env_irradiance(-n)")
+    );
     assert!(src.contains("let diffuse_ibl = mix(front_ibl, dt_ibl"));
     // ③ 直接光的背面 BtDF，并入 lit
     assert!(src.contains("let back_ndl = clamp(dot(-n, l), 0.0, 1.0);"));
