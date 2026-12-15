@@ -2,7 +2,7 @@
 //!
 //! 这些判据都不是解析恒等式 —— 「抬起来再扫一遍、再向下探一次」是后端扫掠与重叠
 //! 判定的组合结果，只用自己写的 AABB 验等于自己出题自己答，所以每条都在真后端
-//! （`Rapier` 与 `Builtin`）上各跑一遍。
+//! （`Rapier`）上跑一遍。
 //!
 //! 与方案稿的一处口径差异（见 `docs/已完成/M2_B_PLAN.md` §6.4）：方案稿把「1.1 倍台阶」
 //! 写成「上/下都 blocked」。但**下行本来就不该被抬升能力挡住**：抬升是上行需求，
@@ -50,7 +50,7 @@ fn beyond() -> f32 {
     config().step_height * 1.1
 }
 
-/// 后端未编译进本构建时整条用例跳过（`--no-default-features` 下只剩 `Builtin`）。
+/// 后端未编译进本构建时整条用例跳过（`--no-default-features` 下没有真后端）。
 fn usable(kind: PhysicsKind) -> bool {
     let ok = kind.is_available();
     if !ok {

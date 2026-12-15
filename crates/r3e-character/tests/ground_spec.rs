@@ -2,7 +2,7 @@
 //!
 //! 这些判据和 B01 的几何恒等式不同 —— 「贴不贴地」是**后端算出来的**：
 //! 扫掠方向、接触法线、吸附补探都由 `r3e-physics` 的端口实现决定。只用解析夹具
-//! 验等于自己出题自己答，所以每个判据都在真后端（`Rapier` 与 `Builtin`）上各跑一遍。
+//! 验等于自己出题自己答，所以每个判据都在真后端（`Rapier`）上跑一遍。
 //!
 //! 十条判据 × 两个后端 = 二十条测试函数（`check-tests` 按 crate 字面数测试标记，
 //! 连注释里出现的也算，所以正文别把它当普通名词写，否则口径会虚高一条）。
@@ -27,7 +27,7 @@ fn config() -> CharacterConfig {
     CharacterConfig::default()
 }
 
-/// 后端未编译进本构建时整条用例跳过（`--no-default-features` 下只剩 `Builtin`）。
+/// 后端未编译进本构建时整条用例跳过（`--no-default-features` 下没有真后端）。
 fn usable(kind: PhysicsKind) -> bool {
     let ok = kind.is_available();
     if !ok {

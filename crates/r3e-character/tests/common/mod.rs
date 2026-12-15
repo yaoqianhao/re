@@ -6,7 +6,7 @@
 //!    「有时绿有时红」。
 //! 2. **真后端世界**（[`physics_with_floor`] / [`backends`]）：B02 起「贴不贴地」
 //!    要由后端自己算 —— 吸附、扫掠、接触法线都是后端实现的一部分，只用解析夹具
-//!    验等于自己出题自己答。两个可用后端（`Rapier` 与 `Builtin`）各跑一遍，
+//!    验等于自己出题自己答。真后端（`Rapier`）跑一遍，
 //!    夹具照搬 `r3e-physics/tests/common`（地板中心 y=-0.5、半高 0.5 → 顶面 y=0）。
 //!
 //! 语义对齐 `r3e-physics::port` 的真实后端约定：
@@ -285,7 +285,7 @@ impl PhysicsQueryPort for World {
 
 /// 判据要跑遍的后端：`Null` 排除在外（它「什么都不支持」，见 [`NullBackend`] 对照用例）。
 ///
-/// 只看 `is_available()`：`rapier` 未编译时这里自动只剩 `Builtin`，
+/// 只看 `is_available()`：`rapier` 未编译时这里自动为空（只剩 `Null`，已被排除），
 /// 测试不会因为「本机构建少了 feature」而红。
 pub fn backends() -> Vec<PhysicsKind> {
     PhysicsKind::ALL
