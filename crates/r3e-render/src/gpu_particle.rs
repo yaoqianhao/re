@@ -154,7 +154,7 @@ pub(crate) struct GpuParticlePass {
 }
 
 impl GpuParticlePass {
-    pub fn new(device: &wgpu::Device) -> Result<Self, String> {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, String> {
         let limits = device.limits();
         if limits.max_storage_buffers_per_shader_stage < 6
             || limits.max_compute_invocations_per_workgroup < 128
@@ -316,7 +316,7 @@ impl GpuParticlePass {
                 cache: None,
             })
         };
-        let white_texture = crate::renderer::create_white_texture(device);
+        let white_texture = crate::renderer::create_white_texture(device, queue);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("gpu-particle-sampler"),
             address_mode_u: wgpu::AddressMode::Repeat,

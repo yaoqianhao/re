@@ -1257,6 +1257,9 @@ fn refraction_uv(world_pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, thickness: f3
 
 /// KHR 扩展贴图采样：flag=0 时直接返回 1.0（不采样，旧资产零迁移）。
 fn ext_tex_factor(flag: f32, tex: texture_2d<f32>, uv: vec2<f32>) -> f32 {
+    if flag < 0.5 {
+        return 1.0;
+    }
     return textureSample(tex, s_base_color, uv).r;
 }
 

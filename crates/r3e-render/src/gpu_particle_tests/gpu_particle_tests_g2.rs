@@ -17,7 +17,7 @@ fn soft_particle_fades_out_against_nearer_scene_depth() {
         ..Default::default()
     }))
     .expect("wgpu device");
-    let mut pass = GpuParticlePass::new(&device).unwrap();
+    let mut pass = GpuParticlePass::new(&device, &queue).unwrap();
 
     const W: u32 = 64;
     const H: u32 = 64;
@@ -347,7 +347,7 @@ fn uv_animation_subuv_frames_and_scroll_are_visible_and_controllable() {
         ..Default::default()
     }))
     .expect("wgpu device");
-    let mut pass = GpuParticlePass::new(&device).unwrap();
+    let mut pass = GpuParticlePass::new(&device, &queue).unwrap();
 
     // 测试贴图 provider：按路径返回固定 8x8 图。
     struct StaticProvider(std::collections::HashMap<String, r3e_core::mesh::TextureImage>);

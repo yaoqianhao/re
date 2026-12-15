@@ -254,7 +254,7 @@ impl Renderer {
             .collect();
 
         // P0：透射采样 placeholder
-        let trans_white_view = create_white_texture(&device);
+        let trans_white_view = create_white_texture(&device, &queue);
         let trans_depth_placeholder = create_depth_placeholder(&device);
         let trans_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("r3e-transmission-sampler"),

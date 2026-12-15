@@ -18,7 +18,7 @@ fn dissolve_thresholds_shrink_and_dim_particles_progressively() {
         ..Default::default()
     }))
     .expect("wgpu device");
-    let mut pass = GpuParticlePass::new(&device).unwrap();
+    let mut pass = GpuParticlePass::new(&device, &queue).unwrap();
 
     const W: u32 = 64;
     const H: u32 = 64;

@@ -326,7 +326,7 @@ impl Renderer {
         frames: Vec<crate::gpu_particle::GpuParticleFrame>,
     ) -> Vec<(u64, String)> {
         if self.gpu_particle_pass.is_none() && !frames.is_empty() {
-            match crate::gpu_particle::GpuParticlePass::new(&self.device) {
+            match crate::gpu_particle::GpuParticlePass::new(&self.device, &self.queue) {
                 Ok(mut pass) => {
                     if let Some(provider) = &self.particle_texture_provider {
                         pass.set_texture_provider(std::sync::Arc::clone(provider));

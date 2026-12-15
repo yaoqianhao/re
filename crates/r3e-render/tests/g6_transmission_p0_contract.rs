@@ -45,7 +45,7 @@ fn g6_p0_layout_and_resources() {
     assert!(INIT.contains("SamplerBindingType::Filtering"));
     // placeholder 资源与 bind group 条目。
     assert!(INIT.contains("create_depth_placeholder"));
-    assert!(INIT.contains("create_white_texture(&device)"));
+    assert!(INIT.contains("create_white_texture(&device, &queue)"));
     let bg = &BUFFERS[BUFFERS.find("fn create_shadow_bind_group").unwrap()
         ..BUFFERS
             .find("pub(crate) fn create_depth_placeholder")
@@ -69,4 +69,25 @@ fn g6_p0_no_group4() {
         "pipeline 必须仍是 4 个 group"
     );
     assert!(!SHADER.contains("@group(4)"));
+}
+
+#[test]
+fn g6_p0_transmission_factor_without_texture_is_unit() {
+    // 回归锚点（#208）：没挂 transmissionTexture 的材质 `ext_map_flags.x = 0`，
+    // `ext_tex_factor` 必须按 flag 短路返回 1.0，否则会去采样占位图，
+    // 把 transmissionFactor 乘成 0，整条透射分支失效（玻璃变成不透明灰）。
+    assert!(
+        SHADER.contains(
+            "fn ext_tex_factor(flag: f32, tex: texture_2d<f32>, uv: vec2<f32>) -> f32 {\n    \
+             if flag < 0.5 {\n        return 1.0;\n    }"
+        ),
+        "ext_tex_factor 必须先判 flag 再采样"
+    );
+    // 占位白图必须真的写入白色像素（wgpu 纹理零初始化 = 黑）。
+    let white_fn = &BUFFERS[BUFFERS.find("fn create_white_texture").unwrap()..];
+    let body = &white_fn[..white_fn.find("\n}\n").unwrap()];
+    assert!(
+        body.contains("queue.write_texture") && body.contains("255u8, 255, 255, 255"),
+        "create_white_texture 必须写入 1×1 纯白像素"
+    );
 }

@@ -173,7 +173,7 @@ fn instances_remain_independent_across_pause_reset_and_removal() {
         ..Default::default()
     }))
     .expect("wgpu device");
-    let mut pass = GpuParticlePass::new(&device).unwrap();
+    let mut pass = GpuParticlePass::new(&device, &queue).unwrap();
     let (_depth_tex, depth_view) = crate::renderer::create_depth_target(&device, 64, 64);
     let mut effect = EffectAsset::default();
     effect.emitters[0].capacity = 32;
@@ -280,7 +280,7 @@ fn sprite_material_soft_particle_and_missing_texture_errors() {
         ..Default::default()
     }))
     .expect("wgpu device");
-    let mut pass = GpuParticlePass::new(&device).unwrap();
+    let mut pass = GpuParticlePass::new(&device, &queue).unwrap();
     let (_depth_tex, depth_view) = crate::renderer::create_depth_target(&device, 64, 64);
 
     let mut effect = EffectAsset::default();

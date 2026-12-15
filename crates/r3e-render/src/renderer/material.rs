@@ -111,7 +111,7 @@ impl MaterialCache {
             entries: &material_layout_entries(&all_bindings),
         });
 
-        let white = create_white_texture(device);
+        let white = create_white_texture(device, queue);
         let flat_normal = create_flat_normal_texture(device, queue);
         let env_cube = create_black_cube_texture(device, queue);
         let fallback_env_cube = env_cube.clone();
