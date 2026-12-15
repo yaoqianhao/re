@@ -281,9 +281,69 @@ impl Renderer {
             );
         }
 
-        // 扩展十九：深度预通道。主通道的深度挂在 4× 附件上、不能给遮蔽通道采样，
+        // 扩展十九：深度预通道。主通道的深度挂在 4× 附件上、不能给遮蔽通道采样,
         let depth_prepass_draws =
             self.draw_depth_prepass(&mut encoder, &groups[..transparent_start]);
+
+        // C-4：散射 LUT pre-pass。单采样深度已由预通道写好，这里把散射材质
+        // 分区画进独立 LUT（alpha=0 清屏；散射材质 surface_alpha≈1 作门控），
+        // 供卷积 pass 做屏幕空间 Burley 扩散。无散射材质时整段跳过（零迁移）。
+        let has_scatter = self.mesh_cache.has_asset_scatter_volume()
+            || scene
+                .materials
+                .iter()
+                .any(|m| m.extras.scatter_strength > 0.0 && m.extras.thickness > 0.0);
+        if has_scatter {
+            let (lut_msaa, lut_depth, lut_resolve, clear) = self.scatter_pass.lut_target();
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("r3e-scatter-lut-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: lut_msaa,
+                    depth_slice: None,
+                    resolve_target: Some(lut_resolve),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    // 独立 4× 深度（清屏 1.0 + Less）：散射几何自遮挡正确；
+                    // 遮挡物盖住的区域由卷积端主深度一致性判据剔除。
+                    view: lut_depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_bind_group(2, &self.joint_bind_group, &[]);
+            pass.set_bind_group(3, &self.shadow_bind_group, &[]);
+            // 只画散射材质分区：变体管线照常切换，非散射分区零 draw。
+            // 不透明段 + 半透明段都要画：散射材质常带 transmission（�髅正是），
+            // 归属半透明段，只画不透明段会让 LUT 整张是空的。
+            self.draw_group_range_filtered(
+                &mut pass,
+                &groups[..transparent_start],
+                false,
+                true,
+                false,
+                true,
+            );
+            self.draw_group_range_filtered(
+                &mut pass,
+                &groups[transparent_start..],
+                true,
+                true,
+                false,
+                true,
+            );
+        }
 
         // 扩展二十二：把这张单采样深度整张 copy 到回读缓冲，供**后续帧**做遮挡判定。
         let depth_readback = occlusion_settings.enabled
@@ -508,6 +568,7 @@ impl Renderer {
                 volumetric_fog: crate::volfog::VolFogStats::default(),
                 god_rays: crate::god_rays::GodRaysStats::default(),
                 edge: crate::edge_pass::EdgeStats::default(),
+                scatter: crate::scatter_pass::ScatterStats::default(),
                 froxel: crate::froxel::FroxelStats::default(),
                 fluid_smoke: crate::fluid_smoke::FluidSmokeStats::default(),
                 // B8-b：splat 的收集读数在 `prepare_splats` 里定型，这里原样带出
@@ -542,6 +603,24 @@ impl Renderer {
 
         // 扩展十三：后处理链在文本 / UI 之前收口。
         let postfx_settings = scene.postfx.unwrap_or_default();
+        // C-4 屏幕空间次表面散射：主通道画完、体积雾之前做屏幕空间扩散。
+        // 半径与强度从资产库材质表取最大值（attenuationDistance × scatterStrength）
+        // ——不能从 scene.materials 算：那是场景 JSON 的材质表，材质全在资产里的
+        // 场景（R1 全部）它是空的，从它算半径恒 0（实测像素零变化）。
+        let (scatter_radius, scatter_strength) = self.mesh_cache.asset_scatter_params();
+        if scatter_radius > 0.0 {
+            self.scatter_pass.render(
+                &self.queue,
+                &mut encoder,
+                self.postfx.hdr_view(),
+                scatter_radius,
+                scatter_strength,
+                // 遮挡判据：散射表面与主深度差的 NDC 阈值。
+                0.02,
+                &scene.camera,
+            );
+        }
+        self.stats.scatter = self.scatter_pass.stats();
         // B7a L4：体积雾场夹在「主通道画完」与「composite 写 surface」之间。
         let volfog_settings = scene.volumetric_fog.unwrap_or_default();
         self.volfog.render(

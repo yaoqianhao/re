@@ -31,6 +31,33 @@ impl Renderer {
         use_variants: bool,
         keep_default_material: bool,
     ) -> (u32, u32) {
+        self.draw_group_range_filtered(
+            pass,
+            groups,
+            transparent,
+            use_variants,
+            keep_default_material,
+            false,
+        )
+    }
+
+    /// [`Self::draw_group_range`] 的过滤版：`only_scatter_volume = true` 时
+    /// 只画「体积散射」材质分区（C-4：`scatter_strength > 0 && thickness > 0`）。
+    ///
+    /// 供散射 LUT pre-pass 复用整条 draw 链（顶点/实例绑定、材质分区、变体
+    /// pipeline 切换），但每个材质分区在绑管线前先按**分区自己的材质**过滤——
+    /// 与透明段归属的判定（`mesh_transmission` 逐材质）同一口径：散射写在
+    /// 资产材质上，批次里混入的非散射分区直接跳过。`false` 时行为与
+    /// [`Self::draw_group_range`] 完全一致（主链零改动）。
+    pub(crate) fn draw_group_range_filtered(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        groups: &[DrawGroup],
+        transparent: bool,
+        use_variants: bool,
+        keep_default_material: bool,
+        only_scatter_volume: bool,
+    ) -> (u32, u32) {
         use crate::shader_variants::VariantKey;
         let stride = std::mem::size_of::<InstanceRaw>() as u64;
         let mut draw_calls = 0u32;
@@ -80,6 +107,12 @@ impl Renderer {
                 let Some(material) = material else {
                     continue;
                 };
+                // C-4：散射 LUT pre-pass 只画体积散射分区。按分区材质的
+                // variant_key 位判（`SCATTER_FS` 在材质装入时由 scatter_strength>0
+                // 决定），非散射分区零 draw。
+                if only_scatter_volume && !material.variant_key.has(VariantKey::SCATTER_FS) {
+                    continue;
+                }
                 // 扩展贴图变体：按材质的 variant_key 切 pipeline。
                 // NONE → 主 pipeline（零迁移路径）；非 NONE → 预热好的变体 pipeline。
                 // group0/2/3 的 layout 与变体一致，无需重绑；只有 group1 换 bind group。

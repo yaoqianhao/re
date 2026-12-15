@@ -638,6 +638,8 @@ impl Renderer {
         // P9 造边：吃单采样深度，加法混回 HDR；缺省零命令。
         let mut edge_pass = crate::edge_pass::EdgePass::new(&device, (width, height));
         edge_pass.resize(&device, (width, height), &depth_view);
+        let scatter_pass =
+            crate::scatter_pass::ScatterPass::new_with_depth(&device, (width, height), &depth_view);
         // B7f：froxel 格 buffer 常驻
         let froxel = crate::froxel::FroxelPass::new(&device);
         // B13：NS 流体场常驻
@@ -749,6 +751,7 @@ impl Renderer {
             volfog,
             god_rays,
             edge_pass,
+            scatter_pass,
             froxel,
             fluid_smoke,
             env_cache: None,

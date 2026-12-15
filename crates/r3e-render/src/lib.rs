@@ -19,6 +19,7 @@ pub mod pbr;
 pub mod pbr_pack;
 pub mod postfx;
 pub mod renderer;
+pub mod scatter_pass;
 pub mod shader_variants;
 pub mod splat;
 pub mod splat_pass;

@@ -46,6 +46,9 @@ impl Renderer {
         // P9 造边的深度绑定组握着旧视图，必须一起重建。
         self.edge_pass
             .resize(&self.device, (width, height), &self.depth_view);
+        // C-4 散射 LUT 与深度绑定组同样握着旧视图，一起重建。
+        self.scatter_pass
+            .resize(&self.device, (width, height), &self.depth_view);
         log::debug!("窗口尺寸变化: {width}x{height}");
     }
 }

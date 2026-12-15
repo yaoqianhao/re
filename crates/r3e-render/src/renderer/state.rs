@@ -194,6 +194,9 @@ pub struct Renderer {
     pub(crate) god_rays: crate::god_rays::GodRaysPass,
     /// 造边后处理（P9）：描边 + 遮挡高亮，缺省关闭时零命令。
     pub(crate) edge_pass: crate::edge_pass::EdgePass,
+    /// C-4 屏幕空间次表面散射：散射材质 LUT pre-pass + Burley 卷积，
+    /// 无散射材质时两段全部跳过（零迁移）。
+    pub(crate) scatter_pass: crate::scatter_pass::ScatterPass,
     /// B7f froxel 注入：GPU 粒子 → 线性化 3D 密度格。常驻，关闭时零命令。
     pub(crate) froxel: crate::froxel::FroxelPass,
     /// B13 NS 流体烟雾求解：常驻，场景 `volumetric_fog.fluid` 关闭时零命令。

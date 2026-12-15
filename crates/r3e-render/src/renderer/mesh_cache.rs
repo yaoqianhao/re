@@ -341,6 +341,52 @@ impl MeshCache {
                 .any(|m| m.pbr_extras.transmission > 0.0)
         })
     }
+
+    /// 已上传网格的资产材质中是否有**体积散射**材质（C-4）。
+    ///
+    /// 体积散射 = `scatter_strength > 0` 且 `thickness > 0`：薄壁（thickness = 0）
+    /// 已由 shader 内的 BtDF/BRDF 两半球分割覆盖，不需要屏幕空间扩散 pass；
+    /// 只画体积材质可以让「无散射场景整段跳过」（零迁移判据 2）。
+    /// 与 [`Self::has_asset_transmission`] 同口径：查 provider 的材质表，
+    /// 不经过材质缓存（缓存 miss 也不影响 pass 编排决策）。
+    pub(crate) fn has_asset_scatter_volume(&self) -> bool {
+        self.meshes.keys().any(|mesh| {
+            self.provider
+                .mesh_parts(*mesh)
+                .iter()
+                .filter_map(|part| part.material)
+                .filter_map(|(a, i)| self.provider.material(a, i))
+                .any(|m| m.pbr_extras.scatter_strength > 0.0 && m.pbr_extras.thickness > 0.0)
+        })
+    }
+
+    /// 体积散射材质的卷积参数（C-4）：`(世界半径最大值, 强度最大值)`。
+    ///
+    /// 半径 = attenuationDistance × scatterStrength（参考实现同源），
+    /// 与 [`Self::has_asset_scatter_volume`] 同一判定（强度 > 0 且体积厚度 > 0）。
+    /// **必须从资产库取**而不是 `scene.materials`——后者是场景 JSON 里定义的
+    /// 材质表，R1 这类「材质全在资产里」的场景它是空的，从它算半径恒 0，
+    /// 卷积 pass 永远不会被提交（实测像素零变化）。
+    pub(crate) fn asset_scatter_params(&self) -> (f32, f32) {
+        let mut radius = 0.0f32;
+        let mut strength = 0.0f32;
+        for mesh in self.meshes.keys() {
+            for m in self
+                .provider
+                .mesh_parts(*mesh)
+                .iter()
+                .filter_map(|part| part.material)
+                .filter_map(|(a, i)| self.provider.material(a, i))
+            {
+                if m.pbr_extras.scatter_strength > 0.0 && m.pbr_extras.thickness > 0.0 {
+                    radius = radius
+                        .max(m.pbr_extras.attenuation_distance * m.pbr_extras.scatter_strength);
+                    strength = strength.max(m.pbr_extras.scatter_strength);
+                }
+            }
+        }
+        (radius, strength)
+    }
     /// 未注入资产库时的缓存：只有内置图元层。
     pub fn new() -> Self {
         Self {
