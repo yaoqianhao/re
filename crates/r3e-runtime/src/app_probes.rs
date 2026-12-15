@@ -145,6 +145,37 @@ impl EngineApp {
     /// 与已上传配置相等 → 返回；与上次失败配置相等 → 返回。解码 + 六面预滤波是
     /// 几百毫秒的一次性重活，所以唯一的性能红线就是「没变化时绝不重算」。
     pub(crate) fn sync_env_probe(&mut self) {
+        // 显式配置（含禁用）优先；未配置时才启用资产自带环境光。
+        let ibl = {
+            let scene = self.scene.borrow();
+            scene
+                .asset_ibl
+                .clone()
+                .filter(|_| scene.environment_map.is_none())
+        };
+        if let Some(ibl) = ibl {
+            if self
+                .applied_ibl
+                .as_ref()
+                .is_some_and(|last| std::sync::Arc::ptr_eq(last, &ibl))
+            {
+                return;
+            }
+            let Some(renderer) = self.renderer.as_mut() else {
+                return;
+            };
+            let source = r3e_render::EnvProbeSource::from_asset(&ibl);
+            renderer.set_env_probe(Some(&source));
+            self.applied_ibl = Some(ibl);
+            self.applied_env_map = None;
+            self.env_map_error = None;
+            return;
+        }
+        if self.applied_ibl.take().is_some() {
+            if let Some(renderer) = self.renderer.as_mut() {
+                renderer.clear_env_probe();
+            }
+        }
         let settings = self
             .scene
             .borrow()

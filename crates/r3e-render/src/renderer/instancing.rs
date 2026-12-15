@@ -53,11 +53,8 @@ impl Renderer {
             Some(probe) => probe.irradiance,
             None => self.env_sh,
         };
-        let mut sh = [[0.0_f32; 4]; r3e_core::env::SH_COEFFICIENTS];
-        for (dst, src) in sh.iter_mut().zip(sh_source.coeffs.iter()) {
-            *dst = [src.x, src.y, src.z, 0.0];
-        }
-        // 扩展二十三：探针开关 + mip 层数 + 强度 + 面边长，着色器据此决定镜面路径
+        let rotation = self.env_probe.as_ref().and_then(|p| p.inverse_rotation);
+        let sh = crate::envprobe::pack_sh(sh_source, rotation);
         let probe = self.env_probe.as_ref().map(|p| p.stats).unwrap_or_default();
         let probe_uniform = [
             if probe.active { 1.0 } else { 0.0 },
@@ -83,7 +80,7 @@ impl Renderer {
                 env.sky_horizon[0],
                 env.sky_horizon[1],
                 env.sky_horizon[2],
-                if environment.is_some() { 1.0 } else { 0.0 },
+                f32::from(u8::from(environment.is_some() || rotation.is_some())),
             ],
             env_ground: [env.ground[0], env.ground[1], env.ground[2], 0.0],
             env_sun: [

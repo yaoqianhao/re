@@ -1008,7 +1008,14 @@ fn env_radiance(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
 }
 
 /// 球谐辐照度 E(n)：投影系数 × 基函数 × Lambertian 权重，再夹 0 防二阶截断出负值。
-fn env_irradiance(n: vec3<f32>) -> vec3<f32> {
+// 前四个 SH 的空闲 w 分量携带世界到资产环境的单位四元数；全零保持原方向。
+fn ibl_local_dir(d: vec3<f32>) -> vec3<f32> {
+    let v = vec3<f32>(u_camera.env_sh[0].w, u_camera.env_sh[1].w, u_camera.env_sh[2].w);
+    let t = 2.0 * cross(v,d);
+    return d + u_camera.env_sh[3].w*t + cross(v,t);
+}
+fn env_irradiance(world_n: vec3<f32>) -> vec3<f32> {
+    let n = ibl_local_dir(world_n);
     let x = n.x;
     let y = n.y;
     let z = n.z;
@@ -1290,7 +1297,7 @@ fn probe_specular(dir: vec3<f32>, roughness: f32, world_pos: vec3<f32>) -> vec3<
     let lod = clamp(roughness, 0.0, 1.0) * (levels - 1.0);
     // 零迁移：没有局部探针时走原有单 cube 路径，逐像素与旧版一致。
     if u_camera.probe_meta.x < 0.5 {
-        let sampled = textureSampleLevel(t_env_cube, s_base_color, dir, lod);
+        let sampled = textureSampleLevel(t_env_cube, s_base_color, ibl_local_dir(dir), lod);
         return max(sampled.rgb, vec3<f32>(0.0)) * u_camera.env_probe.z;
     }
     // G4-P1：全局探针（layer 0）作为兜底，权重 1。

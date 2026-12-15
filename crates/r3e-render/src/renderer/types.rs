@@ -14,6 +14,7 @@ pub(crate) struct EnvProbeGpu {
     /// 漫反射辐照度：由基准层（最清晰那层）投影出的 9 项球谐。
     /// 上传到 `Camera::env_sh`，于是着色器的漫反射分支一行都不用改。
     pub(crate) irradiance: Sh9,
+    pub(crate) inverse_rotation: Option<[f32; 4]>,
 }
 
 /// 一个绘制批次：网格 + 实例区间 + 物件级 PBR 覆盖 + 场景共享材质（S4-A）。

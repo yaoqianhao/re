@@ -73,12 +73,68 @@ pub struct EnvProbeSource {
     prefiltered: PrefilteredEnv,
     intensity: f32,
     source: &'static str,
+    pub(crate) asset_light: Option<(r3e_core::Sh9, [f32; 4])>,
+}
+
+/// 与 shader.wgsl 的 ibl_local_dir 对应，旧环境的填充位保持全零。
+pub(crate) fn pack_sh(sh: r3e_core::Sh9, inverse: Option<[f32; 4]>) -> [[f32; 4]; 9] {
+    let mut packed = sh.coeffs.map(|v| [v.x, v.y, v.z, 0.0]);
+    if let Some(q) = inverse {
+        for (row, component) in packed.iter_mut().zip(q) {
+            row[3] = component;
+        }
+    }
+    packed
+}
+
+#[test]
+fn asset_ibl_rotation_and_intensity() {
+    use r3e_core::{envmap::AssetIbl, Quat, Sh9, Vec3};
+    let mut light = AssetIbl {
+        map: PrefilteredEnv::black(8, 2),
+        rotation: Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+        intensity: 2.0,
+        irradiance: Sh9 {
+            coeffs: [Vec3::ONE; 9],
+        },
+    };
+    let source = EnvProbeSource::from_asset(&light);
+    assert_eq!(source.intensity(), 2.0);
+    let (sh, q) = source.asset_light.unwrap();
+    let rows = pack_sh(sh, Some(q));
+    let inverse = Quat::from_array(std::array::from_fn(|i| rows[i][3]));
+    assert!((inverse * Vec3::X - Vec3::Z).length() < 1e-5);
+    assert!(rows[4..].iter().all(|r| r[3] == 0.0));
+    assert!(pack_sh(sh, None).iter().all(|r| r[3] == 0.0));
+    let expected = 2.0 * r3e_core::env::sh_basis(Vec3::Z).iter().sum::<f32>();
+    assert!((sh.irradiance(Vec3::Z).x - expected).abs() < 1e-5);
+    light.intensity = 0.0;
+    assert_eq!(
+        EnvProbeSource::from_asset(&light).asset_light.unwrap().0,
+        Sh9::default()
+    );
 }
 
 impl EnvProbeSource {
+    pub fn from_asset(light: &r3e_core::envmap::AssetIbl) -> Self {
+        let mut source = Self::new(light.map.clone(), light.intensity, "EXT_lights_image_based");
+        let mut sh = light.irradiance;
+        // shader 会做 Lambert 卷积，先抵消它。镜面强度由 env_probe.z 提供。
+        for (i, c) in sh.coeffs.iter_mut().enumerate() {
+            let weight = match i {
+                0 => 1.,
+                1..=3 => 2. / 3.,
+                _ => 0.25,
+            };
+            *c *= light.intensity / (std::f32::consts::PI * weight);
+        }
+        source.asset_light = Some((sh, light.rotation.conjugate().to_array()));
+        source
+    }
     /// 用预滤波结果 + 场景段配置构造。`settings.intensity` 已被 `sanitized` 夹紧。
     pub fn from_settings(prefiltered: PrefilteredEnv, settings: &EnvironmentMapSettings) -> Self {
         Self {
+            asset_light: None,
             prefiltered,
             intensity: if settings.intensity.is_finite() {
                 settings.intensity
@@ -92,6 +148,7 @@ impl EnvProbeSource {
     /// 直接给定强度与来源标签（测试与非场景来源用）。
     pub fn new(prefiltered: PrefilteredEnv, intensity: f32, source: &'static str) -> Self {
         Self {
+            asset_light: None,
             prefiltered,
             intensity: if intensity.is_finite() {
                 intensity

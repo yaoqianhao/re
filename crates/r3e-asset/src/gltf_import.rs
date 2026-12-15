@@ -324,6 +324,9 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     // ---- 交互 / 物理 / 形状 / float64 扩展 ----
     let mut extensions = ext_src.collect();
     extensions.splats = splats;
+    extensions.ibl = ext_src
+        .json()
+        .and_then(|doc| crate::gltf_ibl::import(doc, &buffers, base_dir));
 
     // ---- 动画 ----
     let animations = import_animations(&document, &nodes, &buffers, &path_of);

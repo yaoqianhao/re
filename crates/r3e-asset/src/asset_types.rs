@@ -507,6 +507,8 @@ pub struct AssetExtensions {
     /// 默认空是**零迁移的构造性保证**：没有任何资产带这个扩展，所以渲染侧
     /// 永远不会进入 splat 分支，其余 410 个产物的像素一个不变。
     pub splats: Vec<SplatCloud>,
+    /// 默认 glTF 场景实际引用的预滤波环境光。
+    pub ibl: Option<std::sync::Arc<r3e_core::envmap::AssetIbl>>,
     /// `KHR_xmp_json_ld`（旧名 `KHR_xmp`）的元数据包表。空 = 资产没有 XMP。
     ///
     /// 与渲染完全无关：只进 `--dump-asset` 与资产信息展示，一个像素都不影响。
@@ -523,6 +525,7 @@ impl AssetExtensions {
             && self.interaction.is_empty()
             && self.graphs.is_empty()
             && self.splats.is_empty()
+            && self.ibl.is_none()
             && self.xmp_packets.is_empty()
             && self.xmp_refs.is_empty()
             && self.float64_accessors == 0

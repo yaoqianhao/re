@@ -352,6 +352,7 @@ pub struct EngineApp {
     /// 已上传到渲染器的反射探针配置（扩展二十三）。相等就不重传：
     /// HDR 解码 + 六面预滤波是几百毫秒级的一次性开销，逐帧重算等于自杀。
     applied_env_map: Option<r3e_core::envmap::EnvironmentMapSettings>,
+    applied_ibl: Option<std::sync::Arc<envmap::AssetIbl>>,
     /// 上次**加载失败**的探针配置。用同一份配置再试只会再失败一次，
     /// 记在这里就能保证坏图只在切换时刷一条日志，而不是每帧一条。
     env_map_error: Option<r3e_core::envmap::EnvironmentMapSettings>,

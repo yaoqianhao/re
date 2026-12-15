@@ -45,6 +45,7 @@ impl Scene {
             asset_cameras: Vec::new(),
             camera_anims: Vec::new(),
             applied_asset_camera: None,
+            asset_ibl: None,
             graphs: Vec::new(),
             material_variants: std::collections::HashMap::new(),
             material_uv_overrides: std::collections::HashMap::new(),

@@ -323,6 +323,7 @@ impl EngineApp {
             step_frame_pending: false,
             capture_done: false,
             applied_env_map: None,
+            applied_ibl: None,
             env_map_error: None,
             applied_probes: Vec::new(),
             terrain_draw: TerrainDrawer::default(),

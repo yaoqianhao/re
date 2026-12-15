@@ -49,6 +49,7 @@ pub(crate) fn spawn_asset_nodes(
     show_bones: bool,
 ) -> usize {
     let mut spawned = 0usize;
+    scene.asset_ibl = None;
     // 单实例口径（§20.2 F16 判据③）：**同路径 + 同变换**被声明两次时只装配一次。
     // 同一 FBX 的**不同**变换仍是既有的多实例语义（`stem#N`），本处不动。
     let mut seen: HashSet<SpecKey> = HashSet::new();
@@ -176,6 +177,13 @@ pub(crate) fn spawn_asset_nodes(
         }
         // P1-C：资产的场景灯。没有灯的资产一行都不写，`scene.light` / `scene.lights`
         // 保持原样（零迁移）。
+        if let Some(ibl) = &entry.extensions.ibl {
+            if scene.asset_ibl.is_none() {
+                scene.asset_ibl = Some(ibl.clone());
+            } else {
+                log::warn!("忽略 `{path_str}` 的环境光：已有资产占用全局探针");
+            }
+        }
         let lit = crate::asset_lights::spawn_asset_lights(scene, entry, spec, &path_str);
         if lit > 0 {
             log::info!("资产 `{path_str}` 装配了 {lit} 盏灯");

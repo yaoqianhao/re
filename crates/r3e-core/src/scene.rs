@@ -381,6 +381,8 @@ pub struct Scene {
     /// `None` = 用户手动设过相机或从未接管——动画只写清单，不碰渲染相机。
     /// 运行期记账，不进场景文件 / state_hash。
     pub applied_asset_camera: Option<String>,
+    /// 第一份已装配的资产环境光。显式 environment_map 优先。
+    pub asset_ibl: Option<std::sync::Arc<crate::envmap::AssetIbl>>,
     /// `KHR_interactivity` 行为图实例表（B8-D2）。
     ///
     /// 每条 = 一份图运行态 + 「glTF 节点下标 → 场景节点」映射；映射只能在装配期建立

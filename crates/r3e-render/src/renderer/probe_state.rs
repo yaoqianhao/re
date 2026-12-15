@@ -79,7 +79,11 @@ impl Renderer {
             _texture: texture,
             stats: source.stats(),
             // 漫反射用最清晰那层的辐照度投影：模糊层已经被粗糙度卷积过，再积分会双重衰减
-            irradiance: prefiltered.base().project_irradiance(),
+            irradiance: source
+                .asset_light
+                .map(|v| v.0)
+                .unwrap_or_else(|| prefiltered.base().project_irradiance()),
+            inverse_rotation: source.asset_light.map(|v| v.1),
         });
     }
 

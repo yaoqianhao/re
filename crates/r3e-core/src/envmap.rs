@@ -526,10 +526,10 @@ fn sanitize_face_size(face_size: usize) -> usize {
 pub struct PrefilteredEnv {
     mips: Vec<Cubemap>,
 }
-
+#[path = "envmap_ibl.rs"]
+mod ibl;
+pub use ibl::AssetIbl;
 impl PrefilteredEnv {
-    /// G4-P2：全黑占位探针（capture 源尚未捕获时的占位）。
-    /// 各 mip 层按 face_size 逐级减半，尺寸规则与 `prefilter_specular` 一致。
     pub fn black(face_size: usize, mip_levels: u32) -> Self {
         let size = face_size
             .clamp(4, MAX_CUBE_FACE_SIZE)

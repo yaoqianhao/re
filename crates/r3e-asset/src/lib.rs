@@ -39,6 +39,7 @@ pub(crate) mod gltf_draco;
 pub(crate) mod gltf_ext_import;
 pub(crate) mod gltf_ext_json;
 pub(crate) mod gltf_f64;
+mod gltf_ibl;
 pub mod gltf_import;
 pub(crate) mod gltf_instancing;
 pub(crate) mod gltf_intensity_anim;
