@@ -1,4 +1,4 @@
-# glTF 剩余未接入与未收口项（2026-12-14）
+# glTF 剩余未接入与未收口项（2026-12-15 订正）
 
 > 本文替代 `docs/已完成/glTF接入能力清单_归档_20261214.md` 的**待办职能**。
 > 归档文档仍是「已接项的证据与判据真源」（每个扩展读了哪个通道、用了哪条公式、
@@ -11,35 +11,35 @@
 
 ## 1. 一页结论
 
-B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取路径**（`EXT_lights_image_based`，
-1 个模型）；`KHR_xmp_json_ld` / `KHR_xmp` 已于 2026-12-14 接入（元数据，渲染零影响）。
+B0–B8 走完后，样本 345 个变体里 **A 组已清零**（`EXT_lights_image_based` 于 2026-12-15
+A-1 接入，见 §2）；`KHR_xmp_json_ld` / `KHR_xmp` 已于 2026-12-14 接入（元数据，渲染零影响）。
 真正的欠账不在「扩展清单」上，而在三处**表外盲区**：
 逐贴图采样器的 `filter`、KTX2 的 GPU 直传与 mip 链、以及「样本内 0 命中、解析已通但运行时没接」
 的一组扩展（物理 / 行为图 / 拾取）。其中 `filter`、KTX2 自带 mip 链与 KTX2 压缩直传已于 2026-12-14 接入
 （B-3 / B-2 / B-1，见 §3），B-4 也已于同日按规范修正接入，B 组只剩 B-5 一个明确不做项。
+C 组的 C-4（scatter 体积扩散 pass）已于 2026-12-15 接入；D 组的关节门面 D-1b 也已于
+2026-12-14 接入（`7951cc9c`），D 组剩余只有碰撞过滤 / 触发器事件 / 复合碰撞体（D-1c）。
 
 | 组 | 条目数 | 性质 | 影响面 |
 |---|---|---|---|
-| A. 完全未接的扩展 | 1（另 1 项 2026-12-14 已接） | 读取路径不存在 | 1 模型（IBL） |
+| A. 完全未接的扩展 | 0（**A 组清零**，A-1 已接） | — | — |
 | B. 贴图 / 压缩管线 | 5（B-1 / B-2 / B-3 / B-4 已于 2026-12-14 接，剩 1 个明确不做项） | 表外盲区，改的是采样与上传 | 6 模型 KTX2、18 模型 filter、B-4 迁移面实测 5 模型 |
-| C. 材质 / 动画 / 资产细节 | 9 | 单点欠账，各有明确「为什么没做」 | 多数样本 0 用例 |
-| D. 运行时未接（样本外五项） | 0（3 项 2026-12-14 已接） | 数据已解析进 `AssetExtensions`，引擎侧没消费 | 样本 0，只能夹具验收 |
+| C. 材质 / 动画 / 资产细节 | 8（C-4 已于 2026-12-15 接，C-1 为笔误订正） | 单点欠账，各有明确「为什么没做」 | 多数样本 0 用例 |
+| D. 运行时未接（样本外五项） | 0（D-1/D-2/D-3 已接，D-1b 关节门面也已接） | 剩余只有 D-1c 三项（见 §5） | 样本 0，只能夹具验收 |
 | E. 范式边界 / 设计决定 | 4 | **不是欠账**，写下来防被当成 bug | splat 三条 + Draco 只解不编 |
 
 ---
 
-## 2. A 组：完全未接的扩展（1 项）
+## 2. A 组：完全未接的扩展（0 项，A 组清零）
 
-### A-1 `EXT_lights_image_based`（1 模型 / 1 变体）
+### A-1 `EXT_lights_image_based`（1 模型 / 1 变体）—— ✅ 已接（2026-12-15）
 
 | 项 | 内容 |
 |---|---|
-| 样本 | `EnvironmentTest/glTF-IBL` |
-| 现状 | 全仓 0 命中。资产自带的预过滤 cubemap（`specularImages`）与漫反射 irradiance 一概不读，环境光仍取引擎自己的天空 / 探针 |
-| 后果 | 该样例的光照「颜色对不上」：官方参考图的环境色来自资产，本仓来自默认天空 |
-| 下手点 | `gltf_lights.rs` 同级加 `gltf_ibl.rs`：读 `lights[].specularImages`（6 面 × mip 链）与 `irradianceCoefficients`（SH9）→ 生成 `TextureCube` + SH → 接现有 IBL 探针路径（`probe_specular` / `probe_diffuse`） |
-| 风险 | 扩展长期停在 draft 且 Khronos 不再推进；样本仅 1 个，改完没有 R1 横向验证面 |
-| 建议 | **低优先**。若做，与「IBL 探针」既有能力合并，不新开渲染分支 |
+| 落点 | `crates/r3e-asset/src/gltf_ibl.rs`（解析 `lights[].specularImages` 6 面 × mip 链 + `irradianceCoefficients` SH9）；`r3e-core::envmap_ibl`（EnvironmentConfig 承载）；`r3e-render::envprobe`（预滤波 cubemap 上传 + SH9 接 `probe_specular` / `probe_diffuse` 路径）；`r3e-runtime::app_probes` 装配 |
+| 口径 | 资产 IBL 只在场景**没有显式环境配置**时生效（显式配置优先级保留，不覆盖用户手动设置）；18 文件 +346/−12 |
+| 判据 | `crates/r3e-asset/tests/gltf_ibl.rs` + envprobe 端到端；R1 全量回归 `EnvironmentTest_glTF-IBL` 五视图按设计全变（唯一受影响样本） |
+| 未做 | 该扩展长期停在 draft 且 Khronos 不再推进；样本仅 1 个，无横向验证面 |
 
 ### A-2 `KHR_xmp_json_ld` / `KHR_xmp`（4 / 2 变体，2 / 1 模型）—— ✅ 已接（2026-12-14）
 
@@ -147,7 +147,7 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 |---|---|---|---|---|
 | C-2 | `KHR_materials_volume` × `diffuse_transmission` 厚度耦合 | 参考实现按「模型缩放三轴模长平均」算等效厚度，本仓 fs 无模型缩放这个量 | 样本无此组合 | §A-5「明确没做」 |
 | C-3 | retroreflection 与探针 / 平面反射不同源 | 回反射镜面直接采解析天空；开了 HDR 探针或平面反射的场景，正面镜面走另一条路 | 样本用解析天空，暂不影响 | §A-7 |
-| C-4 | `KHR_materials_scatter` 体积模式无扩散 pass | 只做薄壁近似 + 光学深度权重 `1-exp(-thickness/σ_t)`；无随机游走 / Kulla-Conty `ρ_ss`；散射权重用材质级 `thicknessFactor`；屏幕空间背面深度只用于折射位移 | 4 模型（`ScatteringSkull` 等）观感是近似 | §A-9 |
+| C-4 | `KHR_materials_scatter` 体积模式无扩散 pass —— ✅ **已接（2026-12-15，屏幕空间 Burley 扩散 pass）**：LUT pre-pass（SCATTER_FS 位过滤，4× MSAA 三件套，不透明+半透明段都画）+ 卷积 pass（视深换算半径、Burley 剖面加权均值−中心、alpha 门+遮挡门双防渗漏）；判据 ScatteringSkull/ScatterAnemone 双变体采样点变化 + 6 非散射模型零迁移，见 `C4_PLAN.md` | 4 模型观感提升（仍是屏幕空间近似，非逐材质 Kulla-Conty） | §A-9 |
 | C-5 | specGloss 转换上界 | `specular` 偏离 0.04 的**色相**无法用 `KHR_materials_specular` 补偿（RGB vs 单标量，转换本身有损）；`diffuseTexture` 缺 A 通道时不推断 `alphaMode` | 1 模型，两组样本图都带 A=255 | §A-6「未做」 |
 | C-6 | `COLOR_0` 的逐顶点 alpha | 顶点色只乘 albedo/alpha 数值，**不参与混合模式判定**（混合仍由材质 `alphaMode` 决定）；`texCoord > 1` warn 后按 uv1 | 10 模型，样本无第三套 UV | §A-8 |
 | C-7 | morph target 的 `CUBICSPLINE` | `MorphTrack` 只有 `step`，没有切线；同节点三通道插值方式不同时统一按线性并 warn | 样本 weights 无 cubic | §A-10「未做」 |
@@ -171,10 +171,12 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 | ~~D-2~~ | `KHR_interactivity` | ✅ **2026-12-14 已接入**，见下方「D-2 落地记录」 | — | — |
 | ~~D-3~~ | `KHR_node_hoverability` / `KHR_node_selectability` | ✅ **2026-12-14 已接入**，见下方「D-3 落地记录」 | — | — |
 
-**建议**：D 组清零。`PhysicsDesc` 承载不了的那半套语义（关节 / 碰撞过滤 / 触发器事件 /
-初速度 / 惯性张量）不是「漏做」，而是**引擎侧没有门面**：`BackendCaps::joints` 有位，
-但 `r3e-physics` 没有 `create_joint`，rapier 后端因此明确不申报。要接得先开 D-1b
-（关节 + 碰撞分组门面），不在本批范围。
+**建议**：D 组清零。~~`PhysicsDesc` 承载不了的那半套语义~~ 其中**关节门面（D-1b）已于
+2026-12-14 接入**（`7951cc9c`）：`PhysicsBackend` 契约补 `create_joint` / `joint_count` /
+`destroy_joints_of` 三方法（rapier 走 `impulse_joints` 真实现），场景 JSON `physics.joint`
+装配成真关节，脚本侧 `create_joint` / `destroy_joint` / `joint_count` 三件套，
+能力位 `joints` 如实申报 `true`（rapier 构建）。**剩余未接（D-1c 范畴）**：
+碰撞过滤 / 触发器事件 / 复合碰撞体（子节点 collider 属父刚体）。
 
 ### D-1 前置核实（2026-12-14，开工前先对规范）
 
@@ -228,9 +230,10 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 `attach_body`（最高，`bind_scene` 见句柄活着就 `reused`）。资产热重载会把节点物理恢复成
 资产声明，与 `visible` / `hoverable` 同口径。
 
-**明确不做（`PhysicsDesc` 与引擎门面都承载不了，要做得先开 D-1b/1c）**：关节、碰撞过滤、
-触发器事件（`r3e-physics` 无 `create_joint` / 无分组门面，rapier 后端因此不申报 `joints`）；
-初速度 / 角速度 / 质心 / 惯性张量（`BodyDesc` 无字段）；复合碰撞体（子节点 `collider` 属父刚体，
+**明确不做（~~`PhysicsDesc` 承载不了~~ 现状：关节已由 D-1b 承载（`PhysicsDesc::joint` +
+`JointDesc`）；**D-1c 仍未接**：碰撞过滤、触发器事件（无分组门面）；初速度 / 角速度 /
+质心 / 惯性张量（`BodyDesc` 无字段，`KHR_physics` 解析侧 `Motion` 已读 `linearVelocity` /
+`angularVelocity` / `inertiaDiagonal` 但装配层不落）；复合碰撞体（子节点 `collider` 属父刚体，
 本仓按网格装配会拆成多个独立刚体）。
 
 零迁移由构造保证：`extensions.physics.is_none()` → `MeshRoles` 两张表全空 →
@@ -303,7 +306,8 @@ B0–B8 走完后，样本 345 个变体里只剩 **1 个扩展全仓无读取�
 4. ~~**B-4 拍板**：未声明采样器要不要按规范走 `REPEAT`~~ ✅ 2026-12-14 已按规范修正接入
    （一次性迁移，实测影响面 5 模型 16 槽；见 §3 与 `B4_PLAN.md`）。
 5. **C-7 / C-8** 这类「样本 0 用例」的小口，等有真实资产需求再做。
-6. **A-1 IBL** 最后（扩展已停更，样本仅 1）。
+6. ~~**A-1 IBL**~~ ✅ 2026-12-15 已接（`ea469fa0`，显式环境配置优先级保留）。
+7. **D-1c**（碰撞过滤 / 触发器事件 / 复合碰撞体）：样本 0，只有自建夹具能验收，优先级最低。
 
 > 每一批的动作规程不变：先写判据（契约测试 + 哪批 R1 数字会变、为什么变），
 > 再改代码，再冻基线。零迁移批次必须由**构造**保证（默认空 / 缺省分支不新增），
