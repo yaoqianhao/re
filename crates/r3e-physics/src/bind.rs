@@ -31,7 +31,7 @@ use crate::{
 /// 或「声明不完整」，验证器据此报问题，运行时不报错。
 #[derive(Debug, Clone, PartialEq)]
 pub struct BindReport {
-    /// 后端名（`null` / `builtin` / `rapier`）。
+    /// 后端名（`null` / `rapier`）。
     pub backend: &'static str,
     /// 装配时物理是否开着。`false` 时其余计数全为 0——不是失败，是没有入口。
     pub enabled: bool,

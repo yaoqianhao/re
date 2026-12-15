@@ -17,7 +17,7 @@
 //! * 本模块**不再自带双线性插值**（D01 删掉了旧的私有 `patch_height`）——
 //!   两份插值迟早分叉，表现是「物理说脚下 1.0 m，导航说 1.02 m」，
 //!   角色贴地时被反复弹起，而查错要跨两个 crate 对齐浮点次序；
-//! * 两个物理后端（builtin / rapier）只做 `set_heightfield` 装、`heightfield()` 取，
+//! * 物理后端（现役 `rapier`）只做 `set_heightfield` 装、`heightfield()` 取，
 //!   装取之间不动一个比特，所以「换后端」在烘焙里**不可观测**——
 //!   [`NavProduct::product_hash`](crate::NavProduct::product_hash) 逐位相等是**构造**保证的，
 //!   不是靠两段代码算出同样结果赌来的。

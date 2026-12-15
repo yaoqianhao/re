@@ -1,6 +1,6 @@
 //! 物理后端契约：`PhysicsBackend` trait + 能力位构造 + 跨后端共用的择优规则。
 //!
-//! 后端实现（`builtin_backend` / `rapier_backend`）只实现这里的 trait，不反向依赖门面。
+//! 后端实现（`rapier_backend` / `null_backend`）只实现这里的 trait，不反向依赖门面。
 
 use super::*;
 

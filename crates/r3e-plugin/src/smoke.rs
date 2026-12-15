@@ -225,7 +225,7 @@ fn check_tools(harness: &mut Harness) -> Check {
         ));
     }
     eprintln!(
-        "[smoke] engine_info 通过（3 个后端名，compute={}）",
+        "[smoke] engine_info 通过（2 个后端名，compute={}）",
         info["plugin"]["compute"]
     );
 

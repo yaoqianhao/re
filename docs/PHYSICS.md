@@ -21,7 +21,7 @@ cargo run -- assets/scene_physics.json scripts/physics_demo.rhai
 # Rapier 演示：堆叠方块 + 碰撞事件（必须先带 feature 编译，否则 rapier 不可选）
 cargo run --features rapier -- assets/scene_rapier.json scripts/rapier_demo.rhai
 
-# 后端运行时切换演示：3s 降 builtin、6s 升回 rapier，观察堆叠行为与重绑日志
+# 后端运行时切换演示：3s 降 null 空转、6s 升回 rapier，观察堆叠行为与重绑日志
 cargo run --features rapier -- assets/scene_rapier.json scripts/backend_switch_demo.rhai
 
 # 查询层演示：射线自上而下打、球体圈选附近的刚体、球/盒扫掠（两后端结果应一致）
@@ -602,7 +602,7 @@ BodyDesc::from_node_with(node, Some(&mesh))  // 场景构建时的默认路径
 理由：端口能力将来会随角色控制器扩展（台阶探测、斜坡吸附），不该反过来拉动脚本能看到的
 模拟能力面。两套能力位各自独立演进，互不牵连。
 
-当前两个后端（builtin / rapier）都申报 `PortCaps::FULL`；空后端与未启用物理时是
+现役真后端只有 `rapier`（`builtin` 已移除），它申报 `PortCaps::FULL`；空后端与未启用物理时是
 `PortCaps::NONE`。
 
 ### 13.3 注入方式
@@ -625,33 +625,29 @@ if port.port_caps().raycast {
 - 门面版的同义方法（`Physics::cast_ray` / `overlap_capsule` / `sweep_capsule` /
   `sample_ground`）仍然保留，内部与端口走同一条路径。
 
-### 13.4 双后端测试矩阵
+### 13.4 后端契约测试矩阵（`builtin` 已移除后）
 
 | 文件 | 内容 | 口径 |
 | --- | --- | --- |
-| `tests/port_contract.rs` | 射线 + 接线（43 条） | 跑遍**当前构建可选的每个后端**（`selectable()`），只断言两后端都成立的口径 |
+| `tests/port_contract.rs` | 射线 + 接线（43 条） | 跑遍**当前构建可选的每个后端**（`selectable()`，现役只有 `rapier`） |
 | `tests/port_capsule_contract.rs` | 胶囊重叠 + 扫掠（27 条） | 同上 |
 | `tests/port_ground_contract.rs` | 地面采样（24 条） | 同上 |
 | `tests/rapier_query.rs` | 精确法线 / 旋转体 / AABB 答错的部分（23 条） | `#[cfg(feature = "rapier")]`，专钉真窄相才成立的细节 |
 | `tests/rapier_query_ground.rs` | 地面精度 / 扫掠 / 输入校验 / 确定性（34 条） | 同上 |
 
-- 契约三族**不写 `#[cfg]`**：`--no-default-features` 时 `selectable()` 只剩 builtin，
-  同一批断言照样跑，这就是「同一套契约测试双后端各跑一遍」的落地形态；
-- rapier 两族反过来把 builtin 的近似差异**明写在断言里**（斜面法线必须倾斜、旋转盒不吃
-  AABB、球面角落不许误命中），免得日后有人拿「测试都过了」当成两后端等价；
-- 共用夹具在 `tests/common/mod.rs`（`selectable()` / `physics_of()` / `world_shapes()` /
-  `world_specs()`），单个测试文件都在 lint-size 800 行以下。
+- 契约三族**不写 `#[cfg]`**：`--no-default-features` 时 `selectable()` 为空，整套测试仍照常编译通过，只是没有后端可跑——不再有近似后端顶上；
+- rapier 两族把**历史 builtin 的近似差异**明写在断言里（斜面法线必须倾斜、旋转盒不吃 AABB、球面角落不许误命中），作为「真窄相」的固定验收依据；
+- 共用夹具在 `tests/common/mod.rs`（`selectable()` / `physics_of()` / `world_shapes()` / `world_specs()`），单个测试文件都在 lint-size 800 行以下。
 
-### 13.5 已知口径差异（有测试钉住，不是缺陷）
+### 13.5 历史口径差异（`builtin` 已移除，留存对照）
 
-| 场景 | builtin | rapier |
+| 场景 | builtin（已移除，历史近似） | rapier（现役） |
 | --- | --- | --- |
 | 斜面法线 | 竖直向上（AABB 面法线） | 真实斜面法线 |
 | 旋转盒命中 | 按未旋转 AABB 判定，可能误命中 | 真实窄相，不命中 |
 | 球贴盒棱角 | 立方膨胀近似，可能提前命中 | 精确 |
 | 地面（斜坡） | 平面高度 | 曲面采样高度 |
 
-需要「精确窄相」的玩法（近身判定、擦角射击）必须显式要求 rapier；builtin 是保证
-`--no-default-features` 也能跑的可读近似实现。
+需要「精确窄相」的玩法（近身判定、擦角射击）必须显式要求 rapier；`--no-default-features` 时物理退化为 `null` 空转（物件全由脚本驱动），不再提供近似模拟。
 
 *（内容由AI生成，仅供参考）*

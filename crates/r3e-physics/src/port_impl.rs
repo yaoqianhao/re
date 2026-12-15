@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn port_caps_survives_backend_switch_between_available() {
-        // 换后端不改端口接线：三组查询在 builtin / rapier 上都接了线
+        // 换后端不改端口接线：三组查询在 rapier 上接了线
         for kind in PhysicsKind::ALL
             .iter()
             .copied()

@@ -2978,7 +2978,7 @@ pub trait PhysicsBackend {
 `BodyDesc::infer(shape, scale)` 从网格与缩放推导碰撞体：球 → 半径 `scale.x/2`，柱/胶囊 → 半高 `scale.y/2`，
 其余 → 盒 `scale/2`。脚本 `attach_body(name, kind, mass)` 走这条路，所以 `create_node` 出来的物件可直接挂刚体。
 
-### 6.3 三种后端
+### 6.3 后端一览（现役 2 个 + 1 个已移除的历史对照）
 
 | 后端 | 状态 | 行为 |
 | --- | --- | --- |

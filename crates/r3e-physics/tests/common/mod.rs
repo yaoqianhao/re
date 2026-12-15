@@ -13,7 +13,7 @@ pub use r3e_physics::port::{
 };
 pub use r3e_physics::{BodyDesc, ColliderShape, NullBackend, Physics, PhysicsConfig, PhysicsKind};
 
-/// 当前构建真正能选中的后端（`rapier` 未编译时只剩 builtin）。
+/// 当前构建真正能选中的后端（`rapier` 未编译时为空——`null` 不在查询契约里）。
 pub fn selectable() -> Vec<PhysicsKind> {
     PhysicsKind::ALL
         .iter()
