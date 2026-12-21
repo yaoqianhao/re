@@ -165,6 +165,15 @@ pub struct MeshData {
     /// 与 `vertices` 共享顶点下标空间，长度必须等于 `vertices.len()` ——
     /// 渲染层上传前会按这个数校验，不通过就当没有形状（见 [`MorphSet::validate_against`]）。
     pub morph: MorphSet,
+    /// C-5：该网格的 **`NORMAL` 属性是否真的来自资产**。
+    ///
+    /// 缺 `NORMAL` 时导入端会现算一组法线（`air::normalize::recalc_normals`），
+    /// 那是为了让三角网格看起来正常；但参考渲染器对「非三角图元 + 无法线」
+    /// 另有一条规则：**跳过全部光照，只输出 baseColor + emissive**。
+    /// 所以必须区分「资产给了法线」与「我们自己补的法线」。
+    ///
+    /// 缺省 `true`（既有构造路径都带法线），零迁移。
+    pub has_explicit_normals: bool,
 }
 
 impl MeshData {
@@ -174,6 +183,7 @@ impl MeshData {
             indices,
             primitive_mode: 4,
             morph: MorphSet::default(),
+            has_explicit_normals: true,
         }
     }
 
@@ -208,6 +218,7 @@ impl MeshData {
             indices,
             primitive_mode: 4,
             morph: MorphSet::default(),
+            has_explicit_normals: true,
         }
     }
 
@@ -241,6 +252,7 @@ impl MeshData {
             indices,
             primitive_mode: 4,
             morph: MorphSet::default(),
+            has_explicit_normals: true,
         }
     }
 
@@ -255,6 +267,15 @@ impl MeshData {
     /// 少建一个变体是白赚的。反过来「声明了但没有一处非白」也永远不会渲错。
     pub fn has_vertex_color(&self) -> bool {
         self.vertices.iter().any(|v| !v.color_is_white())
+    }
+
+    /// C-5：参考渲染器「非三角 + 无法线 → 跳过光照」那条规则的命中条件。
+    ///
+    /// 判据与 Khronos `pbr.frag` 一致：`primitive.mode < 4`（POINTS / LINES /
+    /// LINE_LOOP / LINE_STRIP）**且**该 primitive 没有 `NORMAL` 属性。
+    /// 三角网格永远不命中 —— 即便它也缺法线（那种情况两边都算法线、都走光照）。
+    pub fn needs_unlit_fallback(&self) -> bool {
+        self.primitive_mode < 4 && !self.has_explicit_normals
     }
 
     /// 从位置与 UV 现算每顶点切线并写回（扩展二十一）。
@@ -308,6 +329,20 @@ pub trait MeshProvider {
     /// 而不是把物件当空盒剔掉。资产层的实现直接读导入时已算好的 AABB，零拷贝。
     fn mesh_aabb(&self, _key: MeshRef) -> Option<Aabb> {
         None
+    }
+
+    /// 节点世界矩阵三条轴的缩放模长（`KHR_materials_volume` 的 `modelScale`）。
+    ///
+    /// 参考 `punctual.glsl::getVolumeTransmissionRay`：
+    /// `modelScale = vec3(length(M[0].xyz), length(M[1].xyz), length(M[2].xyz))`，
+    /// 体积射线 = `normalize(refract(...)) * thickness * modelScale`（逐分量），
+    /// Beer-Lambert 指数用 `length(该射线) / attenuationDistance`。
+    ///
+    /// 资产层顶点已把世界变换烘进 `positions`，但 `MeshAsset::node_local_matrix`
+    /// 保留了它，正好是这里要的 `M`。非资产提供者返回 `[1,1,1]` —— 恒等
+    /// 缩放下着色器走原路径，逐像素零迁移。
+    fn mesh_model_scale(&self, _key: MeshRef) -> [f32; 3] {
+        [1.0, 1.0, 1.0]
     }
 
     /// 网格的材质分区（按索引区间切分）。返回空表示「整网格一段、用默认材质」。

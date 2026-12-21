@@ -496,6 +496,28 @@ pub mod normalize {
         out
     }
 
+    /// `LINE_STRIP` → 线段对（`(0,1), (1,2), …`）。
+    ///
+    /// 引擎只有 `LineList` 拓扑（wgpu 的 `PrimitiveTopology::LineList`），
+    /// 原始 strip 索引在它下面会被当作「每两个索引一段」解释，变成
+    /// `(0,1), (2,3)…` 的**不连续**线段。必须显式展开成线段对才等价于 GL。
+    pub fn segments_from_strip(strip: &[u32]) -> Vec<u32> {
+        let mut out = Vec::with_capacity(strip.len().saturating_sub(1) * 2);
+        for pair in strip.windows(2) {
+            out.extend_from_slice(pair);
+        }
+        out
+    }
+
+    /// `LINE_LOOP` → 线段对，末段闭回起点（顶点数 ≤2 时不重复画同一条线）。
+    pub fn segments_from_loop(loop_idx: &[u32]) -> Vec<u32> {
+        let mut out = normalize::segments_from_strip(loop_idx);
+        if loop_idx.len() > 2 {
+            out.extend_from_slice(&[loop_idx[loop_idx.len() - 1], loop_idx[0]]);
+        }
+        out
+    }
+
     /// 蒙皮压缩：取权重最大的 `max`（≤4）个关节并重归一。
     ///
     /// 返回是否改动过该顶点。权重和为 0 的顶点视为非蒙皮，原样保留。
@@ -837,6 +859,30 @@ mod tests {
         assert_eq!(strip, vec![0, 1, 2, 2, 1, 3]);
         let fan = normalize::triangles_from_fan(&[0, 1, 2, 3]);
         assert_eq!(fan, vec![0, 1, 2, 0, 2, 3]);
+    }
+
+    /// 引擎只有 LineList 拓扑，strip 必须展开成**连续**线段对；
+    /// 原始索引透传会得到 `(0,1),(2,3)…` 这种断开的线段。
+    #[test]
+    fn line_strip_becomes_contiguous_segments() {
+        assert_eq!(
+            normalize::segments_from_strip(&[0, 1, 2, 3]),
+            vec![0, 1, 1, 2, 2, 3]
+        );
+        // 顶点数 ≤ 1 时没有任何线段，不能产出空段之外的东西。
+        assert!(normalize::segments_from_strip(&[7]).is_empty());
+        assert!(normalize::segments_from_strip(&[]).is_empty());
+    }
+
+    /// LINE_LOOP = 连续线段 + 末段闭回起点（mesh6 的真实数据 `0,1,2,3,4,5,6,1`）。
+    #[test]
+    fn line_loop_closes_back_to_first_vertex() {
+        assert_eq!(
+            normalize::segments_from_loop(&[0, 1, 2, 3]),
+            vec![0, 1, 1, 2, 2, 3, 3, 0]
+        );
+        // 两点退化：只有一条线段，闭合段与它重合，不重复画。
+        assert_eq!(normalize::segments_from_loop(&[0, 1]), vec![0, 1]);
     }
 
     #[test]

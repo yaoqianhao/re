@@ -674,6 +674,24 @@ impl MorphInstance {
         }
     }
 
+    /// 用 glTF 声明的**默认权重**构造实例（`node.weights ?? mesh.weights`）。
+    ///
+    /// 为什么不直接 `new` 再逐个 `set_weight`：`new` 的「全 0」是缺省语义，
+    /// 而参考渲染器（`renderer.js: node.getWeights(gltf)` → `u_morphWeights`）
+    /// 一开始就按声明值渲染。`MorphPrimitivesTest` 的 `weights = [0.5]` 就是
+    /// 一个实例：丢掉它渲染出的是未形变的基形（y=0 平面，正对相机时几何整片消失）。
+    ///
+    /// 入参可以短于 `target_count`（规范允许只写一部分），缺位补 0；非有限值按 0
+    /// 处理 —— 一个 NaN 权重会让整批顶点变 NaN，被光栅化悄悄整片丢掉，比补 0 更难排查。
+    pub fn with_weights(mesh_node: NodeId, target_count: usize, weights: &[f32]) -> Self {
+        let mut instance = Self::new(mesh_node, target_count);
+        let n = instance.target_count.min(MAX_MORPH_TARGETS);
+        for (i, w) in weights.iter().take(n).enumerate() {
+            instance.weights[i] = if w.is_finite() { *w } else { 0.0 };
+        }
+        instance
+    }
+
     /// 本实例**生效**的形状掩码：已按 `target_count` 裁剪（扩展四十二）。
     ///
     /// 位图现在是**兼容门面**：内部真值是槽列表（[`ShapeSlots`]），折回 `u32` 是为了

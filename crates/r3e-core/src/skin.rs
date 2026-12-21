@@ -55,6 +55,11 @@ pub struct SkinJoint {
     /// 改用静止姿态逆矩阵后同一帧偏移为 0 —— 说明该资产的 bind 姿态与节点默认姿态不一致，
     /// 以导入位姿为静止姿态才能保证「不动画时画面与 P3 一致」。
     pub bind_world: Mat4,
+    /// 资产自带的逆绑定矩阵（已转到引擎坐标/单位）。
+    ///
+    /// `Some` 时蒙皮直接用它对网格局部空间的顶点做 `B_now · IBM`（与参考渲染器
+    /// `jointMatrix = worldTransform * ibm` 一致）；`None` 时退回「静止姿态求逆」。
+    pub inverse_bind: Option<Mat4>,
 }
 
 /// 资产侧的蒙皮描述：一个变形器的一组关节。
@@ -228,6 +233,31 @@ impl SkinInstance {
         });
     }
 
+    /// 追加一条带资产逆绑定矩阵的关节绑定（glTF `inverseBindMatrices`）。
+    ///
+    /// 渲染层算 `world = X * (Σ w_i M_i p)`，而 `M_i = rel_i * inverse_bind`、
+    /// `rel_i = X⁻¹ · B_now_i`（见 [`Self::solve_from_relative`]），于是
+    /// `world = B_now_i · inverse_bind · p` —— 与参考渲染器
+    /// `jointMatrix = worldTransform * ibm`（蒙皮顶点不再乘 modelMatrix）逐式一致。
+    /// 因此 `asset_inverse_bind` 原样（资产空间）使用即可，不能再乘 `mesh_world`。
+    pub fn add_joint_with_inverse_bind(
+        &mut self,
+        node: NodeId,
+        node_index: u32,
+        path: impl Into<String>,
+        rest_world: Mat4,
+        _mesh_world: Mat4,
+        asset_inverse_bind: Mat4,
+    ) {
+        self.bindings.push(SkinBinding {
+            node,
+            node_index,
+            path: path.into(),
+            rest_world,
+            inverse_bind: asset_inverse_bind,
+        });
+    }
+
     pub fn joint_count(&self) -> usize {
         self.bindings.len()
     }
@@ -372,5 +402,33 @@ mod tests {
         let p = Vec3::new(0.0, 1.0, 0.0);
         let out = scaled.transform_point3(skin.joint_matrices[0].transform_point3(p));
         assert!((out - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5, "{out:?}");
+    }
+}
+
+#[cfg(test)]
+mod ibm_tests {
+    use super::*;
+    use glam::Vec3;
+
+    /// 带资产 IBM 的关节：`world = X · (Σ w M p)` 应等于 `B_now · IBM · p`。
+    #[test]
+    fn asset_inverse_bind_matches_reference_joint_matrix() {
+        let mut skin = SkinInstance::new("s", 1);
+        let pair = Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0));
+        let ibm = pair.inverse();
+        skin.add_joint_with_inverse_bind(2, 0, "Root/Joint", pair, Mat4::IDENTITY, ibm);
+        // 静止态：rel = B_rest，world = X · rel · ibm = 单位阵
+        skin.solve_from_relative(&[pair]);
+        let p = Vec3::new(0.2, 0.4, 0.6);
+        let out = skin.joint_matrices[0].transform_point3(p);
+        assert!((out - p).length() < 1e-5, "{out:?}");
+        // 关节平移 +1：顶点跟着 +1
+        let moved = Mat4::from_translation(Vec3::new(2.0, 2.0, 3.0));
+        skin.solve_from_relative(&[moved]);
+        let out = skin.joint_matrices[0].transform_point3(p);
+        assert!(
+            (out - (p + Vec3::new(1.0, 0.0, 0.0))).length() < 1e-5,
+            "{out:?}"
+        );
     }
 }
