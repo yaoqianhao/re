@@ -81,7 +81,10 @@ fn bytes<'a>(
             return crate::gltf_data_uri::decode_data_uri(uri).map(Cow::Owned);
         }
         let root = dir.canonicalize().ok()?;
-        let path = root.join(uri).canonicalize().ok()?;
+        let path = root
+            .join(crate::gltf_data_uri::percent_decode_uri(uri))
+            .canonicalize()
+            .ok()?;
         if !path.starts_with(root) {
             return None;
         }

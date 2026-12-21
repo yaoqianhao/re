@@ -581,6 +581,7 @@ pub(super) fn extract_mesh(
             colors: Vec::new(),
             indices,
             primitive_mode: 4,
+            has_explicit_normals: true,
             instance_trs: Vec::new(),
             material_parts,
             aabb_min: [aabb_min.x, aabb_min.y, aabb_min.z],
@@ -592,6 +593,7 @@ pub(super) fn extract_mesh(
             // FBX 的 blend shape 暂不导入（扩展三十六只打通 glTF 形状）：
             // 空集即「没有形变」，渲染与脚本侧行为与扩展三十五一致。
             morph: MorphSet::default(),
+            morph_weights: Vec::new(),
             node_local_matrix: world.to_cols_array_2d(),
             source_path: source_path.to_string(),
             source_vertex_count: mesh.num_vertices,
@@ -656,6 +658,7 @@ pub(super) fn extract_skinning(
             node_index,
             path: node_path_of(bone_id, parent_of, name_of),
             bind_world: mat4_from(&cluster.bind_to_world),
+            inverse_bind: None,
         });
     }
 

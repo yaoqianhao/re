@@ -38,7 +38,21 @@ pub(crate) fn apply_phase_b_extras(material: &gltf::Material<'_>, e: &mut PbrExt
             e.anisotropy_rotation = v;
         }
     }
-    if let Some(sp) = material.extension_value("KHR_materials_specular") {
+    // KHR_materials_specular：gltf crate 启用了 `KHR_materials_specular` feature，
+    // 该扩展走 **typed 解析**（`extensions.specular`），不会进 `others` 表 ——
+    // `extension_value()` 对它永远返回 None。必须优先走 `material.specular()`，
+    // JSON 直读只作无校验回退路径的兜底。
+    if let Some(sp) = material.specular() {
+        let f = sp.specular_factor();
+        if f.is_finite() {
+            e.specular_factor = f.clamp(0.0, 1.0);
+        }
+        let col = sp.specular_color_factor();
+        // 规范允许分量 > 1（SpecularSilkPouf 是 [10, 0.6, 0]）：因子本身不封顶，
+        // 着色器按参考 `min(iorF0 * specularColorFactor, 1.0)` 再钳到 1。
+        let c = |v: f32| if v.is_finite() { v.max(0.0) } else { 1.0 };
+        e.specular_color = [c(col[0]), c(col[1]), c(col[2])];
+    } else if let Some(sp) = material.extension_value("KHR_materials_specular") {
         if let Some(v) = num(Some(sp), "specularFactor") {
             e.specular_factor = v.clamp(0.0, 1.0);
         }
@@ -49,11 +63,8 @@ pub(crate) fn apply_phase_b_extras(material: &gltf::Material<'_>, e: &mut PbrExt
                 .map(|x| x as f32)
                 .collect();
             if arr.len() == 3 {
-                e.specular_color = [
-                    arr[0].clamp(0., 1.),
-                    arr[1].clamp(0., 1.),
-                    arr[2].clamp(0., 1.),
-                ];
+                let c = |v: f32| if v.is_finite() { v.max(0.0) } else { 1.0 };
+                e.specular_color = [c(arr[0]), c(arr[1]), c(arr[2])];
             }
         }
     }

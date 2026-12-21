@@ -21,7 +21,7 @@ use r3e_core::mesh::{MaterialData, MeshData, MeshPartData, TextureImage, Vertex}
 use r3e_core::morph::MorphSet;
 use r3e_core::skin::{SkinData, SkinJoint};
 use r3e_core::texture_slot::{classify_slot, TextureSlot};
-use r3e_core::{Mat4, MeshRef, Vec3, Vec4};
+use r3e_core::{Mat4, MeshRef, Quat, Vec3, Vec4};
 // 对外重新导出 `AssetId`：插件生成的加载器只依赖 `r3e-asset` 一个 crate，
 // 不应该为了一个 id 类型再去 `use r3e_core`。纯新增导出，不改变既有 API。
 pub use r3e_core::AssetId;
@@ -640,6 +640,28 @@ pub fn render_dump(entry: &AssetEntry) -> String {
                 m.textures.len()
             );
         }
+    }
+
+    if let Some((smin, smax)) = entry.static_skinned_aabb() {
+        let _ = writeln!(
+            out,
+            "\n静态蒙皮包围盒（含 IBM 与节点静止世界变换，未动画）:"
+        );
+        let _ = writeln!(
+            out,
+            "   蒙皮 AABB min: ({:.4}, {:.4}, {:.4})",
+            smin[0], smin[1], smin[2]
+        );
+        let _ = writeln!(
+            out,
+            "   蒙皮 AABB max: ({:.4}, {:.4}, {:.4})  尺寸: ({:.4}, {:.4}, {:.4})",
+            smax[0],
+            smax[1],
+            smax[2],
+            smax[0] - smin[0],
+            smax[1] - smin[1],
+            smax[2] - smin[2]
+        );
     }
 
     if !entry.skins.is_empty() {

@@ -186,6 +186,9 @@ pub struct MeshAsset {
     pub indices: Vec<u32>,
     /// glTF primitive mode（见 MeshData::primitive_mode）；非 glTF 来源恒为 4。
     pub primitive_mode: u8,
+    /// C-5：`NORMAL` 是否真的来自资产（见 `MeshData::has_explicit_normals`）。
+    /// 缺省 `true`；只有 glTF 导入端在「primitive 没声明 NORMAL」时才置 `false`。
+    pub has_explicit_normals: bool,
     /// EXT_mesh_gpu_instancing 的实例 TRS（位置 / 旋转四元数 / 缩放）。
     /// 空 = 单实例（原有行为）；非空 = 每个元素生成一个物件。
     pub instance_trs: Vec<([f32; 3], [f32; 4], [f32; 3])>,
@@ -207,6 +210,15 @@ pub struct MeshAsset {
     /// 所以这里存的是「相对已变换基」的差值，消费方不需要再做换轴。
     /// FBX 与 AIR 两条路径暂不产出（`MorphSet::is_empty()`），补齐后此处无需改签名。
     pub morph: MorphSet,
+    /// 形变权的**默认值**（glTF `node.weights ?? mesh.weights`）。
+    ///
+    /// 为什么必须带出来：规范规定「节点没写 `weights` 时用 `mesh.weights`」，
+    /// 而 `MorphPrimitivesTest` 这类资产把 `weights = [0.5]` 写在 mesh 上。
+    /// 丢掉它意味着默认渲染的是**未形变的基形**（该资产的基形是 y=0 的平面，
+    /// 相机恰好也在同一平面，几何在画面里等于消失），参考渲染器则按 0.5 抬起顶点。
+    /// 缺省为空 = 全 0 权重（既有行为逐字节不变）。长度可小于 `morph.len()`，
+    /// 消费方按 `target_count` 截断、缺位补 0。
+    pub morph_weights: Vec<f32>,
     /// 源文件侧的原始统计，便于和导入后的 AIR 交叉验证（与格式无关）。
     pub source_vertex_count: usize,
     pub source_face_count: usize,
@@ -277,6 +289,7 @@ impl MeshAsset {
             )
         };
         mesh.primitive_mode = self.primitive_mode;
+        mesh.has_explicit_normals = self.has_explicit_normals;
         mesh.recompute_tangents();
         // B3：顶点色与第二套 UV 直接盖到顶点上。两条 `from_arrays*` 出口不认这两项
         // （它们的签名与所有调用方都保持原样），所以在这里补写 —— 只有真正带
@@ -628,4 +641,112 @@ impl AssetEntry {
             self.skins.iter().map(|s| s.joint_count()).sum(),
         )
     }
+
+    /// 静止姿态下（未动画）**蒙皮后**的全部顶点并集 AABB `[min, max]`。
+    ///
+    /// 为什么需要它：`MeshAsset::aabb_min/max` 是网格局部几何（烘焙前/不含关节变换），
+    /// 蒙皮资产在绑定姿态下顶点落在 `B_rest · IBM · v`（glTF 规范：蒙皮顶点位于骨架
+    /// 空间），可能和局部 AABB 相差一个数量级（RecursiveSkeletons 局部 `[-5..5]` 而蒙皮
+    /// 后 `[-30..30]×[0..125]`；ScatterAnemone 因 Z-up 烘焙而整体上移）。预览取景若沿用
+    /// 局部 AABB 会被放大裁切，所以取景用这个并集。
+    ///
+    /// 计算口径与运行时一致：网格顶点 `v`（`MeshAsset::positions`，已应用
+    /// `geometry_to_world`）→ `Σ w_i · (W_rest(joints_i) · IBM_i) · v`；没有 IBM 时退回
+    /// `W_rest(joints_i) · W_rest(joints_i)⁻¹ · v = v`（引擎旧「静止姿态求逆」口径）。
+    /// 权重之和为 0 的顶点按原样 `v` 计入。`nodes` 为空（无节点树）时返回 `None`。
+    pub fn static_skinned_aabb(&self) -> Option<([f32; 3], [f32; 3])> {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        let mut any = false;
+        let mut include = |p: [f32; 3]| {
+            for i in 0..3 {
+                min[i] = min[i].min(p[i]);
+                max[i] = max[i].max(p[i]);
+            }
+            any = true;
+        };
+        // 节点静止世界矩阵：沿父链乘局部 TRS（与运行时 `Node::world` 一致，无根平移）。
+        let node_world: Vec<Mat4> = (0..self.nodes.len())
+            .map(|k| {
+                let mut m = node_local_trs(&self.nodes[k]);
+                let mut parent = self.nodes[k].parent;
+                let mut depth = 0;
+                while let Some(p) = parent {
+                    if p as usize >= self.nodes.len() || depth > 256 {
+                        break;
+                    }
+                    m = node_local_trs(&self.nodes[p as usize]) * m;
+                    parent = self.nodes[p as usize].parent;
+                    depth += 1;
+                }
+                m
+            })
+            .collect();
+        for mesh in &self.meshes {
+            if !mesh.is_skinned() {
+                continue;
+            }
+            let skin = mesh.skin.and_then(|i| self.skins.get(i as usize));
+            let Some(skin) = skin else {
+                for p in &mesh.positions {
+                    include(*p);
+                }
+                continue;
+            };
+            // 每个关节槽位的蒙皮矩阵 M_i = W_rest(joint_i) · IBM_i。
+            let mats: Vec<Mat4> = skin
+                .joints
+                .iter()
+                .map(|j| {
+                    let w = node_world
+                        .get(j.node_index as usize)
+                        .copied()
+                        .unwrap_or(Mat4::IDENTITY);
+                    match j.inverse_bind {
+                        Some(ibm) => w * ibm,
+                        None => Mat4::IDENTITY,
+                    }
+                })
+                .collect();
+            for (vi, v) in mesh.positions.iter().enumerate() {
+                let p = Vec3::from_array(*v);
+                let weights = mesh.weights.get(vi).copied().unwrap_or([0.0; 4]);
+                let joints = mesh.joints.get(vi).copied().unwrap_or([0; 4]);
+                let mut acc = Vec3::ZERO;
+                let mut wsum = 0.0_f32;
+                for k in 0..4 {
+                    let w = weights[k];
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    let ji = joints[k] as usize;
+                    if let Some(m) = mats.get(ji) {
+                        acc += m.transform_point3(p) * w;
+                        wsum += w;
+                    }
+                }
+                let out = if wsum > 0.0 {
+                    (acc / wsum).to_array()
+                } else {
+                    *v
+                };
+                include(out);
+            }
+        }
+        any.then_some((min, max))
+    }
+}
+
+fn node_local_trs(n: &NodeAsset) -> Mat4 {
+    let q = Quat::from_array(n.rotation);
+    let q = if q.length_squared() > 1e-12 {
+        q.normalize()
+    } else {
+        Quat::IDENTITY
+    };
+    Mat4::from_scale_rotation_translation(
+        Vec3::from_array(n.scale),
+        q,
+        Vec3::from_array(n.position),
+    )
 }

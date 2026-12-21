@@ -799,6 +799,7 @@ fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
             colors: Vec::new(),
             indices: mesh.indices.clone(),
             primitive_mode: 4,
+            has_explicit_normals: true,
             instance_trs: Vec::new(),
             material_parts: mesh
                 .material_parts
@@ -841,6 +842,9 @@ fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
                     )
                 })
                 .unwrap_or_default(),
+            // AIR 的形变默认权重：`morph_sets` 里没有这一项定义（AIR v1/v2 只存形状增量），
+            // 因此留空 = 全 0（与 glTF 侧缺省 `weights` 同口径）。
+            morph_weights: Vec::new(),
             source_vertex_count: mesh.source_vertex_count as usize,
             source_face_count: mesh.source_face_count as usize,
             source_triangle_count: mesh.source_triangle_count as usize,
@@ -912,6 +916,7 @@ fn convert_skins(doc: &AirDoc, nodes: &[NodeAsset]) -> Vec<SkinData> {
                     .map(|node| node.path.clone())
                     .unwrap_or_else(|| format!("node{node_index}")),
                 bind_world,
+                inverse_bind: None,
             });
         }
         out.push(SkinData {

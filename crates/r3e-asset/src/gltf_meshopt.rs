@@ -60,7 +60,7 @@ pub(crate) fn expand(path: &Path) -> Result<Option<Expanded>, String> {
             } else if uri.is_empty() {
                 Vec::new() // fallback 占位缓冲：内容由解压填充
             } else {
-                std::fs::read(base_dir.join(uri)).unwrap_or_default()
+                std::fs::read(crate::gltf_data_uri::resolve_uri(base_dir, uri)).unwrap_or_default()
             };
             buffers.push(bytes);
         }

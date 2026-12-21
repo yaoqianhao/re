@@ -656,7 +656,8 @@ fn decode_image(
                 log::warn!("glTF: base64 data URI 贴图不支持，已跳过");
                 return None;
             }
-            let file = base_dir.join(uri);
+            // uri 是 URI 引用（`glTF%20Logo%20With%20Spaces.png`），先解百分号转义
+            let file = crate::gltf_data_uri::resolve_uri(base_dir, uri);
             match std::fs::read(&file) {
                 Ok(bytes) => bytes,
                 Err(e) => {

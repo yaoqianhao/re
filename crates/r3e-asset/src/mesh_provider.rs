@@ -29,6 +29,35 @@ impl r3e_core::mesh::MeshProvider for AssetLibrary {
         ))
     }
 
+    /// `KHR_materials_volume` 的 `modelScale`：节点世界矩阵三列的长度。
+    ///
+    /// `node_local_matrix` 是 `to_engine_matrix() * world`（轴置换矩阵，列范数不变），
+    /// 与参考渲染器 `u_ModelMatrix` 的缩放范数逐位一致 —— 例如
+    /// `USDShaderBallForGltf` 的节点 `matrix` 带 0.01 缩放时这里返回 `[0.01;3]`。
+    /// 顶点已在导入时烘过 `world`，所以这个量只能从元数据取，不能从 GPU 实例矩阵取。
+    fn mesh_model_scale(&self, key: MeshRef) -> [f32; 3] {
+        let MeshRef::Asset { asset, mesh } = key else {
+            return [1.0, 1.0, 1.0];
+        };
+        let Some(mesh_asset) = self.entries.get(&asset).and_then(|e| e.mesh(mesh)) else {
+            return [1.0, 1.0, 1.0];
+        };
+        let m = mesh_asset.node_local_matrix;
+        let axis = |x: f32, y: f32, z: f32| {
+            let len = (x * x + y * y + z * z).sqrt();
+            if len.is_finite() && len > 0.0 {
+                len
+            } else {
+                1.0
+            }
+        };
+        [
+            axis(m[0][0], m[0][1], m[0][2]),
+            axis(m[1][0], m[1][1], m[1][2]),
+            axis(m[2][0], m[2][1], m[2][2]),
+        ]
+    }
+
     fn mesh_parts(&self, key: MeshRef) -> Vec<MeshPartData> {
         let MeshRef::Asset { asset, mesh } = key else {
             return Vec::new();

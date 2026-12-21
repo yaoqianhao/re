@@ -132,3 +132,105 @@ mod tests {
         let _ = bytes;
     }
 }
+
+// ---------------------------------------------------------------------------
+// URI 百分号解码
+// ---------------------------------------------------------------------------
+
+/// 把 glTF `uri` 里的百分号转义还原成文件名（`%20` → 空格，`%C3%A9` → `é`）。
+///
+/// 为什么必须做：glTF 规范允许 `uri` 是 **URI 引用**，空格等保留字符要写成
+/// `%XX`。`Box With Spaces` 这类资产把贴图写成 `glTF%20Logo%20With%20Spaces.png`，
+/// 直接 `base_dir.join(uri)` 会得到带字面 `%20` 的路径 —— 文件明明在磁盘上却
+/// 「读不到外部贴图」，画面退化成纯 baseColorFactor（白盒），而且日志只报
+/// 一条 warn，很容易被当成「这个模型本来就没有贴图」。
+///
+/// 只解 `%XX` 两个十六进制位；其余原样保留（含非法转义与裸 `%`），
+/// 因为文件名里出现 `%` 完全合法，不能猜。`+` 按 URI 路径语义**不解成空格**
+/// （glTF 用的是路径而非 query string）。
+pub(crate) fn percent_decode_uri(uri: &str) -> String {
+    if !uri.contains('%') {
+        return uri.to_string();
+    }
+    let bytes = uri.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(hi), Some(lo)) = (hi, lo) {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    // 合法 UTF-8 用 from_utf8；被解出非法字节序列时退回替换字符，
+    // 好过 panic —— 一个坏文件名不该让整份资产导入失败。
+    String::from_utf8(out)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+}
+
+/// 把 `uri` 解成相对路径后拼到 `base_dir` 上。
+///
+/// 导入器读外部缓冲/贴图/IBL 都走这里，避免四处各写一遍 `join(uri)`。
+pub(crate) fn resolve_uri(base_dir: &std::path::Path, uri: &str) -> std::path::PathBuf {
+    base_dir.join(percent_decode_uri(uri))
+}
+
+#[cfg(test)]
+mod uri_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn percent_escapes_become_real_characters() {
+        assert_eq!(
+            percent_decode_uri("glTF%20Logo%20With%20Spaces.png"),
+            "glTF Logo With Spaces.png"
+        );
+        assert_eq!(percent_decode_uri("Normal%20Map.png"), "Normal Map.png");
+        assert_eq!(
+            percent_decode_uri("no%2Fslash-left.json"),
+            "no/slash-left.json"
+        );
+        // 非 ASCII：%C3%A9 是 UTF-8 的 é
+        assert_eq!(percent_decode_uri("caf%C3%A9.png"), "café.png");
+    }
+
+    #[test]
+    fn plain_uris_are_untouched() {
+        assert_eq!(
+            percent_decode_uri("textures/albedo.png"),
+            "textures/albedo.png"
+        );
+        assert_eq!(
+            percent_decode_uri("a+b.png"),
+            "a+b.png",
+            "路径里的 + 不是空格"
+        );
+    }
+
+    #[test]
+    fn malformed_escapes_survive_verbatim() {
+        // 裸 % 与半截转义都原样保留：文件名里出现 % 是合法的，不能猜。
+        assert_eq!(percent_decode_uri("100%.png"), "100%.png");
+        assert_eq!(percent_decode_uri("bad%zz.png"), "bad%zz.png");
+        assert_eq!(percent_decode_uri("tail%4"), "tail%4");
+    }
+
+    #[test]
+    fn resolve_joins_decoded_name_under_base() {
+        let p = resolve_uri(
+            Path::new("/models/Box With Spaces/glTF"),
+            "glTF%20Logo%20With%20Spaces.png",
+        );
+        assert_eq!(
+            p,
+            Path::new("/models/Box With Spaces/glTF/glTF Logo With Spaces.png")
+        );
+    }
+}

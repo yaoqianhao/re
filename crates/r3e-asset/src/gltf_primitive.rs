@@ -17,19 +17,20 @@ pub(crate) fn mode_byte(mode: gltf::mesh::Mode) -> u8 {
 }
 
 /// 按 mode 把原始索引流转成渲染用的索引流。
-/// 三角形条/扇展开为三角列表；LINE_LOOP 补首尾闭合；其余原样。
+///
+/// 引擎侧拓扑固定为 `TriangleList`（三角管线）与 `LineList`（线管线）两种，
+/// 所以所有「隐式复用下一个索引」的 GL 模式都要在这里展开：
+/// - `TRIANGLE_STRIP` / `TRIANGLE_FAN` → 三角列表；
+/// - `LINE_STRIP` → 线段对 `(0,1),(1,2)…`；
+/// - `LINE_LOOP` → 线段对 + 末段闭回起点；
+/// - `POINTS` / `LINES` / `TRIANGLES` 不变（本就与固定拓扑一一对应）。
 pub(crate) fn indices_for_mode(mode: gltf::mesh::Mode, indices: Vec<u32>) -> Vec<u32> {
     match mode {
         gltf::mesh::Mode::Triangles => indices,
         gltf::mesh::Mode::TriangleStrip => r3e_core::air::normalize::triangles_from_strip(&indices),
         gltf::mesh::Mode::TriangleFan => r3e_core::air::normalize::triangles_from_fan(&indices),
-        gltf::mesh::Mode::LineLoop => {
-            let mut looped = indices;
-            if let Some(first) = looped.first().copied() {
-                looped.push(first);
-            }
-            looped
-        }
+        gltf::mesh::Mode::LineStrip => r3e_core::air::normalize::segments_from_strip(&indices),
+        gltf::mesh::Mode::LineLoop => r3e_core::air::normalize::segments_from_loop(&indices),
         _ => indices,
     }
 }

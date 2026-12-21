@@ -207,7 +207,8 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
                 crate::gltf_data_uri::decode_buffer_uri(uri)
             }
             gltf::buffer::Source::Uri(uri) => {
-                let file = base_dir.join(uri);
+                // uri 是 URI 引用：`%20` 之类必须还原成真实文件名
+                let file = crate::gltf_data_uri::resolve_uri(base_dir, uri);
                 match std::fs::read(&file) {
                     Ok(bytes) => bytes,
                     Err(e) => {
@@ -252,7 +253,29 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let (materials, textures) = import_materials(&document, &buffers, base_dir);
 
     // ---- 骨骼表 ----
-    let skins = import_skins(&document, &worlds, &path_of);
+    // 轴约定（Z_UP）的蒙皮网格顶点在 `import_mesh` 里被烘了 `world`（见其
+    // `is_axis_convention(world)` 分支），而参考渲染器的蒙皮顶点处于原始骨架空间
+    // （`world = B_now · IBM · v`）。引擎渲染是 `world = B_now · inverse_bind · p`，
+    // 这里 `p = Q · v`，故需 `inverse_bind = IBM · Q⁻¹` 把多烘的轴约定除回去。
+    let mut skin_axis_correction: HashMap<u32, Mat4> = HashMap::new();
+    for node in document.nodes() {
+        let (Some(_mesh), Some(skin)) = (node.mesh(), node.skin()) else {
+            continue;
+        };
+        let world = worlds[node.index()];
+        if crate::gltf_axes::is_axis_convention(world) {
+            skin_axis_correction
+                .entry(skin.index() as u32)
+                .or_insert_with(|| world.inverse());
+        }
+    }
+    let skins = import_skins(
+        &document,
+        &worlds,
+        &path_of,
+        &buffers,
+        &skin_axis_correction,
+    );
 
     // ---- 网格 ----
     // 材质变体（KHR_materials_variants）：gltf-json 没有类型，从原始 JSON 读。
@@ -277,6 +300,8 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
             &buffers,
             f64_table,
             &variants,
+            // 规范：节点没写 `weights` 时退回 `mesh.weights`
+            node.weights().or_else(|| mesh.weights()),
         )?;
         asset.instance_trs = instance_trs;
         node_mesh.insert(node.index() as u32, meshes.len() as u32);
@@ -467,20 +492,44 @@ fn import_skins(
     document: &gltf::Document,
     worlds: &[Mat4],
     path_of: &HashMap<u32, String>,
+    buffers: &[Vec<u8>],
+    axis_correction: &HashMap<u32, Mat4>,
 ) -> Vec<SkinData> {
     let mut skins: Vec<SkinData> = Vec::new();
     for skin in document.skins() {
+        // 资产自带的 inverseBindMatrices（glTF 列主序 → 引擎矩阵）。
+        // 绝大多数模型的 IBM 与「静止姿态求逆」等价，但 ScatterAnemone 这类的
+        // IBM 嵌了独立的绑定姿态（与节点默认 TRS 不等价），忽略它会得到错误形态。
+        // 轴约定蒙皮网格的顶点多烘了 `world`，乘 `Q⁻¹` 抵消（见调用处注释）。
+        let correction = axis_correction.get(&(skin.index() as u32)).copied();
+        let ibms: Option<Vec<Mat4>> = skin
+            .reader(|buffer| buffers.get(buffer.index()).map(|b| b.as_slice()))
+            .read_inverse_bind_matrices()
+            .map(|iter| {
+                iter.map(|m| {
+                    let ibm = to_engine_matrix() * Mat4::from_cols_array_2d(&m);
+                    match correction {
+                        Some(q) => ibm * q,
+                        None => ibm,
+                    }
+                })
+                .collect()
+            });
         let joints: Vec<SkinJoint> = skin
             .joints()
-            .map(|node| SkinJoint {
+            .enumerate()
+            .map(|(slot, node)| SkinJoint {
                 node_index: node.index() as u32,
                 path: path_of
                     .get(&(node.index() as u32))
                     .cloned()
                     .unwrap_or_else(|| format!("node{}", node.index())),
-                // 静止姿态世界矩阵（glTF→引擎同向）——引擎侧只用它与当前姿态求逆，
-                // glTF 的 inverseBindMatrices 实测与「静姿态求逆」等价，故忽略。
+                // 静止姿态世界矩阵（glTF→引擎同向）——元数据保留。
                 bind_world: to_engine_matrix() * worlds[node.index()],
+                inverse_bind: ibms
+                    .as_ref()
+                    .and_then(|v| v.get(slot).copied())
+                    .filter(|m| m.is_finite()),
             })
             .collect();
         skins.push(SkinData {
@@ -507,6 +556,7 @@ fn import_mesh<'a>(
     buffers: &'a [Vec<u8>],
     f64: &crate::gltf_f64::Float64Accessors,
     variants: &crate::gltf_variants::Variants,
+    node_weights: Option<&'a [f32]>,
 ) -> Result<MeshAsset, AssetError> {
     let mut data = MeshData::default();
     let mut mesh_mode: Option<u8> = None;
@@ -679,6 +729,25 @@ fn import_mesh<'a>(
         data.morph = morph;
     }
 
+    // 形变权默认值（glTF `node.weights ?? mesh.weights`）：参考渲染器
+    // `renderer.js` 用 `node.getWeights(gltf)` 取值并直接写进 `u_morphWeights`，
+    // 所以「默认权重为 0」在参考里并不成立。`MorphPrimitivesTest` 的基形是
+    // y=0 的平面、权重写的是 `[0.5]`，丢掉它几何会整片消失。
+    // 长度不足按 0 补齐、超出按形状数截断（规范允许只写一部分）。
+    let morph_weights: Vec<f32> = match node_weights {
+        Some(w) if !data.morph.is_empty() => {
+            let n = data.morph.len();
+            let mut out = vec![0.0f32; n];
+            for (i, v) in w.iter().take(n).enumerate() {
+                if v.is_finite() {
+                    out[i] = *v;
+                }
+            }
+            out
+        }
+        _ => Vec::new(),
+    };
+
     // 蒙皮网格的顶点按 glTF 规范处于「骨架空间」，忽略节点自身的变换；
     // 静态网格则把世界变换烘进顶点（与 FBX 导入一致：`positions` 即世界空间）。
     // 轴约定矩阵必须同样烘进蒙皮顶点，否则与骨骼 bind 空间错位。
@@ -691,6 +760,11 @@ fn import_mesh<'a>(
         );
     }
     normalize::to_engine_axes(&mut data, Axes::GLTF);
+    // C-5：记下法线是否真的来自资产。参考渲染器对「非三角图元 + 无法线」
+    // 跳过光照只吐 baseColor（`pbr.frag` 的 NOT_TRIANGLE && !HAS_NORMAL_VEC3）。
+    // 这里必须在 `recalc_normals` **之前**落值 —— 那一步会补出法线，
+    // 补完之后就再也分不出「资产给的」与「我们补的」。
+    data.has_explicit_normals = !missing_normals;
     if missing_normals {
         normalize::recalc_normals(&mut data);
     }
@@ -755,6 +829,7 @@ fn import_mesh<'a>(
         colors: colors_out,
         indices: data.indices.clone(),
         primitive_mode: data.primitive_mode,
+        has_explicit_normals: data.has_explicit_normals,
         instance_trs: Vec::new(),
         material_parts: parts,
         aabb_min: min,
@@ -765,6 +840,7 @@ fn import_mesh<'a>(
         weights: weights_out,
         skin: if skinned { skin } else { None },
         morph: data.morph.clone(),
+        morph_weights,
         source_vertex_count: data.vertices.len(),
         source_face_count: data.indices.len() / 3,
         source_triangle_count: data.indices.len() / 3,

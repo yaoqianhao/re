@@ -260,6 +260,7 @@ mod tests {
             colors: Vec::new(),
             indices,
             primitive_mode: 4,
+            has_explicit_normals: true,
             instance_trs: Vec::new(),
             material_parts: vec![crate::MaterialPart {
                 material_index: None,
@@ -276,6 +277,7 @@ mod tests {
             weights: vec![[0.0; 4]; 3],
             skin: None,
             morph: r3e_core::morph::MorphSet::default(),
+            morph_weights: Vec::new(),
             source_vertex_count: 3,
             source_face_count: 1,
             source_triangle_count: 1,
