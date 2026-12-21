@@ -76,6 +76,12 @@
     },
     {
       "path": "crates/r3e-runtime/src/asset_scene.rs",
+      "needle": "pub(crate) fn attach_morph_bindings_defaults(",
+      "count": 1,
+      "note": "形变绑定（形状数 + 默认权重一起给，生产路径的唯一入口）：与 attach_morph_bindings 同一条 write 路径"
+    },
+    {
+      "path": "crates/r3e-runtime/src/asset_scene.rs",
       "needle": "pub(crate) fn bind_asset_skins(",
       "count": 1,
       "note": "蒙皮绑定：写骨骼/蒙皮实例（P4 保留的受控出口，P5 从 app.rs 抽出成独立模块）"
