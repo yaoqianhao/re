@@ -16,12 +16,25 @@ type GroupKey = (
     Option<crate::pbr::SceneMaterialKey>,
 );
 
-/// 分桶键：批次键三元组 + 是否半透明段；平铺写法让两侧键构造一致（见 GroupKey）。
+/// 实例所属的绘制段。顺序即摊平顺序，必须与 `InstancePlan` 的三个起点一致。
+///
+/// 三段的来历见 `InstancePlan` 的文档：`Blend` 是「普通混合、要在 snapshot
+/// 之前合成」的 `alphaMode = BLEND` 批次，`Transmission` 是「在 snapshot
+/// 之后画、采样 snapshot」的透射批次。旧实现只有 Opaque / Transmission，
+/// BLEND 被错放进后者。
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Segment {
+    Opaque,
+    Blend,
+    Transmission,
+}
+
+/// 分桶键：批次键三元组 + 所属绘制段；平铺写法让两侧键构造一致（见 GroupKey）。
 type BucketKey = (
     MeshRef,
     Option<SurfaceKey>,
     Option<crate::pbr::SceneMaterialKey>,
-    bool,
+    Segment,
 );
 
 impl Renderer {
@@ -53,7 +66,7 @@ impl Renderer {
             Some(probe) => probe.irradiance,
             None => self.env_sh,
         };
-        let rotation = self.env_probe.as_ref().and_then(|p| p.inverse_rotation);
+        let rotation = self.env_probe.as_ref().and_then(|p| p.env_rotation);
         let sh = crate::envprobe::pack_sh(sh_source, rotation);
         let probe = self.env_probe.as_ref().map(|p| p.stats).unwrap_or_default();
         let probe_uniform = [
@@ -173,6 +186,10 @@ impl Renderer {
         // 扩展二十七：单次遍历 + 分桶，取代旧「键数 × 节点数」重复过滤。
         // 桶内保持场景迭代序、键保持首次出现序且不透明在前，`groups` 逐项与旧实现相同。
         let mut opaque_keys: Vec<GroupKey> = Vec::new();
+        // BLEND 段：`alphaMode = BLEND` 的批次必须在 snapshot 拷贝之前混进 HDR
+        // （参考 `renderer.js:1140-1200` 把 opaque 和 BLEND 一起画进
+        // `opaqueFramebuffer`），否则透射采样看不到它们。
+        let mut blend_keys: Vec<GroupKey> = Vec::new();
         let mut transparent_keys: Vec<GroupKey> = Vec::new();
         // 桶键带「段」标志：同一个 (网格, 材质) 组合可能同时落在不透明段与半透明段
         // （同一网格的不同物件 alpha 不同），两段各自成桶、各自摊平 —— 与旧实现的
@@ -481,13 +498,22 @@ impl Renderer {
             let mesh_alpha = *mesh_alphas
                 .entry(key.0)
                 .or_insert_with(|| self.mesh_material_alpha(key.0));
-            // B 级：transmission / alphaMode=BLEND 都是材质自声明的半透明，强制进透明段。
+            // 分类对齐参考 `renderer.js:755-825` 的三分：不透明 / BLEND / 透射。
+            // `alphaMode = BLEND` 与透射是**两件事** —— BLEND 走普通混合、要在
+            // snapshot 之前合成；透射要在 snapshot 之后（采样自己会成环）。
             #[rustfmt::skip]
-            let material_transmission = self.mesh_cache.mesh_needs_transparent_segment(key.0, item.key.2);
-            let transparent =
-                transparency::is_transparent(item.color.w * mesh_alpha) || material_transmission;
-            // 键顺序与旧实现同构：不透明键一段、半透明键一段，各段内按首次出现
-            let bucket_keys = if transparent {
+            let declares_blend = self.mesh_cache.mesh_declares_blend(key.0);
+            #[rustfmt::skip]
+            let material_transmission = self.mesh_cache.mesh_is_transmissive(key.0, item.key.2);
+            // 节点色 / 材质因子的透明与 `alphaMode = BLEND` 同属「普通混合」
+            // （参考 `renderer.js:800-806` 的 transparentDrawables），只要材质
+            // 本身不是透射材质就都归 BLEND 段。
+            let factor_alpha = transparency::is_transparent(item.color.w * mesh_alpha);
+            let is_blend = (declares_blend || factor_alpha) && !material_transmission;
+            // 键顺序与旧实现同构：不透明 → BLEND → 透射，各段内按首次出现
+            let bucket_keys = if is_blend {
+                &mut blend_keys
+            } else if material_transmission {
                 &mut transparent_keys
             } else {
                 &mut opaque_keys
@@ -601,19 +627,28 @@ impl Renderer {
             // 这两条入桶语句保持单行：`instance_buckets_contract` 与
             // `frustum_cull_wiring` 都在源码里定位 `buckets.entry(` 这个动作
             // 本身（以及它所在分支的缩进），被 `cargo fmt` 折行会让它们失配。
-            if transparent {
-                // 半透明物件不写深度，金字塔里没有它的贡献，因此永不被遮挡剔除
+            let segment = if is_blend {
+                Segment::Blend
+            } else if material_transmission {
+                Segment::Transmission
+            } else {
+                Segment::Opaque
+            };
+            if segment != Segment::Opaque {
+                // 混合 / 透射物件不写深度，金字塔里没有它的贡献，因此永不被遮挡剔除
                 #[rustfmt::skip]
-                buckets.entry((key.0, key.1, key.2, true)).or_default().push(slot);
+                buckets.entry((key.0, key.1, key.2, segment)).or_default().push(slot);
             } else if !occluded {
                 #[rustfmt::skip]
-                buckets.entry((key.0, key.1, key.2, false)).or_default().push(slot);
+                buckets.entry((key.0, key.1, key.2, segment)).or_default().push(slot);
             }
         }
 
-        // 摊平：不透明批次先入组，半透明批次攒到最后统一排序
+        // 摊平：不透明 → BLEND → 透射。后两段都要按深度排序，各自攒批。
         let opaque_key_count = opaque_keys.len();
+        let blend_key_count = blend_keys.len();
         let mut keys = opaque_keys;
+        keys.extend(blend_keys);
         keys.extend(transparent_keys);
 
         let mut all: Vec<InstanceRaw> = Vec::new();
@@ -631,25 +666,34 @@ impl Renderer {
             Vec<u32>,
         );
         let mut pending_transparent: Vec<TransparentBatch> = Vec::new();
+        let mut pending_blend: Vec<TransparentBatch> = Vec::new();
         for (index, entry) in keys.iter().enumerate() {
-            let segment_transparent = index >= opaque_key_count;
+            let segment = if index < opaque_key_count {
+                Segment::Opaque
+            } else if index < opaque_key_count + blend_key_count {
+                Segment::Blend
+            } else {
+                Segment::Transmission
+            };
             let (key, surface, scene_material) = *entry;
-            let Some(order_list) =
-                buckets.remove(&(key, surface, scene_material, segment_transparent))
-            else {
+            let Some(order_list) = buckets.remove(&(key, surface, scene_material, segment)) else {
                 continue;
             };
             if order_list.is_empty() {
                 continue;
             }
-            if segment_transparent {
+            if segment != Segment::Opaque {
                 // 组间排序键 = 组内最远实例的深度：一次排序决定「哪个网格先画」，
                 // 组内顺序则再按 `back_to_front` 排细
                 let farthest = order_list.iter().fold(0.0_f32, |far, &slot| {
                     let depth = staged_all[slot as usize].depth;
                     far.max(if depth.is_nan() { f32::INFINITY } else { depth })
                 });
-                pending_transparent.push((farthest, key, surface, scene_material, order_list));
+                if segment == Segment::Blend {
+                    pending_blend.push((farthest, key, surface, scene_material, order_list));
+                } else {
+                    pending_transparent.push((farthest, key, surface, scene_material, order_list));
+                }
                 continue;
             }
             let start = all.len() as u32;
@@ -664,9 +708,28 @@ impl Renderer {
             }
         }
 
-        // 半透明段起点：不透明批次全部入组之后的位置
-        let mut transparent_start = groups.len();
+        // BLEND 段起点：不透明批次全部入组之后的位置
+        let mut blend_start = groups.len();
         // 组间：远组先画（`total_cmp` 下降序，同深度保持首次出现顺序）
+        pending_blend.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, key, surface, scene_material, order_list) in pending_blend {
+            let start = all.len() as u32;
+            let depths: Vec<f32> = order_list
+                .iter()
+                .map(|&slot| staged_all[slot as usize].depth)
+                .collect();
+            let order = transparency::back_to_front(&depths);
+            for slot in order {
+                let item = &staged_all[order_list[slot as usize] as usize];
+                all.push(item.instance);
+                caster_bounds.push(item.bounds);
+                caster_nodes.push(item.node);
+            }
+            groups.push((key, start..all.len() as u32, surface, scene_material));
+        }
+
+        // 透射段起点：BLEND 批次全部入组之后的位置
+        let mut transparent_start = groups.len();
         pending_transparent.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (_, key, surface, scene_material, order_list) in pending_transparent {
             let start = all.len() as u32;
@@ -707,19 +770,25 @@ impl Renderer {
             }
         }
         // 上传失败的网格从绘制分组中剔除；
-        // 组数变化时透明段起点要跟着前移，否则会把不透明批次当成半透明来画。
+        // 组数变化时两个段起点要跟着前移，否则会把不透明批次当成混合 / 透射来画。
         if uploaded.len() != groups.len() {
             let mut removed_opaque = 0usize;
+            let mut removed_blend = 0usize;
             let mut index = 0usize;
             groups.retain(|(key, ..)| {
                 let keep = uploaded.contains(key);
-                if !keep && index < transparent_start {
-                    removed_opaque += 1;
+                if !keep {
+                    if index < blend_start {
+                        removed_opaque += 1;
+                    } else if index < transparent_start {
+                        removed_blend += 1;
+                    }
                 }
                 index += 1;
                 keep
             });
-            transparent_start -= removed_opaque;
+            blend_start -= removed_opaque;
+            transparent_start -= removed_opaque + removed_blend;
         }
 
         if all.is_empty() {
@@ -734,6 +803,7 @@ impl Renderer {
             };
             return InstancePlan {
                 groups,
+                blend_start,
                 transparent_start,
                 culled,
                 cull_unknown,
@@ -784,6 +854,7 @@ impl Renderer {
         self.staging.flush(&self.queue);
         InstancePlan {
             groups,
+            blend_start,
             transparent_start,
             culled,
             cull_unknown,

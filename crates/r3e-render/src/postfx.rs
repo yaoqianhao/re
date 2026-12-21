@@ -111,6 +111,13 @@ pub struct PostFxPass {
     ao_bound: Option<wgpu::TextureView>,
     /// 与 `ao_bound` 配对的世代号，0 = 占位。判等用它，不去比较视图句柄。
     ao_key: u64,
+    /// 1×1 全黑 unlit 掩码占位图：未绑定真实掩码时采样恒为 0（= 非 unlit）。
+    _unlit_placeholder: wgpu::Texture,
+    unlit_placeholder_view: wgpu::TextureView,
+    /// 当前绑在 composite 上的 unlit 掩码图（`None` = 用占位图）。
+    unlit_bound: Option<wgpu::TextureView>,
+    /// 与 `unlit_bound` 配对的世代号（这里用尺寸打包值），0 = 占位。
+    unlit_key: u64,
     levels: Vec<BloomLevel>,
     sampler: wgpu::Sampler,
     source_layout: wgpu::BindGroupLayout,
@@ -184,6 +191,18 @@ impl PostFxPass {
                 // 一份（绑占位），否则布局不一致、管线创建直接失败。
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                // KHR_materials_unlit 掩码（R8Unorm）。同样只有 composite 读，
+                // 泛光 pass 绑 1×1 黑占位。
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -290,6 +309,8 @@ impl PostFxPass {
         let height = size.1.max(1);
         let (hdr_texture, hdr_view) = create_hdr_target(device, width, height);
         let (ao_placeholder, ao_placeholder_view) = create_ao_placeholder(device, queue);
+        let (unlit_placeholder, unlit_placeholder_view) =
+            create_unlit_mask_placeholder(device, queue);
         let hdr_source = SourceBinding {
             bind_group: make_source_bind_group(
                 device,
@@ -297,6 +318,7 @@ impl PostFxPass {
                 &hdr_view,
                 &hdr_view,
                 &ao_placeholder_view,
+                &unlit_placeholder_view,
                 &sampler,
             ),
         };
@@ -318,6 +340,10 @@ impl PostFxPass {
             ao_placeholder_view,
             ao_bound: None,
             ao_key: 0,
+            _unlit_placeholder: unlit_placeholder,
+            unlit_placeholder_view,
+            unlit_bound: None,
+            unlit_key: 0,
             levels: Vec::new(),
             sampler,
             source_layout,
@@ -379,6 +405,10 @@ impl PostFxPass {
         self.ao_key = key;
         self.ao_bound = view.cloned();
         let ao = self.ao_bound.as_ref().unwrap_or(&self.ao_placeholder_view);
+        let unlit = self
+            .unlit_bound
+            .as_ref()
+            .unwrap_or(&self.unlit_placeholder_view);
         self.composite_source = SourceBinding {
             bind_group: make_source_bind_group(
                 device,
@@ -386,6 +416,46 @@ impl PostFxPass {
                 &self.hdr_view,
                 &self.levels[0].view,
                 ao,
+                unlit,
+                &self.sampler,
+            ),
+        };
+    }
+
+    /// 指定 composite 要读的 KHR_materials_unlit 掩码图（与 HDR 同尺寸 R8Unorm）。
+    ///
+    /// `key` 是调用方的世代号（传 `size` 打包即可，resize 后自动变）：
+    /// 同一个 key 重复传不会重建绑定组，可以每帧调用。
+    /// `key = 0`（或 `view = None`）表示「本帧没有掩码」——绑 1×1 黑占位，
+    /// 等价于整帧没有 unlit 像素（composite 走原路径，逐字节不变）。
+    pub fn bind_unlit_mask(
+        &mut self,
+        device: &wgpu::Device,
+        key: u64,
+        view: Option<&wgpu::TextureView>,
+    ) {
+        let key = if view.is_none() { 0 } else { key };
+        if key == self.unlit_key {
+            return;
+        }
+        if self.levels.is_empty() {
+            return;
+        }
+        self.unlit_key = key;
+        self.unlit_bound = view.cloned();
+        let ao = self.ao_bound.as_ref().unwrap_or(&self.ao_placeholder_view);
+        let unlit = self
+            .unlit_bound
+            .as_ref()
+            .unwrap_or(&self.unlit_placeholder_view);
+        self.composite_source = SourceBinding {
+            bind_group: make_source_bind_group(
+                device,
+                &self.source_layout,
+                &self.hdr_view,
+                &self.levels[0].view,
+                ao,
+                unlit,
                 &self.sampler,
             ),
         };
@@ -424,6 +494,7 @@ impl PostFxPass {
                 &self.hdr_view,
                 &self.hdr_view,
                 &self.ao_placeholder_view,
+                &self.unlit_placeholder_view,
                 &self.sampler,
             ),
         };
@@ -431,6 +502,9 @@ impl PostFxPass {
         // 下一帧 `bind_ao` 拿到新句柄会重建 composite 绑定组。
         self.ao_key = 0;
         self.ao_bound = None;
+        // unlit 掩码图由 Renderer 重建（尺寸变了视图必换），同样清回占位。
+        self.unlit_key = 0;
+        self.unlit_bound = None;
         self.rebuild_bloom_chain(device);
         self.rebuilds += 1;
     }
@@ -462,6 +536,7 @@ impl PostFxPass {
                 &view,
                 &view,
                 &self.ao_placeholder_view,
+                &self.unlit_placeholder_view,
                 &self.sampler,
             );
             self.levels.push(BloomLevel {
@@ -475,6 +550,10 @@ impl PostFxPass {
         // 泛光关闭时 shader 走不到 t_aux，绑什么都不影响结果，因此不必随开关重建。
         let (hdr_view, bloom_view) = (&self.hdr_view, &self.levels[0].view);
         let ao_view = self.ao_bound.as_ref().unwrap_or(&self.ao_placeholder_view);
+        let unlit_view = self
+            .unlit_bound
+            .as_ref()
+            .unwrap_or(&self.unlit_placeholder_view);
         self.composite_source = SourceBinding {
             bind_group: make_source_bind_group(
                 device,
@@ -482,6 +561,7 @@ impl PostFxPass {
                 hdr_view,
                 bloom_view,
                 ao_view,
+                unlit_view,
                 &self.sampler,
             ),
         };
@@ -530,6 +610,7 @@ fn make_source_bind_group(
     src: &wgpu::TextureView,
     aux: &wgpu::TextureView,
     ao: &wgpu::TextureView,
+    unlit_mask: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -556,8 +637,56 @@ fn make_source_bind_group(
                 binding: 4,
                 resource: wgpu::BindingResource::TextureView(ao),
             },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(unlit_mask),
+            },
         ],
     })
+}
+
+/// 1×1 全黑 unlit 掩码占位图（R8Unorm 的 0 = 非 unlit）：没有掩码的一帧绑它，
+/// composite 的 unlit 分支永不命中（画面与扩展十六逐像素一致）。
+fn create_unlit_mask_placeholder(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("r3e-postfx-unlit-mask-placeholder"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    // 必须真的写 0：纹理内容未定义，多数后端给 0，但不能赌。
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &[0u8],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: None,
+            rows_per_image: None,
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
 }
 
 /// 1×1 全白遮蔽图（R8Unorm 的 255 = 1.0）：AO 关闭时 composite 绑它，

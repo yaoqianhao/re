@@ -57,6 +57,8 @@ impl Renderer {
         });
 
         let material_cache = MaterialCache::new(&device, &queue);
+        // 天空盒 pass：用材质缓存的 1×1 全黑立方体做兜底（没有探针时绑定组仍成立）
+        let skybox = crate::skybox::SkyboxPass::new(&device, &material_cache.fallback_env_cube);
 
         // P4：group(2)
         let joint_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -504,6 +506,71 @@ impl Renderer {
         // 扩展十九：MSAA 附件。颜色附件由硬件 resolve 进 HDR 目标，
         let (msaa_color, msaa_color_view, msaa_depth, msaa_depth_view) =
             create_msaa_targets(&device, width, height);
+        // KHR_materials_unlit 掩码目标（与 HDR 同尺寸，单采样 R8Unorm）。
+        let (unlit_mask_texture, unlit_mask_view) =
+            create_unlit_mask_target(&device, width, height);
+
+        // unlit 掩码通道：与主管线同布局/同顶点输入，只换片元入口与目标格式。
+        // 第一（opaque / depth-tested）与第二（半透明 / 双面 / 点线不剔除）两条，
+        // 口径与主通道的 `pipeline` / `transparent_pipeline` 一一对应。
+        let make_unlit_mask_pipeline =
+            |label: &'static str,
+             depth_write: bool,
+             cull: Option<wgpu::Face>,
+             topology: wgpu::PrimitiveTopology| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_main"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(vertex_layout()), Some(InstanceRaw::layout())],
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        topology,
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: cull,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(depth_write),
+                        // 深度由预通道写好（不透明段与掩码是同一批几何，深度相等）。
+                        // 用 LessEqual：相同深度通过、被更近物体挡住的不通过。
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    // 掩码附件是单采样 R8Unorm（不随主通道 MSAA resolve 稀释），
+                    // 因此这里的管线必须是 count = 1，不能沿用 MSAA_SAMPLE_COUNT。
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_unlit_mask"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::R8Unorm,
+                            blend: Some(wgpu::BlendState::REPLACE),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        let unlit_mask_pipeline = make_unlit_mask_pipeline(
+            "r3e-unlit-mask",
+            true,
+            Some(wgpu::Face::Back),
+            wgpu::PrimitiveTopology::TriangleList,
+        );
+        let unlit_mask_any_pipeline = make_unlit_mask_pipeline(
+            "r3e-unlit-mask-any",
+            false,
+            None,
+            wgpu::PrimitiveTopology::TriangleList,
+        );
 
         // 扩展十九：半透明管线。除「不写深度」外与主管线逐字段一致——
         let transparent_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -546,6 +613,51 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+
+        // 半透明段的单面管线：与上面逐字段相同，只把 `cull_mode` 收回 `Back`。
+        // 参考渲染器 `renderer.js:2282` 的剔除只认 `material.doubleSided`，
+        // 与「是不是透射段」无关；没有声明 `doubleSided` 的透射玻璃必须只画正面，
+        // 否则背面片元会覆盖正面，`uv` / `baseColor` 采样点整体偏到另一层几何上。
+        let transparent_culled_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("r3e-transparent-culled-pipeline"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(vertex_layout()), Some(InstanceRaw::layout())],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: MSAA_SAMPLE_COUNT,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: crate::postfx::HDR_FORMAT,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
 
         // 扩展十九：深度预通道。主通道的深度挂在 4× 附件上，无法给遮蔽通道
         let depth_prepass_pipeline =
@@ -677,6 +789,7 @@ impl Renderer {
                 &shadow_layout,
             ),
             transparent_pipeline,
+            transparent_culled_pipeline,
             depth_prepass_pipeline,
             camera_buffer,
             camera_bind_group,
@@ -733,6 +846,10 @@ impl Renderer {
             backface_test_view,
             backface_pipeline,
             backface_shadow_bind_group,
+            unlit_mask_texture,
+            unlit_mask_view,
+            unlit_mask_pipeline,
+            unlit_mask_any_pipeline,
             lights_buffer,
             shadow_pass_bind_groups,
             shadow_pass_uniforms,
@@ -758,7 +875,12 @@ impl Renderer {
             env_sh: Sh9::default(),
             env_builds: 0,
             env_probe: None,
+            skybox,
             probe_array_texture: None,
+            brdf_lut_texture: None,
+            brdf_lut_cache: None,
+            lambertian_texture: None,
+            sheen_env_texture: None,
             probe_data: Vec::new(),
             last_camera_uniform: CameraUniform::default(),
             probe_capture: None,

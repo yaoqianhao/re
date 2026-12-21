@@ -14,7 +14,14 @@ pub(crate) struct EnvProbeGpu {
     /// 漫反射辐照度：由基准层（最清晰那层）投影出的 9 项球谐。
     /// 上传到 `Camera::env_sh`，于是着色器的漫反射分支一行都不用改。
     pub(crate) irradiance: Sh9,
-    pub(crate) inverse_rotation: Option<[f32; 4]>,
+    /// 采样方向的环境旋转（`[x,y,z,w]`，正向 `R_y(θ)`），进 shader 的四元数旋转。
+    pub(crate) env_rotation: Option<[f32; 4]>,
+    /// 是否把探针当天空盒背景画满全屏（参考的 `drawEnvironmentMap`）。
+    pub(crate) background: bool,
+    /// 天空盒的归一化模糊量（`0.6` = 参考 `blurEnvironmentMap = true`）。
+    pub(crate) sky_blur: f32,
+    /// 环境绕 Y 轴的旋转（角度制），天空盒采样方向要用同一个值。
+    pub(crate) rotation_deg: f32,
 }
 
 /// 一个绘制批次：网格 + 实例区间 + 物件级 PBR 覆盖 + 场景共享材质（S4-A）。
@@ -56,12 +63,23 @@ pub(crate) fn instance_count(range: &std::ops::Range<u32>) -> u32 {
 /// 分组键是 `(网格, 物件级 PBR 材质)`：同一网格的物件若 metallic / roughness
 /// 不同，会被拆成多个批次，各自绑定自己的材质 uniform。
 ///
-/// 半透明批次（扩展十九）**一律排在分组末尾**：
-/// `groups[..transparent_start]` 走不透明管线（写深度），
-/// `groups[transparent_start..]` 走半透明管线（不写深度、由远及近）。
-/// `transparent_start == groups.len()` 表示本帧没有半透明物件。
+/// 分组按参考渲染器 `renderer.js:755-825` 的三分类摊平，顺序固定：
+///
+/// * `groups[..blend_start]`：不透明批次，走不透明管线（写深度）。
+/// * `groups[blend_start..transparent_start]`：`alphaMode = BLEND` 批次，
+///   不写深度、由远及近，**在 snapshot 之前**混进 HDR。
+/// * `groups[transparent_start..]`：透射批次，由远及近，在 snapshot 之后。
+///
+/// 三段而不是两段的原因：参考渲染器把 opaque **和** BLEND 都画进
+/// `opaqueFramebuffer`（`renderer.js:1140-1200`），那张图既是画面底色也是
+/// 透射采样源，所以 BLEND 的 α 洞必须在那次拷贝之前合成好。r3e 过去只有
+/// 两段、BLEND 落在透明段，snapshot 在不透明段就拷完了 —— glTF logo 之类
+/// 藏在 BLEND 面积后的东西在折射里永远采样不到（TransmissionOrderTest
+/// 中列：符号嵌在宝石内部，BLEND 版本整个看不到）。
 pub(crate) struct InstancePlan {
     pub(crate) groups: Vec<DrawGroup>,
+    /// BLEND 段起点。没有 BLEND 批次时等于 `transparent_start`（零迁移）。
+    pub(crate) blend_start: usize,
     pub(crate) transparent_start: usize,
     pub(crate) culled: u32,
     pub(crate) cull_unknown: u32,

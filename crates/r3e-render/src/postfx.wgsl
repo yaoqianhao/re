@@ -36,6 +36,9 @@ struct Params {
 @group(1) @binding(3) var s_aux: sampler;
 // 遮蔽图（扩展十七）：只有 composite 读，泛光 pass 绑的是 1×1 白图。
 @group(1) @binding(4) var t_ao: texture_2d<f32>;
+// KHR_materials_unlit 掩码（R8Unorm，1 = unlit）：只有 composite 读，
+// 泛光 pass 绑的是与主输入同尺寸的占位（未写入的 0 不影响泛光数值）。
+@group(1) @binding(5) var t_unlit_mask: texture_2d<f32>;
 
 // ACES 拟合系数（Narkowicz 2015），与 core::postfx 的 ACES_A..ACES_E 同值。
 const ACES_A: f32 = 2.51;
@@ -173,6 +176,13 @@ fn edge_visible(luma_min: f32, luma_max: f32) -> bool {
 /// 「同一台相机换一档曝光」，而不是「先把泛光调好再当 LDR 贴图叠加」。
 fn composite_color(uv: vec2<f32>) -> vec3<f32> {
     var c = textureSampleLevel(t_src, s_src, uv, 0.0).rgb;
+    // KHR_materials_unlit：对齐参考渲染器 `pbr.frag` 的 `g_finalColor = baseColor;
+    // toneMapFlag = 1u;` 与 `tonemap_main.frag` 的 `linearTosRGB(color.rgb)`——
+    // unlit 像素既不乘曝光、不做色调映射，也不叠遮蔽/泛光（参考里 unlit 不走
+    // PBR 的 AO 与 toneMap 内的 bloom），直接按原值写回（sRGB 编码交给目标）。
+    if (textureSampleLevel(t_unlit_mask, s_src, uv, 0.0).r > 0.5) {
+        return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
     // 遮蔽压的是直接光。泛光源自散射，遮它等于让暗角把光晕也吃掉，
     // 所以顺序是「先乘 AO、再叠泛光」。AO 关闭时这里采样到 1.0，等于没乘。
     c = c * textureSampleLevel(t_ao, s_src, uv, 0.0).r;

@@ -61,6 +61,16 @@ pub struct Renderer {
     /// 唯一差别是 `depth_write_enabled = false` —— 半透明物件要参与深度测试
     /// （近处仍能挡住远处），但不能把深度写进去，否则会挡掉后画的同类物件。
     pub(crate) transparent_pipeline: wgpu::RenderPipeline,
+    /// 半透明段的**单面**管线（B 级 · 透射剔除口径）。
+    ///
+    /// 参考渲染器 `renderer.js:2282-2290` 只在 `material.doubleSided` 为真时
+    /// `disable(GL.CULL_FACE)`，否则一律 `enable` + `cullFace(GL.BACK)` —— 剔除
+    /// 设置只认材质声明，与「这段是不是透射段」无关。`transparent_pipeline` 过去
+    /// 为了薄面片（树叶 / 水面）固定 `cull_mode: None`，于是没有声明 `doubleSided`
+    /// 的透射玻璃**内外壁都画**：后画的一片覆盖先画的一片，`uv` 取到的是背面那
+    /// 一层的坐标，`baseColor` 采样点整体偏移（GlassHurricaneCandleHolder 的
+    /// 绿 glTF logo 因此消失）。这条管线把剔除交还给材质声明。
+    pub(crate) transparent_culled_pipeline: wgpu::RenderPipeline,
     /// 深度预通道（扩展十九）：单采样、无颜色目标，只给遮蔽通道供深度。
     pub(crate) depth_prepass_pipeline: wgpu::RenderPipeline,
     pub(crate) camera_buffer: wgpu::Buffer,
@@ -158,6 +168,14 @@ pub struct Renderer {
     pub(crate) backface_pipeline: wgpu::RenderPipeline,
     /// backface pass 专用的 shadow bind group（binding 11 指向 placeholder，避免写读冲突）。
     pub(crate) backface_shadow_bind_group: wgpu::BindGroup,
+    /// KHR_materials_unlit 掩码目标（R8Unorm，1 = unlit）。composite 读它分流
+    /// 色调映射（对齐参考渲染器 MRT 的 `toneMapFlag`）。
+    pub(crate) unlit_mask_texture: wgpu::Texture,
+    pub(crate) unlit_mask_view: wgpu::TextureView,
+    /// 掩码通道管线：只写 mask（`fs_unlit_mask`），布局与主管线一致。
+    pub(crate) unlit_mask_pipeline: wgpu::RenderPipeline,
+    /// 掩码通道双面/半透明变体（cull=None、不写深度），口径同主通道。
+    pub(crate) unlit_mask_any_pipeline: wgpu::RenderPipeline,
     /// 扩展十五：局部光源表 uniform（1 个计数 + 16 盏灯）——随 `shadow_bind_group`
     /// 一起以 group(3) binding(4) 绑定，不单开绑定组。
     pub(crate) lights_buffer: wgpu::Buffer,
@@ -213,8 +231,21 @@ pub struct Renderer {
     /// `None` = 没有探针，着色器 `env_probe.x = 0`，镜面走解析天空（画面与扩展十二一致）。
     /// `Some` 里握着 GPU 立方体的所有权（view 已交给材质缓存）与本帧统计。
     pub(crate) env_probe: Option<EnvProbeGpu>,
+    /// 天空盒 pass（B 级对齐）：画预滤波环境立方体作为背景。
+    ///
+    /// **零迁移**：只有场景显式要求（`EnvironmentMapSettings::background`）才绘制，
+    /// 否则本帧一个命令都不发，画面与改造前逐字节相同。
+    pub(crate) skybox: crate::skybox::SkyboxPass,
     /// G4-P1：局部探针 cube array 的所有者。view 已交给材质缓存，这里保活纹理。
     pub(crate) probe_array_texture: Option<wgpu::Texture>,
+    /// IBL：Split-Sum BRDF LUT 的纹理与视图。纯数学积分、与环境无关，
+    /// 所以算一次就缓存住（1024² × 512 样本，约 0.6 s），换场景不重算。
+    pub(crate) brdf_lut_texture: Option<wgpu::Texture>,
+    pub(crate) brdf_lut_cache: Option<wgpu::TextureView>,
+    /// IBL：Lambertian 漫反射立方体。依赖环境内容，每次换探针重建。
+    pub(crate) lambertian_texture: Option<wgpu::Texture>,
+    /// IBL：sheen 的 Charlie 预滤波立方体（binding 39）。依赖环境内容，换探针重建。
+    pub(crate) sheen_env_texture: Option<wgpu::Texture>,
     /// G4-P1：当前生效的局部探针参数（position.xyz+radius / intensity+lodBias），
     /// 每帧填进 CameraUniform，索引与 array layer 1..N 对应。
     pub(crate) probe_data: Vec<[f32; 8]>,

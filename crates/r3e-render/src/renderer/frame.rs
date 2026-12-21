@@ -95,6 +95,7 @@ impl Renderer {
             );
         }
         let groups = plan.groups;
+        let blend_start = plan.blend_start;
         let transparent_start = plan.transparent_start;
         let (culled, cull_unknown) = (plan.culled, plan.cull_unknown);
         // 扩展三十六：形变计数在上传前定型，这里先取出来（plan 后面会按字段消费）
@@ -283,7 +284,8 @@ impl Renderer {
 
         // 扩展十九：深度预通道。主通道的深度挂在 4× 附件上、不能给遮蔽通道采样,
         let depth_prepass_draws =
-            self.draw_depth_prepass(&mut encoder, &groups[..transparent_start]);
+            // 深度预通道只覆盖不透明段：BLEND / 透射都不写深度。
+            self.draw_depth_prepass(&mut encoder, &groups[..blend_start]);
 
         // C-4：散射 LUT pre-pass。单采样深度已由预通道写好，这里把散射材质
         // 分区画进独立 LUT（alpha=0 清屏；散射材质 surface_alpha≈1 作门控），
@@ -329,15 +331,21 @@ impl Renderer {
             // 归属半透明段，只画不透明段会让 LUT 整张是空的。
             self.draw_group_range_filtered(
                 &mut pass,
-                &groups[..transparent_start],
+                &groups[..blend_start],
                 false,
                 true,
                 false,
                 true,
             );
+            // 同一 pass 里第二次调用 draw_group_range：它内部的 current_state 会
+            // 重置成「主管线」，而 pass 的实际 pipeline 可能停在上一次调用最后设的
+            // 变体管线上。若本段第一组材质是主材质，就不会重设 pipeline，于是主
+            // layout 的 bind group 撞上变体 layout → wgpu 校验失败（101）。
+            // 调用前显式复位到与 325 相同的基础管线，消灭状态错位。
+            pass.set_pipeline(&self.pipeline);
             self.draw_group_range_filtered(
                 &mut pass,
-                &groups[transparent_start..],
+                &groups[blend_start..],
                 true,
                 true,
                 false,
@@ -395,6 +403,29 @@ impl Renderer {
             self.draw_group_range(&mut pass, &groups[transparent_start..], false, false, true);
         }
 
+        // 天空盒参数：必须在 begin_render_pass 之外 write_buffer（渲染期间写 uniform
+        // 会与 pass 的隐式借用冲突）。反投影矩阵取主相机 uniform 的逆。
+        let sky_enabled = self
+            .env_probe
+            .as_ref()
+            .is_some_and(|probe| probe.background);
+        if sky_enabled {
+            let probe = self.env_probe.as_ref().expect("sky_enabled 已判 Some");
+            let mips = probe.stats.mip_levels.max(1);
+            let params = crate::skybox::SkyboxParams {
+                rotation_deg: probe.rotation_deg,
+                blur: probe.sky_blur,
+                mip_levels: mips,
+                intensity: probe.stats.intensity,
+                inv_view_proj: self.last_camera_uniform.inv_view_proj,
+                eye: [
+                    self.last_camera_uniform.camera_pos[0],
+                    self.last_camera_uniform.camera_pos[1],
+                    self.last_camera_uniform.camera_pos[2],
+                ],
+            };
+            self.skybox.upload(&self.queue, &params);
+        }
         let (transparent_draws, transparent_instances);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -429,6 +460,10 @@ impl Renderer {
                 multiview_mask: None,
             });
 
+            // 天空盒：先于一切几何铺满画面（参考的 drawEnvironmentMap 就插在这里）。
+            // `sky_enabled == false` 时一个命令都不发，画面逐字节不变。
+            self.skybox.draw(&mut pass, sky_enabled);
+
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             pass.set_bind_group(2, &self.joint_bind_group, &[]);
@@ -436,7 +471,7 @@ impl Renderer {
             pass.set_bind_group(3, &self.shadow_bind_group, &[]);
             // 不透明段：写深度、顺序无关，分组顺序即首次出现顺序
             let (opaque_draws, opaque_instances) =
-                self.draw_group_range(&mut pass, &groups[..transparent_start], false, true, false);
+                self.draw_group_range(&mut pass, &groups[..blend_start], false, true, false);
 
             // M2-C03b：地形是不透明几何，插在不透明段之后、半透明段之前。
             let terrain_draws = self.draw_terrain(&mut pass);
@@ -445,9 +480,67 @@ impl Renderer {
                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
             }
 
-            // B 级：不透明段画完，MSAA resolve 已完成。此时把纯背景 HDR 拷进 snapshot，
-            // 供透射折射采样（不能采到自己）。随后另开 pass 画透明/透射段。
+            // BLEND 段：不写深度、由远及近混合。**必须在 snapshot 拷贝之前**画 ——
+            // 参考 `renderer.js:1140-1200` 把 opaque 和 BLEND 一起画进
+            // `opaqueFramebuffer`，那张图同时是画面底色与透射采样源。BLEND 若
+            // 排到透射之后，凡是被 BLEND 面积挡住的背景（α 洞外的橙色块）都进不了
+            // snapshot，透射看过去就是空的（TransmissionOrderTest 中列）。
+            // 没有 BLEND 批次时区间为空，一次 draw 都不发（零迁移）。
+            let (mut blend_draws, mut blend_instances) = if blend_start < transparent_start {
+                pass.set_pipeline(&self.transparent_pipeline);
+                self.draw_group_range(
+                    &mut pass,
+                    &groups[blend_start..transparent_start],
+                    true,
+                    true,
+                    false,
+                )
+            } else {
+                (0, 0)
+            };
+            // 画完把 pipeline 复位：后面 drop(pass) 前不再用，但保持与旧路径一致。
+            pass.set_pipeline(&self.pipeline);
+
+            // B 级：不透明段 + BLEND 段画完，MSAA resolve 已完成。此时把画面 HDR 拷进
+            // snapshot，供透射折射采样（不能采到自己）。随后另开 pass 画透射段。
             drop(pass);
+            // KHR_materials_unlit 掩码通道：只把 unlit 批次写进 R8 掩码，
+            // 复刻参考渲染器 MRT 的 `toneMapFlag`（1 = unlit → 只做 linearTosRGB）。
+            //
+            // 用主通道同一份单采样深度 `depth_view` 做遮挡判定（预通道已写好），
+            // 掩码本身是 REPLACE 写入，不需要混合与 MSAA。没有 unlit 批次时
+            // 整段跳过 —— 不提交空 pass，普通资产零开销。
+            if self.mesh_cache.has_unlit_material() {
+                let mut mask_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("r3e-unlit-mask-pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &self.unlit_mask_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &self.depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            // Load：深度由深度预通道写好，这里只测试不覆盖。
+                            // Store：后续 SSAO / god rays 还要读这份深度，不能 Discard。
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                mask_pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                mask_pass.set_bind_group(2, &self.joint_bind_group, &[]);
+                mask_pass.set_bind_group(3, &self.shadow_bind_group, &[]);
+                self.draw_unlit_mask(&mut mask_pass, &groups);
+            }
             if has_transmission {
                 // 必须在同一个 encoder 里 copy：单独 submit 会先于主 pass 执行，
                 // 采到上一帧被后处理改写过的 HDR。
@@ -517,11 +610,39 @@ impl Renderer {
             pass.set_bind_group(3, &self.shadow_bind_group, &[]);
             // 扩展十九：半透明段。绘制顺序已在 `prepare_instances` 里排成
             // 「由远及近」，这里换成不写深度的管线按同一顺序提交，混合才正确。
-            pass.set_pipeline(&self.transparent_pipeline);
+            // 透射段按参考渲染器语义绘制：`KHR_materials_transmission` 的材质默认
+            // `alphaMode = OPAQUE`，在参考里走「关混合 + depthMask(true)」的普通管线
+            // （`renderer.js:2297-2303`），写深度，后面的 BLEND 透明段据深度正常遮挡。
+            // 过去 r3e 把整段塞进不写深度的透明管线，导致后合成的 BLEND 平面
+            // 穿透玻璃画在它前面（TransmissionOrderTest 中列 / 左列变成浅灰白）。
+            pass.set_pipeline(&self.pipeline);
             let transparent =
-                self.draw_group_range(&mut pass, &groups[transparent_start..], true, true, false);
+                self.draw_group_range(&mut pass, &groups[transparent_start..], false, true, false);
             transparent_draws = transparent.0;
             transparent_instances = transparent.1;
+            // BLEND 段最终合成：参考渲染器主画面顺序是 opaque → transmission → transparent
+            // （`renderer.js:1322-1413`），BLEND 平面必须叠在玻璃透射结果之上。前面
+            // snapshot 前那次 BLEND 绘制只是为了让折射采样源里有它，玻璃在本 pass
+            // 里会把那一层盖掉，所以这里按同一分组再混一遍。
+            if blend_start < transparent_start {
+                // 只解状态错位、不改常态画面：608 的 draw_group_range 结束时 pass
+                // 通常停在主 pipeline 上，本次调用的 current_state 也重置为「主管线」，
+                // 两者本就一致；偶尔停在变体管线上时，第一组主材质不重设 pipeline
+                // 就会让主 layout 的 bind group 撞上变体 layout（AnimationPointerUVs /
+                // GlassVaseFlowers 的 101 崩溃根因）。复位到主 pipeline 既能消掉残留，
+                // 又与常态逐字节相同 —— 不能用 transparent_pipeline，那会把 BLEND
+                // 段的剔除/深度行为改掉，实测与参考的 parity 反而变差。
+                pass.set_pipeline(&self.pipeline);
+                let (again_draws, again_instances) = self.draw_group_range(
+                    &mut pass,
+                    &groups[blend_start..transparent_start],
+                    true,
+                    true,
+                    false,
+                );
+                blend_draws += again_draws;
+                blend_instances += again_instances;
+            }
             if let Some(particles) = &self.particle_pass {
                 particles.draw(&mut pass);
             }
@@ -532,8 +653,8 @@ impl Renderer {
                 particles.draw(&mut pass);
             }
 
-            let draw_calls = opaque_draws + transparent_draws + terrain_draws;
-            let instances = opaque_instances + transparent_instances;
+            let draw_calls = opaque_draws + blend_draws + transparent_draws + terrain_draws;
+            let instances = opaque_instances + blend_instances + transparent_instances;
 
             self.stats = RenderStats {
                 draw_calls,
@@ -682,6 +803,16 @@ impl Renderer {
         );
         self.stats.edge = self.edge_pass.stats();
         self.postfx.bind_ao(&self.device, ao_key, ao_view);
+        // KHR_materials_unlit 掩码：只有本帧确实跑了掩码 pass 才绑，否则绑 1×1 黑占位
+        // （否则会读到上一帧遗留的掩码）。
+        let unlit_view = if self.mesh_cache.has_unlit_material() {
+            Some(&self.unlit_mask_view)
+        } else {
+            None
+        };
+        let unlit_key = (self.size.0 as u64) << 32 | self.size.1 as u64;
+        self.postfx
+            .bind_unlit_mask(&self.device, unlit_key, unlit_view);
         self.postfx.render(
             &self.device,
             &self.queue,

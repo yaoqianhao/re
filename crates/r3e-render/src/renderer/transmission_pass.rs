@@ -11,8 +11,8 @@ pub(crate) struct SnapshotMipPass {
     pipeline_v: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    params_h: wgpu::Buffer,
-    params_v: wgpu::Buffer,
+    params_h: Vec<wgpu::Buffer>,
+    params_v: Vec<wgpu::Buffer>,
     src_views: Vec<wgpu::TextureView>,
     /// separable 中间纹理：每层一张（尺寸 = 该层目标尺寸）。
     // 纹理句柄：由 tmp_views 引用，保留以维持 view 生命周期（无直接读取点）。
@@ -102,8 +102,17 @@ impl SnapshotMipPass {
                 mapped_at_creation: false,
             })
         };
-        let params_h = make_params("r3e-snapshot-mip-params-h");
-        let params_v = make_params("r3e-snapshot-mip-params-v");
+        // 每层一组独立参数缓冲。曾经是一层共用一个 `params_h/params_v`，而
+        // `encode()` 在**同一次 submit 之前**把三层的参数连续写进同一个缓冲 ——
+        // GPU 真正执行时读到的全是最后一层（i=2, sigma=1.5）的参数，前两层
+        // 的 `textureStore` 按错误尺寸越界写，mip 1..3 全是垃圾。表现是
+        // 「lod>0 的透射一片死黑」而「改 mip 生成算法画面完全不变」。
+        let params_h: Vec<_> = (0..SNAPSHOT_MIP_LEVELS - 1)
+            .map(|_| make_params("r3e-snapshot-mip-params-h"))
+            .collect();
+        let params_v: Vec<_> = (0..SNAPSHOT_MIP_LEVELS - 1)
+            .map(|_| make_params("r3e-snapshot-mip-params-v"))
+            .collect();
         let level_view = |level: u32| {
             snapshot.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("r3e-snapshot-mip-level"),
@@ -170,12 +179,12 @@ impl SnapshotMipPass {
             let bits = [
                 sw as f32, sh as f32, dw as f32, dh as f32, sigma, 0.0, 0.0, 0.0,
             ];
-            queue.write_buffer(&self.params_h, 0, bytemuck::cast_slice(&bits));
+            queue.write_buffer(&self.params_h[i], 0, bytemuck::cast_slice(&bits));
             self.dispatch(
                 device,
                 encoder,
                 &self.pipeline_h,
-                &self.params_h,
+                &self.params_h[i],
                 &self.src_views[i],
                 &self.tmp_views[i],
                 dw,
@@ -187,12 +196,12 @@ impl SnapshotMipPass {
             let bits2 = [
                 dw as f32, dh as f32, dw as f32, dh as f32, sigma, 1.0, 0.0, 0.0,
             ];
-            queue.write_buffer(&self.params_v, 0, bytemuck::cast_slice(&bits2));
+            queue.write_buffer(&self.params_v[i], 0, bytemuck::cast_slice(&bits2));
             self.dispatch(
                 device,
                 encoder,
                 &self.pipeline_v,
-                &self.params_v,
+                &self.params_v[i],
                 &self.tmp_views[i],
                 &self.dst_views[i],
                 dw,

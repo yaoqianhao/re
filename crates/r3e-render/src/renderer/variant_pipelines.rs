@@ -33,6 +33,13 @@ enum Cull {
     None,
     /// 双面不透明：不剔除、写深度。
     NoneAndWriteDepth,
+    /// 单面半透明：**剔除背面**、不写深度（B 级 · 透射剔除口径）。
+    ///
+    /// 参考渲染器 `renderer.js:2282` 的剔除只认 `material.doubleSided`，与
+    /// 「是不是透射段」无关。没有声明 `doubleSided` 的透射玻璃必须只画正面，
+    /// 否则同一物体的背面片元会盖住正面，`uv` / `baseColor` 采样整体偏到
+    /// 另一层几何上（GlassHurricaneCandleHolder 的 glTF logo 因此消失）。
+    TransparentBack,
 }
 
 /// 一个变体的 GPU 资源集合。
@@ -41,6 +48,11 @@ struct VariantEntry {
     pipeline: wgpu::RenderPipeline,
     /// 半透明通道 pipeline（depth_write_enabled=false）。
     transparent_pipeline: wgpu::RenderPipeline,
+    /// 单面半透明 pipeline（剔除背面 + 不写深度）。
+    ///
+    /// 给没有声明 `doubleSided` 的透射材质用：参考渲染器的剔除只认材质声明，
+    /// 玻璃的内外壁不能都画（背面会盖住正面，`uv` 取到另一层几何）。
+    transparent_culled_pipeline: wgpu::RenderPipeline,
     /// 双面不透明 pipeline（cull=None，其余同主通道）。
     ///
     /// B1 补：`doubleSided` 与「要不要变体」是两件独立的事。原实现把
@@ -48,6 +60,19 @@ struct VariantEntry {
     /// 的材质退回背面剔除 —— `DiffuseTransmissionTest` 的 20 块薄板全是
     /// `doubleSided: true` 且背面朝向相机，因子 > 0 的那几列直接消失。
     double_sided_pipeline: wgpu::RenderPipeline,
+    /// C-5：点/线拓扑的变体 pipeline（`PointList` / `LineList`，无剔除、写深度）。
+    ///
+    /// 只有三种组合会被用到（对应 `pass.rs` 的 `PolyKind`）：
+    /// - `(true, false)` → `POINTS`；
+    /// - `(false, true)` → `LINES` / `LINE_STRIP` / `LINE_LOOP`；
+    /// - `(true, true)`  → 同一变体两种拓扑都存在时也建（极罕见，但留着不花钱）。
+    ///
+    /// 建在主通道 / 半透明通道**之外**是必须的：点线网格不能靠三角管线画 ——
+    /// 那是「整片线框」那个缺陷的另一半。之所以放在变体里而不是拆成独立的
+    /// 两条全局管线：无光照那套源码（截掉光源链）是变体生成的，全局点线
+    /// 管线只能绑主 shader。
+    nontri_point: Option<wgpu::RenderPipeline>,
+    nontri_line: Option<wgpu::RenderPipeline>,
 }
 
 /// 变体 pipeline 缓存。
@@ -86,6 +111,16 @@ impl VariantPipelines {
         key: VariantKey,
     ) -> Option<&wgpu::RenderPipeline> {
         self.entries.get(&key).map(|e| &e.transparent_pipeline)
+    }
+
+    /// 只读查已预热的**单面**半透明变体 pipeline（剔除背面 + 不写深度）。
+    pub(crate) fn get_transparent_culled_pipeline(
+        &self,
+        key: VariantKey,
+    ) -> Option<&wgpu::RenderPipeline> {
+        self.entries
+            .get(&key)
+            .map(|e| &e.transparent_culled_pipeline)
     }
 
     /// 取变体 pipeline（主通道）。
@@ -139,6 +174,16 @@ impl VariantPipelines {
     ) -> VariantEntry {
         // 1. 变体源码 + shader module
         let source = generate_variant(key);
+        // 调试出口：`R3E_DUMP_VARIANT=1` 时把每个变体源码落到临时目录，
+        // 便于对着 naga 报错或语义疑问逐行核对。热路径只判一次环境变量。
+        if let Some(dir) = std::env::var_os("R3E_DUMP_VARIANT") {
+            let path =
+                std::path::PathBuf::from(dir).join(format!("r3e-variant-{:09b}.wgsl", key.bits()));
+            match std::fs::write(&path, &source) {
+                Ok(()) => log::info!("变体源码已写出: {}", path.display()),
+                Err(e) => log::warn!("变体源码写出失败 {}: {e}", path.display()),
+            }
+        }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(&format!("r3e-variant-{:09b}", key.bits())),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -161,13 +206,113 @@ impl VariantPipelines {
         let pipeline = self.make_pipeline(device, &module, &pipeline_layout, Cull::Back);
         let transparent_pipeline =
             self.make_pipeline(device, &module, &pipeline_layout, Cull::None);
+        let transparent_culled_pipeline =
+            self.make_pipeline(device, &module, &pipeline_layout, Cull::TransparentBack);
         let double_sided_pipeline =
             self.make_pipeline_double_sided(device, &module, &pipeline_layout);
+
+        // C-5：只有「非三角 + 无法线」那套源码才需要点/线拓扑的变体管线；
+        // 其余变体（三角网格用的）建它纯属浪费，也会让每个扩展贴图变体多两次
+        // pipeline 编译 —— 所以按位 gate 住。
+        let (nontri_point, nontri_line) = if key.has(VariantKey::NO_NORMAL_UNLIT_FS) {
+            (
+                Some(self.make_pipeline_topology(
+                    device,
+                    &module,
+                    &pipeline_layout,
+                    wgpu::PrimitiveTopology::PointList,
+                    "r3e-variant-point",
+                )),
+                Some(self.make_pipeline_topology(
+                    device,
+                    &module,
+                    &pipeline_layout,
+                    wgpu::PrimitiveTopology::LineList,
+                    "r3e-variant-line",
+                )),
+            )
+        } else {
+            (None, None)
+        };
 
         VariantEntry {
             pipeline,
             transparent_pipeline,
+            transparent_culled_pipeline,
             double_sided_pipeline,
+            nontri_point,
+            nontri_line,
+        }
+    }
+
+    /// C-5：点/线拓扑的变体 pipeline。
+    ///
+    /// 除 topology 与 cull 外与主通道变体管线逐字段相同（cull 必须无：点/线
+    /// 没有绕序可言，参考渲染器对 `mode < 4` 也从不剔除）。
+    fn make_pipeline_topology(
+        &self,
+        device: &wgpu::Device,
+        module: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+        topology: wgpu::PrimitiveTopology,
+        label: &'static str,
+    ) -> wgpu::RenderPipeline {
+        let buffers: Vec<Option<wgpu::VertexBufferLayout<'static>>> =
+            self.vertex_layouts.iter().cloned().map(Some).collect();
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &buffers,
+            },
+            primitive: wgpu::PrimitiveState {
+                topology,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: MSAA_SAMPLE_COUNT,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    /// C-5：按 `PolyKind` 取该变体的点/线 pipeline（draw 阶段用，`&self`）。
+    ///
+    /// 非点线形态返回 `None` —— 调用方此时应走常规的三角变体分支。
+    pub(crate) fn nontri_pipeline(
+        &self,
+        key: VariantKey,
+        kind: super::pass::PolyKind,
+    ) -> Option<&wgpu::RenderPipeline> {
+        let entry = self.entries.get(&key)?;
+        match kind {
+            super::pass::PolyKind::Points => entry.nontri_point.as_ref(),
+            super::pass::PolyKind::Lines => entry.nontri_line.as_ref(),
+            super::pass::PolyKind::Triangles => None,
         }
     }
 
@@ -190,12 +335,13 @@ impl VariantPipelines {
     ) -> wgpu::RenderPipeline {
         let buffers: Vec<Option<wgpu::VertexBufferLayout<'static>>> =
             self.vertex_layouts.iter().cloned().map(Some).collect();
-        let transparent = matches!(cull, Cull::None);
+        let transparent = matches!(cull, Cull::None | Cull::TransparentBack);
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(match cull {
                 Cull::Back => "r3e-variant-opaque",
                 Cull::None => "r3e-variant-transparent",
                 Cull::NoneAndWriteDepth => "r3e-variant-double-sided",
+                Cull::TransparentBack => "r3e-variant-transparent-culled",
             }),
             layout: Some(layout),
             vertex: wgpu::VertexState {
@@ -208,7 +354,7 @@ impl VariantPipelines {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 front_face: wgpu::FrontFace::Ccw,
                 cull_mode: match cull {
-                    Cull::Back => Some(wgpu::Face::Back),
+                    Cull::Back | Cull::TransparentBack => Some(wgpu::Face::Back),
                     Cull::None | Cull::NoneAndWriteDepth => None,
                 },
                 ..Default::default()

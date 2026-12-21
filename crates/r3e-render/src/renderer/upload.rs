@@ -174,6 +174,7 @@ pub(crate) fn upload_mesh(
             index_count,
             material: MaterialKey::Default,
             variants: Vec::new(),
+            model_scale: [1.0, 1.0, 1.0],
         });
     } else {
         // 资产层给的分区若越界（数据错误），裁到索引范围内，避免 draw 越界。
@@ -193,6 +194,7 @@ pub(crate) fn upload_mesh(
                 index_count,
                 material: MaterialKey::Default,
                 variants: Vec::new(),
+                model_scale: [1.0, 1.0, 1.0],
             });
         }
     }
@@ -229,5 +231,7 @@ pub(crate) fn upload_mesh(
         // B3：判据是「数据里存在非白顶点色」，不是「资产声明了 COLOR_0」——
         // 全白的顶点色乘上去逐位恒等，走主 pipeline 与走变体出图完全一样。
         vertex_color: data.has_vertex_color(),
+        // C-5：非三角图元 + 资产未给 NORMAL → 参考渲染器跳过光照。
+        no_normal_unlit: data.needs_unlit_fallback(),
     }
 }

@@ -24,11 +24,12 @@ fn material_name_mask(name: &str) -> u32 {
 }
 
 /// 单个平面反射的 GPU 资源（尺寸变化时重建）。
+///
+/// `view` 是共用数组纹理上**这一层**的单层视图（渲染目标），`depth_view` 是它自己的深度图。
 // RTT 资源：texture/depth 由 view 间接使用，size 供调试与未来 LOD；字段保留但不逐字段读取。
 #[allow(dead_code)]
 struct PlanarSlot {
     size: u32,
-    texture: wgpu::Texture,
     view: wgpu::TextureView,
     depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
@@ -37,8 +38,18 @@ struct PlanarSlot {
 }
 
 /// 平面反射 pass 集合（最多 4 个）。
+///
+/// G4-P3 合并：4 个反射共用**一张 4 层 `texture_2d_array`**（layer i = 第 i 个反射），
+/// 每层一个单层视图作为渲染目标、一个独立深度图。相比「4 张独立纹理」省下
+/// 3 个常驻 sampled texture 名额（实测所有场景只用到 1–2 张）。
 pub(crate) struct PlanarReflectionPass {
     slots: Vec<PlanarSlot>,
+    /// 共用纹理 + 它的阵列视图（主 pass 采样用）。
+    /// `array_texture` 本身不直接读，但必须持有：`wgpu::TextureView` 是轻量句柄，
+    /// 视图存活期间纹理一般也被保活，但显式持有一份能保证「视图被 clone 出去后
+    /// 纹理不会提前释放」这个语义在换后端时仍然成立。
+    _array_texture: wgpu::Texture,
+    array_view: wgpu::TextureView,
     pipeline: wgpu::RenderPipeline,
     // 布局句柄：由 pipeline_layout 持有，字段保留便于后续解绑/重建。
     #[allow(dead_code)]
@@ -98,29 +109,24 @@ impl PlanarReflectionPass {
             cache: None,
         });
 
-        let slots = reflections
+        // G4-P3 合并：所有反射共用一张 4 层数组纹理，因此每层必须是同一尺寸。
+        // 取各反射声明尺寸的**最大值**（小的那个相当于被上采样，视觉损失可忽略），
+        // 并夹到设备上限。
+        let count = reflections.len().min(r3e_core::MAX_PLANAR_REFLECTIONS);
+        let layer_size = reflections
             .iter()
-            .take(r3e_core::MAX_PLANAR_REFLECTIONS)
-            .map(|r| Self::create_slot(device, &camera_layout, r.size))
-            .collect();
-        Self {
-            slots,
-            pipeline,
-            camera_layout,
-        }
-    }
+            .take(count)
+            .map(|r| r.size)
+            .max()
+            .unwrap_or(256)
+            .clamp(16, device.limits().max_texture_dimension_2d);
 
-    fn create_slot(
-        device: &wgpu::Device,
-        camera_layout: &wgpu::BindGroupLayout,
-        size: u32,
-    ) -> PlanarSlot {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("r3e-planar-reflection-color"),
+        let array_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r3e-planar-reflection-array"),
             size: wgpu::Extent3d {
-                width: size,
-                height: size,
-                depth_or_array_layers: 1,
+                width: layer_size,
+                height: layer_size,
+                depth_or_array_layers: r3e_core::MAX_PLANAR_REFLECTIONS as u32,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -131,7 +137,40 @@ impl PlanarReflectionPass {
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let array_view = array_texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("r3e-planar-reflection-array-view"),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+
+        let slots = (0..count)
+            .map(|i| Self::create_slot(device, &camera_layout, &array_texture, layer_size, i))
+            .collect();
+        Self {
+            slots,
+            _array_texture: array_texture,
+            array_view,
+            pipeline,
+            camera_layout,
+        }
+    }
+
+    fn create_slot(
+        device: &wgpu::Device,
+        camera_layout: &wgpu::BindGroupLayout,
+        array_texture: &wgpu::Texture,
+        size: u32,
+        layer: usize,
+    ) -> PlanarSlot {
+        // 共用数组纹理上这一层的单层视图 = 本次反射的渲染目标。
+        let view = array_texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("r3e-planar-reflection-layer"),
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_array_layer: layer as u32,
+            array_layer_count: Some(1),
+            ..Default::default()
+        });
+        // 深度图仍是每层独立：oblique 近裁剪面逐反射不同，共用一张会互相踩。
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("r3e-planar-reflection-depth"),
             size: wgpu::Extent3d {
@@ -163,7 +202,6 @@ impl PlanarReflectionPass {
         });
         PlanarSlot {
             size,
-            texture,
             view,
             depth,
             depth_view,
@@ -172,8 +210,9 @@ impl PlanarReflectionPass {
         }
     }
 
-    pub(crate) fn views(&self) -> Vec<wgpu::TextureView> {
-        self.slots.iter().map(|s| s.view.clone()).collect()
+    /// 主 pass 采样用的阵列视图（4 层，层 i = 第 i 个反射）。
+    pub(crate) fn array_view(&self) -> &wgpu::TextureView {
+        &self.array_view
     }
 
     // 尺寸查询 API：供反射调试与外部统计预留，当前无调用点。
@@ -421,8 +460,9 @@ impl Renderer {
         self.planar_pass = Some(pass);
         // RTT 编码完成后，把反射视图交给主 pass 的材质（此时不再有 writing 冲突）。
         if let Some(pass) = self.planar_pass.as_ref() {
-            self.material_cache.set_planar_views(pass.views());
-            // set_planar_views 清空了材质缓存；必须重建**所有**本帧材质，
+            self.material_cache
+                .set_planar_array(pass.array_view().clone());
+            // set_planar_array 清空了材质缓存；必须重建**所有**本帧材质，
             // 否则主 pass 会回退到 Default（mask=0），材质名过滤把全部片元挡掉。
             self.prepare_materials(groups);
         }

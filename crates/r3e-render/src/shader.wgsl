@@ -135,6 +135,13 @@ struct Material {
     // y = occlusionTexture.strength（缺省 1，0 = 完全不遮蔽），zw 保留。
     // 两项缺省 1.0 时乘法 / 混合在 IEEE 上精确恒等（旧资产逐像素不变）。
     surface_scale: vec4<f32>,
+    // KHR_materials_volume 的 modelScale：节点世界矩阵三条轴的缩放模长。
+    // 参考 punctual.glsl::getVolumeTransmissionRay 的
+    //   modelScale = vec3(length(M[0].xyz), length(M[1].xyz), length(M[2].xyz))
+    //   transmissionRay = normalize(refract(-v, n, 1/ior)) * thickness * modelScale
+    // 顶点已把 M 烘进 world_position，所以这一项由材质键从资产元数据带进来。
+    // 恒等 [1,1,1] 时下面所有射线长度都退回原标量 thickness（逐像素零迁移）。
+    model_scale: vec4<f32>,
     // KHR_texture_transform：逐贴图槽位 UV 仿射变换，每槽位 2 个 vec4：
     //   [2s]   = (offset.x, offset.y, rotation, 挂载标志)
     //   [2s+1] = (scale.x,  scale.y,  0,        0)
@@ -186,21 +193,59 @@ var s_uv: sampler;
 @group(1) @binding(9)
 var t_env_cube_array: texture_cube_array<f32>;
 
-// G4-P3：平面反射 RTT（最多 4 张）。未启用时绑 1×1 兜底图，
+// G4-P3：平面反射 RTT —— **一张 4 层 `texture_2d_array`**，层下标 = 反射下标。
+// 曾经是 10-13 四个独立 binding，但那要占 4 个常驻 sampled texture 名额
+// （实测所有场景只用到 1–2 张）。合成数组后只占 1 个，采样也从 4 路 switch
+// 收成一次 `textureSampleLevel(..., layer)`。未启用时绑 1×1 白数组兜底，
 // planar_meta.x = 0 保证一次都不采样。
 @group(1) @binding(10)
-var t_planar_0: texture_2d<f32>;
+var t_planar: texture_2d_array<f32>;
+
+// IBL 两张查找表（对齐 Khronos glTF-Sample-Renderer 的预计算产物）。
+//
+// 11 = 四通道 LUT：参考在 `ibl_filtering.frag::LUT()` 里做 512 样本数值积分，
+//      1024² 的 `Rgba16Float` 纹理，**u 轴 = NdotV、v 轴 = roughness**（注意不是反过来）。
+//      `.rg` = GGX split-sum 的 (A, B)，配合 `getIBLGGXFresnel` 的 `f_ab`；
+//      `.b`  = Charlie BRDF LUT（`sampleCharlieLut()` 的 `.b`，sheen IBL 用）；
+//      `.a`  = `lut_sheen_E.png`（albedoSheenScalingLUT，v 轴是 **sheen** 粗糙度）。
+//      三张 LUT 打包成一张，避免多占常驻 sampled texture 名额；
+//      r3e 之前用 Karis 移动近似 / UE4 拟合，掠射角差几个百分点。
+// 12 = Lambertian 漫反射立方体：参考 `cubeMapToLambertian()` 对源立方体做 2048 样本
+//      余弦卷积，采样即得辐亮度（已含 1/π，不再二次相乘）。
+//      之前 r3e 用 SH9 解析辐照度，二阶截断在高频环境下会过冲。
+//
+// 两者都**常驻**但恒有兜底：没有探针时绑中性图，`env_probe.x = 0` 保证一次都不采样。
 @group(1) @binding(11)
-var t_planar_1: texture_2d<f32>;
+var t_brdf_lut: texture_2d<f32>;
+
 @group(1) @binding(12)
-var t_planar_2: texture_2d<f32>;
+var t_lambertian_env: texture_cube<f32>;
+
+// 环境 / IBL 专用采样器（binding 13，原 planar 合并后的空位）。
+//
+// 为什么不能复用 binding 2（s_base_color）：材质采样器的过滤类由 glTF
+// `samplers[]` 推出（`material_wrap.rs::SamplerClass`），minFilter 不带 mipmap 时
+// `lod_max_clamp` 被钉成 0（对**材质贴图**是正确语义）。但 env cube / cube array /
+// LUT / planar 都是预滤波 mip 链，采样靠 `textureSampleLevel(..., lod)` 取层；
+// 采样器上的 `lod_max_clamp = 0` 会把它整个压回第 0 层（最清晰层）——
+// 粗糙度 0.65 的反射仍采清晰环境 → 高频噪点（SpecularSilkPouf 实测）。
+// 参考渲染器里环境用的是独立 sampler（SpecularCubeMapSampler: LINEAR +
+// LINEAR_MIPMAP_LINEAR + ClampToEdge，`resource_loader.js`），与材质 sampler 无关。
+// 故这里固定为 ClampToEdge + Linear + LinearMipmapLinear + lod_max_clamp=f32::MAX。
 @group(1) @binding(13)
-var t_planar_3: texture_2d<f32>;
+var s_env: sampler;
 
 // 扩展贴图：transmissionTexture（最高频 KHR 扩展贴图）。
 // 未挂时绑 1×1 白图，ext_map_flags.x = 0 保证不采样。
 @group(1) @binding(14)
 var t_ext_transmission: texture_2d<f32>;
+
+// KHR_materials_sheen 的 IBL 环境（参考 `u_CharlieEnvSampler` / `sheenTextureID`）。
+// 与 `t_env_cube`（GGX 预滤波）分开：Charlie 分布用 64 样本 D_Charlie 重要性采样，
+// 层数 = 5（`u_MipCount`），`lod = sheenRoughness * 4`。
+// 常驻但恒有兜底：无探针时是 1×1 全黑立方体，`env_probe.x = 0` 保证不采样。
+@group(1) @binding(39)
+var t_sheen_env: texture_cube<f32>;
 
 // P4：关节矩阵表。所有蒙皮实例共用一块 storage buffer，实例用 `joint_base`
 // 指出自己那段起点；非蒙皮实例权重全 0，不会读到这些槽位。
@@ -1011,14 +1056,31 @@ fn env_radiance(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
 }
 
 /// 球谐辐照度 E(n)：投影系数 × 基函数 × Lambertian 权重，再夹 0 防二阶截断出负值。
-// 前四个 SH 的空闲 w 分量携带世界到资产环境的单位四元数；全零保持原方向。
-fn ibl_local_dir(d: vec3<f32>) -> vec3<f32> {
+// 前四个 SH 的空闲 w 分量携带环境绕 Y 轴的旋转四元数（`[x,y,z,w]`）；
+// 全零保持原方向（旧环境零迁移）。
+//
+// 口径与参考完全一致：参考三处（`getDiffuseLight` / `getSpecularSample` /
+// `cubemap.vert`）都是 `u_EnvRotation * dir`，即把世界采样方向**正向**转一遍再查图
+// （`mat4.rotateY(θ)`：`x' = c·x + s·z, z' = -s·x + c·z`）。这里用四元数做同一个变换。
+fn env_rotate_dir(d: vec3<f32>) -> vec3<f32> {
     let v = vec3<f32>(u_camera.env_sh[0].w, u_camera.env_sh[1].w, u_camera.env_sh[2].w);
     let t = 2.0 * cross(v,d);
     return d + u_camera.env_sh[3].w*t + cross(v,t);
 }
+/// 漫反射辐照度 E(n)。
+///
+/// 配了探针时**优先采样 Lambertian 立方体**（对齐参考 `getDiffuseLight`）：
+/// 参考预先把源环境做 2048 样本的余弦卷积，采样结果就是辐亮度，
+/// 除以 π 即得 E(n)/π 这一项 —— 所以调用方那句 `/ PI` 仍然保留，语义不变。
+///
+/// 没配探针时退回 SH9 解析式（与改造前逐像素一致，零迁移）。
 fn env_irradiance(world_n: vec3<f32>) -> vec3<f32> {
-    let n = ibl_local_dir(world_n);
+    let n = env_rotate_dir(world_n);
+    if u_camera.env_probe.x > 0.5 {
+        // 已含 1/π 的卷积结果，乘回 π 得到 E(n)，与 SH 路径同一个口径。
+        let lambertian = textureSampleLevel(t_lambertian_env, s_env, n, 0.0).rgb;
+        return max(lambertian, vec3<f32>(0.0)) * PI * u_camera.env_probe.z;
+    }
     let x = n.x;
     let y = n.y;
     let z = n.z;
@@ -1034,10 +1096,20 @@ fn env_irradiance(world_n: vec3<f32>) -> vec3<f32> {
     return max(e, vec3<f32>(0.0));
 }
 
-/// Karis 解析环境 BRDF（SIGGRAPH 2013 Mobile）：返回 (scale, bias)，
-/// 高光亮度按 `F0 * scale + bias`。bias 夹 0（拟合在 r→1 会给负值）。
+/// 环境 Split-Sum BRDF 的 (scale, bias)：`F0 * scale + bias`。
+///
+/// 配了探针时**直接采样参考的 GGX BRDF LUT**（`ibl_filtering.frag::LUT()` 的
+/// 512 样本数值积分结果），口径逐字段对齐参考 `getIBLGGXFresnel` 的 `f_ab`：
+/// u 轴 = NdotV、v 轴 = roughness。
+///
+/// 没配探针时退回 Karis 解析近似（SIGGRAPH 2013 Mobile）—— 与改造前逐像素一致。
 fn env_brdf(roughness: f32, ndv: f32) -> vec2<f32> {
     let r = clamp(roughness, 0.0, 1.0);
+    if u_camera.env_probe.x > 0.5 {
+        let uv = clamp(vec2<f32>(ndv, r), vec2<f32>(0.0), vec2<f32>(1.0));
+        return max(textureSampleLevel(t_brdf_lut, s_env, uv, 0.0).rg,
+            vec2<f32>(0.0));
+    }
     let nv = clamp(ndv, 1e-4, 1.0);
     let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
     let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
@@ -1046,6 +1118,33 @@ fn env_brdf(roughness: f32, ndv: f32) -> vec2<f32> {
     let scale = -1.04 * a004 + k.z;
     let bias = max(1.04 * a004 + k.w, 0.0);
     return vec2<f32>(scale, bias);
+}
+
+/// `sampleCharlieLut()` 的 `.b`（与 GGX 的 `.rg` 打包在同一张 1024² LUT）。
+/// u = NdotV、v = **sheen**Roughness。
+fn sheen_brdf_lut(ndv: f32, sheen_r: f32) -> f32 {
+    let uv = clamp(vec2<f32>(ndv, sheen_r), vec2<f32>(0.0), vec2<f32>(1.0));
+    return max(textureSampleLevel(t_brdf_lut, s_env, uv, 0.0).b, 0.0);
+}
+
+/// `material_info.glsl::albedoSheenScalingLUT(NdotV, sheenRoughness)`：
+/// 取 `lut_sheen_E.png`（打包在 LUT 的 `.a` 通道，u = NdotV、v = sheenRoughness）。
+fn sheen_e_lut(ndv: f32, sheen_r: f32) -> f32 {
+    let uv = clamp(vec2<f32>(ndv, sheen_r), vec2<f32>(0.0), vec2<f32>(1.0));
+    return clamp(textureSampleLevel(t_brdf_lut, s_env, uv, 0.0).a, 0.0, 1.0);
+}
+
+/// 参考 `ibl.glsl::getIBLRadianceCharlie`：
+/// `lod = sheenRoughness * (u_MipCount - 1)`（参考 mipCount = 5），
+/// 反射方向按 `u_EnvRotation` 旋转后查 Charlie 预滤波立方体，再乘 sheenColor 与
+/// Charlie BRDF LUT 的 `.b`。`u_EnvIntensity` 在合成处随 `env_zenith.w` 一起乘。
+fn sheen_ibl(n: vec3<f32>, v: vec3<f32>, sheen_r: f32, sheen_color: vec3<f32>) -> vec3<f32> {
+    let ndv = clamp(dot(n, v), 0.0, 1.0);
+    let reflection = normalize(reflect(-v, n));
+    let lod = clamp(sheen_r, 0.0, 1.0) * 4.0;
+    let sampled = textureSampleLevel(t_sheen_env, s_env, env_rotate_dir(reflection), lod).rgb;
+    return max(sampled, vec3<f32>(0.0)) * u_camera.env_probe.z
+        * sheen_color * sheen_brdf_lut(ndv, sheen_r);
 }
 
 /// PBR-3：精确 Split-Sum BRDF 的解析拟合（LUT 的高精度近似）。
@@ -1246,9 +1345,12 @@ fn world_at(uv: vec2<f32>, depth: f32) -> vec3<f32> {
 /// 体积折射的出射屏幕 UV —— 对齐 glTF-Sample-Renderer 的
 /// getVolumeTransmissionRay + getIBLVolumeRefraction：沿折射方向走 thickness，
 /// 再用 view_proj 投影回屏幕。比屏幕空间偏移更准（采样点真正落到折射后的几何）。
-fn refraction_uv(world_pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, thickness: f32, ior: f32) -> vec2<f32> {
+fn refraction_uv(world_pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, thickness: f32, ior: f32,
+                 model_scale: vec3<f32>) -> vec2<f32> {
     let dir = refract(-v, n, 1.0 / ior);
-    let exit_pos = world_pos + normalize(dir) * thickness;
+    // 参考 ibl.glsl::getIBLVolumeRefraction 的 `position + transmissionRay`，
+    // 其中 transmissionRay 是逐分量乘 modelScale 的 vec3，不是标量长度。
+    let exit_pos = world_pos + normalize(dir) * thickness * model_scale;
     let clip = u_camera.view_proj * vec4<f32>(exit_pos, 1.0);
     if abs(clip.w) < 1e-5 {
         return vec2<f32>(0.5, 0.5);
@@ -1303,11 +1405,15 @@ fn probe_specular(dir: vec3<f32>, roughness: f32, world_pos: vec3<f32>) -> vec3<
     let lod = clamp(roughness, 0.0, 1.0) * (levels - 1.0);
     // 零迁移：没有局部探针时走原有单 cube 路径，逐像素与旧版一致。
     if u_camera.probe_meta.x < 0.5 {
-        let sampled = textureSampleLevel(t_env_cube, s_base_color, ibl_local_dir(dir), lod);
+        let sampled = textureSampleLevel(t_env_cube, s_env, env_rotate_dir(dir), lod);
         return max(sampled.rgb, vec3<f32>(0.0)) * u_camera.env_probe.z;
     }
+    // 环境旋转对局部探针同样成立：参考只有一个全局 `u_EnvRotation`，不分探针层级，
+    // 因此这条路径也必须走 `env_rotate_dir`（此前只有单 cube 分支做了旋转，
+    // 数组分支直接用原始 `dir`，两分支口径不一致）。
+    let local = env_rotate_dir(dir);
     // G4-P1：全局探针（layer 0）作为兜底，权重 1。
-    var sum = textureSampleLevel(t_env_cube_array, s_base_color, dir, 0u, lod).rgb
+    var sum = textureSampleLevel(t_env_cube_array, s_env, local, 0u, lod).rgb
         * u_camera.env_probe.z;
     var weight_sum = 1.0;
     // 粗糙度感知降权，与 core::roughness_probe_factor 逐字同源。
@@ -1324,7 +1430,7 @@ fn probe_specular(dir: vec3<f32>, roughness: f32, world_pos: vec3<f32>) -> vec3<
         let w = (1.0 - t) * extra.x * rough_factor;
         if w <= 0.0 { continue; }
         let probe_lod = clamp(lod + extra.y, 0.0, levels - 1.0);
-        let sampled = textureSampleLevel(t_env_cube_array, s_base_color, dir, i + 1u, probe_lod);
+        let sampled = textureSampleLevel(t_env_cube_array, s_env, local, i + 1u, probe_lod);
         var value = max(sampled.rgb, vec3<f32>(0.0));
         // G4-P4 漏光钳制：局部探针边界处会采到背面几何（漏光），
         // 用球谐漫反射辐照度 × PI 做辐亮度上界；0 = 关闭（旧行为）。
@@ -1365,14 +1471,9 @@ fn planar_specular(world_pos: vec3<f32>, roughness: f32, n: vec3<f32>) -> vec3<f
         let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 1.0 - (ndc.y * 0.5 + 0.5));
         if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 { continue; }
 
-        // WGSL 不允许动态索引 texture 变量，按槽位 switch。
-        var sampled = vec3<f32>(0.0);
-        switch i {
-            case 0u: { sampled = textureSampleLevel(t_planar_0, s_base_color, uv, 0.0).rgb; }
-            case 1u: { sampled = textureSampleLevel(t_planar_1, s_base_color, uv, 0.0).rgb; }
-            case 2u: { sampled = textureSampleLevel(t_planar_2, s_base_color, uv, 0.0).rgb; }
-            default: { sampled = textureSampleLevel(t_planar_3, s_base_color, uv, 0.0).rgb; }
-        }
+        // 层下标 = 反射下标。数组采样不需要 switch —— 这正是把 4 张独立
+        // 纹理合成一张数组的第二个好处（第一个是省 sampled texture 名额）。
+        let sampled = textureSampleLevel(t_planar, s_env, uv, i, 0.0).rgb;
         let fade = 1.0 - smoothstep(0.0, window, abs(signed_dist));
         sum = sum + max(sampled, vec3<f32>(0.0)) * extra.x * fade;
     }
@@ -1718,10 +1819,20 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         }
     }
     let alpha_cutoff = dyn_alpha;
+    // 底色贴图的 alpha 怎么用 —— 对齐参考 `material_info.glsl:218-227`：
+    // `getBaseColor()` 返回 vec4，`baseColor *= texture(u_BaseColorSampler, ...)`
+    // **无条件**（只要挂了贴图），所以 A 通道恒被乘进材质 alpha。
+    //
+    // r3e 过去只在 `alpha_cutoff > 0`（MASK）时才乘贴图 A，`alphaMode = BLEND`
+    // 的材质因此丢掉全部透明度：TransmissionOrderTest 顶行橙色方块把 α 符号的
+    // 透明洞填成了实心。BLEND 不能用 cutoff 判断（cutoff 恒 0），所以另开一位
+    // `ext_map_flags5.z`。MASK 那边保持原样：它本来就要乘 A 才能做裁剪，
+    // 多乘一次会让 OPAQUE 资产的 alpha 从 1 变成贴图值（旧画面会变）。
+    let base_alpha_engaged = alpha_cutoff > 0.0 || u_material.ext_map_flags5.z > 0.5;
     if u_material.params.z > 0.5 {
         let sampled = textureSample(t_base_color, s_uv, uv_bc);
         albedo = albedo * sampled.rgb;
-        if alpha_cutoff > 0.0 {
+        if base_alpha_engaged {
             surface_alpha = surface_alpha * sampled.a;
         }
     }
@@ -1844,7 +1955,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // 绝缘体 F0 由材质 IOR 推导（缺省 1.5 → 0.04），金属用 base color 染色；
     // KHR_materials_specular 调整绝缘体 F0（缺省 factor=1,color=白 → 零迁移）。
     let spec_factor = u_material.pbr_extras5.x;
-    let spec_color = clamp(u_material.pbr_extras5.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
+    // 参考 material_info.glsl:280：`f0_dielectric = min(f0 * specularColorFactor * tex, 1)`。
+    // 因子本身允许 > 1（SpecularSilkPouf 是 [10,0.6,0]），所以这里只挡负值，
+    // 钳到 1 交给 `dielectric_f0_base` 的 min —— 与参考同一个乘法顺序。
+    let spec_color = max(u_material.pbr_extras5.yzw, vec3<f32>(0.0));
     let mat_ior = clamp(u_material.pbr_extras2.x, 1.0, 3.0);
     let ior_f0 = pow((mat_ior - 1.0) / (mat_ior + 1.0), 2.0);
     let dielectric_f0_base = min(vec3<f32>(ior_f0) * spec_color, vec3<f32>(1.0));
@@ -1946,6 +2060,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let sheen_r = clamp(u_material.scatter_color.w, 0.0, 1.0);
         let sh = sheen_brdf(ndv, ndl, ndh, sheen_r);
         let sheen_color = u_material.pbr_extras2.yzw;
+        // 直射路径的 albedoSheenScaling（参考 pbr.frag:516-651）：
+        // `min(1-max3(sheenColor)*E(NdotV), 1-max3(sheenColor)*E(NdotL))` 只压**底色**
+        // BRDF，随后 `l_sheen` 原样加上（sheen 项自身不受 scaling）。
+        let sheen_max = max(sheen_color.x, max(sheen_color.y, sheen_color.z));
+        let sheen_e = min(sheen_e_lut(ndv, sheen_r), sheen_e_lut(ndl, sheen_r));
+        let l_scale = clamp(1.0 - sheen_max * sheen_e, 0.0, 1.0);
+        diffuse = diffuse * l_scale;
+        specular = specular * l_scale;
         diffuse = diffuse + sheen_color * sh;
     }
     // PBR-5 clearcoat（对齐 glTF-Sample-Renderer material_info.glsl + pbr.frag）：
@@ -2021,7 +2143,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         dominant = select(normalize(dominant), ibl_n, length(dominant) < 1e-4);
         var ab = env_brdf(roughness, ndv);
         // PBR-3：精确 Split-Sum 拟合替代 Karis 移动近似（掠射角更准）。
-        if u_camera.pbr_improve.z > 0.0 {
+        // 配了探针时 `env_brdf` 已经返回**参考 LUT 的数值积分值**，比任何拟合都准，
+        // 再混一次拟合只会把它拉偏 —— 所以这条 override 只在解析路径上生效。
+        if u_camera.pbr_improve.z > 0.0 && u_camera.env_probe.x < 0.5 {
             ab = mix(ab, env_brdf_precise(roughness, ndv), u_camera.pbr_improve.z);
         }
         // 扩展二十三：配了 HDR 探针就按粗糙度取预滤波 mip 层，否则维持解析天空。
@@ -2087,60 +2211,116 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             let atten_dist = u_material.pbr_extras4.x;
             let dispersion = max(u_material.pbr_extras4.y, 0.0);
 
-            // 屏幕 uv：fs 的 @builtin(position) 是 framebuffer 像素坐标，除以视口尺寸。
-            // 视口尺寸存在 frame_time.yz（原保留位）。
-            let viewport = vec2<f32>(max(u_camera.frame_time.y, 1.0), max(u_camera.frame_time.z, 1.0));
-            let screen_uv = in.clip_position.xy / viewport;
-            // B-2 真实厚度：背面 NDC 深度 - 正面 NDC 深度，映射到世界近似厚度。
-            // backface pass 只画背面；未覆盖处为 1.0（远平面），此时退回材质参数。
-            let back_sample = textureLoad(backface_depth_tex,
-                vec2<i32>(in.clip_position.xy), 0).rg;
-            let back_ndc = back_sample.r;
-            // object-id 匹配：只认属于同一实例的背面；不匹配退回材质厚度。
-            let id_match = abs(back_sample.g - f32(in.instance_id)) < 0.5;
-            let front_ndc = in.clip_position.z / max(in.clip_position.w, 1e-5);
-            let back_world = world_at(screen_uv, back_ndc);
-            let real_thickness = select(material_thickness,
-                length(back_world - in.world_position),
-                back_ndc < 0.999 && id_match && material_thickness <= 0.0);
-            let thickness = real_thickness;
-            // 折射射线用世界尺度的厚度：backface 深度差是世界单位，而 material_thickness
-            // 是 local 单位（未乘模型缩放），直接拿去走射线会太短、采样落到背景。
-            let refr_thickness = select(thickness, length(back_world - in.world_position),
-                back_ndc < 0.999 && id_match);
-            // 体积折射射线投影（对齐 glTF-Sample-Renderer）。粗糙透射按 roughness 选 mip。
-            let trans_lod = clamp(roughness, 0.0, 1.0) * 3.0; // mip 0..3
-
+            // 厚度口径对齐 glTF-Sample-Renderer `getVolumeTransmissionRay`：
+            // 只用 `thicknessFactor × thicknessTexture.g`（0 = 薄壁，射线长度 0），
+            // **不**用 backface pass 测得的实际壁厚覆盖 —— 参考渲染器没有这条路径，
+            // 覆盖后 `attenuationDistance` 很小的玻璃会被指数压成纯色（GlassHurricane）。
+            let refr_thickness = material_thickness;
+            // `getVolumeTransmissionRay` 的 modelScale：节点世界矩阵三列长度。
+            // 顶点已把矩阵烘进 world_position，故由 `u_material.model_scale` 带进来。
+            let ms = u_material.model_scale.xyz;
+            let ms_is_identity = all(ms == vec3<f32>(1.0));
+            // 体积折射射线投影（对齐 glTF-Sample-Renderer）。粗糙透射选 mip：
+            // 参考 `ibl.glsl:71` 的 `log2(u_TransmissionFramebufferSize.x) * applyIorToRoughness(roughness, ior)`，
+            // `applyIorToRoughness` 见 `functions.glsl:84` = `roughness * clamp(ior*2-2, 0, 1)`。
+            // 旧实现用 `roughness * 3` 当 lod：`roughness` 已被 `metallicRoughnessTexture.g`
+            // 调制，本资产 logo 处 G≈0.76 → lod 2.35，把内筒细节整片糊掉（logo 变黑）。
+            // 参考的系数是 `log2(snapshot 宽)`，256 宽 → 8，640 宽 → 9.32，
+            // 与「层数-1」同量级但不等于硬编码 3 —— 必须按实际尺寸算。
+            //
+            // **等效分辨率补偿**（`-fb_lod_offset`）：参考的 `opaqueFramebuffer` 是
+            // 定死的 1024²，而这里的 snapshot 是窗口尺寸（640×360）。lod 是归一化
+            // 倍率，落到纹理上代表「宽 / 2^lod」像素的模糊尺度：
+            //   参考 lod=1 → 采 512 宽；这里 lod=1 → 只采 320 宽。
+            // 同样的 lod 在这放大一倍模糊，所以先减掉 `log2(1024/640)=0.678`
+            // 把两边换算到同一物理尺度，再夹到可用层数（`SNAPSHOT_MIP_LEVELS-1`）。
+            let fb_lod_max = log2(max(f32(textureDimensions(scene_color_tex).x), 2.0));
+            // 参考侧的 env 输入尺寸（`renderer.js:123-124`）恒为 1024。
+            let fb_lod_offset = log2(1024.0) - fb_lod_max;
+            let trans_lod = clamp(
+                fb_lod_max * roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0) - fb_lod_offset,
+                0.0,
+                3.0); // SNAPSHOT_MIP_LEVELS - 1，由契约测试钉住
             var transmitted = vec3<f32>(0.0);
             if dispersion > 0.0 {
                 // B-4 色散：RGB 三个 IOR 分别走各自的折射射线。
                 let spread = dispersion * 0.025 * (ior - 1.0);
-                let r_uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior - spread), vec2<f32>(0.001), vec2<f32>(0.999));
-                let g_uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior), vec2<f32>(0.001), vec2<f32>(0.999));
-                let b_uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior + spread), vec2<f32>(0.001), vec2<f32>(0.999));
+                let r_uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior - spread, ms), vec2<f32>(0.001), vec2<f32>(0.999));
+                let g_uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior, ms), vec2<f32>(0.001), vec2<f32>(0.999));
+                let b_uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior + spread, ms), vec2<f32>(0.001), vec2<f32>(0.999));
                 transmitted = vec3<f32>(
                     textureSampleLevel(scene_color_tex, s_transmission, r_uv, trans_lod).r,
                     textureSampleLevel(scene_color_tex, s_transmission, g_uv, trans_lod).g,
                     textureSampleLevel(scene_color_tex, s_transmission, b_uv, trans_lod).b,
                 );
             } else {
-                let uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior), vec2<f32>(0.001), vec2<f32>(0.999));
+                let uv = clamp(refraction_uv(in.world_position, normalize(n), v, refr_thickness, ior, ms), vec2<f32>(0.001), vec2<f32>(0.999));
                 transmitted = textureSampleLevel(scene_color_tex, s_transmission, uv, trans_lod).rgb;
             }
 
             // B-3 Beer-Lambert 体积吸收 —— 对齐 glTF-Sample-Renderer applyVolumeAttenuation：
             // attDist==0 不衰减；否则 pow(attenColor, rayLength/attDist)。
             // attenColor 语义是「透过 1 个衰减距离后的剩余」（pow 基数），不是吸收系数。
+            //
+            // rayLength 必须与折射射线同一口径：`ibl.glsl::getIBLVolumeRefraction` 用
+            // `length(getVolumeTransmissionRay(...))`，即
+            // `length(normalize(refract(-v, n, 1/ior)) * thickness * modelScale)`（逐分量）。
+            // 色散时参考取 blue 分支的射线长度（`ibl.glsl:93-95` 的 TODO 注释）。
+            // 恒等 modelScale 时 select 退回标量 thickness，与旧实现逐位一致。
+            let ray_ior = ior + dispersion * 0.025 * (ior - 1.0);
+            let volume_dir = refract(-v, normalize(n), 1.0 / ray_ior);
+            let volume_unit = select(vec3<f32>(0.0), normalize(volume_dir), length(volume_dir) > 1e-6);
+            let volume_ray = volume_unit * refr_thickness * ms;
+            let ray_len = select(length(volume_ray), refr_thickness, ms_is_identity);
             let absorb = select(vec3<f32>(1.0),
-                pow(atten_color, vec3<f32>(refr_thickness / atten_dist)),
+                pow(atten_color, vec3<f32>(ray_len / atten_dist)),
                 atten_dist > 0.0);
             transmitted = transmitted * absorb;
 
-            // 透射材质：透射项取代原 IBL（而非相加），否则自身高光会掩盖折射背景。
-            // 对齐参考 getIBLVolumeRefraction：末尾乘 baseColor；不再额外做双界面 Fresnel
-            // （ambient_term 的镜面项已含 Fresnel 分配，through 是重复扣减）。
-            let trans_mix = strength * (1.0 - metallic);
-            ambient_term = mix(ambient_term, transmitted * albedo, trans_mix);
+            // 透射材质：对齐参考 pbr.frag:399 与 431-433：
+            //   ① `f_diffuse` 按 transmissionFactor 换成 getIBLVolumeRefraction（末尾乘 baseColor）；
+            //   ② 只替换**漫反射**部分，镜面 IBL 仍按 Fresnel `mix(f_diffuse, f_specular, F)` 保留
+            //      —— 整体覆盖 ambient_term 会把菲涅尔反射（及虹彩）一起抹掉，底色很暗的
+            //      镜片（SunglassesKhronos）就变成纯黑。
+            // 参考 pbr.frag:399/433 的顺序是 mix(f_diffuse, trans, T) 再与 f_specular 按 F 混合，
+            // 即透射项同样要让出菲涅尔反射那份能量（× (1 - f_ibl)）。
+            // 对齐参考 pbr.frag:367-456 的 IBL 合成：
+            //   f_diffuse = mix(getDiffuseLight(n)*baseColor, transmitted*baseColor, T)
+            //   f_metal   = getIBLGGXFresnel(baseColor, 1.0) * env_spec
+            //   f_diel    = mix(f_diffuse, env_spec, getIBLGGXFresnel(f0_dielectric, specWeight))
+            //   color     = mix(f_diel, f_metal, metallic)
+            let k_s_metal = albedo + (max(vec3<f32>(1.0 - roughness), albedo) - albedo) * pow(1.0 - ndv, 5.0);
+            var f_metal = k_s_metal * ab.x + ab.y;
+            if u_camera.pbr_improve.x > 0.0 {
+                f_metal = f_metal + multiscatter_fms_ems(ab, albedo, 1.0, f_metal) * u_camera.pbr_improve.x;
+            }
+            let k_s_diel = dielectric_f0_base
+                + (max(vec3<f32>(1.0 - roughness), dielectric_f0_base) - dielectric_f0_base)
+                    * pow(1.0 - ndv, 5.0);
+            var f_diel = (k_s_diel * ab.x + ab.y) * spec_factor;
+            if u_camera.pbr_improve.x > 0.0 {
+                f_diel = f_diel
+                    + multiscatter_fms_ems(ab, dielectric_f0_base, spec_factor, f_diel)
+                        * u_camera.pbr_improve.x;
+            }
+            let f_diffuse_base = mix(diffuse_ibl, transmitted * albedo, strength);
+            let diel_brdf = mix(f_diffuse_base, env_specular, f_diel);
+            let metal_brdf = env_specular * f_metal;
+            ambient_term = mix(diel_brdf, metal_brdf, metallic) * u_camera.env_zenith.w;
+        }
+        // KHR_materials_sheen 的 IBL 合成（参考 pbr.frag:451-457）：
+        //   f_sheen = getIBLRadianceCharlie(...)
+        //   albedoSheenScaling = 1 - max3(sheenColor) * E(NdotV, sheenRoughness)
+        //   color = f_sheen + color * albedoSheenScaling
+        // 位置在透射/虹彩等全部底层 IBL 之后、clearcoat mix 之前；紧随其后的
+        // `ambient_term *= ao` 会连 f_sheen 一起压，与参考「AO 在 sheen 之后」一致。
+        if u_material.pbr_extras2.y + u_material.pbr_extras2.z + u_material.pbr_extras2.w > 0.0 {
+            let sheen_r = clamp(u_material.scatter_color.w, 0.0, 1.0);
+            let sheen_color = u_material.pbr_extras2.yzw;
+            let f_sheen = sheen_ibl(n, v, sheen_r, sheen_color) * u_camera.env_zenith.w;
+            let sheen_max = max(sheen_color.x, max(sheen_color.y, sheen_color.z));
+            let scaling = clamp(1.0 - sheen_max * sheen_e_lut(ndv, sheen_r), 0.0, 1.0);
+            ambient_term = f_sheen + ambient_term * scaling;
         }
         // PBR-5 clearcoat IBL（对齐参考 pbr.frag:448, 458）：
         // 清漆覆盖在底层（含透射）之上、AO 之前；用清漆法线与粗糙度独立采环境并 mix 替换。
@@ -2187,10 +2367,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             let thick_t = clamp(u_material.pbr_extras3.x, 0.0, 1e4);
             let atten_c = clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0));
             let atten_d = u_material.pbr_extras4.x;
-            // ① 光源平移：沿折射方向走 thick_t。
+            // ① 光源平移：沿折射方向走体积射线。
+            // 参考 pbr.frag:541-548：`pointToLight -= getVolumeTransmissionRay(...)`，
+            // 衰减用 `length(transmissionRay)`；该射线逐分量乘 modelScale。
+            // 恒等缩放时 `refr_dir * thick_t * 1` 与旧表达式逐位相同。
             let refr_dir = refract(-v, n, 1.0 / ior_t);
-            let ray_len = select(thick_t, length(refr_dir * thick_t), thick_t > 0.0);
-            let l_shift = normalize(l * 100.0 - refr_dir * thick_t);
+            let transmission_ray = refr_dir * thick_t * u_material.model_scale.xyz;
+            let ray_len = select(thick_t, length(transmission_ray), thick_t > 0.0);
+            let l_shift = normalize(l * 100.0 - transmission_ray);
             // ② BTDF（参考 getPunctualRadianceTransmission）。
             let l_mirror = normalize(l_shift + 2.0 * n * dot(-l_shift, n));
             var h_t = l_mirror + v;
@@ -2276,4 +2460,21 @@ fn fs_backface_depth(in: VsOut) -> @location(0) vec4<f32> {
     let d = in.clip_position.z / max(in.clip_position.w, 1e-5);
     // r = 背面深度, g = object-id（f32 精确整数到 2^24）。
     return vec4<f32>(d, f32(in.instance_id), 0.0, 1.0);
+}
+
+// KHR_materials_unlit 掩码 pass（对齐参考渲染器的 MRT `toneMapFlag`）。
+//
+// 参考渲染器有两条色调映射路径（`tonemap_main.frag`）：
+//   * `toneMapFlag = 2`：普通 PBR → 曝光 + 色调映射 + linearTosRGB；
+//   * `toneMapFlag = 1`：unlit → **只做** linearTosRGB（不乘曝光、不做 tone map）。
+// r3e 的 composite 只有一条路径，所以这里把「这个像素是 unlit」写成一张
+// 全屏 R8 掩码（1 = unlit），composite 读到 1 时改走只编码不调色的分支。
+//
+// 写 1 还是 0 只看材质 uniform 的 `pbr_extras6.w`（KHR_materials_unlit 开关），
+// 不看几何：调用方只把 unlit 批次画进这个通道，遮罩/混合状态与主通道一致。
+@fragment
+fn fs_unlit_mask(in: VsOut) -> @location(0) vec4<f32> {
+    // 只被 unlit 批次绘入；仍按材质标志判定，非 unlit（误绑默认材质）写 0。
+    let flag = select(0.0, 1.0, u_material.pbr_extras6.w > 0.5);
+    return vec4<f32>(flag, flag, flag, 1.0);
 }
