@@ -179,6 +179,48 @@ def official_shot(assets: Path, model: str) -> Path | None:
     return None
 
 
+# 官方 screenshot 只有动图（gif / webp）时的候选：优先高清版，其次普通版。
+# 这些模型的 screenshot 目录里没有静态 png/jpg，旧逻辑会画「无官方 screenshot」
+# 占位格（整格深色）—— 联系表要求第一列必须是来源准确的官方图，不能是黑的，
+# 所以这里退到动图的首帧（官方图源本身，不是 r3e 渲染结果）。
+ANIM_SHOT_NAMES = (
+    "screenshot-large.gif",
+    "screenshot.gif",
+    "screenshot_animated.webp",
+    "screenshot.webp",
+    "screenshot.png",
+)
+
+
+def official_shot_any(assets: Path, model: str):
+    """返回 (图像对象, 来源文件名) 或 None。
+
+    先找静态 screenshot.{jpg,jpeg,png}；没有就退到官方动图（gif/webp）的首帧，
+    用 Pillow 解码（GIF 首帧 / 动图封面帧），保证第一列永远有真实来源的图。
+    """
+    shot = official_shot(assets, model)
+    if shot is not None:
+        try:
+            return Image.open(shot).convert("RGB"), shot.name
+        except Exception:
+            pass
+    base = assets / "Models" / model / "screenshot"
+    for name in ANIM_SHOT_NAMES:
+        cand = base / name
+        if not cand.is_file():
+            continue
+        try:
+            im = Image.open(cand)
+            try:
+                im.seek(0)
+            except Exception:
+                pass
+            return im.convert("RGB"), name
+        except Exception:
+            continue
+    return None
+
+
 def fit_contain(img: Image.Image, w: int, h: int) -> Image.Image:
     canvas = Image.new("RGB", (w, h), BG)
     ratio = min(w / img.width, h / img.height)
@@ -261,12 +303,16 @@ def main(argv: list[str]) -> int:
         y = header_h + gap + row * (ch + label_h + gap)
         draw.text((gap + 2, y - label_h + 3), model, font=load_font(row_font_size, model), fill=FG)
 
-        shot = official_shot(assets, model)
+        shot = official_shot_any(assets, model)
         if shot is None:
             missing_shot.append(model)
             cell = placeholder(cw, ch, "(无官方 screenshot)", font_ph)
         else:
-            cell = fit_contain(Image.open(shot).convert("RGB"), cw, ch)
+            shot_img, shot_src = shot
+            cell = fit_contain(shot_img, cw, ch)
+            if shot_src.lower().endswith((".gif", ".webp")):
+                # 动图首帧：在格子角上标出来源，不改变图片内容
+                ImageDraw.Draw(cell).text((5, 4), f"{shot_src} (frame 0)", font=font_ph, fill=(255, 220, 130))
         sheet.paste(cell, (gap, y))
 
         for col, view in enumerate(views, start=1):

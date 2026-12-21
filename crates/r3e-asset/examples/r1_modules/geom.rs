@@ -135,13 +135,28 @@ pub(crate) fn parse_anim_duration(log: &str) -> Option<f32> {
 }
 
 pub(crate) fn parse_aabb(log: &str) -> Option<[f32; 6]> {
+    // 蒙皮资产优先取 dump 报告里的「蒙皮 AABB」（含 IBM 与节点静止世界变换）：
+    // 网格局部 AABB 不含关节变换，RecursiveSkeletons 这类 IBM 内嵌绑定姿态的模型
+    // 局部只有 [-5..5] 而蒙皮后是 [-30..30]×[0..125.1]，用局部 AABB 定位相机会把
+    // 画面放大到触边裁切。旧格式日志没有这一段时回退逐网格 AABB（静态资产逐字节不变）。
+    let skin = parse_aabb_prefixed(
+        log,
+        &[("蒙皮 AABB min: (", true), ("蒙皮 AABB max: (", false)],
+    );
+    if let Some(a) = skin {
+        return Some(a);
+    }
+    parse_aabb_prefixed(log, &[("AABB min: (", true), ("AABB max: (", false)])
+}
+
+fn parse_aabb_prefixed(log: &str, prefixes: &[(&str, bool)]) -> Option<[f32; 6]> {
     let mut min = [f32::MAX; 3];
     let mut max = [f32::MIN; 3];
     let mut found = false;
     for line in log.lines() {
         let t = line.trim();
         // AABB 行可能带 "尺寸: (...)" 后缀，只取第一个 ')' 之前的部分。
-        for (prefix, is_min) in [("AABB min: (", true), ("AABB max: (", false)] {
+        for (prefix, is_min) in prefixes.iter().copied() {
             if let Some(rest) = t.strip_prefix(prefix) {
                 let coords = rest.split(')').next().unwrap_or(rest);
                 let nums: Vec<f32> = coords

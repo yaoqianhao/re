@@ -179,6 +179,8 @@ fn rel_to_root(root: &Path, path: &Path) -> String {
     }
 }
 
+// 抓帧脚本的模板参数就是这一组，拆结构体只会让两个调用点更长。
+#[allow(clippy::too_many_arguments)]
 fn scene_json(
     model: &str,
     asset_rel: &str,
@@ -187,6 +189,7 @@ fn scene_json(
     scale: f32,
     skinned: bool,
     anim_time: Option<f32>,
+    asset_lit: bool,
 ) -> String {
     let f = |v: f32| format!("{v:.6}");
     // 阶段 A4：用场景 assets 段整体归一化 + spawn 全部网格。
@@ -213,13 +216,32 @@ fn scene_json(
         f(-center[1] * scale),
         f(-center[2] * scale),
     );
+    // 资产自带 `KHR_lights_punctual` 灯时改用「只吃自带灯」口径：
+    //   主光强度 0、ambient 0（否则模板的平行光/环境常数会叠在点光上）；
+    //   environment 三色天空全 0 但保留 intensity=1 —— 它同时是 IBL 开关位
+    //   （env_horizon.w > 0.5 才走 IBL 分支，天空置 0 则 IBL 贡献为 0，等价参考的
+    //   「无环境贴图、只有 punctual 灯」）；背景压暗为近黑，避免天空占色。
+    // 缺省分支（资产无灯）逐字节保持原样。
+    let (light_line, env_line, bg_line) = if asset_lit {
+        (
+            r#""direction": [0, -1, 0], "color": [0, 0, 0], "intensity": 0.0, "ambient": [0, 0, 0]"#,
+            r#"{"skyZenith": [0,0,0], "skyHorizon": [0,0,0], "ground": [0,0,0], "intensity": 1.0}"#,
+            "[0.02, 0.025, 0.035, 1.0]",
+        )
+    } else {
+        (
+            r#""direction": [0.3, 1.0, 0.4], "color": [1.0, 0.97, 0.94], "intensity": 1.5, "ambient": [0.3, 0.3, 0.34]"#,
+            r#"{"skyZenith": [0.35,0.45,0.65], "skyHorizon": [0.6,0.62,0.68], "ground": [0.2,0.18,0.16], "intensity": 1.0}"#,
+            "[0.08, 0.1, 0.15, 1.0]",
+        )
+    };
     format!(
         r#"{{
  "name": "R1 {model}",
  "camera": {{ "position": [{}, {}, {}], "target": [{}, {}, {}], "fov": {}, "up": {} }},
- "light": {{ "direction": [0.3, 1.0, 0.4], "color": [1.0, 0.97, 0.94], "intensity": 1.5, "ambient": [0.3, 0.3, 0.34] }},
- "environment": {{ "skyZenith": [0.35,0.45,0.65], "skyHorizon": [0.6,0.62,0.68], "ground": [0.2,0.18,0.16], "intensity": 1.0 }},
- "background": [0.08, 0.1, 0.15, 1.0],
+ "light": {{ {light_line} }},
+ "environment": {env_line},
+ "background": {bg_line},
  "assets": [{assets}],
  "objects": []
 }}"#,
@@ -305,6 +327,7 @@ fn capture_variant(
     model: &str,
     variant: &str,
     gif_all: bool,
+    no_gif: bool,
     views: &[ViewDef],
     progress: (usize, usize),
 ) -> ModelRecord {
@@ -400,7 +423,16 @@ fn capture_variant(
         let _ = fs::remove_file(&png);
         if fs::write(
             &scene,
-            scene_json(&label, asset_arg, cam, center, scale, skinned, static_anim),
+            scene_json(
+                &label,
+                asset_arg,
+                cam,
+                center,
+                scale,
+                skinned,
+                static_anim,
+                has_punctual_lights(&asset),
+            ),
         )
         .is_err()
         {
@@ -462,7 +494,7 @@ fn capture_variant(
 
     // 5. 动画 GIF。`--gif-all` 时不看官方有没有给 GIF，只要资产含 animations 就出。
     let mut gif_name = None;
-    if has_animations(&asset) && (gif_all || official_is_gif(&dir)) {
+    if !no_gif && has_animations(&asset) && (gif_all || official_is_gif(&dir)) {
         // 每帧用 anim.time 直接跳到目标相位并冻结（play=false），固定抓第 3 帧。
         // 不再逐帧推进到越来越大的 after —— 那是全量 17→41 分钟的根源。
         let duration = anim_duration;
@@ -478,7 +510,16 @@ fn capture_variant(
             let p = frames_dir.join(format!("_scene_gif_{label}_{i:03}.json"));
             if fs::write(
                 &p,
-                scene_json(&label, asset_arg, gif_cam, center, scale, skinned, Some(t)),
+                scene_json(
+                    &label,
+                    asset_arg,
+                    gif_cam,
+                    center,
+                    scale,
+                    skinned,
+                    Some(t),
+                    has_punctual_lights(&asset),
+                ),
             )
             .is_err()
             {
@@ -563,6 +604,13 @@ fn main() {
         .find(|w| w[0] == "--out")
         .map(|w| PathBuf::from(&w[1]));
     let gif_all = args.iter().any(|a| a == "--gif-all");
+    // `--no-gif`：只出静态图（单模型快速预览用，省掉 12 帧 GIF 抓取）。
+    let no_gif = args.iter().any(|a| a == "--no-gif");
+    // `--variant NAME`：只跑指定格式变体（如 glTF / glTF-Binary）。
+    let only_variant = args
+        .windows(2)
+        .find(|w| w[0] == "--variant")
+        .map(|w| w[1].clone());
     // `--views front,iso,top,side,back`：缺省全跑。回归靠「每个样本同一组视图」，
     // 所以这里只允许从固定集合里取子集，不接受任意角度——否则基线会随参数漂。
     let views: Vec<ViewDef> = {
@@ -609,6 +657,7 @@ fn main() {
         .flat_map(|m| {
             discover_variants(&models_dir.join(m))
                 .into_iter()
+                .filter(|v| only_variant.as_ref().map(|x| x == v).unwrap_or(true))
                 .map(|v| (m.clone(), v))
         })
         .collect();
@@ -625,6 +674,7 @@ fn main() {
             model,
             variant,
             gif_all,
+            no_gif,
             &views,
             progress,
         )

@@ -73,8 +73,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# 输出根目录：默认落 `_ref/r1_runs/`（可写）。不能放 glTF-Sample-Assets/screenshot/runs：
+# 本机沙箱对 rust 进程在该路径下建目录/写文件一律 PermissionDenied(5)，
+# 之前 r1_capture 会在「创建 R1 目录失败」处 panic，脚本直接失败。
+# 可用环境变量 R1_OUT_ROOT 覆盖（例如指回 glTF-Sample-Assets/screenshot/runs）。
+OUT_ROOT="${R1_OUT_ROOT:-$ROOT/_ref/r1_runs}"
 [[ -n "$STAMP" ]] || STAMP="$(date +%Y%m%d-%H%M%S)"
-RUN="$SHOT/runs/$STAMP"
+RUN="$OUT_ROOT/$STAMP"
 mkdir -p "$RUN"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
@@ -155,9 +160,14 @@ print(f"生成文件 {len(generated)} 个，清单已写入 {listing.resolve()}"
 PY
 
 # 清理中间产物：_frames 是逐帧 PNG（GIF 已合成）、场景 JSON 只在抓图时有意义。
-# 留在树里会让比对把它们当成新增项。_frames 由 r1_capture 自己收尾删除，这里只兜底。
-[[ -d "$RUN/R1/_frames" ]] && rmdir "$RUN/R1/_frames" 2>/dev/null
-find "$RUN/R1" -name '_scene*.json' -delete || true
+# 留在树里会让比对把它们当成新增项。顺序必须「先删文件、再删目录」：
+# _frames 里此时还留着 _scene*.json，先 rmdir 会失败，在 set -e 下把脚本直接截停
+# （历史现象：脚本在 [3/4] 之后静默退出、没有 diff 报告）。rmdir 仍留空兜底并忽略失败。
+if [[ -d "$RUN/R1/_frames" ]]; then
+    find "$RUN/R1/_frames" -maxdepth 1 -name '_scene*.json' -delete 2>/dev/null || true
+    rmdir "$RUN/R1/_frames" 2>/dev/null || true
+fi
+find "$RUN/R1" -maxdepth 1 -name '_scene*.json' -delete 2>/dev/null || true
 
 if [[ "$FREEZE" -eq 1 ]]; then
     echo "=== 冻结为新基线 → $SHOT/snapshot ==="

@@ -81,6 +81,29 @@ pub(crate) fn has_animations(asset: &Path) -> bool {
     text.contains("\"animations\"")
 }
 
+/// 资产里是否带 `KHR_lights_punctual` 灯。
+///
+/// 与 [`has_animations`] 同样的轻量扫法：GLB 只看开头 512KB 的 JSON chunk，glTF 按文本找。
+/// 命中的模型在 R1 抓图里要改用「只吃资产自带灯」的口径——否则模板的平行光 + 解析天空
+/// 会把点光测试面板整个洗成同色（PointLightIntensityTest 全片浅绿的根因）。
+pub(crate) fn has_punctual_lights(asset: &Path) -> bool {
+    let Ok(bytes) = fs::read(asset) else {
+        return false;
+    };
+    if asset.extension().and_then(|e| e.to_str()) == Some("glb") {
+        if bytes.len() < 20 {
+            return false;
+        }
+        let n = (bytes.len() - 20).min(512 * 1024);
+        let chunk = &bytes[20..20 + n];
+        return chunk
+            .windows(b"KHR_lights_punctual".len())
+            .any(|w| w == b"KHR_lights_punctual");
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    text.contains("KHR_lights_punctual")
+}
+
 /// 官方样例本身是否给了 GIF。
 ///
 /// 先看 `metadata.json` 的 `screenshot` 后缀；有些模型 metadata 指向 jpg，
