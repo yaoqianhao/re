@@ -265,15 +265,28 @@ pub(crate) fn spawn_asset_nodes(
 ///
 /// 返回新登记的数量，供调用方决定要不要打日志。
 pub(crate) fn attach_morph_bindings(scene: &mut Scene, library: &r3e_asset::AssetLibrary) -> usize {
-    let bound = attach_morph_bindings_with(scene, |mesh| match mesh {
-        MeshRef::Asset { asset, mesh: index } => library
+    let lookup = |asset, index: u32| {
+        library
             .get(asset)
             .and_then(|entry| entry.meshes.get(index as usize))
-            .map(|mesh| mesh.morph.len())
-            .filter(|count| *count > 0),
-        // 内置图元不带形变形状；用通配分支保持「只认资产网格」这一条路径
-        _ => None,
-    });
+    };
+    let bound = attach_morph_bindings_defaults(
+        scene,
+        |mesh| match mesh {
+            MeshRef::Asset { asset, mesh: index } => lookup(asset, index)
+                .map(|mesh| mesh.morph.len())
+                .filter(|count| *count > 0),
+            // 内置图元不带形变形状；用通配分支保持「只认资产网格」这一条路径
+            _ => None,
+        },
+        // glTF 声明的默认权重（`node.weights ?? mesh.weights`）
+        |mesh| match mesh {
+            MeshRef::Asset { asset, mesh: index } => lookup(asset, index)
+                .map(|mesh| mesh.morph_weights.clone())
+                .filter(|w| !w.is_empty()),
+            _ => None,
+        },
+    );
     if bound > 0 {
         for node in scene.iter() {
             if let Some(morph) = scene.morph_of(node.id) {
@@ -294,9 +307,26 @@ pub(crate) fn attach_morph_bindings(scene: &mut Scene, library: &r3e_asset::Asse
 ///
 /// 与具体资产库解耦后，纯 CPU 就能断言「哪些节点被绑、重复调用不重绑、内置网格
 /// 不受影响」——这些是自动绑定最容易写错的地方，不该依赖显卡才能验证。
+/// 生产路径只用 [`attach_morph_bindings_defaults`]（它还要带默认权重），
+/// 这个只给测试用，故与测试同门。
+#[cfg(test)]
 pub(crate) fn attach_morph_bindings_with(
     scene: &mut Scene,
     morph_count_of: impl Fn(MeshRef) -> Option<usize>,
+) -> usize {
+    attach_morph_bindings_defaults(scene, morph_count_of, |_| None)
+}
+
+/// 形状数 + **默认权重** 一起取的可测内核。
+///
+/// 默认权重来自 glTF 的 `node.weights ?? mesh.weights`（见 `MeshAsset::morph_weights`）：
+/// 规范说没写 `weights` 就按 0 渲染，写了就必须按声明值渲染。参考渲染器
+/// （`renderer.js:3019` `node.getWeights(gltf)` → `u_morphWeights`）遵守这一点，
+/// 少了它 `MorphPrimitivesTest`（`[0.5]`）会渲染成未形变的基形、几何整片消失。
+pub(crate) fn attach_morph_bindings_defaults(
+    scene: &mut Scene,
+    morph_count_of: impl Fn(MeshRef) -> Option<usize>,
+    default_weights_of: impl Fn(MeshRef) -> Option<Vec<f32>>,
 ) -> usize {
     // 先收集再改：`scene.iter()` 与 `scene.add_morph` 不能同时借同一个 `Scene`
     let candidates: Vec<(NodeId, MeshRef)> =
@@ -313,7 +343,13 @@ pub(crate) fn attach_morph_bindings_with(
         if count == 0 {
             continue;
         }
-        scene.add_morph(r3e_core::MorphInstance::new(id, count));
+        let instance = match default_weights_of(mesh) {
+            Some(weights) if !weights.is_empty() => {
+                r3e_core::MorphInstance::with_weights(id, count, &weights)
+            }
+            _ => r3e_core::MorphInstance::new(id, count),
+        };
+        scene.add_morph(instance);
         bound += 1;
     }
     bound
@@ -384,13 +420,24 @@ pub(crate) fn bind_asset_skins(
             ) {
                 inst.set_sole(*node, t);
             }
-            inst.add_joint(
-                *node,
-                joint.node_index,
-                joint.path.clone(),
-                n.world,
-                mesh_world,
-            );
+            if let Some(ibm) = joint.inverse_bind {
+                inst.add_joint_with_inverse_bind(
+                    *node,
+                    joint.node_index,
+                    joint.path.clone(),
+                    n.world,
+                    mesh_world,
+                    ibm,
+                );
+            } else {
+                inst.add_joint(
+                    *node,
+                    joint.node_index,
+                    joint.path.clone(),
+                    n.world,
+                    mesh_world,
+                );
+            }
         }
         if inst.is_empty() {
             log::warn!("蒙皮 `{}` 无有效关节，跳过", inst.name);

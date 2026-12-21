@@ -69,6 +69,41 @@ fn rebinding_keeps_existing_weights() {
     assert_eq!(morph.weights[1], 0.75);
 }
 
+/// 默认权重必须来自资产声明（glTF `node.weights ?? mesh.weights`）。
+///
+/// 判据：声明 `[0.5]` 的网格绑上之后，权重初值就是 0.5 而不是 0。
+/// 背景是 `MorphPrimitivesTest` —— 它的基形是 y=0 的平面，正对相机时整片消失，
+/// 而参考渲染器按声明的 0.5 抬起顶点。丢掉默认权重在像素上是「几何不见了」这种
+/// 灾难级差异，不是亮度偏移。
+#[test]
+fn default_weights_come_from_the_asset_declaration() {
+    let mut scene = scene_of(r#"[ { "name": "Face", "mesh": "asset:face.glb#0" } ]"#);
+    let face = scene.find_id("Face").expect("Face 存在");
+    let bound = attach_morph_bindings_defaults(&mut scene, |_| Some(2), |_| Some(vec![0.5, 0.25]));
+    assert_eq!(bound, 1);
+    let morph = scene.morph_of(face).expect("应绑定");
+    assert_eq!(morph.weights[0], 0.5);
+    assert_eq!(morph.weights[1], 0.25);
+
+    // 声明短于形状数：缺位补 0，不越界、不 panic
+    let mut scene = scene_of(r#"[ { "name": "Face", "mesh": "asset:face.glb#0" } ]"#);
+    let face = scene.find_id("Face").expect("Face 存在");
+    attach_morph_bindings_defaults(&mut scene, |_| Some(3), |_| Some(vec![1.0]));
+    let morph = scene.morph_of(face).expect("应绑定");
+    assert_eq!(&morph.weights[..3], &[1.0, 0.0, 0.0]);
+
+    // 没有声明：保持旧行为（全 0）
+    let mut scene = scene_of(r#"[ { "name": "Face", "mesh": "asset:face.glb#0" } ]"#);
+    let face = scene.find_id("Face").expect("Face 存在");
+    attach_morph_bindings_defaults(&mut scene, |_| Some(2), |_| None);
+    assert!(scene
+        .morph_of(face)
+        .expect("应绑定")
+        .weights
+        .iter()
+        .all(|w| *w == 0.0));
+}
+
 /// 形状数超过引擎上限时按上限截断，不能让 `MorphInstance` 记出越界数量。
 #[test]
 fn target_count_is_clamped_to_engine_limit() {

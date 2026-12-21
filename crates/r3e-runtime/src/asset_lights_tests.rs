@@ -268,3 +268,33 @@ fn lights_on_invisible_nodes_are_not_spawned() {
     // 强度也不能被隐藏灯污染（两盏隐藏灯分别是 10 / 30）。
     assert!((scene.lights[0].intensity - 20.0).abs() < 1e-4);
 }
+
+#[test]
+fn lights_scale_with_instance_scale() {
+    // R1 把资产归一化到单位盒（scale≈0.151）：网格、灯位置、range、光强都必须
+    // 吃同一份 scale；漏缩 range 会让点光在缩小后的网格上整面过亮（PointLightIntensityTest）。
+    let mut scene = Scene::new();
+    let mut s = spec();
+    s.scale = Some([0.15, 0.15, 0.15]);
+    s.position = Some([0.0, 0.2, 0.0]);
+    let mut bulb = point("bulb", [0.0, -2.5, 0.2], 1.0);
+    bulb.range = Some(1.125);
+    let asset = entry(vec![bulb]);
+    spawn_asset_lights(&mut scene, &asset, &s, PATH);
+    let l = &scene.lights[0];
+    assert_vec3_close(
+        l.pos,
+        [0.0, 0.2 - 2.5 * 0.15, 0.2 * 0.15],
+        "灯位置随缩放+平移",
+    );
+    assert!(
+        (l.range - 1.125 * 0.15).abs() < 1e-4,
+        "range 必须缩放，实际 {}",
+        l.range
+    );
+    assert!(
+        (l.intensity - 1.0 * 0.15 * 0.15).abs() < 1e-6,
+        "光强按 s² 补偿保持相对亮度，实际 {}",
+        l.intensity
+    );
+}

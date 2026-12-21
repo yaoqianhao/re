@@ -28,8 +28,14 @@ pub(crate) fn spawn_asset_lights(
     if entry.lights.is_empty() {
         return 0;
     }
-    // 实例旋转：资产的灯和网格必须吃同一份变换，否则灯会从侧面/背面照。
+    // 实例旋转/缩放：资产的灯和网格必须吃同一份变换，否则灯会从侧面/背面照，
+    // 也不会随资产缩放 —— 场景 `assets.scale`（如 R1 把模型归一化到单位盒 0.15）
+    // 只缩网格、灯留在原尺寸时，range 1.125 会盖满整块面板，点光测试全片偏绿。
+    // 缩放取三轴最大值（range 是标量；glTF 规范灯无独立尺寸，按网格口径同缩）。
     let rot = spec_rotation(spec);
+    let scale = spec
+        .scale
+        .map_or(1.0, |s| s[0].abs().max(s[1].abs()).max(s[2].abs()));
     let offset = Vec3::from_array(spec.position.unwrap_or([0.0; 3]));
     let tag = instance_tag(spec);
     let mut applied = 0usize;
@@ -74,7 +80,7 @@ pub(crate) fn spawn_asset_lights(
                 applied += 1;
             }
             LightAssetKind::Point | LightAssetKind::Spot => {
-                let local = to_local_light(light, rot, offset, &tag, path_str);
+                let local = to_local_light(light, rot, scale, offset, &tag, path_str);
                 if scene.upsert_local_light(local) {
                     applied += 1;
                 } else {
@@ -114,6 +120,7 @@ fn apply_directional(scene: &mut Scene, light: &LightAsset, rot: Mat3) {
 fn to_local_light(
     light: &LightAsset,
     rot: Mat3,
+    scale: f32,
     offset: Vec3,
     tag: &str,
     path_str: &str,
@@ -125,10 +132,14 @@ fn to_local_light(
             LightAssetKind::Spot => LocalLightKind::Spot,
             _ => LocalLightKind::Point,
         },
-        pos: (rot * Vec3::from_array(light.position) + offset).to_array(),
+        // 位置与 range 都随资产实例缩放（与网格同一份 scale）。
+        pos: (rot * (Vec3::from_array(light.position) * scale) + offset).to_array(),
         color: light.color,
-        intensity: light.intensity,
-        range: light.range.unwrap_or(MAX_LIGHT_RANGE),
+        // 光强也按相似变换补偿：距离与 range 同缩 s 后 1/d² 会放大 1/s²，
+        // intensity × s² 才能保持「几何相对亮度不变」（R1 归一化到单位盒 0.15
+        // 时不补偿会亮 43 倍，点光测试面板整片过曝）。
+        intensity: light.intensity * scale * scale,
+        range: light.range.map_or(MAX_LIGHT_RANGE, |r| r * scale),
         dir: if dir.length_squared() > 1e-12 {
             dir.normalize().to_array()
         } else {
