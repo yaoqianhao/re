@@ -394,6 +394,21 @@
             "array",
             "null"
           ]
+        },
+        "zfar": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "znear": {
+          "description": "近 / 远裁切面（世界单位）。省略即沿用引擎缺省（`0.05` / `500`）。\n\n为什么必须能写：按「拟合包围盒」得到的取景（Khronos 参考渲染器的\n`fitCameraPlanesToExtents`）对微缩模型会给出 `znear = 1.4e-4`、\n`zfar = 1.45` 这种量级，而引擎缺省的 `0.05` 近平面会把近处的几何直接裁掉。\n省略时不写，旧场景 roundtrip 逐字节不变。",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -524,6 +539,10 @@
     "EnvironmentMapSettings": {
       "description": "场景 `environment_map` 段（扩展二十三）：HDR 立方体反射探针的资产声明与旋钮。\n\n未配置（`Scene::environment_map == None`）、`enabled = false`、或者两种来源都没写\n路径时，[`EnvironmentMapSettings::is_active`] 为 false，渲染层完全沿用扩展十二的\n解析 IBL（三色天空 + SH 9 系数），画面逐像素不变。",
       "properties": {
+        "background": {
+          "description": "是否把探针当天空盒背景画满全屏。缺省 `false` = 只做反射/漫反射 IBL，\n背景仍是 `background` 清屏色（旧场景画面逐字节不变）。\n\n打开后语义与参考渲染器的 `drawEnvironmentMap` 一致：天空按\n`blur_environment` 指定的模糊量采样预滤波立方体、乘探针强度，\n再与几何共用 composite 的曝光 + 色调映射。",
+          "type": "boolean"
+        },
         "enabled": {
           "default": true,
           "description": "是否启用。缺省 true——只要写了 `equirect` / `faces` 就生效；\n想临时关掉探针不必删路径，翻这个开关即可（也方便 A/B 对比）。",
@@ -538,7 +557,7 @@
         },
         "face_size": {
           "default": 128,
-          "description": "预滤波基准面边长（像素，收敛到 `[4, MAX_CUBE_FACE_SIZE]` 的 2 的幂）。\n减小它只降低显存与预滤波耗时，不影响画面「有没有反射」。",
+          "description": "预滤波基准面边长（像素，收敛到 `[4, MAX_CUBE_FACE_SIZE]` 的 2 的幂）。\n减小它只降低显存与预滤波耗时，不影响画面「有没有反射」。\n\n`alias` 收驼峰写法：本条字段历史上有过 `faceSize` 的手写场景（`assets/quality/`\n里两套键并存的痕迹），serde 对不上键名时是**静默落到缺省值**而不是报错，\n结果就是「写了 256 却按 128 预滤波」这种无声降级。宽容两种写法，至少让\n手写场景的意图能落地。",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -565,6 +584,18 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "rotation_deg": {
+          "default": 0.0,
+          "description": "环境绕 Y 轴的旋转（角度制）。参考实现（Khronos glTF-Sample-Renderer 的\n`environmentRotation`）就以「度」为单位的这一个标量表示，回归页固定 90。\n\n语义与参考一致：**世界方向先旋转、再去查环境立方体**\n（`u_EnvRotation * n` / `u_EnvRotation * reflection`）。缺省 0 = 不旋转，\n旧场景的反射方向逐位不变。",
+          "format": "float",
+          "type": "number"
+        },
+        "sky_blur": {
+          "default": 0.6000000238418579,
+          "description": "天空盒的归一化模糊量（0 = 取最清晰层，0.6 = 参考 `blurEnvironmentMap = true`）。",
+          "format": "float",
+          "type": "number"
         }
       },
       "type": "object"
@@ -2772,7 +2803,9 @@
             "enabled": true,
             "face_size": 128,
             "intensity": 1.0,
-            "mip_levels": 6
+            "mip_levels": 6,
+            "rotation_deg": 0.0,
+            "sky_blur": 0.6000000238418579
           },
           "description": "HDR 源：离线文件（file）或运行时捕获（capture）。\n老场景 JSON 直接写 equirect/faces 等字段，由 `untagged` 自动落到 File 变体（零迁移）。"
         }

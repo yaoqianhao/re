@@ -53,6 +53,16 @@ pub struct CameraDesc {
     /// 也不会凭空长出来，保证 golden 不漂移。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ortho: Option<[f32; 2]>,
+    /// 近 / 远裁切面（世界单位）。省略即沿用引擎缺省（`0.05` / `500`）。
+    ///
+    /// 为什么必须能写：按「拟合包围盒」得到的取景（Khronos 参考渲染器的
+    /// `fitCameraPlanesToExtents`）对微缩模型会给出 `znear = 1.4e-4`、
+    /// `zfar = 1.45` 这种量级，而引擎缺省的 `0.05` 近平面会把近处的几何直接裁掉。
+    /// 省略时不写，旧场景 roundtrip 逐字节不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub znear: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zfar: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]

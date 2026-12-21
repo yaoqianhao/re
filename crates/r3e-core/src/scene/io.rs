@@ -42,6 +42,18 @@ impl Scene {
             if let Some([xmag, ymag]) = cam.ortho {
                 scene.camera.projection = Projection::orthographic(xmag, ymag);
             }
+            // 近远平面：只在写了的时候接管，缺省沿用 `Camera::default()`。
+            // 收敛规则与正交分支一致（避免 NaN / 反向区间让投影矩阵退化）。
+            if let Some(n) = cam.znear {
+                if n.is_finite() && n > 0.0 {
+                    scene.camera.znear = n;
+                }
+            }
+            if let Some(f) = cam.zfar {
+                if f.is_finite() && f > 0.0 {
+                    scene.camera.zfar = f.max(scene.camera.znear);
+                }
+            }
         }
         if let Some(l) = file.light {
             if let Some(d) = l.direction {
@@ -210,6 +222,16 @@ impl Scene {
                     Projection::Orthographic { xmag, ymag } => Some([xmag, ymag]),
                     Projection::Perspective => None,
                 },
+                // 缺省近远平面同样不写：只有相机真的被改过（例如接管了拟合出来的
+                // 资产相机）才落盘，否则 roundtrip 会把 `0.05 / 500` 写成显式字段。
+                znear: (self.camera.znear - Camera::default().znear)
+                    .abs()
+                    .gt(&1e-9)
+                    .then_some(self.camera.znear),
+                zfar: (self.camera.zfar - Camera::default().zfar)
+                    .abs()
+                    .gt(&1e-9)
+                    .then_some(self.camera.zfar),
             }),
             light: Some(self.light_desc()),
             environment: self.environment.map(|e| e.sanitized()),
