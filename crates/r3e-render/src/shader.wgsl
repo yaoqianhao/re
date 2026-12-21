@@ -311,10 +311,24 @@ const UV_SLOT_MULTISCATTER_COLOR: u32 = 21u;
 
 /// 单张贴图的 UV 仿射变换（glTF `KHR_texture_transform`）。
 ///
-/// 语义逐字按规范：`uv' = offset + R(rotation) · (scale · uv)`，
-/// 旋转绕 **UV 原点**（不是 0.5 中心）—— 这与材质级 `mdex_uv_transform`
-/// 的中心化旋转不同，两者不能互相替代：图集类资产靠原点旋转把
-/// 子图转进 atlas 的另一块区域，中心化会让它偏出目标区。
+/// 语义按规范（§ 变换矩阵，行向量写法 `uv' = uv · M`）：
+///
+/// ```text
+///           | sx·cos(r)   sx·sin(r)   0 |
+/// M     =   | -sy·sin(r)  sy·cos(r)   0 |
+///           | offset.x    offset.y    1 |
+/// ```
+///
+/// 换成列向量即 `uv' = offset + R(-rotation) · (scale · uv)`：旋转绕
+/// **UV 原点**（不是 0.5 中心）。注意那个负号 —— UV 的 v 轴朝下，规范里
+/// 的「逆时针」是**图像视觉空间**的逆时针，落到 (u,v) 坐标就是 `-rotation`。
+/// 官方 glTF-Sample-Viewer 的 `gltf/material.js::updateTextureTransforms`
+/// 也是 `[c, -s; s, c]`（gl-matrix 列主序）→ 同一个负号。写成 `+rotation`
+/// 会把 transform 后的图案整幅上下镜像（TextureTransformMultiTest 的
+/// 勾会变成反斜杠）。
+///
+/// 这与材质级 `mdex_uv_transform` 的中心化旋转不同，两者不能互相替代：
+/// 图集类资产靠原点旋转把子图转进 atlas 的另一块区域，中心化会让它偏出目标区。
 ///
 /// 挂载标志为 0 时直接返回入参，因此全恒等的旧资产采样坐标逐位不变。
 fn slot_uv(uv: vec2<f32>, slot: u32) -> vec2<f32> {
@@ -325,7 +339,7 @@ fn slot_uv(uv: vec2<f32>, slot: u32) -> vec2<f32> {
     let scaled = uv * u_material.tex_uv[slot * 2u + 1u].xy;
     let c = cos(head.z);
     let s = sin(head.z);
-    return vec2<f32>(scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c) + head.xy;
+    return vec2<f32>(scaled.x * c + scaled.y * s, -scaled.x * s + scaled.y * c) + head.xy;
 }
 
 /// 单实例可同时生效的形状**槽**数 —— 必须与 `r3e_core::MORPH_SLOT_CAPACITY` 一致（12）。

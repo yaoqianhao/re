@@ -118,6 +118,9 @@ fn shader_and_cpu_share_the_affine_formula() {
     );
 
     // 仿射公式：绕原点旋转 + 缩放 + 平移，与 UvTransform::apply 逐项同形。
+    // 旋转符号必须是 `R(-rotation)`（见 `uv_transform.rs` 模块注释）：
+    // UV 的 v 轴朝下，规范那张行向量矩阵落到列向量就是这个负号，官方
+    // glTF-Sample-Viewer 同口径。写反会让 transform 后的图案上下镜像。
     let body = SHADER
         .split("fn slot_uv(")
         .nth(1)
@@ -130,9 +133,9 @@ fn shader_and_cpu_share_the_affine_formula() {
         "缩放必须先于旋转"
     );
     assert!(
-        body.contains("scaled.x * c - scaled.y * s")
-            && body.contains("scaled.x * s + scaled.y * c"),
-        "旋转矩阵必须是 [-s, c] / [c, s] 那一组（绕原点）"
+        body.contains("scaled.x * c + scaled.y * s")
+            && body.contains("-scaled.x * s + scaled.y * c"),
+        "旋转矩阵必须是 [c, s] / [-s, c] 那一组（绕原点，逆时针在图像空间）"
     );
     assert!(body.contains("+ head.xy"), "平移取自 [2s].xy");
 }

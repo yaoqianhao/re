@@ -7,10 +7,23 @@
 //! 语义（glTF 2.0 KHR_texture_transform）：
 //!
 //! ```text
-//! uv' = offset + R(rotation) * (scale * uv)
+//! uv' = offset + R(-rotation) * (scale * uv)
 //! ```
 //!
-//! `rotation` 是弧度、逆时针；`scale` 与 `offset` 都作用在归一化 UV 上。
+//! 即规范那张行向量矩阵
+//!
+//! ```text
+//! | sx·cos(r)   sx·sin(r)   0 |
+//! | -sy·sin(r)  sy·cos(r)   0 |
+//! | offset.x    offset.y    1 |
+//! ```
+//!
+//! 的列向量等价形式。负号不是笔误：UV 的 v 轴朝下，规范说的「逆时针」
+//! 指图像视觉空间的逆时针，在 (u,v) 坐标里就是 `-rotation`。官方
+//! glTF-Sample-Viewer（`gltf/material.js::updateTextureTransforms`）用的
+//! 也是这一组符号。
+//!
+//! `rotation` 是弧度、视觉空间逆时针；`scale` 与 `offset` 都作用在归一化 UV 上。
 //! 三个字段都缺省时是恒等变换 —— 这是零迁移的锚点：所有旧资产
 //! `slot_uv` 全为恒等，着色器走直通分支，采样坐标与改造前逐位相同。
 
@@ -49,8 +62,8 @@ impl UvTransform {
         let [sx, sy] = self.scale;
         let (sin, cos) = self.rotation.sin_cos();
         [
-            sx * cos * uv[0] - sy * sin * uv[1] + self.offset[0],
-            sx * sin * uv[0] + sy * cos * uv[1] + self.offset[1],
+            sx * cos * uv[0] + sy * sin * uv[1] + self.offset[0],
+            -sx * sin * uv[0] + sy * cos * uv[1] + self.offset[1],
         ]
     }
 
@@ -158,18 +171,40 @@ mod tests {
 
     #[test]
     fn apply_matches_spec_matrix() {
-        // glTF 规范的仿射矩阵：
-        //   | sx·cosθ  -sy·sinθ  ox |
-        //   | sx·sinθ   sy·cosθ  oy |
+        // glTF 规范的行向量矩阵（`uv' = uv · M`）：
+        //   | sx·cosθ   sx·sinθ  ox |
+        //   | -sy·sinθ  sy·cosθ  oy |
         let t = UvTransform {
             offset: [0.5, 0.25],
             scale: [2.0, 0.5],
             rotation: std::f32::consts::FRAC_PI_2,
         };
-        // θ=90°：cos=0, sin=1 → u' = -0.5*v + 0.5，v' = 2.0*u + 0.25
+        // θ=90°：cos=0, sin=1 → u' = 0.5*v + 0.5，v' = -2.0*u + 0.25
         let out = t.apply([0.2, 0.4]);
-        assert!((out[0] - (-0.5 * 0.4 + 0.5)).abs() < 1e-6, "{out:?}");
-        assert!((out[1] - (2.0 * 0.2 + 0.25)).abs() < 1e-6, "{out:?}");
+        assert!((out[0] - (0.5 * 0.4 + 0.5)).abs() < 1e-6, "{out:?}");
+        assert!((out[1] - (-2.0 * 0.2 + 0.25)).abs() < 1e-6, "{out:?}");
+    }
+
+    #[test]
+    fn rotation_sign_matches_reference_renderer() {
+        // TextureTransformMultiTest 的真实参数：offset=(0.705,0.285)、
+        // rotation=+90°、scale=0.35，输入是该盒子 TEXCOORD_0 的两个对角
+        // (0.18843,0.18843) / (0.81157,0.81157)。
+        // 官方 glTF-Sample-Viewer 把它们映射到 (0.771,0.219) / (0.989,0.001)
+        // —— TestMap 右上角那一撇，旋转后就是勾。写成 `+rotation` 会落到
+        // (0.639,0.351) / (0.421,0.569) 并整幅上下镜像（勾变反斜杠）。
+        // 字面量是资产 JSON 数值在当前 f32 精度下的最短往返写法。
+        let t = UvTransform {
+            offset: [0.705, 0.285_000_06],
+            scale: [0.35, 0.35],
+            rotation: 1.570_796_4,
+        };
+        let a = t.apply([0.188_425_27, 0.188_425_27]);
+        assert!((a[0] - 0.771).abs() < 1e-3, "{a:?}");
+        assert!((a[1] - 0.219).abs() < 1e-3, "{a:?}");
+        let b = t.apply([0.811_574_7, 0.811_574_7]);
+        assert!((b[0] - 0.989).abs() < 1e-3, "{b:?}");
+        assert!((b[1] - 0.001).abs() < 1e-3, "{b:?}");
     }
 
     #[test]
