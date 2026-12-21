@@ -11,6 +11,8 @@ pub mod anim_event_fire;
 pub mod anim_ik;
 pub mod anim_root_motion;
 pub mod blend_space;
+/// Split-Sum 环境 BRDF LUT（对齐参考的 `ibl_filtering.frag::LUT()`）。
+pub mod brdf_lut;
 pub mod camera;
 pub mod camera_anim;
 pub mod character;
@@ -34,6 +36,7 @@ pub mod mesh;
 pub mod morph;
 pub mod node;
 pub mod occlusion;
+mod parallel;
 pub mod pbr_extras;
 pub mod pick;
 pub mod planar;
