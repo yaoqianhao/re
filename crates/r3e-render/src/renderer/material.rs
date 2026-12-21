@@ -9,7 +9,7 @@ use crate::pbr::{MaterialUniform, PbrMapFlags};
 use super::*;
 
 #[path = "material_layout.rs"]
-mod material_layout;
+pub(crate) mod material_layout;
 use material_layout::material_layout_entries;
 
 #[path = "material_ext_maps.rs"]
@@ -21,11 +21,15 @@ pub(crate) mod material_wrap;
 use material_wrap::WrapState;
 
 /// G3：各向异性过滤 clamp。wgpu 30 的 `wgpu_types::Features::ANISOTROPIC_FILTERING`
-/// 注释明确"all backends and all devices support"，实现允许忽略该值，
-/// 所以直接取 4（画质/成本的保守折中），无需运行时探测。
-const ANISOTROPY_CLAMP: u16 = 4;
+/// 注释明确"all backends and all devices support"，实现允许忽略该值。
+///
+/// 取 16 对齐参考 glTF-Sample-Renderer（`webgl.js` 直接设
+/// `anisotropy = MAX_TEXTURE_MAX_ANISOTROPY_EXT`，RTX 4070 上为 16）：
+/// GlassBrokenWindow 的 1024 贴图映射到 ~220 屏幕 px，暗裂纹仅 5~10 texel 宽，
+/// 各向异性不足时 mip 采样会把细裂纹抹淡成亮青（实测 aniso=4 裂纹几乎消失）。
+const ANISOTROPY_CLAMP: u16 = 16;
 
-/// `MaterialUniform::tex_uv` 的字节偏移（B4 起 608，22 个槽）。
+/// `MaterialUniform::tex_uv` 的字节偏移（B4 起 624，22 个槽）。
 ///
 /// 每槽占 2 个 `vec4`（32 字节）：`(offset.xy, rotation, 启用)` + `(scale.xy, _, _)`。
 /// 逐槽 UV 动画靠热写这 32 字节生效 —— **不重建 buffer、不涨 uniform**，
@@ -64,6 +68,8 @@ pub(crate) struct GpuMaterial {
     pub(crate) uv_static: Vec<UvSlotStatic>,
     /// 双面材质：draw 时切到不写剔除的双面管线。
     pub(crate) double_sided: bool,
+    /// KHR_materials_unlit：composite 读掩码后据此跳过 tone map（对齐参考 `toneMapFlag=1`）。
+    pub(crate) unlit: bool,
     /// B5：逐贴图环绕模式的模式号 uniform（binding 31）。只在该变体下存在，
     /// 存在这里是为了让 buffer 活得和 bind group 一样久。
     pub(crate) _wrap_buffer: Option<wgpu::Buffer>,
@@ -88,9 +94,35 @@ pub(crate) struct MaterialCache {
     pub(crate) env_cube_array: wgpu::TextureView,
     /// G4-P1：兜底 cube array（没有局部探针时填 binding 9）。
     pub(crate) fallback_env_cube_array: wgpu::TextureView,
-    /// G4-P3：平面反射 RTT 视图（最多 4 张）。未启用时全指向 `white`，
-    /// shader 里 planar_meta.x=0 保证不采样。
-    pub(crate) planar_views: Vec<wgpu::TextureView>,
+    /// G4-P3：平面反射 RTT 视图。**一张 `texture_2d_array`**（层 = 各反射），
+    /// 未启用时是 1×1 白色数组兜底，`planar_meta.x = 0` 保证不采样。
+    ///
+    /// 为什么合并成数组而不是 4 个独立 binding：`max_sampled_textures_per_shader_stage`
+    /// 按 layout 的 texture binding 数计，4 张独立 RTT 吃掉 4 个常驻名额
+    /// （实测所有场景只用到 1–2 张）。合成一张数组只占 1 个名额，腾出的 3 个
+    /// 给 IBL 的 BRDF LUT 与 Lambertian 立方体。
+    pub(crate) planar_array: wgpu::TextureView,
+    /// 同上，但**永不被替换**：`reset_planar_views` 靠它回到兜底，
+    /// 否则会把自己（已经指向真 RTT 的那份）再赋值一遍，卸载等于没卸。
+    pub(crate) planar_placeholder: wgpu::TextureView,
+    /// IBL：四通道 LUT（`Rgba16Float`，u = NdotV、v = roughness）。
+    /// `.rg` = GGX split-sum、`.b` = Charlie BRDF、`.a` = sheen E。
+    /// 没有探针时是全零中性兜底 —— 着色器只在 `env_probe.x > 0` 时采样，
+    /// 且 `.a = 0` 让 albedoSheenScaling 退化为 1，正常路径不受影响。
+    pub(crate) brdf_lut: wgpu::TextureView,
+    /// sheen 的 Charlie 预滤波环境立方体（binding 39，mip 链）。
+    /// 没有探针时是 1×1 全黑立方体兜底。
+    pub(crate) sheen_env_cube: wgpu::TextureView,
+    pub(crate) sheen_env_placeholder: wgpu::TextureView,
+    /// IBL：Lambertian 漫反射立方体。没有探针时是 1×1 全黑兜底。
+    pub(crate) lambertian_cube: wgpu::TextureView,
+    /// 同上两者的永不被替换的兜底句柄（`reset_ibl_luts` 靠它回退）。
+    pub(crate) brdf_lut_placeholder: wgpu::TextureView,
+    pub(crate) lambertian_placeholder: wgpu::TextureView,
+    /// 环境 / IBL 专用采样器（binding 13）：ClampToEdge + Linear + LinearMipmapLinear，
+    /// lod_max_clamp 不限 —— 与材质过滤类（binding 2）彻底解耦。
+    /// 对齐参考 `SpecularCubeMapSampler`（resource_loader.js）。
+    pub(crate) env_sampler: wgpu::Sampler,
     pub(crate) materials: HashMap<MaterialKey, GpuMaterial>,
     /// 运行期逐槽 UV 动画覆盖（KHR_animation_pointer → KHR_texture_transform）。
     /// 由 render_report 每帧从 Scene 同步；ensure 命中时按槽热写 `tex_uv`。
@@ -101,11 +133,13 @@ pub(crate) struct MaterialCache {
     pub(crate) wrap: WrapState,
     pub(crate) textures: HashMap<(AssetId, u32, TextureColorSpace), wgpu::TextureView>,
     pub(crate) max_texture_dim: u32,
+    /// 设备实测 limits（只用来推导采样预算，避免每次 `ensure` 都去问设备）。
+    pub(crate) device_limits: wgpu::Limits,
 }
 
 impl MaterialCache {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let all_bindings: Vec<u32> = (0..=14).collect();
+        let all_bindings = material_layout::main_material_bindings();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("r3e-material-bgl"),
             entries: &material_layout_entries(&all_bindings),
@@ -117,7 +151,31 @@ impl MaterialCache {
         let fallback_env_cube = env_cube.clone();
         let env_cube_array = create_black_cube_array_texture(device, queue);
         let fallback_env_cube_array = env_cube_array.clone();
-        let planar_views = vec![white.clone(); r3e_core::MAX_PLANAR_REFLECTIONS];
+        let planar_array =
+            create_white_array_texture(device, queue, r3e_core::MAX_PLANAR_REFLECTIONS as u32);
+        let planar_placeholder = planar_array.clone();
+        // IBL 两张查找表的兜底：LUT 是 1×1 的 (0,0)（等价于「无环境贡献」，
+        // 但只有在 env_probe.x=0 的路径上才会被看到），Lambertian 是 1×1 全黑立方体。
+        let brdf_lut = create_solid_rgba16_texture(device, queue, [0.0; 4]);
+        let sheen_env_cube = create_black_cube_texture(device, queue);
+        let lambertian_cube = create_black_cube_texture(device, queue);
+        let brdf_lut_placeholder = brdf_lut.clone();
+        let sheen_env_placeholder = sheen_env_cube.clone();
+        let lambertian_placeholder = lambertian_cube.clone();
+        let env_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("r3e-env-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: f32::MAX,
+            anisotropy_clamp: 1,
+            compare: None,
+            border_color: None,
+        });
 
         let mut cache = Self {
             layout,
@@ -130,14 +188,24 @@ impl MaterialCache {
             fallback_env_cube,
             env_cube_array,
             fallback_env_cube_array,
-            planar_views,
+            planar_array,
+            planar_placeholder,
+            brdf_lut,
+            sheen_env_cube,
+            sheen_env_placeholder,
+            lambertian_cube,
+            brdf_lut_placeholder,
+            lambertian_placeholder,
+            env_sampler,
             materials: HashMap::new(),
             uv_overrides: HashMap::new(),
             variant_layouts: HashMap::new(),
             textures: HashMap::new(),
             max_texture_dim: 8192,
+            device_limits: wgpu::Limits::default(),
         };
         cache.max_texture_dim = device.limits().max_texture_dimension_2d;
+        cache.device_limits = device.limits();
         cache
     }
 
@@ -248,18 +316,48 @@ impl MaterialCache {
         self.materials.clear();
     }
 
-    /// G4-P3：设置平面反射 RTT 视图（不足 4 张用白图补齐）。
+    /// G4-P3：设置平面反射 RTT 的数组视图（层 0..N 对应各反射）。
     /// 换图要清空材质缓存重建 bind group。
-    pub(crate) fn set_planar_views(&mut self, views: Vec<wgpu::TextureView>) {
-        let mut v = views;
-        v.resize(r3e_core::MAX_PLANAR_REFLECTIONS, self.white.clone());
-        self.planar_views = v;
+    pub(crate) fn set_planar_array(&mut self, view: wgpu::TextureView) {
+        self.planar_array = view;
         self.materials.clear();
     }
 
-    /// G4-P3：卸平面反射，回到白图兜底。
+    /// G4-P3：卸平面反射，回到白色数组兜底。
     pub(crate) fn reset_planar_views(&mut self) {
-        self.planar_views = vec![self.white.clone(); r3e_core::MAX_PLANAR_REFLECTIONS];
+        self.planar_array = self.planar_placeholder.clone();
+        self.materials.clear();
+    }
+
+    /// IBL：设置四通道 LUT 与 Lambertian 立方体（换探针时一起换）。
+    ///
+    /// 两者都常驻 binding（11 / 12），所以必须**同时**重建全部材质 bind group，
+    /// 否则主 pass 会拿着旧视图采样新环境。
+    pub(crate) fn set_ibl_luts(
+        &mut self,
+        brdf_lut: wgpu::TextureView,
+        lambertian_cube: wgpu::TextureView,
+    ) {
+        self.brdf_lut = brdf_lut;
+        self.lambertian_cube = lambertian_cube;
+        self.materials.clear();
+    }
+
+    /// IBL：卸载查找表，回到中性兜底（无探针时走解析 SH / Karis 路径）。
+    pub(crate) fn reset_ibl_luts(&mut self) {
+        self.brdf_lut = self.brdf_lut_placeholder.clone();
+        self.lambertian_cube = self.lambertian_placeholder.clone();
+        self.materials.clear();
+    }
+
+    /// sheen：换探针时替换 Charlie 预滤波环境立方体（binding 39）。
+    pub(crate) fn set_sheen_env(&mut self, view: wgpu::TextureView) {
+        self.sheen_env_cube = view;
+        self.materials.clear();
+    }
+
+    pub(crate) fn reset_sheen_env(&mut self) {
+        self.sheen_env_cube = self.sheen_env_placeholder.clone();
         self.materials.clear();
     }
 
@@ -287,7 +385,9 @@ impl MaterialCache {
         // 返回 None 会让退场后的槽冻在最后一帧。
         let new_uv_anim = match key {
             MaterialKey::Asset { asset, index }
-            | MaterialKey::AssetSurface { asset, index, .. } => Some(
+            | MaterialKey::AssetSurface { asset, index, .. }
+            | MaterialKey::AssetScaled { asset, index, .. }
+            | MaterialKey::AssetSurfaceScaled { asset, index, .. } => Some(
                 self.uv_overrides
                     .get(&(asset, index))
                     .cloned()
@@ -425,7 +525,8 @@ impl MaterialCache {
         // B4：第五组只有两个真标志（散射强度 / 散射颜色），zw 保留。
         let ext_map_flags5 = [ext_flags[15], ext_flags[16], 0.0, 0.0];
         // 变体 key：只有扩展贴图真的挂上才建变体；无扩展走主 layout（零迁移）。
-        let variant_key = crate::shader_variants::VariantKey::new(
+        // 预算按**设备实际能力**推导（VK/DX12 上远大于 12），设备只给基线时退回 12。
+        let variant_key = crate::shader_variants::VariantKey::new_with_budget(
             ext_flags,
             crate::shader_variants::BaseMapFlags {
                 normal: normal_map,
@@ -434,6 +535,7 @@ impl MaterialCache {
                 emissive: emissive_map,
             },
             false, // planar 由场景级 RTT 决定，扩展贴图材质暂不与 planar 同时变体化
+            crate::shader_variants::budget_for_device(&self.device_limits),
         );
         // B1：漫透射的 fs 算法位。判据是**因子 > 0**，与贴图槽位无关 ——
         // 因子可以一张图都不挂，那种材质同样要三段算法。
@@ -557,12 +659,22 @@ impl MaterialCache {
         uniform.uv_transform[3] = scene_material.map(|m| m.reflect_mask()).unwrap_or(0) as f32;
         // 双面标志写 alpha.w 保留位（0 = 单面，1 = 双面）：shader 据此翻转背面法线。
         uniform.alpha[3] = if data.double_sided { 1.0 } else { 0.0 };
+        // glTF `alphaMode = BLEND` 写 ext_map_flags5.z 保留位（0 = 不透明 / MASK，
+        // 1 = 混合）。参考渲染器 `material_info.glsl:218-227` 的 `getBaseColor()`
+        // **无条件** `baseColor *= texture(u_BaseColorSampler, ...)`，alpha 因此恒
+        // 乘上贴图 A；r3e 过去只在 `alpha_cutoff > 0`（MASK）时乘，BLEND 材质的
+        // 透明度整个丢掉（TransmissionOrderTest 顶行 α 符号消失、方块变实心）。
+        uniform.ext_map_flags4 = ext_map_flags4;
         // 扩展贴图挂载标志：资产材质从 MaterialData 解析，场景材质暂无扩展贴图 → 全 0。
         uniform.ext_map_flags = ext_map_flags;
         uniform.ext_map_flags2 = ext_map_flags2;
         uniform.ext_map_flags3 = ext_map_flags3;
-        uniform.ext_map_flags4 = ext_map_flags4;
-        uniform.ext_map_flags5 = ext_map_flags5;
+        uniform.ext_map_flags5 = [
+            ext_map_flags5[0],
+            ext_map_flags5[1],
+            if data.alpha_blend { 1.0 } else { 0.0 },
+            ext_map_flags5[3],
+        ];
         // glTF 的两个标量包装器属性（此前被静默忽略）：`normalTexture.scale` 与
         // `occlusionTexture.strength`。`occlusion_strength` 的 0.0 必须原样传下去
         // （= 完全不遮蔽），不能当「未声明」归一掉 —— 见 `with_surface_scale`。
@@ -580,6 +692,13 @@ impl MaterialCache {
         } else {
             data.pbr_extras.pack()
         };
+
+        // `KHR_materials_volume`：节点世界矩阵三条轴的缩放模长。
+        // 参考 `punctual.glsl::getVolumeTransmissionRay` 的 `modelScale` ——
+        // 顶点已把该矩阵烘进 `positions`，所以只能从 `MeshProvider::mesh_model_scale`
+        // 经 `MaterialKey` 带到 uniform。恒等缩放时下面三行写 1.0，shader 走原路径。
+        let ms = key.model_scale();
+        uniform.model_scale = [ms[0], ms[1], ms[2], 0.0];
 
         uniform.pbr_extras = extras.0;
         uniform.pbr_extras2 = extras.1;
@@ -623,7 +742,7 @@ impl MaterialCache {
                 crate::shader_variants::material_bindings(variant_key),
             )
         } else {
-            (&self.layout, (0..=14).collect())
+            (&self.layout, material_layout::main_material_bindings())
         };
         // 每个纹理一行：用 `tex_entry` / `sampler_binding` 而不是逐条展开
         // `BindGroupEntry { .. }` —— 28 个槽位展开写要一百多行（本文件贴着 800 行门禁）。
@@ -642,10 +761,14 @@ impl MaterialCache {
             tex_entry(7, &emissive_view),
             sampler_binding(8, self.wrap.repeat_sampler()),
             tex_entry(9, &self.env_cube_array),
-            tex_entry(10, &self.planar_views[0]),
-            tex_entry(11, &self.planar_views[1]),
-            tex_entry(12, &self.planar_views[2]),
-            tex_entry(13, &self.planar_views[3]),
+            tex_entry(10, &self.planar_array),
+            tex_entry(11, &self.brdf_lut),
+            tex_entry(12, &self.lambertian_cube),
+            sampler_binding(13, &self.env_sampler),
+            tex_entry(
+                crate::shader_variants::SHEEN_ENV_BINDING,
+                &self.sheen_env_cube,
+            ),
         ];
         // 扩展贴图 14 起逐个补（顺序 = `EXT_SLOTS`，与 `ext_maps.views` 同序）。
         let mut all_entries: Vec<wgpu::BindGroupEntry> = all_entries.to_vec();
@@ -690,6 +813,7 @@ impl MaterialCache {
                 channels,
                 triggers: new_triggers.unwrap_or([f32::MIN; 12]),
                 double_sided: data.double_sided,
+                unlit: data.unlit,
                 _wrap_buffer: self.wrap.buffer.take(),
             },
         );

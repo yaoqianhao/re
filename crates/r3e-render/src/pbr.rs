@@ -40,11 +40,11 @@ pub use crate::pbr_pack::{pack_channels, pack_channels_with_base, static_channel
 ///     // ext_map_flags2 496、ext_map_flags3 512、diffuse_transmission 528、flags4 544
 ///     // … scatter_color 560、ext_map_flags5 576（B4）
 ///     surface_scale: vec4<f32>,      // offset 592  glTF 缩放/遮蔽强度（2026-12-13）
-///     tex_uv:     array<vec4<f32>, 44>, // offset 608  KHR_texture_transform 逐槽位变换
+///     tex_uv:     array<vec4<f32>, 44>, // offset 624  KHR_texture_transform 逐槽位变换
 /// };
 /// ```
 ///
-/// 总长 608 + 704 = 1312 字节。`tex_uv` **必须留在末尾**：
+/// 总长 624 + 704 = 1328 字节。`tex_uv` **必须留在末尾**：
 /// `renderer/material.rs::ensure` 有三处按固定字节偏移热写
 /// （channels 112 起、triggers 304 起、uv 旋转 360），往中间插字段会让它们写错位，
 /// 而 `tex_uv` 的长度会随 `UV_SLOT_COUNT` 增长。
@@ -128,6 +128,16 @@ pub struct MaterialUniform {
     /// （都缺省 **1.0**；`y` 的 **0.0 合法** = 完全不遮蔽）。zw 保留。
     /// 由 [`Self::with_surface_scale`] 写入，缺省时乘法/混合在 IEEE 上精确恒等。
     pub surface_scale: [f32; 4],
+    /// `KHR_materials_volume` 的 `modelScale`：节点世界矩阵三条轴的缩放模长。
+    ///
+    /// 参考 `punctual.glsl::getVolumeTransmissionRay` 里
+    /// `modelScale = vec3(length(M[0].xyz), length(M[1].xyz), length(M[2].xyz))`，
+    /// 体积射线 `= normalize(refract(...)) * thickness * modelScale`（逐分量），
+    /// `applyVolumeAttenuation` 用 `length(射线) / attenuationDistance`。
+    /// 资产层顶点已把该矩阵烘进 `positions`，所以只能由
+    /// `MeshProvider::mesh_model_scale` 从元数据经 `MaterialKey` 送到这里。
+    /// 缺省 `[1,1,1,0]`（恒等缩放），着色器在恒等时走原路径 → 逐像素零迁移。
+    pub model_scale: [f32; 4],
     /// KHR_texture_transform：逐贴图槽位的 UV 仿射变换，每槽位 2 个 vec4。
     ///
     /// `[2s]   = (offset.x, offset.y, rotation, 挂载标志)`
@@ -384,6 +394,8 @@ impl MaterialUniform {
             diffuse_transmission: [0.0, 1.0, 1.0, 1.0], // factor 关、颜色白
             // 缺省 1.0（规范值）：x=normalScale, y=occlusionStrength, z=clearcoatNormalScale。
             surface_scale: [1.0, 1.0, 1.0, 0.0],
+            // 恒等 modelScale：非资产材质 / 无节点缩放时 shader 保持原射线长度。
+            model_scale: [1.0, 1.0, 1.0, 0.0],
             ext_map_flags4: [0.0; 4],
             // B4：散射颜色缺省白（因子为 0 时不参与，但白比黑安全）。
             scatter_color: [1.0, 1.0, 1.0, 0.0],

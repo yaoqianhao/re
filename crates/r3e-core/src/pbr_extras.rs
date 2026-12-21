@@ -208,9 +208,12 @@ impl PbrExtras {
             ],
             [
                 c(self.specular_factor, 0., 1.),
-                c(self.specular_color[0], 0., 1.),
-                c(self.specular_color[1], 0., 1.),
-                c(self.specular_color[2], 0., 1.),
+                // 规范允许 specularColorFactor 分量 > 1（SpecularSilkPouf = [10,0.6,0]）：
+                // 参考 getSpecularInfo 是 `min(iorF0 * colorFactor * tex, 1.0)`，因子不封顶，
+                // 着色器再钳到 1。这里只挡负值/非有限值。
+                c(self.specular_color[0], 0., 1e4),
+                c(self.specular_color[1], 0., 1e4),
+                c(self.specular_color[2], 0., 1e4),
             ],
             [
                 c(self.iridescence, 0., 1.),

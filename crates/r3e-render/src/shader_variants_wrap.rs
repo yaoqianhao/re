@@ -37,6 +37,7 @@ pub(super) fn is_non_texture_binding(b: u32) -> bool {
     b == 0
         || b == 2
         || b == 8
+        || b == 13
         || b == VariantKey::WRAP_UNIFORM_BINDING
         || wrap_sampler_bindings().contains(&b)
 }

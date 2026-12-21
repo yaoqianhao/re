@@ -35,7 +35,7 @@
 //! clearcoat（三张图）/ specular / sheen / iridescence 共七类扩展的 12 个贴图槽。
 //! 采样器预算：group1 的 texture binding 必须 ≤12（group3 固定占 4，总上限 16）。
 //! 常驻 3（base_color / env_cube / cube_array）+ 基础贴图 ≤4 + planar ≤4 + 扩展 ≤12
-//! 理论上会超，由 [`VariantKey::new`] 按优先级收敛。
+//! 理论上会超，由 [`VariantKey::new_with_budget`] 按优先级收敛。
 
 // 分步实施中间态：见模块文档末尾说明，接入生产代码后移除。
 use std::fmt;
@@ -125,6 +125,26 @@ impl VariantKey {
     /// 变体把每个采样点换成按槽选采样器的 `sample_wrap`，详见 `shader_variants_wrap.rs`。
     pub(crate) const WRAP_TEX: u32 = 1 << 27;
 
+    /// C-5：**「非三角图元且无法线」的 fs 算法位**。由**网格**决定
+    /// （`MeshData::primitive_mode < 4` 且该网格没有 `NORMAL` 属性）。
+    ///
+    /// Khronos 参考渲染器 `pbr.frag` 的判据是
+    /// `#if defined(NOT_TRIANGLE) && !defined(HAS_NORMAL_VEC3)`，命中时
+    /// **完全跳过光照**，输出 `emissive + baseColor`：
+    ///
+    /// ```glsl
+    /// color = f_emissive + baseColor.rgb;   // 而不是 f_emissive * (...) + color
+    /// ```
+    ///
+    /// 与此同源的还有 `material_info.glsl` 的 `#ifndef NOT_TRIANGLE` ——
+    /// 非三角图元不做背面翻转（r3e 的 `facing_sign` 同理要关掉）。
+    ///
+    /// 为什么走变体而不是常驻分支：主 vs/fs 里多一条乘法或一次判等，
+    /// 驱动的指令排布就会变，**无关资产**也会差 1 LSB（与
+    /// [`Self::VERTEX_COLOR_FS`] 完全相同的理由）。不含这类网格的资产拿到的
+    /// 源码与本位接入前逐字节相同，零迁移由构造成立。
+    pub(crate) const NO_NORMAL_UNLIT_FS: u32 = 1 << 28;
+
     /// B5：环绕模式变体的固定 binding —— 31 是 `u_wrap`（每槽 4 位模式号），
     /// 32..=38 是七个补充采样器（`Repeat/Repeat` 与 `Clamp/Clamp` 复用既有的
     /// binding 8 / 2，所以只需 3×3−2 = 7 个）。
@@ -183,19 +203,36 @@ impl VariantKey {
     pub(crate) const OCCLUSION_MAP: u32 = 1 << 17;
     pub(crate) const EMISSIVE_MAP: u32 = 1 << 18;
 
-    // planar 反射（bit 19，4 张 RTT 整体）
+    // planar 反射（bit 19，一张 4 层 RTT 数组）
     pub(crate) const PLANAR: u32 = 1 << 19;
 
-    /// 全部位的掩码（27 bit）。只在测试里用来构造「全开」key，生产路径不需要。
+    /// 全部位的掩码（29 bit，bit 0..=28）。只在测试里用来构造「全开」key，生产路径不需要。
     #[cfg(test)]
-    pub(crate) const ALL_BITS: u32 = 0xfffffff;
+    pub(crate) const ALL_BITS: u32 = 0x1fffffff;
 
     // 注：t_env_cube / t_env_cube_array 在 shader 里由 probe_meta.x 互斥选择，
     // 但两者都常驻声明。理论上可各裁一份腾 1 槽，但裁剪需同步改 probe_specular
     // 的分支条件（易引入微妙 bug），暂不纳入变体 key。
 
-    /// 从材质的扩展 flags（15 分量）+ 基础贴图 flags + planar 开关构造。
+    /// 从材质的扩展 flags（15 分量）+ 基础贴图 flags + planar 开关构造，用保守预算。
+    ///
+    /// 生产路径一律走 [`VariantKey::new_with_budget`]（预算来自 `budget_for_device`），
+    /// 这个只给测试用的固定预算版本留着，保证纯函数断言不依赖设备能力。
+    #[cfg(test)]
     pub(crate) fn new(ext_flags: [f32; 17], base_maps: BaseMapFlags, planar: bool) -> Self {
+        Self::new_with_budget(ext_flags, base_maps, planar, SAMPLED_TEXTURE_BUDGET)
+    }
+
+    /// 同上，但显式给出 group1 的 sampled texture 预算。
+    ///
+    /// 生产路径传 [`budget_for_device`] 的结果；测试传固定值以保证纯函数可复现。
+    /// 设备能提供远超基线的采样能力时，传入更大的预算就不会白白裁掉扩展贴图。
+    pub(crate) fn new_with_budget(
+        ext_flags: [f32; 17],
+        base_maps: BaseMapFlags,
+        planar: bool,
+        budget: usize,
+    ) -> Self {
         let mut bits = 0u32;
         for (i, flag) in ext_flags.iter().enumerate() {
             if *flag > 0.5 {
@@ -218,15 +255,15 @@ impl VariantKey {
             bits |= Self::PLANAR;
         }
 
-        // 采样器预算收敛：group3 固定占 4，group1 必须 ≤12。
+        // 采样器预算收敛：group3 固定占 4，group1 预算由 `budget` 给出。
         //
-        // 降级顺序：先关 planar（4 张 RTT 是一个整体、优先级最低的增强），
+        // 降级顺序：先关 planar（一张 4 层 RTT 数组、优先级最低的增强），
         // 再按「对观感影响从小到大」逐位关扩展贴图。真实资产里一个材质最多挂
         // 2 张扩展贴图（全量 126 个带扩展贴图的材质实测），所以这条路径实际上
         // 只会被手工构造的极端组合触发 —— 仍然要保证它能建出合法 layout。
         let mut key = Self(bits);
         for drop_bit in Self::DEGRADE_ORDER {
-            if sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET {
+            if sampled_texture_count(key) <= budget {
                 break;
             }
             if key.has(drop_bit) {
@@ -234,13 +271,13 @@ impl VariantKey {
                 if drop_bit != Self::PLANAR {
                     log::warn!(
                         "材质扩展贴图超出采样器预算，已忽略 {drop_bit:#06x} 对应的贴图槽 \
-                         （group1 最多 {SAMPLED_TEXTURE_BUDGET} 张纹理）"
+                         （group1 最多 {budget} 张纹理）"
                     );
                 }
             }
         }
         debug_assert!(
-            sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET,
+            sampled_texture_count(key) <= budget,
             "收敛后仍超限: {key:?}"
         );
         key
@@ -278,9 +315,9 @@ impl VariantKey {
 
     /// 追加「要漫透射算法」这一位。
     ///
-    /// 放在 [`VariantKey::new`] **之后**加，而不是塞进它的参数表：这一位不参与
+    /// 放在 [`VariantKey::new_with_budget`] **之后**加，而不是塞进它的参数表：这一位不参与
     /// 采样器预算收敛（没有 binding），先收敛再加与「先加再收敛」等价，
-    /// 而后者会改动 `new` 的签名与全部既有调用点。
+    /// 而后者会改动构造函数的签名与全部既有调用点。
     pub(crate) fn with_diffuse_transmission_fs(self, on: bool) -> Self {
         if on {
             Self(self.0 | Self::DIFFUSE_TRANSMISSION_FS)
@@ -306,6 +343,15 @@ impl VariantKey {
     pub(crate) fn with_vertex_color_fs(self, on: bool) -> Self {
         if on {
             Self(self.0 | Self::VERTEX_COLOR_FS)
+        } else {
+            self
+        }
+    }
+
+    /// C-5：追加「非三角图元且无法线」这一位（由网格决定，不是材质）。
+    pub(crate) fn with_no_normal_unlit_fs(self, on: bool) -> Self {
+        if on {
+            Self(self.0 | Self::NO_NORMAL_UNLIT_FS)
         } else {
             self
         }
@@ -361,6 +407,7 @@ impl VariantKey {
             || self.has(Self::TEXCOORD_1_FS)
             || self.has(Self::SCATTER_FS)
             || self.has(Self::WRAP_TEX)
+            || self.has(Self::NO_NORMAL_UNLIT_FS)
     }
 }
 
@@ -413,6 +460,10 @@ pub(crate) fn generate_variant(key: VariantKey) -> String {
     // 7. B3 顶点色：把实例色那一行改成「实例色 × 顶点色」。
     src = inject::vertex_color(&src, key);
 
+    // 7b. C-5 非三角 + 无法线：整条光照链截掉，只留 emissive + baseColor。
+    //     必须排在顶点色之后 —— 它要用注入后的 `albedo`（含顶点色）。
+    src = inject::no_normal_unlit(&src, key);
+
     // B5 逐贴图环绕模式：要在第 3 / 6 步之后（那两步注入的扩展贴图采样串也要
     //    一起改写），但早于下一步 —— 后者按 `slot_uv(in.uv, …)` 的形状匹配，
     //    改写后的 `sample_wrap(贴图, slot_uv(…), …)` 仍保留这个内层形状。
@@ -434,11 +485,40 @@ mod wrap;
 use wrap::{is_non_texture_binding, wrap_bindings};
 pub(crate) use wrap::{wrap_mode_ids, wrap_sampler_bindings};
 
-/// group1 可用的 sampled texture 上限。
+/// group1 可用的 sampled texture 预算 —— **保守默认值**。
 ///
-/// 总计 16（`max_sampled_textures_per_shader_stage`），group3 固定占 4
-/// （scene_color / backface_depth / shadow_map / local_shadow_map）。
+/// 历史上这是硬上限：`Limits::default()` 给每阶段 16 张，group3 固定占 4
+/// （scene_color / backface_depth / shadow_map / local_shadow_map），剩下 12 给 group1。
+///
+/// 2026-12-16 起设备上限改成「基线 ∩ 适配器」（见 `gfx::backend::merge_limits`），
+/// VK/DX12 上真实值是几十万 —— 但这里**故意不跟着放大**：
+/// [`VariantKey::new_with_budget`] 是纯函数（全仓几百条测试在无 GPU 环境跑它），
+/// 让它依赖设备能力会把单元测试变成必须有显卡才能跑。
+///
+/// 真正的运行时判定在 `MaterialCache` 建 layout 时按 `device.limits()` 复核
+/// （见 [`budget_for_device`]）：设备能给更多时，变体不裁那么多贴图。
 pub(crate) const SAMPLED_TEXTURE_BUDGET: usize = 12;
+
+/// sheen 的 Charlie 预滤波环境立方体（`texture_cube<f32>`，mip 链）的 binding 号。
+///
+/// 14..=30 是扩展贴图槽、31..=38 是环绕模式变体的 uniform / 补充采样器，
+/// 所以往后排到 39。它**常驻**（开关在材质 uniform 的 sheen 颜色上，不在变体位）：
+/// 裁掉会让主 layout（含 39）与变体 bind group 不兼容。
+/// 加上它之后主 layout 恰好用满 12 张 sampled texture 的基线预算。
+pub(crate) const SHEEN_ENV_BINDING: u32 = 39;
+
+/// 按设备实际能力推导 group1 的 sampled texture 预算。
+///
+/// group3 固定占 4（见 [`SAMPLED_TEXTURE_BUDGET`] 的注释），其余都归 group1，
+/// 再夹到 [`SAMPLED_TEXTURE_BUDGET`] 作为**下界**：设备比基线还小（GL 实测 16）时
+/// 仍按 12 收敛，不会因为 `saturating_sub` 得到 0 而把所有贴图裁光。
+pub(crate) fn budget_for_device(limits: &wgpu::Limits) -> usize {
+    const GROUP3_TEXTURES: u32 = 4;
+    let capacity = limits
+        .max_sampled_textures_per_shader_stage
+        .saturating_sub(GROUP3_TEXTURES) as usize;
+    capacity.max(SAMPLED_TEXTURE_BUDGET)
+}
 
 /// 扩展贴图位 → material group1 binding 号 → WGSL 变量名 → 采样通道说明。
 ///
@@ -507,12 +587,15 @@ pub(crate) fn material_bindings(key: VariantKey) -> Vec<u32> {
     // 返回主 layout 的形状（0..=14）恰好等于「不裁」，源码与主 pipeline 一致，
     // 只多出一段算法。
     if key.0 & VariantKey::TRIM_MASK == 0 {
-        let mut b: Vec<u32> = (0..=14).collect();
+        let mut b: Vec<u32> = crate::renderer::material_layout::main_material_bindings();
         // B5：环绕模式变体在这份主 layout 形状上再追加 31..=38（见 `wrap_bindings`）。
         b.extend(wrap_bindings(key));
         return b;
     }
-    let mut b = vec![0, 1, 2, 6, 8, 9]; // 常驻
+    // IBL 查找表（BRDF LUT / Lambertian 立方体）与 env_cube 一样是**常驻**的：
+    // 它们的开关在 uniform（env_probe.x），不在变体位。裁掉会让主 layout 与
+    // bind group 不兼容，且大多数材质都要用到。
+    let mut b = vec![0, 1, 2, 6, 8, 9, 11, 12, 13, SHEEN_ENV_BINDING];
     if key.has(VariantKey::NORMAL_MAP) {
         b.push(3);
     }
@@ -526,7 +609,7 @@ pub(crate) fn material_bindings(key: VariantKey) -> Vec<u32> {
         b.push(7);
     }
     if key.has(VariantKey::PLANAR) {
-        b.extend([10, 11, 12, 13]);
+        b.push(10);
     }
     for (bit, binding, _) in EXT_SLOTS {
         if key.has(*bit) {
@@ -577,7 +660,7 @@ fn remove_declarations_for_key(src: &str, key: VariantKey) -> String {
         let should_remove = TEXTURE_DECLS
             .iter()
             .any(|(name, bit)| !key.has(*bit) && line.contains(&format!("var {name}:")))
-            || (line.contains("var t_planar_") && !key.has(VariantKey::PLANAR));
+            || (line.contains("var t_planar:") && !key.has(VariantKey::PLANAR));
         if should_remove {
             while out
                 .last()
@@ -677,11 +760,11 @@ fn inject_ext_sampling(src: &str, key: VariantKey) -> String {
     }
     if key.has(VariantKey::SPECULAR_COLOR) {
         s = s.replace(
-            "let spec_color = clamp(u_material.pbr_extras5.yzw, vec3<f32>(0.0), vec3<f32>(1.0));",
-            "let spec_color = clamp(u_material.pbr_extras5.yzw * \
+            "let spec_color = max(u_material.pbr_extras5.yzw, vec3<f32>(0.0));",
+            "let spec_color = max(u_material.pbr_extras5.yzw * \
              textureSample(t_ext_specular_color, s_base_color, \
              slot_uv(in.uv, UV_SLOT_SPECULAR_COLOR)).rgb, \
-             vec3<f32>(0.0), vec3<f32>(1.0));",
+             vec3<f32>(0.0));",
         );
     }
     // B2 回反射：`.r` 乘强度（`material_info.glsl:351` 写的是 `texture(...).r`，

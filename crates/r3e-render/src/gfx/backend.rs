@@ -36,14 +36,50 @@ pub(crate) struct GfxContext {
     pub config: wgpu::SurfaceConfiguration,
 }
 
-/// 设备描述符。`required_features` 由 [`gpu_caps::FeatureReport`] 决定，
-/// 限制仍用 WebGPU 基线（`Limits::default()`），保证 WebGPU 与原生两条路同口径。
-fn device_descriptor(features: wgpu::Features) -> wgpu::DeviceDescriptor<'static> {
+/// 设备描述符。
+///
+/// **限制策略（2026-12-16 起）**：`required_limits` 不再钉死 `Limits::default()`，
+/// 而是「WebGPU 基线 ∩ 适配器上限」，只抬高、绝不下调：
+///
+/// * 抬高的项：`max_sampled_textures_per_shader_stage` / `max_samplers_per_shader_stage`
+///   —— 实测 Vulkan 是 524288、Dx12 是 786424，而 WebGPU 基线只给 16。
+///   材质 group1 + 场景 group3 早就把 16 用完（加一张贴图就校验失败），
+///   IBL 要新增 BRDF LUT 与 Lambertian 立方体时被这个数字卡住。
+/// * 保持基线的项：`max_bind_groups`（4）与各项 `max_texture_dimension_*`。
+///   前者是 WebGPU core 结构的硬约束（`@group(4)` 在 wgsl 里就是非法，有契约测试守着），
+///   后者变了会让胶水层的尺寸校验口径分叉，收益为零。
+///
+/// 关于 GL 后端：实测同一张卡上 GL 报出的 sampled texture 上限**就是 16**
+/// （驱动层限制，不是我们能抬的），`min` 逻辑让它自然退回基线值，
+/// 那边靠材质变体裁剪（`shader_variants`）保证不超限 —— 这条路径在改造前就存在。
+fn device_descriptor(
+    features: wgpu::Features,
+    adapter: &wgpu::Adapter,
+) -> wgpu::DeviceDescriptor<'static> {
     wgpu::DeviceDescriptor {
         label: Some("r3e-device"),
         required_features: features,
-        required_limits: wgpu::Limits::default(),
+        required_limits: merge_limits(adapter.limits()),
         ..Default::default()
+    }
+}
+
+/// 把「WebGPU 基线」与「适配器实测上限」合并成设备要求的上限。
+///
+/// 逐字段取 `max` —— 抬到适配器能给的值，适配器比基线小的时候（如 GL 的 16）
+/// 自然留住基线值，不会反过来把要求降到适配器之下（那会创建失败）。
+///
+/// 只对**采样资源**这几项取 max，其余一律用基线：见 [`device_descriptor`] 的说明。
+fn merge_limits(caps: wgpu::Limits) -> wgpu::Limits {
+    let base = wgpu::Limits::default();
+    wgpu::Limits {
+        max_sampled_textures_per_shader_stage: base
+            .max_sampled_textures_per_shader_stage
+            .max(caps.max_sampled_textures_per_shader_stage),
+        max_samplers_per_shader_stage: base
+            .max_samplers_per_shader_stage
+            .max(caps.max_samplers_per_shader_stage),
+        ..base
     }
 }
 
@@ -146,21 +182,21 @@ pub(crate) fn open(selection: &GfxSelection, window: Arc<Window>) -> Result<GfxC
 
     // 扩展四十三：特性按需协商 —— 先取交集再申请，缺的记下来而不是整批失败。
     let wanted_report = gpu_caps::FeatureReport::negotiate(adapter.features());
-    let (device, queue, effective_features) =
-        match pollster::block_on(adapter.request_device(&device_descriptor(wanted_report.enabled)))
-        {
-            Ok(pair) => (pair.0, pair.1, wanted_report.enabled),
-            Err(err) => {
-                // 走到这里说明「按需」这层判断被驱动打脸了：宁可退回空特性集起得来，
-                // 也不要为了两个调试特性让整个引擎打不开。
-                log::warn!("按需特性申请失败（{err}），退回空特性集重试");
-                let pair = pollster::block_on(
-                    adapter.request_device(&device_descriptor(wgpu::Features::empty())),
-                )
-                .map_err(|e| format!("请求设备失败: {e}"))?;
-                (pair.0, pair.1, wgpu::Features::empty())
-            }
-        };
+    let (device, queue, effective_features) = match pollster::block_on(
+        adapter.request_device(&device_descriptor(wanted_report.enabled, &adapter)),
+    ) {
+        Ok(pair) => (pair.0, pair.1, wanted_report.enabled),
+        Err(err) => {
+            // 走到这里说明「按需」这层判断被驱动打脸了：宁可退回空特性集起得来，
+            // 也不要为了两个调试特性让整个引擎打不开。
+            log::warn!("按需特性申请失败（{err}），退回空特性集重试");
+            let pair = pollster::block_on(
+                adapter.request_device(&device_descriptor(wgpu::Features::empty(), &adapter)),
+            )
+            .map_err(|e| format!("请求设备失败: {e}"))?;
+            (pair.0, pair.1, wgpu::Features::empty())
+        }
+    };
     let report = gpu_caps::FeatureReport {
         enabled: effective_features,
         missing: gpu_caps::wanted_features() & !effective_features,
@@ -241,10 +277,38 @@ mod tests {
     }
 
     #[test]
-    fn device_descriptor_uses_webgpu_baseline_limits() {
-        // 改动这里会让 WebGPU 与原生两条路的限制口径分叉
-        let descriptor = device_descriptor(wgpu::Features::empty());
-        assert_eq!(descriptor.required_limits, wgpu::Limits::default());
-        assert!(descriptor.required_features.is_empty());
+    fn merge_limits_only_raises_sampling_capacity() {
+        let base = wgpu::Limits::default();
+
+        // 1) 适配器很阔（实测 Vulkan 524288）：采样能力抬上去，其余保持基线。
+        let big = merge_limits(wgpu::Limits {
+            max_sampled_textures_per_shader_stage: 524288,
+            max_samplers_per_shader_stage: 524288,
+            ..base
+        });
+        assert_eq!(big.max_sampled_textures_per_shader_stage, 524288);
+        assert_eq!(big.max_samplers_per_shader_stage, 524288);
+        // 结构约束不能跟着放大：`max_bind_groups` 是 wgsl 的 @group 上限，动它会分叉。
+        assert_eq!(big.max_bind_groups, base.max_bind_groups);
+        assert_eq!(big.max_texture_dimension_2d, base.max_texture_dimension_2d);
+
+        // 2) 适配器就是基线（GL 实测只有 16）：结果必须等于基线，不能反向压低。
+        assert_eq!(merge_limits(base.clone()), base);
+
+        // 3) 适配器比基线还小（软件光栅的极端情形）：留住基线值，
+        //    要求低于适配器会在 request_device 时失败。
+        let tiny = merge_limits(wgpu::Limits {
+            max_sampled_textures_per_shader_stage: 8,
+            max_samplers_per_shader_stage: 8,
+            ..base
+        });
+        assert_eq!(
+            tiny.max_sampled_textures_per_shader_stage,
+            base.max_sampled_textures_per_shader_stage
+        );
+        assert_eq!(
+            tiny.max_samplers_per_shader_stage,
+            base.max_samplers_per_shader_stage
+        );
     }
 }

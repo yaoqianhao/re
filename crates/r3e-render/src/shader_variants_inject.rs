@@ -21,11 +21,11 @@ use super::VariantKey;
 ///
 /// C-2（体积耦合，`pbr.frag:346-349 / 372 / 529`）：材质同时声明
 /// `KHR_materials_volume` 时，漫透射的两处出光额外乘 Beer-Lambert 吸收
-/// `pow(attenColor, thickness/attenDist)`。参考实现的等效厚度是
-/// 「thickness × 模型三轴模长平均」（它的 thickness 是 local 单位）；
-/// 本仓 `thickness` 的口径本来就是**世界单位**（见 `pbr_extras.rs` 字段注释、
-/// 透射路径同一直接用法），不需要 fs 再拿模型缩放。挂了厚度贴图的变体
-/// 按贴图 `.g` 调制（与透射路径 `thickness_tex` 同一通道），没挂用 uniform。
+/// `pow(attenColor, thickness/attenDist)`。参考 `pbr.frag:348` 的等效厚度是
+/// `thickness × (|M[0]| + |M[1]| + |M[2]|)/3`（三轴模长平均，`u_ModelMatrix`），
+/// 所以这里同样乘 `u_material.model_scale` 的均值 —— 恒等缩放时该均值精确为 1，
+/// 旧资产逐像素不变。挂了厚度贴图的变体按贴图 `.g` 调制（与透射路径
+/// `thickness_tex` 同一通道），没挂用 uniform。
 /// `thickness = 0`（薄壁）或 `attenDist = 0`（不吸收）时 `dt_absorb` 恒 1
 /// —— 与参考实现「MATERIAL_VOLUME 未定义时不衰减」语义一致，纯 DT 材质逐像素不变。
 ///
@@ -38,12 +38,18 @@ pub(super) fn diffuse_transmission(src: &str, key: VariantKey) -> String {
     }
     // C-2：厚度的两态取值 —— 挂了厚度贴图按 `.g` 调制（THICKNESS 位在时
     // `t_ext_thickness` 的声明才存在，与 scatter 注入同一模式），没挂用 uniform。
+    // `pbr.frag:348`：diffuseTransmissionThickness = thickness × 三轴模长平均。
+    let dt_ms = "    // C-2：参考 `pbr.frag:348` 的三轴模长平均（u_ModelMatrix 列范数）。\n    \
+         let dt_ms = (u_material.model_scale.x + u_material.model_scale.y + \
+         u_material.model_scale.z) / 3.0;\n";
     let dt_thick = if key.has(VariantKey::THICKNESS) {
-        "    let dt_thick_tex = textureSample(t_ext_thickness, s_base_color, \
-         slot_uv(in.uv, UV_SLOT_THICKNESS)).g;\n    \
-         let dt_thick = clamp(u_material.pbr_extras3.x * dt_thick_tex, 0.0, 1e4);\n"
+        format!(
+            "{dt_ms}    let dt_thick_tex = textureSample(t_ext_thickness, s_base_color, \
+             slot_uv(in.uv, UV_SLOT_THICKNESS)).g;\n    \
+             let dt_thick = clamp(u_material.pbr_extras3.x * dt_thick_tex, 0.0, 1e4) * dt_ms;\n"
+        )
     } else {
-        "    let dt_thick = clamp(u_material.pbr_extras3.x, 0.0, 1e4);\n"
+        format!("{dt_ms}    let dt_thick = clamp(u_material.pbr_extras3.x, 0.0, 1e4) * dt_ms;\n")
     };
     let mut s = src.to_string();
     // 1) 正面漫反射让位 + C-2 体积耦合参数块。放在 sheen 累加之前 —— sheen
@@ -220,6 +226,75 @@ pub(super) fn vertex_color(src: &str, key: VariantKey) -> String {
     s
 }
 
+/// C-5：「非三角图元且无法线」→ 按 Khronos 参考渲染器跳过光照。
+///
+/// 参考 `pbr.frag`：
+///
+/// ```glsl
+/// #if defined(NOT_TRIANGLE) && !defined(HAS_NORMAL_VEC3)
+/// // Points or Lines with no NORMAL attribute SHOULD be rendered without
+/// // lighting and instead use the sum of the base color value and the
+/// // emissive value.
+/// color = f_emissive + baseColor.rgb;
+/// #else
+/// color = f_emissive * (1.0 - clearcoatFactor * clearcoatFresnel) + color;
+/// #endif
+/// ```
+///
+/// 与此同源的第二处是 `material_info.glsl` 的 `#ifndef NOT_TRIANGLE` 包住整段
+/// 背面翻转 —— 没有法线时翻转毫无意义（法线来自屏幕导数，与绕序无关），
+/// 而且会让线/点朝相机那一侧的三角形算错，所以这里把 `facing_sign` 一起退化。
+///
+/// `baseColor` 在参考里是**未经顶点色相乘**的材质基色（`v_Color` 在
+/// `getBaseColor` 里另乘一次……实际上参考把它并进 `baseColor`），而
+/// r3e 的 `albedo` 已经是 `in.color * u_material.base_color` —— 两者对
+/// 「带 COLOR_0 的点线网格」等价（参考同样乘了顶点色），所以这里直接用
+/// 现有的 `albedo`，不复刻 `baseColor`。
+///
+/// 注入点在 `fs_main` 的 unlit 早退之后、光照之前：此处 `albedo`、
+/// `burn_glow`、`surface_alpha` 都已就绪，而 `lit` 尚未计算。
+pub(super) fn no_normal_unlit(src: &str, key: VariantKey) -> String {
+    if !key.has(VariantKey::NO_NORMAL_UNLIT_FS) {
+        return src.to_string();
+    }
+    let mut s = src.to_string();
+    // ① 背面翻转关掉：`facing_sign` 恒 1。
+    //    参考把整段背面翻转包在 `#ifndef NOT_TRIANGLE` 里 —— 没有法线时
+    //    翻转毫无意义（法线来自屏幕导数，与绕序无关），而且会让点/线朝相机
+    //    那一侧算错。只改这一行，其余读数不变。
+    s = s.replace(
+        "    let facing_sign = select(-1.0, 1.0, front_facing || u_material.alpha.w < 0.5);\n",
+        "    // C-5：非三角 + 无法线时不做背面翻转（参考 material_info.glsl 的 #ifndef NOT_TRIANGLE）。\n    \
+         let facing_sign = 1.0;\n",
+    );
+    // ② 把整条光照链**截掉**，只留 emissive + baseColor。
+    //
+    //    截断点选「自发光合成块之后」：到这里 `albedo` / `emissive_map_term` /
+    //    `dyn_emissive` / `burn_glow` / `surface_alpha` 都已就绪，而 `lit`、
+    //    切线基、清漆、虹彩、散射、雾一律不必生成。用截断而不是插入
+    //    `return`：WGSL 的不可达语句是要丢警告的，生成的源码最好一条都不留。
+    const ANCHOR: &str = "    // 扩展二十一：切线空间法线贴图 → 世界空间法线。\n";
+    const TAIL: &str = "    return vec4<f32>(final_rgb, surface_alpha);\n}\n";
+    let Some(from) = s.find(ANCHOR) else {
+        return s;
+    };
+    let Some(to) = s[from..].find(TAIL) else {
+        return s;
+    };
+    let to = from + to + TAIL.len();
+    let body = "    // C-5：非三角图元且无 NORMAL 属性 —— 与参考渲染器一致，跳过全部光照，\n    \
+         // 只输出 emissive + baseColor（pbr.frag 的 NOT_TRIANGLE && !HAS_NORMAL_VEC3）。\n    \
+         return vec4<f32>(\n        \
+             albedo\n                \
+                 + u_material.emissive.rgb * emissive_map_term * dyn_emissive\n                    \
+                     * max(u_material.pbr_extras4.z, 0.0)\n                \
+                 + burn_glow,\n            \
+             surface_alpha,\n        \
+         );\n}\n";
+    s.replace_range(from..to, body);
+    s
+}
+
 /// B4：`KHR_materials_scatter` 的**薄壁散射**注入。
 ///
 /// 规范把薄壁模式写成一次替换（`material.KHR_materials_scatter` 的
@@ -339,14 +414,14 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
     //    与主路径同一变量）；后向项不穿表面，不乘。主路径已去掉双界面 `through`
     //    （对齐参考 getIBLVolumeRefraction），这里同步。
     s = s.replace(
-        "            ambient_term = mix(ambient_term, transmitted * albedo, trans_mix);",
+        "            let trans_diffuse = mix(diffuse_ibl_irid, transmitted * albedo * fresnel_keep, trans_mix);",
         "            let sc_ibl_fwd = sc_color * env_irradiance(-n) * sc_fwd * absorb \
          * diffuse_shape / PI;\n            \
          let sc_ibl_bwd = sc_color * irradiance * sc_bwd * diffuse_shape / PI;\n            \
-         // B4：`mix(specular_btdf, scatter, scatterStrength)`。\n            \
-         let sc_trans = mix(transmitted * albedo, sc_ibl_fwd + sc_ibl_bwd, \
-         sc_weight);\n            \
-         ambient_term = mix(ambient_term, sc_trans, trans_mix);",
+         // B4：`mix(specular_btdf, scatter, scatterStrength)`（只替换漫反射叶，\n            \
+         // 镜面 IBL 仍按 Fresnel 保留，与 pbr.frag:399 同序）。\n            \
+         let sc_trans = mix(transmitted * albedo, sc_ibl_fwd + sc_ibl_bwd, sc_weight);\n            \
+         let trans_diffuse = mix(diffuse_ibl_irid, sc_trans * fresnel_keep, trans_mix);",
     );
 
     // ⑤ 把 `sc_direct` 接进 `lit`。两种形状都要认：漫透射注入会把这一行改写成
@@ -360,6 +435,20 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
         );
     }
     debug_assert!(s.contains("sc_direct"), "散射直接光必须接进 lit");
+    // ⑥ 参考 pbr.frag:562 是 **替换**（`transmittedLight = mix(transmittedLight,
+    //    scatterLobe, scatterStrength)`）而不是加性：直射透射的镜面 BTDF 必须按
+    //    `(1 - scatterStrength·gate)` 让位，否则绿色/底色透射与散射色叠加
+    //    （ScatterTest 的 `multiscatterColorTexture` 行因此从红变橙）。
+    //    这里把 `lit` 里那一条 `trans_direct` 项乘上让位因子，与 `sc_direct`
+    //    的加法合起来精确等于参考的 `mix`。
+    if s.contains("        + trans_direct * radiance * shadow\n") {
+        s = s.replace(
+            "        + trans_direct * radiance * shadow\n",
+            "        + trans_direct * radiance * shadow * (1.0 - sc_weight * sc_gate)\n",
+        );
+    } else {
+        debug_assert!(false, "未找到 trans_direct 项，散射替换语义失效");
+    }
     s
 }
 
@@ -392,14 +481,12 @@ pub(super) fn neutralize_sampling(src: &str, key: VariantKey) -> String {
             "vec4<f32>(0.0)",
         );
     }
-    // planar：4 个 switch case 的采样 → vec3(0)。
+    // planar：单次数组采样 → vec3(0)（G4-P3 合并后只有一张 4 层数组）。
     if !key.has(VariantKey::PLANAR) {
-        for i in 0..4 {
-            s = s.replace(
-                &format!("textureSampleLevel(t_planar_{i}, s_base_color, uv, 0.0).rgb"),
-                "vec3<f32>(0.0)",
-            );
-        }
+        s = s.replace(
+            "textureSampleLevel(t_planar, s_env, uv, i, 0.0).rgb",
+            "vec3<f32>(0.0)",
+        );
     }
     // transmission：既有采样 → 1.0（不调制）。
     if !key.has(VariantKey::TRANSMISSION) {

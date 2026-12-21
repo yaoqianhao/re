@@ -21,6 +21,11 @@ pub struct GpuMesh {
     /// 都要额外 OR 上 `VariantKey::VERTEX_COLOR_FS`，走「把顶点色乘进实例色」
     /// 的那条变体；为假时与改动前逐字节一致。
     pub(crate) vertex_color: bool,
+    /// C-5：非三角图元且资产没给 `NORMAL`。为真时该网格的每一条 draw
+    /// 都要额外 OR 上 `VariantKey::NO_NORMAL_UNLIT_FS`，走「跳过光照、
+    /// 只输出 emissive + baseColor」的那条变体（Khronos `pbr.frag` 的
+    /// `NOT_TRIANGLE && !HAS_NORMAL_VEC3` 分支）。
+    pub(crate) no_normal_unlit: bool,
 }
 
 /// 一个网格在全局形变表（`MeshCache::morph_table`）里的登记信息。
@@ -141,6 +146,12 @@ pub(crate) struct GpuPart {
     /// 与 `material` 同一口径（`(资产, 下标)`），`None` = 该变体没覆盖这一段 → 用
     /// `material`。选变体是每帧一次的查表，**不需要重建网格或材质缓存**。
     pub(crate) variants: Vec<Option<(r3e_core::AssetId, u32)>>,
+    /// 该网格节点世界矩阵三列的缩放模长（`KHR_materials_volume` 的 `modelScale`）。
+    ///
+    /// 顶点已把世界变换烘进 `positions`，GPU 实例矩阵里不再有这一项，
+    /// 只能由 `MeshProvider::mesh_model_scale` 从资产元数据带到材质键里。
+    /// 恒等 `[1,1,1]` 时 `MaterialKey` 形状不变（零迁移）。
+    pub(crate) model_scale: [f32; 3],
 }
 
 impl GpuPart {
@@ -156,6 +167,7 @@ impl GpuPart {
             Some((asset, index)) => MaterialKey::Asset { asset, index },
             None => self.material,
         }
+        .with_model_scale(self.model_scale)
     }
 }
 
@@ -185,6 +197,18 @@ impl MeshProvider for LayeredProvider {
         self.primary
             .mesh_aabb(key)
             .or_else(|| self.fallback.mesh_aabb(key))
+    }
+
+    /// `KHR_materials_volume` 的 `modelScale` 必须透传（与 `texture_blocks` 同理：
+    /// trait 有默认实现，忘转发不会报错，只会让体积射线静默退回未缩放口径）。
+    /// 主层没这个网格时 `mesh_model_scale` 会返回恒等，此时才问回退层。
+    fn mesh_model_scale(&self, key: MeshRef) -> [f32; 3] {
+        let s = self.primary.mesh_model_scale(key);
+        if s == [1.0, 1.0, 1.0] {
+            self.fallback.mesh_model_scale(key)
+        } else {
+            s
+        }
     }
 
     fn mesh_parts(&self, key: MeshRef) -> Vec<MeshPartData> {
@@ -318,18 +342,6 @@ impl MeshCache {
             .any(|m| m.alpha_blend)
     }
 
-    /// 该网格是否必须进半透明段：透射材质（玻璃/水体）或 `alphaMode = BLEND`。
-    ///
-    /// 两者都是「材质自己声明的半透明」，与节点颜色 / `baseColorFactor.a`
-    /// 无关，所以必须在这里查，不能靠 `material_alpha` 的因子近似。
-    pub(crate) fn mesh_needs_transparent_segment(
-        &self,
-        mesh: MeshRef,
-        scene: Option<crate::pbr::SceneMaterialKey>,
-    ) -> bool {
-        self.mesh_is_transmissive(mesh, scene) || self.mesh_declares_blend(mesh)
-    }
-
     /// 已上传网格的资产材质中是否有透射材质。
     pub(crate) fn has_asset_transmission(&self) -> bool {
         self.meshes.keys().any(|mesh| {
@@ -339,6 +351,22 @@ impl MeshCache {
                 .filter_map(|part| part.material)
                 .filter_map(|(a, i)| self.provider.material(a, i))
                 .any(|m| m.pbr_extras.transmission > 0.0)
+        })
+    }
+
+    /// 已上传网格的资产材质中是否有 **KHR_materials_unlit** 材质。
+    ///
+    /// 与 [`Self::has_asset_transmission`] 同口径：查 provider 的材质表，
+    /// 不经过材质缓存（缓存 miss 也不影响 pass 编排决策）。
+    /// 无 unlit 材质时掩码通道整段跳过，composite 分支结果恒 0 → 零迁移。
+    pub(crate) fn has_unlit_material(&self) -> bool {
+        self.meshes.keys().any(|mesh| {
+            self.provider
+                .mesh_parts(*mesh)
+                .iter()
+                .filter_map(|part| part.material)
+                .filter_map(|(a, i)| self.provider.material(a, i))
+                .any(|m| m.unlit)
         })
     }
 
@@ -574,6 +602,8 @@ impl MeshCache {
         };
 
         // 材质分区：由提供者给出三角形区间；空表示整网格一段默认材质。
+        // 节点缩放随网格一起取一次（分区之间共享），再借 `material_for` 叠进材质键。
+        let model_scale = self.provider.mesh_model_scale(key);
         let parts: Vec<GpuPart> = self
             .provider
             .mesh_parts(key)
@@ -586,6 +616,7 @@ impl MeshCache {
                     None => MaterialKey::Default,
                 },
                 variants: part.variants.clone(),
+                model_scale,
             })
             .collect();
 
@@ -618,6 +649,7 @@ mod variant_tests {
                 index: 0,
             },
             variants,
+            model_scale: [1.0, 1.0, 1.0],
         }
     }
 

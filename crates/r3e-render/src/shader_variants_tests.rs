@@ -3,6 +3,7 @@
 //! 与主文件同模块树：`use super::*` 才能摸到 `pub(crate)` 的 `VariantKey`/`EXT_SLOTS`。
 
 use super::*;
+use crate::renderer::material_layout::main_material_bindings;
 
 /// 全开扩展的 flags（14 个槽都挂图）。
 const ALL_EXT: [f32; 17] = [1.0; 17];
@@ -57,7 +58,7 @@ fn variant_key_bit_layout_is_twenty_eight_bits() {
             "算法位不在扩展贴图掩码里（否则会被当成贴图槽）"
         );
     }
-    assert_eq!(VariantKey::ALL_BITS, 0xfffffff, "二十八位刚好占满");
+    assert_eq!(VariantKey::ALL_BITS, 0x1fffffff, "二十九位刚好占满");
     // 扩展位与 EXT_SLOTS 一一对应，binding 号从 14 连续排。
     for (i, (bit, binding, _)) in EXT_SLOTS.iter().enumerate() {
         // 前 15 个位与下标一致；B4 的两项跳到 24/25（见 `VariantKey::EXT_BITS`）。
@@ -96,11 +97,17 @@ fn variant_key_encodes_all_ext_bits() {
     // 只开 specular：要变体。
     let sp = VariantKey::new(one(4), BaseMapFlags::default(), false);
     assert!(sp.needs_variant());
-    assert_eq!(material_bindings(sp), vec![0, 1, 2, 6, 8, 9, 18]);
+    assert_eq!(
+        material_bindings(sp),
+        vec![0, 1, 2, 6, 8, 9, 11, 12, 13, 18, 39]
+    );
     // 只开 clearcoatNormal：binding 25，也是变体。
     let cn = VariantKey::new(one(11), BaseMapFlags::default(), false);
     assert!(cn.needs_variant());
-    assert_eq!(material_bindings(cn), vec![0, 1, 2, 6, 8, 9, 25]);
+    assert_eq!(
+        material_bindings(cn),
+        vec![0, 1, 2, 6, 8, 9, 11, 12, 13, 25, 39]
+    );
 }
 
 /// 取一组有代表性的 key：单一位、两两组合、以及几组真实材质会出现的组合。
@@ -212,10 +219,7 @@ fn variant_cropped_textures_have_no_declaration_or_sampling() {
         "t_roughness_map",
         "t_occlusion_map",
         "t_emissive_map",
-        "t_planar_0",
-        "t_planar_1",
-        "t_planar_2",
-        "t_planar_3",
+        "t_planar",
     ] {
         assert!(
             !src.contains(&format!("var {name}:")),
@@ -228,7 +232,7 @@ fn variant_cropped_textures_have_no_declaration_or_sampling() {
         "不应残留 normal 采样"
     );
     assert!(
-        !src.contains("textureSampleLevel(t_planar_"),
+        !src.contains("textureSampleLevel(t_planar,"),
         "不应残留 planar 采样"
     );
     // 扩展贴图的采样也必须一处都不剩（否则会引用未声明的变量）。
@@ -328,11 +332,16 @@ fn material_bindings_match_shader_declarations() {
             "layout 里有 binding {binding}，但 shader 没有声明"
         );
     }
-    // 单独验证 planar 位映射 10-13。
+    // 单独验证 planar 位映射到 binding 10（一张 4 层 D2Array，不再是 10-13 四张）。
     let pb = material_bindings(VariantKey(VariantKey::PLANAR));
+    assert!(pb.contains(&10), "planar 位应映射 binding 10");
     assert!(
-        pb.contains(&10) && pb.contains(&13),
-        "planar 位应映射 10-13"
+        pb.contains(&13),
+        "binding 13 现在是常驻的 s_env 采样器（环境 mip 链专用）"
+    );
+    assert!(
+        pb.contains(&39),
+        "sheen 的 Charlie 环境立方体是常驻 binding 39"
     );
 }
 
@@ -526,11 +535,11 @@ fn declared_binding_of(name: &str) -> Option<u32> {
         ("t_env_cube", 6),
         ("t_emissive_map", 7),
         ("t_env_cube_array", 9),
-        ("t_planar_0", 10),
-        ("t_planar_1", 11),
-        ("t_planar_2", 12),
-        ("t_planar_3", 13),
+        ("t_planar", 10),
+        ("t_brdf_lut", 11),
+        ("t_lambertian_env", 12),
         ("t_ext_transmission", 14),
+        ("t_sheen_env", 39),
     ];
     if let Some(hit) = table.iter().find(|(n, _)| *n == name) {
         return Some(hit.1);
@@ -589,10 +598,11 @@ fn vertex_color_and_texcoord1_appear_only_in_their_own_variants() {
     let off = generate_variant(VariantKey(0));
     assert!(!off.contains("vcolor") && !off.contains("uv1"));
 
-    // 只带算法位 → 不裁贴图，沿用主 layout 的 0..=14（否则 bind group 不兼容）。
-    assert_eq!(material_bindings(vc), (0..=14).collect::<Vec<_>>());
-    assert_eq!(material_bindings(tc), (0..=14).collect::<Vec<_>>());
-    assert_eq!(material_bindings(both), (0..=14).collect::<Vec<_>>());
+    // 只带算法位 → 不裁贴图，沿用主 layout 形状（否则 bind group 不兼容）。
+    let main = main_material_bindings();
+    assert_eq!(material_bindings(vc), main);
+    assert_eq!(material_bindings(tc), main);
+    assert_eq!(material_bindings(both), main);
 }
 
 // ---- B5：逐贴图环绕模式 ----
@@ -641,7 +651,7 @@ fn wrap_variant_rewrites_every_sampling_point_and_declares_its_bindings() {
     // 第二套 UV 的改写仍然命中（它匹配的是内层 `slot_uv(in.uv, …)` 的形状）。
     assert!(src.contains("sample_wrap(t_ext_clearcoat, slot_uv_pick(in.uv, in.uv1,"));
     // 探针立方体与平面反射不是贴图槽，继续用固定采样器。
-    assert!(src.contains("textureSampleLevel(t_env_cube, s_base_color,"));
+    assert!(src.contains("textureSampleLevel(t_env_cube, s_env,"));
     // 位不置时一个字都没有。
     let off = generate_variant(VariantKey(VariantKey::EXT_MASK));
     assert!(!off.contains("sample_wrap") && !off.contains("u_wrap"));
@@ -650,8 +660,8 @@ fn wrap_variant_rewrites_every_sampling_point_and_declares_its_bindings() {
 #[test]
 fn wrap_variant_adds_bindings_without_touching_texture_budget() {
     let wr = VariantKey::WRAP_TEX;
-    // 只带环绕模式位：沿用主 layout 的形状（0..=14），再追加 31..=38。
-    let mut expect: Vec<u32> = (0..15).collect();
+    // 只带环绕模式位：沿用主 layout 的形状，再追加 31..=38。
+    let mut expect: Vec<u32> = main_material_bindings();
     expect.extend(31..=38);
     assert_eq!(material_bindings(VariantKey(wr)), expect);
     assert!(VariantKey(wr).needs_variant(), "环绕模式必须走变体路径");
@@ -664,4 +674,152 @@ fn wrap_variant_adds_bindings_without_touching_texture_budget() {
         );
         assert!(sampled_texture_count(key) <= SAMPLED_TEXTURE_BUDGET);
     }
+}
+
+// ---- 采样预算：按设备能力推导 ----
+
+#[test]
+fn budget_follows_device_capacity_but_never_below_baseline() {
+    // 1) WebGPU 基线（16）：group3 占 4，group1 得 12 —— 与历史常量一致。
+    let base = wgpu::Limits::default();
+    assert_eq!(budget_for_device(&base), SAMPLED_TEXTURE_BUDGET);
+
+    // 2) 适配器很阔（实测 Vulkan 524288）：预算跟着放大。
+    let big = wgpu::Limits {
+        max_sampled_textures_per_shader_stage: 524288,
+        ..base.clone()
+    };
+    assert_eq!(budget_for_device(&big), 524288 - 4);
+
+    // 3) 适配器只给 12（比基线还小）：留住 12，不能算出 8 那种更小的值。
+    //    这条是防 `saturating_sub` 把预算压到 0 的护栏。
+    let small = wgpu::Limits {
+        max_sampled_textures_per_shader_stage: 12,
+        ..base.clone()
+    };
+    assert_eq!(budget_for_device(&small), SAMPLED_TEXTURE_BUDGET);
+}
+
+#[test]
+fn budget_wide_enough_keeps_every_extension_slot() {
+    // 预算放大到适配器真实值时，理论上最宽的材质组合不该再被裁。
+    // 全 15 扩展 + 4 基础贴图 + planar + 常驻 → 用大预算构造，应一位不丢。
+    let key = VariantKey::new_with_budget(
+        ALL_EXT,
+        BaseMapFlags {
+            normal: true,
+            roughness: true,
+            occlusion: true,
+            emissive: true,
+        },
+        true,
+        64,
+    );
+    for (i, (bit, _, name)) in EXT_SLOTS.iter().enumerate() {
+        assert!(key.has(*bit), "预算充裕时不该裁掉第 {i} 个扩展贴图 {name}");
+    }
+    assert!(key.has(VariantKey::NORMAL_MAP));
+    assert!(key.has(VariantKey::ROUGHNESS_MAP));
+    assert!(key.has(VariantKey::OCCLUSION_MAP));
+    assert!(key.has(VariantKey::EMISSIVE_MAP));
+    assert!(key.has(VariantKey::PLANAR));
+}
+
+/// C-5：非三角 + 无法线的变体必须**截掉整条光照链**，只留 emissive + baseColor。
+///
+/// 判据取自 Khronos 参考渲染器的 `pbr.frag`：
+/// `#if defined(NOT_TRIANGLE) && !defined(HAS_NORMAL_VEC3)` 命中时输出
+/// `color = f_emissive + baseColor.rgb`，并把 `material_info.glsl` 的背面
+/// 翻转一起关掉（那段包在 `#ifndef NOT_TRIANGLE` 里）。
+#[test]
+fn no_normal_unlit_variant_truncates_the_lighting_chain() {
+    let on =
+        VariantKey::new([0.0; 17], BaseMapFlags::default(), false).with_no_normal_unlit_fs(true);
+    let src = generate_variant(on);
+
+    // ① 背面翻转退化：`facing_sign` 恒 1，不再读 front_facing。
+    assert!(
+        src.contains("let facing_sign = 1.0;"),
+        "无光照变体的 facing_sign 必须恒 1"
+    );
+    assert!(
+        !src.contains("let facing_sign = select(-1.0, 1.0"),
+        "原来那行 select 必须被替换掉"
+    );
+
+    // ② 光照链整段消失。断言范围取 fs_main 的函数体：别的辅助函数（如
+    //    `env_brdf`）仍留在文件里——它们不可达，WGSL 不要求删除，只要求
+    //    **主入口**不再调到它们。
+    let fs_start = src.find("fn fs_main(").expect("必须有 fs_main");
+    let fs_body = &src[fs_start..];
+    for gone in [
+        "u_camera.fog_color",
+        "edge_apply_rim",
+        "direct_light",
+        "env_brdf",
+        "probe_specular",
+    ] {
+        assert!(
+            !fs_body.contains(gone),
+            "无光照变体的 fs_main 里不该还留着 `{gone}`"
+        );
+    }
+    // ③ 只剩 emissive + albedo 的返回。
+    assert!(
+        src.contains("+ u_material.emissive.rgb * emissive_map_term * dyn_emissive"),
+        "返回值必须含自发光项"
+    );
+    assert!(src.contains("albedo\n"), "返回值必须含 albedo");
+    assert_eq!(
+        src.matches("return vec4<f32>(final_rgb, surface_alpha);")
+            .count(),
+        0,
+        "正常的 final_rgb 返回必须被截掉"
+    );
+    // ④ 唯一的 fs 返回只剩 unlit 早退 + 本变体那一条。
+    assert_eq!(
+        src.matches("return vec4<f32>(albedo + burn_glow, surface_alpha);")
+            .count(),
+        1,
+        "KHR_materials_unlit 的早退不受影响"
+    );
+}
+
+/// 位不参与 `TRIM_MASK`：它只加算法、不改贴图声明，layout 形状与材质 key 一致。
+#[test]
+fn no_normal_unlit_is_an_algorithm_bit_only() {
+    let base = VariantKey::new([0.0; 17], BaseMapFlags::default(), false);
+    let lit = base.with_no_normal_unlit_fs(true);
+    assert!(lit.has(VariantKey::NO_NORMAL_UNLIT_FS));
+    // 该位必须在 TRIM_MASK **之外**：TRIM_MASK 决定「裁不裁贴图」，
+    // 算法位只加代码、不动声明，否则 bind group 形状会与主 layout 不一致。
+    assert_eq!(
+        lit.0 & VariantKey::TRIM_MASK,
+        0,
+        "不该进 TRIM_MASK（否则会连带裁剪贴图）"
+    );
+    assert_eq!(
+        material_bindings(lit),
+        material_bindings(base),
+        "bind group 形状必须与不加该位时完全一致"
+    );
+    assert_eq!(
+        sampled_texture_count(lit),
+        sampled_texture_count(base),
+        "采样器预算也不受影响"
+    );
+    assert!(lit.needs_variant(), "该位必须触发变体路径");
+    // 所有 `with_*_fs(bool)` 的语义都是「要不要**追加**这一位」，不是「置/清」：
+    // 传 false 保持原样，传 true 才 OR 上去。
+    assert_eq!(base.with_no_normal_unlit_fs(false).bits(), base.bits());
+}
+
+/// 未命中该位的变体与本位接入前逐字节相同（零迁移由构造成立）。
+#[test]
+fn no_normal_unlit_absent_leaves_source_untouched() {
+    let key = VariantKey::new([0.0; 17], BaseMapFlags::default(), false);
+    let src = generate_variant(key);
+    assert!(src.contains("let facing_sign = select(-1.0, 1.0"));
+    assert!(src.contains("return vec4<f32>(final_rgb, surface_alpha);"));
+    assert!(!src.contains("let facing_sign = 1.0;"));
 }

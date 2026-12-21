@@ -33,6 +33,15 @@ pub(crate) enum MaterialKey {
         asset: AssetId,
         index: u32,
     },
+    /// 资产材质 + 节点世界缩放（`KHR_materials_volume` 的 `modelScale`）。
+    ///
+    /// 缩放必须进键身份：同一份材质被不同缩放的节点引用时，若共用一个 bind group，
+    /// 后 ensure 的那份 uniform 会覆盖前面，体积射线长度就串味了。按位存保持 Eq+Hash。
+    AssetScaled {
+        asset: AssetId,
+        index: u32,
+        scale_bits: [u32; 3],
+    },
     /// 纯粹的物件级材质（无资产材质可继承，base color 用 uniform 常量）
     Surface(SurfaceKey),
     /// 资产材质 + 物件级覆盖
@@ -40,6 +49,13 @@ pub(crate) enum MaterialKey {
         asset: AssetId,
         index: u32,
         surface: SurfaceKey,
+    },
+    /// 资产材质 + 物件级覆盖 + 节点世界缩放（`with_surface` 与 `with_model_scale` 的合成）。
+    AssetSurfaceScaled {
+        asset: AssetId,
+        index: u32,
+        surface: SurfaceKey,
+        scale_bits: [u32; 3],
     },
     /// M1-S4-A：场景材质表引用（`node.material_ref` → `Scene::materials[]`）。
     ///
@@ -61,12 +77,97 @@ impl MaterialKey {
                 index,
                 surface,
             },
+            (
+                MaterialKey::AssetScaled {
+                    asset,
+                    index,
+                    scale_bits,
+                },
+                Some(surface),
+            ) => MaterialKey::AssetSurfaceScaled {
+                asset,
+                index,
+                surface,
+                scale_bits,
+            },
             (MaterialKey::Default, Some(surface)) | (MaterialKey::Surface(_), Some(surface)) => {
                 MaterialKey::Surface(surface)
             }
             (key @ MaterialKey::AssetSurface { .. }, Some(_)) => key,
+            (key @ MaterialKey::AssetSurfaceScaled { .. }, Some(_)) => key,
             (key @ MaterialKey::Scene(_), Some(_)) => key,
         }
+    }
+
+    /// 叠上节点世界缩放（`MeshProvider::mesh_model_scale`）。
+    ///
+    /// 恒等 `[1,1,1]` 原样返回 —— 绝大多数资产没有节点缩放，键形状不变、
+    /// bind group 不重建、uniform 里的 `model_scale` 仍是 1，逐像素零迁移。
+    pub(crate) fn with_model_scale(self, scale: [f32; 3]) -> Self {
+        let scale_bits = scale.map(f32::to_bits);
+        if scale_bits == [1.0_f32.to_bits(); 3] {
+            // 归一到无缩放变体：恒等缩放不该留下第二种键形状。
+            return match self {
+                MaterialKey::AssetScaled { asset, index, .. } => {
+                    MaterialKey::Asset { asset, index }
+                }
+                MaterialKey::AssetSurfaceScaled {
+                    asset,
+                    index,
+                    surface,
+                    ..
+                } => MaterialKey::AssetSurface {
+                    asset,
+                    index,
+                    surface,
+                },
+                other => other,
+            };
+        }
+        match self {
+            MaterialKey::Asset { asset, index } => MaterialKey::AssetScaled {
+                asset,
+                index,
+                scale_bits,
+            },
+            MaterialKey::AssetScaled { asset, index, .. } => MaterialKey::AssetScaled {
+                asset,
+                index,
+                scale_bits,
+            },
+            MaterialKey::AssetSurface {
+                asset,
+                index,
+                surface,
+            } => MaterialKey::AssetSurfaceScaled {
+                asset,
+                index,
+                surface,
+                scale_bits,
+            },
+            MaterialKey::AssetSurfaceScaled {
+                asset,
+                index,
+                surface,
+                ..
+            } => MaterialKey::AssetSurfaceScaled {
+                asset,
+                index,
+                surface,
+                scale_bits,
+            },
+            other => other,
+        }
+    }
+
+    /// 取出键里带的节点世界缩放（缺省恒等）。
+    pub(crate) fn model_scale(self) -> [f32; 3] {
+        let bits = match self {
+            MaterialKey::AssetScaled { scale_bits, .. }
+            | MaterialKey::AssetSurfaceScaled { scale_bits, .. } => scale_bits,
+            _ => [1.0_f32.to_bits(); 3],
+        };
+        bits.map(f32::from_bits)
     }
 
     /// 拆成「资产材质来源 + 物件级覆盖 + 场景材质」。三者至多一个有值。
@@ -79,12 +180,20 @@ impl MaterialKey {
     ) {
         match self {
             MaterialKey::Default => (None, None, None),
-            MaterialKey::Asset { asset, index } => (Some((asset, index)), None, None),
+            MaterialKey::Asset { asset, index } | MaterialKey::AssetScaled { asset, index, .. } => {
+                (Some((asset, index)), None, None)
+            }
             MaterialKey::Surface(surface) => (None, Some(surface), None),
             MaterialKey::AssetSurface {
                 asset,
                 index,
                 surface,
+            }
+            | MaterialKey::AssetSurfaceScaled {
+                asset,
+                index,
+                surface,
+                ..
             } => (Some((asset, index)), Some(surface), None),
             MaterialKey::Scene(material) => (None, None, Some(material)),
         }
@@ -555,5 +664,69 @@ mod g4_p1_probe_tests {
         let probes = &d.probes as *const [[f32; 4]; 16] as usize;
         assert_eq!(meta - base, 640, "probe_meta 应紧跟 frame_time 之后");
         assert_eq!(probes - meta, 16);
+    }
+}
+
+#[cfg(test)]
+mod volume_model_scale_tests {
+    use super::*;
+    use crate::pbr::SurfaceKey;
+    use r3e_core::SurfaceMaterial;
+
+    fn surface() -> SurfaceKey {
+        SurfaceKey::new(SurfaceMaterial::default())
+    }
+
+    fn asset() -> MaterialKey {
+        MaterialKey::Asset {
+            asset: r3e_core::AssetId(7),
+            index: 2,
+        }
+    }
+
+    #[test]
+    fn identity_scale_leaves_key_and_ray_untouched() {
+        let k = asset();
+        assert_eq!(k.with_model_scale([1.0, 1.0, 1.0]), k);
+        assert_eq!(k.model_scale(), [1.0, 1.0, 1.0]);
+        assert_eq!(k.split(), (Some((r3e_core::AssetId(7), 2)), None, None));
+    }
+
+    #[test]
+    fn non_unit_scale_changes_identity_but_not_material_source() {
+        let k = asset().with_model_scale([0.01, 0.01, 0.01]);
+        assert_ne!(k, asset(), "不同缩放必须分到不同 bind group");
+        assert_eq!(k.model_scale(), [0.01, 0.01, 0.01]);
+        assert_eq!(k.split(), (Some((r3e_core::AssetId(7), 2)), None, None));
+        // 同一缩放幂等；换缩放覆盖旧位。
+        assert_eq!(k.with_model_scale([0.01, 0.01, 0.01]), k);
+        assert_eq!(
+            k.with_model_scale([2.0, 1.0, 1.0]).model_scale(),
+            [2.0, 1.0, 1.0]
+        );
+        // 缩放回恒等时回到普通 Asset 键。
+        assert_eq!(k.with_model_scale([1.0, 1.0, 1.0]), asset());
+    }
+
+    #[test]
+    fn surface_override_composes_with_scale() {
+        let surface = surface();
+        let k = asset()
+            .with_model_scale([0.5, 0.5, 0.5])
+            .with_surface(Some(surface));
+        assert!(matches!(k, MaterialKey::AssetSurfaceScaled { .. }));
+        assert_eq!(k.model_scale(), [0.5, 0.5, 0.5]);
+        assert_eq!(
+            k.split(),
+            (Some((r3e_core::AssetId(7), 2)), Some(surface), None)
+        );
+    }
+
+    #[test]
+    fn non_asset_keys_ignore_node_scale() {
+        for k in [MaterialKey::Default, MaterialKey::Surface(surface())] {
+            assert_eq!(k.with_model_scale([0.01, 0.01, 0.01]), k);
+            assert_eq!(k.model_scale(), [1.0, 1.0, 1.0]);
+        }
     }
 }
