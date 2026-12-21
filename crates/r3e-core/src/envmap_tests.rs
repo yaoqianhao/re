@@ -160,8 +160,20 @@ fn equirect_uv_places_poles_and_front() {
     assert!(u.is_finite() && (0.0..=1.0).contains(&u));
     let (_, v_bottom) = equirect_uv(Vec3::NEG_Y);
     assert!((v_bottom - 1.0).abs() < 1e-5);
-    let (u_front, v_front) = equirect_uv(Vec3::Z);
+    let (u_front, v_front) = equirect_uv(Vec3::X);
     assert!((u_front - 0.5).abs() < 1e-5 && (v_front - 0.5).abs() < 1e-5);
+    // 经度约定对齐参考的 dirToUV：atan2(z, x)，`+Z` 落在 u = 0.75
+    let (u_z, _) = equirect_uv(Vec3::Z);
+    assert!(
+        (u_z - 0.75).abs() < 1e-5,
+        "参考 dirToUV 下 +Z 应为 0.75，实得 {u_z}"
+    );
+    let (u_neg_x, _) = equirect_uv(Vec3::NEG_X);
+    // atan2(0, -1) = π 给出 u = 1.0，与 u = 0.0 在同一经线上（u 做水平环绕）
+    assert!(
+        (u_neg_x - 1.0).abs() < 1e-5 || u_neg_x.abs() < 1e-5,
+        "-X 应落在 u = 1.0 ≡ 0.0，实得 {u_neg_x}"
+    );
     // 水平环绕：采样 u = 0 与 u = 1 应当一致
     let img = HdrImage::new(4, 2, vec![[1.0, 0.0, 0.0]; 8]).unwrap();
     assert!((img.sample_uv(0.0, 0.5) - img.sample_uv(1.0, 0.5)).length() < 1e-5);
@@ -385,6 +397,7 @@ fn settings_sanitize_paths_and_ranges() {
         face_size: 3,
         mip_levels: 99,
         intensity: f32::NAN,
+        ..Default::default()
     }
     .sanitized();
     // 路径去空白；只有两条面的 faces 整段作废（半套面拼不出 cubemap）

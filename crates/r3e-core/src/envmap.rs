@@ -38,7 +38,22 @@ pub const DEFAULT_SPECULAR_MIPS: u32 = 6;
 pub const MAX_SPECULAR_MIPS: u32 = 10;
 
 /// 预滤波时每像素的余弦幂重要采样数。层越小采样数不变，总成本仍随面积 4 倍递减。
+///
+/// 32 是**成本旋钮**，不是口径旋钮：它决定「算多准」（蒙特卡洛噪声幅度），
+/// 不该改变「采到哪一层」。参考实现用 1024，CPU 侧按 32 跑是为了让
+/// `mip 5 层 × 256²` 在 0.3s 内完成（1024 会是 ~9.5s）。
+///
+/// 因此 lod 公式里的 `solid_num` 必须用 [`REFERENCE_PREFILTER_SAMPLES`]，
+/// 而不是这个值——否则每降一次采样数，整体 lod 就被整体推高一档，
+/// 低仰角区域全被夹到最小层，天空梯度被压平。
 pub const PREFILTER_SAMPLES: usize = 32;
+
+/// 参考实现（`ibl_sampler.js` 的 `ggxSampleCount`）的采样数。
+///
+/// 只用于 `Krivanek-Colbert` 的 lod 归一化项 `6·width²/(sampleCount·pdf)`：
+/// 这一项是「样本立体角 vs 纹素立体角」的比值，参考用 1024 得到的目标模糊度
+/// 必须被复现，与本地实际积分都少次采样无关。
+pub const REFERENCE_PREFILTER_SAMPLES: f32 = 1024.0;
 
 /// 环境图尺寸上限（宽 × 高），挡住恶意超大分辨率把内存吃光。
 pub const MAX_EQUIRECT_PIXELS: usize = 64 * 1024 * 1024;
@@ -106,8 +121,9 @@ impl HdrImage {
 
     /// 双线性 + 水平环绕采样等距柱状图。
     ///
-    /// `dir` 不必归一化。方向约定：`+Y` 对应图像顶部（`v = 0`），
-    /// `atan2(x, -z)` 决定经度——与 [`cube_face_dir`] 的面朝向自洽，`+Z` 落在 u = 0.5。
+    /// `dir` 不必归一化。方向约定与 [`equirect_uv`] 一致：`+Y` 对应图像顶部
+    /// （`v = 0`），`atan2(z, x)` 决定经度，`+X` 落在 u = 0.5——这套约定
+    /// 逐字对齐参考实现的 `dirToUV`。
     pub fn sample_dir(&self, dir: Vec3) -> Vec3 {
         let (u, v) = equirect_uv(dir);
         self.sample_uv(u, v)
@@ -160,7 +176,15 @@ impl HdrImage {
     }
 }
 
-/// 等距柱状图方向 → 归一化 uv。`+Y` 在顶部，`+Z` 落在 u = 0.5。
+/// 等距柱状图方向 → 归一化 uv。`+Y` 在顶部，`+X` 落在 u = 0.5。
+///
+/// **经度约定必须对齐 Khronos `glTF-Sample-Renderer`**：参考的
+/// `panorama_to_cubemap.frag` / `ibl_filtering.frag` 里都是
+/// `u = 0.5 + 0.5 * atan2(dir.z, dir.x) / π`（注意是 `atan2(z, x)`）。
+/// 之前这里写的是 `atan2(x, z)`，等价于把经度做了一次水平镜面
+/// （`u_ours = 1.25 - u_ref (mod 1)`），天空盒的左右分布因此整片镜像，
+/// 逐像素比对里表现为「右边缘几乎吻合、左边缘差 1.6~2.2 倍」。
+/// `v` 的约定两边一致（`θ = acos(y)`，`v = 0` 是天顶）。
 pub fn equirect_uv(dir: Vec3) -> (f32, f32) {
     let d = if dir.is_finite() && dir.length_squared() > 1e-12 {
         dir.normalize()
@@ -168,7 +192,7 @@ pub fn equirect_uv(dir: Vec3) -> (f32, f32) {
         Vec3::Y
     };
     let v = d.y.clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
-    let u = 0.5 + d.x.atan2(d.z) / (2.0 * std::f32::consts::PI);
+    let u = 0.5 + d.z.atan2(d.x) / (2.0 * std::f32::consts::PI);
     (u, v)
 }
 
@@ -377,15 +401,58 @@ pub struct EnvironmentMapSettings {
     pub faces: Option<Vec<String>>,
     /// 预滤波基准面边长（像素，收敛到 `[4, MAX_CUBE_FACE_SIZE]` 的 2 的幂）。
     /// 减小它只降低显存与预滤波耗时，不影响画面「有没有反射」。
-    #[serde(default = "default_probe_face_size")]
+    ///
+    /// `alias` 收驼峰写法：本条字段历史上有过 `faceSize` 的手写场景（`assets/quality/`
+    /// 里两套键并存的痕迹），serde 对不上键名时是**静默落到缺省值**而不是报错，
+    /// 结果就是「写了 256 却按 128 预滤波」这种无声降级。宽容两种写法，至少让
+    /// 手写场景的意图能落地。
+    #[serde(default = "default_probe_face_size", alias = "faceSize")]
     pub face_size: usize,
     /// 镜面 mip 链层数（`1..=MAX_SPECULAR_MIPS`）。层数越多，粗糙度过渡越细腻。
-    #[serde(default = "default_specular_mips")]
+    #[serde(default = "default_specular_mips", alias = "mipLevels")]
     pub mip_levels: u32,
     /// 探针总强度：只乘在环境反射项上，`1.0` 为物理值（与 `EnvironmentSettings::intensity`
     /// 同语义，但两者互不影响，可分别调解析天空与 HDR 探针）。
     #[serde(default = "default_probe_intensity")]
     pub intensity: f32,
+    /// 环境绕 Y 轴的旋转（角度制）。参考实现（Khronos glTF-Sample-Renderer 的
+    /// `environmentRotation`）就以「度」为单位的这一个标量表示，回归页固定 90。
+    ///
+    /// 语义与参考一致：**世界方向先旋转、再去查环境立方体**
+    /// （`u_EnvRotation * n` / `u_EnvRotation * reflection`）。缺省 0 = 不旋转，
+    /// 旧场景的反射方向逐位不变。
+    #[serde(
+        default = "default_probe_rotation",
+        alias = "rotation",
+        alias = "rotationDeg"
+    )]
+    pub rotation_deg: f32,
+    /// 是否把探针当天空盒背景画满全屏。缺省 `false` = 只做反射/漫反射 IBL，
+    /// 背景仍是 `background` 清屏色（旧场景画面逐字节不变）。
+    ///
+    /// 打开后语义与参考渲染器的 `drawEnvironmentMap` 一致：天空按
+    /// `blur_environment` 指定的模糊量采样预滤波立方体、乘探针强度，
+    /// 再与几何共用 composite 的曝光 + 色调映射。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub background: bool,
+    /// 天空盒的归一化模糊量（0 = 取最清晰层，0.6 = 参考 `blurEnvironmentMap = true`）。
+    #[serde(default = "default_sky_blur")]
+    pub sky_blur: f32,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn default_sky_blur() -> f32 {
+    crate::envmap::DEFAULT_SKY_BLUR
+}
+
+/// 参考回归页 `blurEnvironmentMap = true` 的归一化模糊量（与 `skybox.rs` 同值）。
+pub const DEFAULT_SKY_BLUR: f32 = 0.6;
+
+fn default_probe_rotation() -> f32 {
+    0.0
 }
 
 fn default_probe_enabled() -> bool {
@@ -413,6 +480,9 @@ impl Default for EnvironmentMapSettings {
             face_size: DEFAULT_CUBE_FACE_SIZE,
             mip_levels: DEFAULT_SPECULAR_MIPS,
             intensity: 1.0,
+            rotation_deg: 0.0,
+            background: false,
+            sky_blur: DEFAULT_SKY_BLUR,
         }
     }
 }
@@ -457,7 +527,27 @@ impl EnvironmentMapSettings {
         } else {
             self.intensity.clamp(0.0, crate::env::MAX_IBL_INTENSITY)
         };
+        // 旋转按 360 归一到 [0, 360)：只影响三角函数，归一是为了日志与判等稳定
+        self.rotation_deg = if self.rotation_deg.is_finite() {
+            self.rotation_deg.rem_euclid(360.0)
+        } else {
+            default_probe_rotation()
+        };
+        // 模糊量只有 [0, 1] 有意义：0 = 最清晰层，1 = 最糊层（参考的 0.6 落在中间）
+        self.sky_blur = if self.sky_blur.is_finite() {
+            self.sky_blur.clamp(0.0, 1.0)
+        } else {
+            default_sky_blur()
+        };
         self
+    }
+
+    /// 环境旋转的世界→探针四元数（`rotateY(rotation_deg)`）。
+    ///
+    /// 与参考 `u_EnvRotation` 同向：采样前把世界方向乘上它，等价于「环境图绕 Y 轴
+    /// 转了 `rotation_deg`」。零度时返回单位四元数，上层据此判断「无需旋转」。
+    pub fn rotation_quat(&self) -> crate::Quat {
+        crate::Quat::from_rotation_y(self.rotation_deg.to_radians())
     }
 
     /// 本帧是否真的启用 HDR 探针：开关打开且至少有一个可用来源。
@@ -522,9 +612,19 @@ fn sanitize_face_size(face_size: usize) -> usize {
 }
 
 /// 预滤波后的环境探针：`mips[0]` 是清晰原图，其后每层对应更大粗糙度。
+///
+/// `lambertian` 是参考 `u_LambertianEnvSampler` 的对应物：余弦加权 2048 样本的
+/// 单层（无 mip）立方体，**不是**辐照度卷积——参考拿它直接当辐亮度采样。
+/// 存成 `Option` 是因为它只在真要走 IBL 漫反射时才需要（约 0.1s），
+/// 纯反射/无环境光的场景不该付这份代价。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrefilteredEnv {
     mips: Vec<Cubemap>,
+    lambertian: Option<Cubemap>,
+    /// KHR_materials_sheen 的 Charlie 预滤波环境链（参考 `u_CharlieEnvSampler`）。
+    /// 与 GGX `mips` 分开存：两者的重要性采样分布不同（D_Charlie vs D_GGX），
+    /// 采样数也不同（64 vs 1024），共用会 sheen 高光形状不对。
+    sheen: Option<Vec<Cubemap>>,
 }
 #[path = "envmap_ibl.rs"]
 mod ibl;
@@ -544,7 +644,11 @@ impl PrefilteredEnv {
             let black = HdrImage::new(face, face, vec![[0.0_f32; 3]; face * face]).unwrap();
             mips.push(Cubemap::new(face, vec![black; CUBE_FACES]).unwrap());
         }
-        Self { mips }
+        Self {
+            mips,
+            lambertian: None,
+            sheen: None,
+        }
     }
 
     /// mip 层数。
@@ -566,6 +670,19 @@ impl PrefilteredEnv {
     /// 全部层。
     pub fn mips(&self) -> &[Cubemap] {
         &self.mips
+    }
+
+    /// 余弦加权的漫反射立方体（参考 `u_LambertianEnvSampler`）。
+    ///
+    /// `None` = 该探针没有生成（黑探针 / 旧构造路径），调用方应退回 SH 解析路径。
+    pub fn lambertian(&self) -> Option<&Cubemap> {
+        self.lambertian.as_ref()
+    }
+
+    /// sheen 的 Charlie 预滤波 mip 链（参考 `sheenTextureID`）。
+    /// `None` = 黑探针 / 旧构造路径，着色器应退回「无 sheen IBL」。
+    pub fn sheen_mips(&self) -> Option<&[Cubemap]> {
+        self.sheen.as_deref()
     }
 
     /// 第 `level` 层对应的粗糙度（`mip_for_roughness` 的逆）。
@@ -590,17 +707,21 @@ impl PrefilteredEnv {
     }
 }
 
-/// 由清晰立方体图生成本模块的探针（含清晰层）。
+/// 由清晰立方体图生成本模块的探针（含清晰层与胖漫反射层）。
 ///
 /// `mip_levels` 会被收敛到 `1..=MAX_SPECULAR_MIPS`，且不超过「面长能减半的次数 + 1」，
 /// 保证每层至少 1 像素。第 0 层直接复用输入，不再卷积（保清晰反射）。
+///
+/// 同时生成 Lambertian 层（参考 `cubeMapToLambertian`）：注意参考写的是
+/// `applyFilter(0, 0.0, 0, lambertianTextureID, lambertianSampleCount)`——
+/// **目标 mip 0**，所以漫反射立方体是 `textureSize²` 的单层，不是逐级缩小的链。
 pub fn prefilter_specular(base: &Cubemap, mip_levels: u32) -> PrefilteredEnv {
     let max_by_size = base.face_size().trailing_zeros() + 1;
     let levels = mip_levels.clamp(1, MAX_SPECULAR_MIPS).min(max_by_size);
     let mut mips = Vec::with_capacity(levels as usize);
     mips.push(base.clone());
+    let source_mips = crate::envmap_prefilter::build_source_mips(base);
     if levels > 1 {
-        let source_mips = crate::envmap_prefilter::build_source_mips(base);
         for level in 1..levels {
             let roughness = PrefilteredEnv::roughness_of(level, levels);
             let size = (base.face_size() >> level).max(1).next_power_of_two();
@@ -611,7 +732,29 @@ pub fn prefilter_specular(base: &Cubemap, mip_levels: u32) -> PrefilteredEnv {
             ));
         }
     }
-    PrefilteredEnv { mips }
+    // 漫反射层与清晰层同尺寸（参考的 lambertianTextureID 就是 textureSize²）
+    let lambertian = crate::envmap_prefilter::lambertian_level(&source_mips, base.face_size());
+    // sheen 层：参考 `cubeMapToSheen` 写 `currentMipLevel = 0..mipmapLevels`（含），
+    // 但 `u_MipCount = mipmapLevels`，着色器 lod 上限是 `mipmapLevels-1`，
+    // 所以只生成前 `SHEEN_MIP_LEVELS` 层（roughness = level/(levels-1)）。
+    let sheen_levels = (crate::envmap_prefilter::SHEEN_MIP_LEVELS as usize)
+        .min(base.face_size().trailing_zeros() as usize + 1);
+    let sheen = (0..sheen_levels)
+        .map(|level| {
+            let roughness = if sheen_levels <= 1 {
+                0.0
+            } else {
+                level as f32 / (sheen_levels - 1) as f32
+            };
+            let size = (base.face_size() >> level).max(1);
+            crate::envmap_prefilter::sheen_level(&source_mips, size, roughness)
+        })
+        .collect::<Vec<_>>();
+    PrefilteredEnv {
+        mips,
+        lambertian: Some(lambertian),
+        sheen: Some(sheen),
+    }
 }
 
 /// 把已解码的 HDR 图直接做成探针：重采样 + 预滤波一步到位。

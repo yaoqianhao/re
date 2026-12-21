@@ -21,7 +21,13 @@ impl PrefilteredEnv {
         {
             return None;
         }
-        Some(Self { mips })
+        // 只给了 mip 链（外部/资产路径）：漫反射层留空，调用方退回 SH 解析路径，
+        // 与改动前行为一致——这条路径不该被强制付 2048 样本的卷积成本。
+        Some(Self {
+            mips,
+            lambertian: None,
+            sheen: None,
+        })
     }
 }
 #[test]
