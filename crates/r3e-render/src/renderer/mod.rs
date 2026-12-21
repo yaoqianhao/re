@@ -13,6 +13,8 @@ mod frame;
 mod init;
 mod instancing;
 mod material;
+/// 材质 group1 的 binding 集合单一真源：`shader_variants` 也要用它拼主 layout 形状。
+pub(crate) use material::material_layout;
 mod mesh_cache;
 mod nontri_pipeline;
 mod pass;
@@ -57,8 +59,9 @@ pub(crate) use crate::pbr::SceneMaterialKey;
 pub(crate) use buffers::{
     create_black_cube_array_texture, create_black_cube_texture, create_depth_placeholder,
     create_depth_target, create_flat_normal_texture, create_local_shadow_target,
-    create_msaa_targets, create_shadow_bind_group, create_shadow_target, create_white_texture,
-    upload_texture, ShadowBindInputs, TextureColorSpace,
+    create_msaa_targets, create_shadow_bind_group, create_shadow_target,
+    create_solid_rgba16_texture, create_unlit_mask_target, create_white_array_texture,
+    create_white_texture, upload_texture, ShadowBindInputs, TextureColorSpace,
 };
 pub(crate) use material::MaterialCache;
 pub(crate) use mesh_cache::{GpuMesh, GpuPart, MeshMorph, MAX_MORPH_TABLE_FLOATS};

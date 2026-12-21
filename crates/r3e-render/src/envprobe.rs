@@ -73,13 +73,33 @@ pub struct EnvProbeSource {
     prefiltered: PrefilteredEnv,
     intensity: f32,
     source: &'static str,
-    pub(crate) asset_light: Option<(r3e_core::Sh9, [f32; 4])>,
+    /// 资产 `EXT_lights_image_based` 提供的辐照度（已抵消 Lambert 权重）。
+    /// `None` = 漫反射改用预滤波底层的 SH 投影。
+    asset_irradiance: Option<r3e_core::Sh9>,
+    /// 采样方向的环境旋转四元数（`[x, y, z, w]`，绕 Y 轴）。
+    ///
+    /// 口径与参考**完全一致**：参考三处（`getDiffuseLight` / `getSpecularSample` /
+    /// `cubemap.vert`）都是 `u_EnvRotation * dir`，即把**世界采样方向**正向旋转后再
+    /// 查环境图（`mat4.rotateY(θ)`，`x' = c·x + s·z, z' = -s·x + c·z`）。所以这里
+    /// 直接存 `rotation_quat()` 本身，**不能取共轭**（历史上取过共轭，等价于
+    /// rotateY(-θ)，与环境图方向相反，导致镜面和漫反射整体采到镜像位置——
+    /// 天空盒走的是另一条正确路径，所以只有模型的 IBL 错，背景却是对的）。
+    ///
+    /// 与 `asset_irradiance` **分开存**：场景段里只写了旋转、没写资产光时，
+    /// 漫反射仍要走 SH 投影，不能被「没有资产光」连带清零。
+    env_rotation: Option<[f32; 4]>,
+    /// 是否把探针当天空盒背景画满全屏（参考的 `drawEnvironmentMap`）。
+    background: bool,
+    /// 天空盒的归一化模糊量（`0.6` = 参考 `blurEnvironmentMap = true`）。
+    sky_blur: f32,
+    /// 环境绕 Y 轴的旋转（角度制）。
+    rotation_deg: f32,
 }
 
-/// 与 shader.wgsl 的 ibl_local_dir 对应，旧环境的填充位保持全零。
-pub(crate) fn pack_sh(sh: r3e_core::Sh9, inverse: Option<[f32; 4]>) -> [[f32; 4]; 9] {
+/// 与 shader.wgsl 的 env_rotate_dir 对应，旧环境的填充位保持全零。
+pub(crate) fn pack_sh(sh: r3e_core::Sh9, rotation: Option<[f32; 4]>) -> [[f32; 4]; 9] {
     let mut packed = sh.coeffs.map(|v| [v.x, v.y, v.z, 0.0]);
-    if let Some(q) = inverse {
+    if let Some(q) = rotation {
         for (row, component) in packed.iter_mut().zip(q) {
             row[3] = component;
         }
@@ -100,18 +120,58 @@ fn asset_ibl_rotation_and_intensity() {
     };
     let source = EnvProbeSource::from_asset(&light);
     assert_eq!(source.intensity(), 2.0);
-    let (sh, q) = source.asset_light.unwrap();
+    let sh = source.asset_irradiance().expect("资产光必须给出辐照度");
+    let q = source.env_rotation().expect("资产光必须给出旋转");
     let rows = pack_sh(sh, Some(q));
-    let inverse = Quat::from_array(std::array::from_fn(|i| rows[i][3]));
-    assert!((inverse * Vec3::X - Vec3::Z).length() < 1e-5);
+    let rotation = Quat::from_array(std::array::from_fn(|i| rows[i][3]));
+    // 正向 R_y(+90°)：+X → -Z。口径必须与参考 `u_EnvRotation * dir` 一致
+    // （`mat4.rotateY(+90°)`：x' = c·x + s·z, z' = -s·x + c·z ⇒ +X 落在 (0,0,-1)）。
+    assert!((rotation * Vec3::X + Vec3::Z).length() < 1e-5);
     assert!(rows[4..].iter().all(|r| r[3] == 0.0));
     assert!(pack_sh(sh, None).iter().all(|r| r[3] == 0.0));
     let expected = 2.0 * r3e_core::env::sh_basis(Vec3::Z).iter().sum::<f32>();
     assert!((sh.irradiance(Vec3::Z).x - expected).abs() < 1e-5);
     light.intensity = 0.0;
     assert_eq!(
-        EnvProbeSource::from_asset(&light).asset_light.unwrap().0,
+        EnvProbeSource::from_asset(&light)
+            .asset_irradiance()
+            .unwrap(),
         Sh9::default()
+    );
+}
+
+/// 场景段的旋转只影响方向，不该把漫反射连带清零。
+#[test]
+fn settings_rotation_does_not_wipe_irradiance() {
+    use r3e_core::Quat;
+    let settings = EnvironmentMapSettings {
+        equirect: Some("sky.hdr".to_string()),
+        rotation_deg: 90.0,
+        ..Default::default()
+    }
+    .sanitized();
+    let source = EnvProbeSource::from_settings(PrefilteredEnv::black(8, 2), &settings);
+    assert!(
+        source.asset_irradiance().is_none(),
+        "场景段没有资产光，辐照度必须留空由 SH 投影兜底"
+    );
+    let q = source.env_rotation().expect("写了旋转就必须传下去");
+    // `rotation_quat` 是 +90° 绕 Y（+X → -Z），直接沿用不取共轭。
+    // 与上面 `asset_ibl_rotation_and_intensity` 的断言必须是同一口径 ——
+    // 两个测试描述的是同一个函数，方向不能一个写 -Z 一个写 +Z。
+    let rotation = Quat::from_array(q);
+    assert!((rotation * r3e_core::Vec3::X + r3e_core::Vec3::Z).length() < 1e-5);
+
+    // 零度不写旋转：旧场景的 env_horizon.w 判定与逐字节行为都不能被它带动
+    let zero = EnvironmentMapSettings {
+        equirect: Some("sky.hdr".to_string()),
+        ..Default::default()
+    }
+    .sanitized();
+    assert!(
+        EnvProbeSource::from_settings(PrefilteredEnv::black(8, 2), &zero)
+            .env_rotation()
+            .is_none()
     );
 }
 
@@ -128,27 +188,37 @@ impl EnvProbeSource {
             };
             *c *= light.intensity / (std::f32::consts::PI * weight);
         }
-        source.asset_light = Some((sh, light.rotation.conjugate().to_array()));
+        source.asset_irradiance = Some(sh);
+        // 资产光的 `rotation` 在参考里同样是 `u_EnvRotation`（正向乘方向），不取共轭。
+        source.env_rotation = Some(light.rotation.to_array());
         source
     }
     /// 用预滤波结果 + 场景段配置构造。`settings.intensity` 已被 `sanitized` 夹紧。
+    ///
+    /// 旋转同样来自这一段（`rotation_deg`）：参考实现把 `environmentRotation`
+    /// 当作 `u_EnvRotation * dir`（世界方向**正向**转一遍再查环境图），因此这里
+    /// 存的就是 `rotation_quat()` 本身，不取共轭。零度时不写旋转，`env_horizon.w`
+    /// 的开关判定也就不受它影响——旧场景逐字节不变。
     pub fn from_settings(prefiltered: PrefilteredEnv, settings: &EnvironmentMapSettings) -> Self {
-        Self {
-            asset_light: None,
-            prefiltered,
-            intensity: if settings.intensity.is_finite() {
-                settings.intensity
-            } else {
-                1.0
-            },
-            source: settings.source_label(),
+        let mut source = Self::new(prefiltered, settings.intensity, settings.source_label());
+        if settings.rotation_deg.abs() > 1e-6 {
+            // pack_sh 的第 4 分量直接进 shader 的四元数旋转（正向 R_y(θ)）
+            source.env_rotation = Some(settings.rotation_quat().to_array());
         }
+        source.background = settings.background;
+        source.sky_blur = settings.sky_blur;
+        source.rotation_deg = settings.rotation_deg;
+        source
     }
 
     /// 直接给定强度与来源标签（测试与非场景来源用）。
     pub fn new(prefiltered: PrefilteredEnv, intensity: f32, source: &'static str) -> Self {
         Self {
-            asset_light: None,
+            asset_irradiance: None,
+            env_rotation: None,
+            background: false,
+            sky_blur: r3e_core::envmap::DEFAULT_SKY_BLUR,
+            rotation_deg: 0.0,
             prefiltered,
             intensity: if intensity.is_finite() {
                 intensity
@@ -157,6 +227,31 @@ impl EnvProbeSource {
             },
             source,
         }
+    }
+
+    /// 资产光提供的辐照度（已抵消 Lambert 权重）。`None` = 用 SH 投影。
+    pub fn asset_irradiance(&self) -> Option<r3e_core::Sh9> {
+        self.asset_irradiance
+    }
+
+    /// 采样方向的环境旋转（`[x,y,z,w]`，正向 `R_y(θ)`）。`None` = 不旋转。
+    pub fn env_rotation(&self) -> Option<[f32; 4]> {
+        self.env_rotation
+    }
+
+    /// 是否把探针当天空盒背景画满全屏。
+    pub fn background(&self) -> bool {
+        self.background
+    }
+
+    /// 天空盒的归一化模糊量。
+    pub fn sky_blur(&self) -> f32 {
+        self.sky_blur
+    }
+
+    /// 环境绕 Y 轴的旋转（角度制）。
+    pub fn rotation_deg(&self) -> f32 {
+        self.rotation_deg
     }
 
     pub fn prefiltered(&self) -> &PrefilteredEnv {
@@ -232,6 +327,39 @@ pub fn encode_faces(prefiltered: &PrefilteredEnv) -> Vec<EnvProbeFaceUpload> {
     out
 }
 
+/// 把 sheen 的 Charlie 预滤波 mip 链编码成「逐层逐面」上传块。
+///
+/// 与 `encode_faces` 同形（顺序 = mip 外层、face 内层），但数据源是
+/// `PrefilteredEnv::sheen_mips()`；层数固定为 5（`u_MipCount`），
+/// `ibl.glsl::getIBLRadianceCharlie` 的 `lod = sheenRoughness * 4` 正好落在这条链上。
+/// 没有 sheen 层时返回空。
+pub fn encode_sheen(prefiltered: &PrefilteredEnv) -> Vec<EnvProbeFaceUpload> {
+    let Some(chain) = prefiltered.sheen_mips() else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(chain.len() * CUBE_FACES);
+    for (level, cubemap) in chain.iter().enumerate() {
+        for face in 0..CUBE_FACES {
+            let image = cubemap.face(face);
+            let size = image.width() as u32;
+            let mut bytes = Vec::with_capacity(image.pixels().len() * 8);
+            for pixel in image.pixels() {
+                bytes.extend_from_slice(&f32_to_f16(pixel[0]).to_le_bytes());
+                bytes.extend_from_slice(&f32_to_f16(pixel[1]).to_le_bytes());
+                bytes.extend_from_slice(&f32_to_f16(pixel[2]).to_le_bytes());
+                bytes.extend_from_slice(&f32_to_f16(1.0).to_le_bytes());
+            }
+            out.push(EnvProbeFaceUpload {
+                mip: level as u32,
+                face: face as u32,
+                size,
+                bytes,
+            });
+        }
+    }
+    out
+}
+
 /// 按粗糙度取 mip 层号，与着色器 `probe_specular` 的 `lod` 计算逐位一致。
 ///
 /// 映射 = `clamp(roughness, 0, 1) × (mip_levels - 1)`：层数只有 1 时恒为 0。
@@ -248,6 +376,38 @@ pub fn mip_lod(roughness: f32, mip_levels: u32) -> f32 {
     };
     (r * (levels - 1) as f32).clamp(0.0, (levels - 1) as f32)
 }
+
+/// 把 Lambertian 立方体（参考 `u_LambertianEnvSampler`）编码成六面上传块。
+///
+/// 它是**单层**（参考 `cubeMapToLambertian` 写的是 mip 0），所以只产出 6 块，
+/// `mip` 恒为 0。没有该层时返回空——着色器会退回 SH 解析路径。
+pub fn encode_lambertian(prefiltered: &PrefilteredEnv) -> Vec<EnvProbeFaceUpload> {
+    let Some(cube) = prefiltered.lambertian() else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(CUBE_FACES);
+    for face in 0..CUBE_FACES {
+        let image = cube.face(face);
+        let size = image.width() as u32;
+        let mut bytes = Vec::with_capacity(image.pixels().len() * 8);
+        for pixel in image.pixels() {
+            bytes.extend_from_slice(&f32_to_f16(pixel[0]).to_le_bytes());
+            bytes.extend_from_slice(&f32_to_f16(pixel[1]).to_le_bytes());
+            bytes.extend_from_slice(&f32_to_f16(pixel[2]).to_le_bytes());
+            bytes.extend_from_slice(&f32_to_f16(1.0).to_le_bytes());
+        }
+        out.push(EnvProbeFaceUpload {
+            mip: 0,
+            face: face as u32,
+            size,
+            bytes,
+        });
+    }
+    out
+}
+
+/// BRDF LUT 的边长（与 `r3e_core::brdf_lut::BRDF_LUT_RESOLUTION` 同源）。
+pub use r3e_core::brdf_lut::BRDF_LUT_RESOLUTION;
 
 /// f32 → IEEE 754 binary16 位模式（round-to-nearest-even）。
 ///

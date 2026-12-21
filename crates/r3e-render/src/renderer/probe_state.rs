@@ -1,6 +1,7 @@
 //! 从 init.rs 拆出的 `impl Renderer` 方法组。
 
 use super::*;
+use r3e_core::envmap::PrefilteredEnv;
 
 impl Renderer {
     /// 扩展二十三：装载 HDR 反射探针。
@@ -75,15 +76,32 @@ impl Renderer {
 
         // 换图必须重建全部材质 bind group（视图写在组里）
         self.material_cache.set_env_cube(view);
+        // IBL 两张查找表随探针一起换：
+        // * BRDF LUT 与环境内容无关（纯数学积分），但只算一次太慢、每场景重算又浪费，
+        //   所以在这里按需生成一次并缓存 —— 1024² × 512 样本约 0.6 s，
+        //   只在装载探针时付这个代价。
+        // * Lambertian 立方体依赖环境内容，必须用本次探针的预滤波结果。
+        let (brdf_lut_view, lambertian_view) = self.build_ibl_luts(prefiltered);
+        self.material_cache
+            .set_ibl_luts(brdf_lut_view, lambertian_view);
+        // sheen 的 Charlie 预滤波环境同样依赖探针内容，换探针必须一起换。
+        let sheen_view = self.sheen_cube_view(prefiltered);
+        self.material_cache.set_sheen_env(sheen_view);
+        // 天空盒同样要换图：先克隆一份视图给材质缓存，再给天空盒，
+        // 两者不共享所有权（视图是 Arc 语义的轻量句柄，clone 代价极低）。
+        let sky_view = self.material_cache.env_cube.clone();
+        self.skybox.bind_env_cube(&self.device, &sky_view);
         self.env_probe = Some(EnvProbeGpu {
             _texture: texture,
             stats: source.stats(),
             // 漫反射用最清晰那层的辐照度投影：模糊层已经被粗糙度卷积过，再积分会双重衰减
             irradiance: source
-                .asset_light
-                .map(|v| v.0)
+                .asset_irradiance()
                 .unwrap_or_else(|| prefiltered.base().project_irradiance()),
-            inverse_rotation: source.asset_light.map(|v| v.1),
+            env_rotation: source.env_rotation(),
+            background: source.background(),
+            sky_blur: source.sky_blur(),
+            rotation_deg: source.rotation_deg(),
         });
     }
 
@@ -198,6 +216,16 @@ impl Renderer {
             return;
         }
         self.material_cache.reset_env_cube();
+        // IBL 查找表也要退回兜底：Lambertian 立方体依赖探针内容，探针没了它就没意义；
+        // BRDF LUT 虽然与内容无关，但 `env_probe.x = 0` 时着色器根本不走那条分支，
+        // 保留视图只会让材质缓存的清理逻辑多一个特例。
+        self.material_cache.reset_ibl_luts();
+        self.material_cache.reset_sheen_env();
+        self.lambertian_texture = None;
+        self.sheen_env_texture = None;
+        // 天空盒退回兜底黑立方体：探针没了，不能再采样已释放的视图
+        let fallback = self.material_cache.fallback_env_cube.clone();
+        self.skybox.bind_env_cube(&self.device, &fallback);
     }
 
     /// 当前生效的探针统计；没配探针时 `active = false`。
@@ -208,5 +236,215 @@ impl Renderer {
     /// G4-P1：当前是否装载了局部探针数组（供运行时避免重复卸载）。
     pub fn has_probe_array(&self) -> bool {
         self.probe_array_texture.is_some()
+    }
+}
+
+impl Renderer {
+    /// 生成并上传 IBL 的两张查找表，返回 `(BRDF LUT 视图, Lambertian 立方体视图)`。
+    ///
+    /// ## BRDF LUT
+    /// 纯数学积分，与环境内容**无关**（只依赖 `roughness` 与 `NdotV`）。参考实现在
+    /// `ibl_sampler.js::sampleLut` 里用 512 个 Hammersley 样本积分
+    /// `ibl_filtering.frag::LUT()`，产物是 1024² 的 `Rg16Float`（u = NdotV、v = roughness）。
+    /// 这里首次装载探针时算一遍就缓存住，之后的场景直接复用 —— 内容相同，重算纯浪费。
+    ///
+    /// ## Lambertian 立方体
+    /// 依赖环境内容，每次换探针都要重做。数据由 `PrefilteredEnv::lambertian()` 提供
+    /// （CPU 侧 `lambertian_level()` 已按参考的 2048 样本余弦卷积生成）。
+    ///
+    /// 任何一步失败都退回兜底（`Rg16Float` 全零 + 全黑立方体），着色器那边有
+    /// `env_probe.x` 开关保护，不会采样到未初始化的内容。
+    fn build_ibl_luts(
+        &mut self,
+        prefiltered: &PrefilteredEnv,
+    ) -> (wgpu::TextureView, wgpu::TextureView) {
+        let brdf = self.brdf_lut_view();
+        let lambertian = self.lambertian_cube_view(prefiltered);
+        (brdf, lambertian)
+    }
+
+    /// BRDF LUT 的 GPU 视图（首次调用时生成，之后复用缓存）。
+    fn brdf_lut_view(&mut self) -> wgpu::TextureView {
+        if let Some(view) = &self.brdf_lut_cache {
+            return view.clone();
+        }
+        let res = envprobe::BRDF_LUT_RESOLUTION as u32;
+        // CPU 侧逐点积分。失败没有可恢复路径（纯 CPU 计算、无 IO），
+        // 但一旦分辨率配错会非常慢，所以夹一个上限防止误改常量把加载拖成分钟级。
+        let texels = r3e_core::brdf_lut::build_brdf_lut(res as usize);
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r3e-brdf-lut"),
+            size: wgpu::Extent3d {
+                width: res,
+                height: res,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // 四通道：`.rg` = GGX split-sum、`.b` = Charlie BRDF LUT、
+            // `.a` = sheen E LUT。半精度足够（参考用的也是 16F；
+            // 8 位会在 A 接近 1 时把 B 压成 0，也会量化 E LUT）。
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        // 逐行写：`write_texture` 的 bytes_per_row 必须是 256 的整数倍，
+        // 1024 个 Rgba16 纹素 = 8192 字节，天然满足。
+        let mut bytes = Vec::with_capacity(texels.len() * 8);
+        for texel in &texels {
+            for v in texel {
+                bytes.extend_from_slice(&envprobe::f32_to_f16(*v).to_le_bytes());
+            }
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(res * 8),
+                rows_per_image: Some(res),
+            },
+            wgpu::Extent3d {
+                width: res,
+                height: res,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("r3e-brdf-lut-view"),
+            ..Default::default()
+        });
+        self.brdf_lut_texture = Some(texture);
+        self.brdf_lut_cache = Some(view.clone());
+        view
+    }
+
+    /// Lambertian 立方体的 GPU 视图（每次换探针重建）。
+    fn lambertian_cube_view(&mut self, prefiltered: &PrefilteredEnv) -> wgpu::TextureView {
+        let Some(cube) = prefiltered.lambertian() else {
+            log::warn!("探针没有 Lambertian 层，漫反射退回 SH 投影");
+            return self.material_cache.lambertian_placeholder.clone();
+        };
+        let face_size = cube.face_size() as u32;
+        if face_size == 0 {
+            return self.material_cache.lambertian_placeholder.clone();
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r3e-lambertian-env"),
+            size: wgpu::Extent3d {
+                width: face_size,
+                height: face_size,
+                depth_or_array_layers: envprobe::CUBE_FACES as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for upload in envprobe::encode_lambertian(prefiltered) {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: upload.face,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &upload.bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(upload.bytes_per_row()),
+                    rows_per_image: Some(upload.size),
+                },
+                wgpu::Extent3d {
+                    width: upload.size,
+                    height: upload.size,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("r3e-lambertian-env-view"),
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        self.lambertian_texture = Some(texture);
+        view
+    }
+
+    /// sheen 的 Charlie 预滤波立方体 GPU 视图（每次换探针重建）。
+    ///
+    /// 5 层 mip（256/128/64/32/16），`Rgba16Float` 立方体；层数与
+    /// `shader.wgsl::sheen_ibl` 的 `lod = sheenRoughness * 4` 对齐。
+    fn sheen_cube_view(&mut self, prefiltered: &PrefilteredEnv) -> wgpu::TextureView {
+        let Some(chain) = prefiltered.sheen_mips() else {
+            return self.material_cache.sheen_env_placeholder.clone();
+        };
+        if chain.is_empty() {
+            return self.material_cache.sheen_env_placeholder.clone();
+        }
+        let face_size = chain[0].face_size() as u32;
+        let mip_levels = chain.len() as u32;
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r3e-sheen-env"),
+            size: wgpu::Extent3d {
+                width: face_size,
+                height: face_size,
+                depth_or_array_layers: envprobe::CUBE_FACES as u32,
+            },
+            mip_level_count: mip_levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for upload in envprobe::encode_sheen(prefiltered) {
+            if upload.mip >= mip_levels {
+                continue;
+            }
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: upload.mip,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: upload.face,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &upload.bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(upload.bytes_per_row()),
+                    rows_per_image: Some(upload.size),
+                },
+                wgpu::Extent3d {
+                    width: upload.size,
+                    height: upload.size,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("r3e-sheen-env-view"),
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            mip_level_count: Some(mip_levels),
+            ..Default::default()
+        });
+        self.sheen_env_texture = Some(texture);
+        view
     }
 }

@@ -27,6 +27,11 @@ impl Renderer {
         self.msaa_color_view = msaa_color_view;
         self._msaa_depth = msaa_depth;
         self.msaa_depth_view = msaa_depth_view;
+        // KHR_materials_unlit 掩码目标：与 HDR 同尺寸，必须一起重建。
+        let (unlit_mask_texture, unlit_mask_view) =
+            create_unlit_mask_target(&self.device, width, height);
+        self.unlit_mask_texture = unlit_mask_texture;
+        self.unlit_mask_view = unlit_mask_view;
         // 后处理的离屏目标必须一起重建：纹理不能原地 resize，
         // 不重建就会继续按旧尺寸采样，画面被拉成旧分辨率的内容。
         self.postfx.resize(&self.device, width, height);
@@ -138,6 +143,112 @@ pub(crate) fn create_white_texture(
         },
     );
     texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// IBL：1×1 `Rgba16Float` 常色贴图（四通道 LUT 的兜底）。
+///
+/// 用 `Rgba16Float` 而不是 `Rgba8`：真 LUT 是半精度浮点（GGX `.rg` /
+/// Charlie `.b` / sheen E `.a`），格式换了 bind group 的采样类型就变，
+/// 切场景时会要做全量重建。这里同格式、只有尺寸不同，视图互换没成本。
+pub(crate) fn create_solid_rgba16_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    value: [f32; 4],
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("r3e-solid-rg16"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let bytes: Vec<u8> = value
+        .iter()
+        .flat_map(|v| crate::envprobe::f32_to_f16(*v).to_ne_bytes())
+        .collect();
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(8),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// G4-P3 合并：1×1 白色 `texture_2d_array`（`MAX_PLANAR_REFLECTIONS` 层）。
+///
+/// 平面反射从「4 个独立 binding」合并成「1 个 4 层数组 binding」后，兜底也必须是
+/// 数组视图 —— 采样器类型（`D2Array`）在 layout 里是固定的，用 2D 视图填同一个
+/// binding 会直接过不了校验。填白等价于旧行为里 4 个槽都指向 `white`：
+/// `planar_meta.x = 0` 时着色器一次都不采，只有误开时才会看到白色镜面。
+pub(crate) fn create_white_array_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layers: u32,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("r3e-white-array"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for layer in 0..layers {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[255u8, 255, 255, 255],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    })
 }
 
 /// 扩展二十三：1×1 全黑立方体贴图，没有探针时占住 binding 6。
@@ -528,6 +639,33 @@ pub(crate) fn create_msaa_targets(
     });
     let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
     (color, color_view, depth, depth_view)
+}
+
+/// KHR_materials_unlit 掩码目标：单采样 `R8Unorm`，1 = unlit。
+///
+/// 只被掩码通道写、只被 composite 读：`TEXTURE_BINDING | RENDER_ATTACHMENT`。
+/// 与 HDR 目标同尺寸（composite 按同一 uv 采样）。
+pub(crate) fn create_unlit_mask_target(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("r3e-unlit-mask"),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
 }
 
 /// 建单采样深度目标，返回「纹理 + 视图」。
