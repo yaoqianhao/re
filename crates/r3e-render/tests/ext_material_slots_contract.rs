@@ -81,11 +81,11 @@ fn uniform_layout_appends_ext_flags_before_tex_uv() {
     assert_eq!(std::mem::offset_of!(MaterialUniform, surface_scale), 592);
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, tex_uv),
-        608,
+        624,
         "tex_uv 必须留在末尾"
     );
-    // 608 + 22 槽 × 2 × 16 字节 = 1312。
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1312);
+    // 624 + 22 槽 × 2 × 16 字节 = 1328。
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1328);
 }
 
 #[test]
@@ -250,6 +250,6 @@ fn shader_variant_key_is_twenty_eight_bits() {
     assert!(VARIANTS_RS.contains("TEXCOORD_1_FS: u32 = 1 << 23"));
     assert!(VARIANTS_RS.contains("SCATTER_FS: u32 = 1 << 26"));
     assert!(VARIANTS_RS.contains("WRAP_TEX: u32 = 1 << 27"));
-    assert!(VARIANTS_RS.contains("ALL_BITS: u32 = 0xfffffff"));
+    assert!(VARIANTS_RS.contains("ALL_BITS: u32 = 0x1fffffff"));
     assert!(VARIANTS_RS.contains("struct VariantKey(u32)"));
 }

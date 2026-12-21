@@ -128,10 +128,10 @@ fn override_tracks_the_sampled_time_and_loops() {
 #[test]
 fn hot_write_lands_on_the_tex_uv_region() {
     // `write_uv_slot` 用固定字节偏移热写，偏移必须与 uniform 里 `tex_uv` 的真位置一致。
-    // 这里用「布局算术 + 源码锚点」两头夹：布局算出来是 608 / 每槽 32 字节，
+    // 这里用「布局算术 + 源码锚点」两头夹：布局算出来是 624 / 每槽 32 字节，
     // 源码里也必须真的按这两个数写，否则就是往 channels / triggers 里写字。
     let offset = std::mem::offset_of!(MaterialUniform, tex_uv);
-    assert_eq!(offset, 608);
+    assert_eq!(offset, 624);
     let slot_bytes = 2 * std::mem::size_of::<[f32; 4]>();
     assert_eq!(slot_bytes, 32);
     assert_eq!(

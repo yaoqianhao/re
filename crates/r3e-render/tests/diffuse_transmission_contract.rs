@@ -153,8 +153,12 @@ fn direct_light_gives_up_front_diffuse_and_adds_backface_btdf() {
         "BtDF 必须作为直接光的一项加进 lit"
     );
     assert!(
-        SHADER.contains("let lit = (diffuse + specular) * radiance * ndl * shadow\n"),
-        "主 shader 的 lit 不得含 dt_btdf"
+        SHADER.contains("let lit = (diffuse + specular) * radiance * ndl * shadow"),
+        "主 shader 的 lit 项必须存在（透射直射项 trans_direct 独立成行）"
+    );
+    assert!(
+        !SHADER.contains("dt_btdf"),
+        "主 shader 的 lit 不得含 dt_btdf（只允许变体注入）"
     );
 }
 
@@ -251,14 +255,12 @@ fn double_sided_survives_the_variant_switch() {
         !flat.contains("&&want.is_none()"),
         "双面判定不得再写成 `&& want.is_none()` —— 走了变体也必须保留双面"
     );
-    // 判定只剩材质三条件：`want` 一个字都不许进来（双面是材质属性，
-    // 与着色路径正交）。R1 实测这条放开后 `AnisotropyRotationTest` 197 点、
-    // `SheenCloth` 403 点、`ToyCar` 2 点的背面都补回来了。
+    // 判定只剩材质条件：`want` 一个字都不许进来（双面是材质属性，
+    // 与着色路径正交）。参考 `renderer.js:2282` 的剔除也只认 `material.doubleSided`，
+    // 与「是不是透射段」无关 —— 所以 `transparent` 也不能参与。
     assert!(
-        flat.contains(
-            "letdouble_sided=!transparent&&!keep_default_material&&material.double_sided;"
-        ),
-        "双面判定必须只由材质决定，且保留 double_sided"
+        flat.contains("letdouble_sided=!keep_default_material&&material.double_sided;"),
+        "双面判定必须只由材质决定（与透明段标志无关），且保留 double_sided"
     );
     assert!(
         pass.contains("get_double_sided_pipeline(vk)"),
@@ -289,7 +291,7 @@ fn volume_coupling_attenuates_both_dt_outputs() {
     //   这里只断言「参数块整体在三处注入点之前」。）
     let thick = find_in(
         INJECT,
-        "let dt_thick = clamp(u_material.pbr_extras3.x, 0.0, 1e4);",
+        "let dt_thick = clamp(u_material.pbr_extras3.x, 0.0, 1e4) * dt_ms;",
     );
     let pow_at = find_in(
         INJECT,
@@ -347,7 +349,9 @@ fn volume_coupling_attenuates_both_dt_outputs() {
 fn volume_coupling_thickness_has_two_states() {
     // 两态都在注入源码里（生成哪个由 VariantKey::THICKNESS 决定）。
     assert!(
-        INJECT.contains("let dt_thick = clamp(u_material.pbr_extras3.x * dt_thick_tex, 0.0, 1e4);"),
+        INJECT.contains(
+            "let dt_thick = clamp(u_material.pbr_extras3.x * dt_thick_tex, 0.0, 1e4) * dt_ms;"
+        ),
         "挂厚度贴图的变体必须按贴图 .g 调制厚度"
     );
     assert!(

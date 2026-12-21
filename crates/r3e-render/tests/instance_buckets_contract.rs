@@ -52,9 +52,9 @@ fn instances_are_collected_into_buckets() {
         "实例必须收进共享的 staged_all（分桶后统一摊平）"
     );
     // 桶键的元数不做断言：S4-A 把绘制键从三元组扩到四元组（多了场景材质一维），
-    // 这里只认「入桶动作存在 + 排在剔除之后」这两条契约。
+    // 三段化又加了 `segment` 一维。这里只认「入桶动作存在 + 排在剔除之后」。
     assert!(
-        body.contains("buckets.entry(") && body.contains("false))"),
+        body.contains("buckets.entry(") && body.contains("Segment::Opaque"),
         "不透明段的桶丢失"
     );
     // 入桶必须在剔除之后：被视锥剔除的实例不该留下痕迹
@@ -87,13 +87,18 @@ fn keys_are_registered_per_segment() {
 #[test]
 fn bucket_key_carries_segment_flag() {
     let body = prepare_instances_body();
+    // 三段：不透明 / BLEND / 透射，桶键带 `Segment` 判别。
     assert!(
-        body.contains("key.2, true))"),
-        "半透明段的桶丢失：玻璃 / 水面整层会凭空消失"
+        body.contains("buckets.entry((key.0, key.1, key.2, segment))"),
+        "三段的桶入桶必须带 segment 维度，否则各段互相顶掉"
     );
     assert!(
-        body.contains("buckets.remove(&(key, surface, scene_material, segment_transparent))"),
-        "摊平必须按 (键, 段) 取桶，否则两段互相顶掉"
+        body.contains("buckets.remove(&(key, surface, scene_material, segment))"),
+        "摊平必须按 (键, 段) 取桶，否则各段互相顶掉"
+    );
+    assert!(
+        body.contains("Segment::Blend") && body.contains("Segment::Transmission"),
+        "BLEND 与透射必须分属不同段"
     );
 }
 
@@ -104,12 +109,15 @@ fn opaque_batches_still_come_before_transparent() {
     let opaque = body
         .find("let opaque_key_count = opaque_keys.len();")
         .expect("不透明段起点丢失");
+    let blend = body
+        .find("let blend_key_count = blend_keys.len();")
+        .expect("BLEND 段长度丢失");
     let extend = body
         .find("keys.extend(transparent_keys);")
-        .expect("半透明键拼接丢失");
+        .expect("透射键拼接丢失");
     assert!(
-        opaque < extend,
-        "必须先记下不透明段长度，再把半透明键接在后面"
+        opaque < blend && blend < extend,
+        "必须先记下不透明 / BLEND 段长度，再把透射键接在最后"
     );
 }
 
@@ -155,8 +163,8 @@ fn node_enters_only_its_own_segment() {
         );
     }
     assert!(
-        body.contains("if transparent {") && body.contains("} else if !occluded {"),
-        "段分支必须是「透明 → 半透明桶；不透明且未被遮挡 → 不透明桶」"
+        body.contains("if segment != Segment::Opaque {") && body.contains("} else if !occluded {"),
+        "段分支必须是「非不透明 → 各自段桶；不透明且未被遮挡 → 不透明桶」"
     );
 }
 

@@ -37,8 +37,10 @@ fn g6_upgrade_snapshot_mip_chain() {
     assert!(STATE.contains("snapshot_mip_pass"));
     let frame_compact: String = FRAME.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(frame_compact.contains("snapshot_mip_pass.encode"));
-    // shader 按 mip 0..3 采样。
-    assert!(SHADER.contains("clamp(roughness, 0.0, 1.0) * 3.0"));
+    // shader 按 mip 0..3 采样（参考 ibl.glsl:71 的 log2(宽) × roughness × ior 系数，
+    // 上限钉在 SNAPSHOT_MIP_LEVELS - 1 = 3）。
+    assert!(SHADER.contains("fb_lod_max * roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0)"));
+    assert!(SHADER.contains("// SNAPSHOT_MIP_LEVELS - 1"));
 }
 
 #[test]
@@ -51,20 +53,22 @@ fn g6_upgrade_backface_pass() {
     assert!(STATE.contains("backface_shadow_bind_group"));
     assert!(FRAME.contains("r3e-backface-depth-pass"));
     assert!(FRAME.contains("self.backface_shadow_bind_group"));
-    // binding 11 声明 + 采样。
+    // binding 11 声明仍在（pass 保留，供其它诊断通道复用），但主着色器不再读它：
+    // 厚度口径已对齐参考 `getVolumeTransmissionRay`（只用 thicknessFactor）。
     assert!(SHADER.contains("@group(3) @binding(11)"));
     assert!(SHADER.contains("var backface_depth_tex: texture_2d<f32>;"));
-    assert!(SHADER.contains("textureLoad(backface_depth_tex"));
+    assert!(!SHADER.contains("textureLoad(backface_depth_tex"));
     assert!(BUFFERS.contains("binding: 11"));
     assert!(BUFFERS.contains("pub(crate) backface_depth:"));
 }
 
 #[test]
 fn g6_upgrade_zero_migration() {
-    // backface pass 只在有透射材质且透明段非空时编码。
+    // backface pass 只在有透射材质且透射段非空时编码（三段化后从 transparent_start 起）。
     assert!(FRAME.contains("if has_transmission && transparent_start < groups.len()"));
-    // 真实厚度优先于材质厚度的条件：材质厚度 <= 0 才用 backface。
-    assert!(SHADER.contains("material_thickness <= 0.0"));
+    // 参考口径：只用厚度因子，不再用 backface 实测值覆盖（见 getVolumeTransmissionRay）。
+    assert!(SHADER.contains("let refr_thickness = material_thickness;"));
+    assert!(!SHADER.contains("material_thickness <= 0.0"));
     // backface pass 用 placeholder bind group（避免写读冲突）。
     assert!(INIT.contains("backface_placeholder_view"));
 }

@@ -46,26 +46,46 @@ fn g6_b_data_model() {
 
 #[test]
 fn g6_b_four_physics_features() {
-    // B-1 屏幕空间折射：用 framebuffer 坐标 / viewport 求 uv。
-    assert!(SHADER.contains("in.clip_position.xy / viewport"));
+    // B-1 屏幕空间折射：射线出射点投影到 NDC 再映射到 framebuffer uv。
+    assert!(SHADER.contains("u_camera.view_proj * vec4<f32>(exit_pos, 1.0)"));
     assert!(SHADER.contains("textureSampleLevel(scene_color_tex, s_transmission"));
     // B-2 折射射线长度（对齐参考 getVolumeTransmissionRay 的 length，供 Beer-Lambert 用）。
-    assert!(SHADER
-        .contains("let refr_thickness = select(thickness, length(back_world - in.world_position)"));
+    assert!(SHADER.contains("let refr_thickness = material_thickness;"));
     // B-3 Beer-Lambert 吸收 —— 对齐参考 applyVolumeAttenuation：pow(attenColor, rayLength/attDist)，
     // attDist==0 不衰减。旧的 `exp(-1 - c·x)` 把 attenColor 当吸收系数，语义反了
     // （DragonAttenuation 琥珀龙渲染成近黑），且 atten_color 在 mix 处被二次施加。
-    assert!(SHADER.contains("pow(atten_color, vec3<f32>(refr_thickness / atten_dist))"));
+    assert!(SHADER.contains("pow(atten_color, vec3<f32>(ray_len / atten_dist))"));
+    // 射线长度必须带上节点 modelScale（参考 getVolumeTransmissionRay 的逐分量乘法）。
+    assert!(SHADER.contains("let volume_ray = volume_unit * refr_thickness * ms;"));
     assert!(SHADER.contains("atten_dist > 0.0"));
     assert!(!SHADER.contains("exp(-vec3<f32>(1.0) - atten_color"));
     assert!(!SHADER.contains("* through * atten_color"));
     // 末尾乘 baseColor（参考 getIBLVolumeRefraction 返回 attenuatedColor * baseColor）。
-    assert!(SHADER.contains("mix(ambient_term, transmitted * albedo, trans_mix)"));
+    // 合成口径与参考 pbr.frag:399/433 对齐：漫反射基底（含透射）先落到 f_diffuse_base，
+    // 再按 F 与镜面混合成 f_diel，最后按 metallic 在介质/金属之间选，整体乘环境强度。
+    assert!(
+        SHADER.contains("let f_diffuse_base = mix(diffuse_ibl, transmitted * albedo, strength);")
+    );
+    assert!(SHADER.contains("let diel_brdf = mix(f_diffuse_base, env_specular, f_diel);"));
+    assert!(SHADER
+        .contains("ambient_term = mix(diel_brdf, metal_brdf, metallic) * u_camera.env_zenith.w;"));
     // B-4 色散（RGB 三 IOR 分别采样）。
-    assert!(SHADER.contains("let spread = dispersion * 0.02"));
+    assert!(SHADER.contains("let spread = dispersion * 0.025"));
     assert!(SHADER.contains("r_uv"), "色散必须分通道采样");
-    // B-5 粗糙透射 mip。
-    assert!(SHADER.contains("let trans_lod = clamp(roughness, 0.0, 1.0) * 3.0"));
+    // B-5 粗糙透射 mip：参考 `ibl.glsl:71` 按 log2(宽) × roughness × applyIorToRoughness。
+    assert!(SHADER.contains("fb_lod_max * roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0)"));
+    assert!(SHADER
+        .contains("let fb_lod_max = log2(max(f32(textureDimensions(scene_color_tex).x), 2.0));"));
+    // 等效分辨率补偿：参考的 opaqueFramebuffer 恒为 1024²，这里的 snapshot 是窗口尺寸。
+    // 不减 `log2(1024/宽)` 的话，同一个 lod 在小尺寸 snapshot 上代表更强的模糊。
+    assert!(
+        SHADER.contains("let fb_lod_offset = log2(1024.0) - fb_lod_max;"),
+        "lod 必须先换算到参考的 1024² 基准"
+    );
+    assert!(
+        SHADER.contains("- fb_lod_offset,"),
+        "补偿项必须从 lod 里减掉"
+    );
     // 直射 BTDF 半程向量退化兜底：WGSL select(f, t, cond) 仅在 length(h_t) <= 1e-5 时退回 n，
     // 条件写反（> 1e-5）会让非退化像素全钉死 |n·h|=1 导致整条龙爆亮成明黄。
     assert!(SHADER.contains("h_t = select(normalize(h_t), n, length(h_t) <= 1e-5);"));
@@ -82,14 +102,18 @@ fn g6_b_two_pass_and_transparent_routing() {
     assert!(!FRAME.contains("let mut enc = self.device.create_command_encoder"));
     // 透射材质强制归入 transparent 段，避免自己写入 snapshot。
     assert!(INST.contains("material_transmission"));
+    // 三段化：BLEND 段在 snapshot 之前画一次、透射之后再合成一次。
+    assert!(INST.contains("Segment::Blend"));
+    assert!(FRAME.contains("blend_start"));
+    assert!(FRAME.contains("groups[blend_start..transparent_start]"));
     // 场景材质键的 transmission 判定已下沉到 MeshCache::mesh_is_transmissive
     // （instancing 侧收敛成一次调用，见 transmission_segment_contract）。
     assert!(MESH_CACHE.contains("m.has_transmission()"));
-    assert!(INST.contains("|| material_transmission"));
-    // viewport 尺寸走 frame_time.yz 保留位。
+    assert!(INST.contains("is_blend"));
+    assert!(INST.contains("else if material_transmission"));
+    // 尺寸仍写入 frame_time.yz（viewport 保留位，供其它通道使用）。
     let inst_compact: String = INST.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(inst_compact.contains("self.size.0asf32,self.size.1asf32"));
-    assert!(SHADER.contains("u_camera.frame_time.y"));
 }
 
 #[test]

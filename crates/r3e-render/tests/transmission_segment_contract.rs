@@ -41,17 +41,22 @@ fn transmissive_decision_covers_asset_and_scene_material() {
 
 #[test]
 fn transmission_meshes_enter_transparent_bucket() {
+    // 三段化后 BLEND 与透射拆开：透射段归属只看 `mesh_is_transmissive`
+    // （`mesh_needs_transparent_segment` 会把 BLEND 也并进来，不能再当透射判据）。
     assert!(
-        INSTANCING.contains("mesh_needs_transparent_segment(key.0, item.key.2)"),
-        "透明段归属必须走合并判定"
+        INSTANCING.contains("mesh_is_transmissive(key.0, item.key.2)"),
+        "透射段归属必须走 mesh_is_transmissive"
     );
-    // 判出来的标志必须真的并入 transparent，否则判了也是白判
+    assert!(
+        !INSTANCING.contains("mesh_needs_transparent_segment"),
+        "instancing 不能再用合并判定，否则 BLEND 会被归进透射段"
+    );
     let seg = INSTANCING
-        .find("let transparent =")
-        .map(|i| &INSTANCING[i..(i + 400).min(INSTANCING.len())])
-        .expect("找不到透明判定");
+        .find("let is_blend =")
+        .map(|i| &INSTANCING[i..(i + 500).min(INSTANCING.len())])
+        .expect("找不到分段判定");
     assert!(
         seg.contains("material_transmission"),
-        "透明判定必须并入 material_transmission"
+        "透射判定必须参与分段"
     );
 }

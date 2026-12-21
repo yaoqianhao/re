@@ -4,6 +4,7 @@
 //! 两个旋钮都做成场景级 opt-in（`SceneFile.emissive_compositing`）：
 //! * `albedo_blend`：自发光渗进基色（`mix(albedo, emissive, blend)`）；
 //! * `emissive_boost`：自发光额外增益（`1 + boost`）。
+//!
 //! 缺省全 0 时 shader 整段跳过 → 旧场景逐像素一致。
 
 const SHADER: &str = include_str!("../src/shader.wgsl");

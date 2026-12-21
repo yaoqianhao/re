@@ -61,14 +61,14 @@ fn g4_p3_feedback_guard_and_usage_order() {
         FRAME.find("self.encode_planar_reflections").unwrap()
             > FRAME.find("self.prepare_instances(scene)").unwrap()
     );
-    assert!(PASS.contains("set_planar_views(pass.views())"));
+    assert!(PASS.contains("set_planar_array(pass.array_view().clone())"));
 }
 
 #[test]
 fn g4_p3_shader_sampling_and_blend() {
-    assert!(SHADER.contains("@group(1) @binding(10)"));
-    assert!(SHADER.contains("@group(1) @binding(13)"));
-    assert!(SHADER.contains("textureSampleLevel(t_planar_0, s_base_color, uv, 0.0)"));
+    // G4-P3 合并：4 张独立 RTT 合成一张 4 层 `texture_2d_array`，只占 binding 10。
+    assert!(SHADER.contains("@group(1) @binding(10)\nvar t_planar: texture_2d_array<f32>;"));
+    assert!(SHADER.contains("textureSampleLevel(t_planar, s_env, uv, i, 0.0)"));
     // 与 IBL 镜面混合而非替换，避免双重反射过亮。
     assert!(SHADER.contains("env_specular = mix(env_specular,"));
     assert!(SHADER.contains("planar_specular(in.world_position, roughness, n), 0.5)"));

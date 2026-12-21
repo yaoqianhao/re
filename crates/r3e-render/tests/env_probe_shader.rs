@@ -84,15 +84,25 @@ fn layout_entry_matches_shader_declaration() {
         body.contains("wgpu::TextureSampleType::Float { filterable: true }"),
         "Rgba16Float 探针必须声明为可过滤浮点采样类型"
     );
-    let tex_cube = "use wgpu::TextureViewDimension::{Cube, CubeArray, D2};";
+    // 视图维度别名必须覆盖 Cube / CubeArray（binding 6 / 9）。
+    // 不写死整行文本：planar 合并后又多了 D2Array，逐字匹配会让这条断言
+    // 变成「改任何一处无关维度就红」的脆弱门禁。只要别名列表里含这两项即可。
+    let import_line = src
+        .lines()
+        .find(|l| l.contains("use wgpu::TextureViewDimension::{"))
+        .expect("找不到 TextureViewDimension 别名 import");
+    for need in ["Cube", "CubeArray"] {
+        assert!(
+            import_line.contains(need),
+            "视图维度别名里缺少 {need}：{import_line}"
+        );
+    }
+    // 探针采样必须走独立的 s_env 采样器（binding 13，ClampToEdge + LINEAR_MIPMAP_LINEAR），
+    // 不能复用材质采样器 s_base_color —— 后者的过滤类来自 glTF sampler，
+    // minFilter 不带 mipmap 时 lod_max_clamp=0 会把 env mip 链钉死在 LOD0。
     assert!(
-        src.contains(tex_cube),
-        "binding 6 / 9 的视图维度必须来自 Cube / CubeArray 别名"
-    );
-    // 采样器复用材质组里的 s_base_color（ClampToEdge + Linear），不额外加 binding
-    assert!(
-        SHADER.contains("textureSampleLevel(t_env_cube, s_base_color"),
-        "探针采样必须复用 s_base_color 采样器，避免再加一个 sampler binding"
+        SHADER.contains("textureSampleLevel(t_env_cube, s_env"),
+        "探针采样必须走独立 s_env 采样器（与材质过滤类解耦）"
     );
 }
 
@@ -322,10 +332,24 @@ fn g4_p1_zone_probe_shader_contract() {
     // 零迁移：probe_meta.x < 0.5 时必须走旧单 cube 路径。
     assert!(SHADER.contains("if u_camera.probe_meta.x < 0.5"));
     // 采样顺序：array_index（整数）在 lod 之前（wgpu30/naga 的实际签名）。
-    assert!(SHADER.contains("s_base_color, dir, 0u, lod"));
+    assert!(SHADER.contains("s_env, local, 0u, lod"));
     assert!(
         !SHADER.contains("dir, lod, 0.0"),
         "不能把 index 放 lod 之后"
+    );
+    // 环境旋转必须同时作用于「单 cube」与「cube array」两条路径。
+    // 历史上只有单 cube 分支做了旋转，数组分支直接用原始 `dir` —— 开了局部探针
+    // 的模型会突然丢掉环境旋转，这是两条路径口径不一致的真实回归。
+    assert!(
+        SHADER.contains("let local = env_rotate_dir(dir);"),
+        "cube array 路径必须先把 dir 转成环境方向"
+    );
+    assert_eq!(
+        SHADER
+            .matches("textureSampleLevel(t_env_cube_array, s_env, local")
+            .count(),
+        2,
+        "全局探针（layer 0）与局部探针（layer i+1）两处采样都要用旋转后的 local"
     );
 
     // CPU 与 shader 的 smoothstep 权重逐点一致。

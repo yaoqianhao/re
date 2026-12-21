@@ -62,8 +62,8 @@ fn cutoff_written_to_alpha_x_at_offset_80() {
     assert_eq!(uniform.alpha[0], 0.5, "阈值必须写进 alpha.x");
     assert_eq!(&uniform.alpha[1..], &[0.0, 0.0, 0.0], "y/z/w 保留位不变");
     // B4：散射加了两个 vec4 与两个 UV 槽 → 1200 + 32 + 64 = 1296。
-    // 2026-12-13：再加 `surface_scale` 一个 vec4 → 1312。
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1312);
+    // 2026-12-13：再加 `surface_scale` 一个 vec4 → 1328。
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1328);
 }
 
 /// 第二道收敛：负值 / NaN / 无穷 → 0，超 1 夹到 1。

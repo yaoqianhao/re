@@ -155,7 +155,9 @@ fn composite_adds_bloom_before_tonemap() {
         .split("fn composite_color")
         .nth(1)
         .expect("应存在 composite_color");
-    let body: String = body.chars().take(600).collect();
+    // 取到函数结束（首个 `\n}`）为止。早先按固定 600 字符窗口截，函数里加了
+    // unlit 短路与 AO 两段之后，泛光采样被挤到窗口外，断言会误报。
+    let body = body.split("\n}").next().unwrap_or(body);
     let bloom_at = body.find("t_aux").expect("composite 应采样泛光纹理");
     let tonemap_at = body
         .find("tonemap_color")

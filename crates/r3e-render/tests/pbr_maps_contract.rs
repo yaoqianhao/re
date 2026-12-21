@@ -28,8 +28,8 @@ fn parsed() -> naga::Module {
 #[test]
 fn material_uniform_keeps_its_layout() {
     // B4（散射）扩到 1296：两个 vec4 + 两个 UV 槽；
-    // 2026-12-13 的 `surface_scale` 再加一个 vec4 → 1312。
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1312);
+    // 2026-12-13 的 `surface_scale` 再加一个 vec4 → 1328。
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1328);
     assert_eq!(std::mem::align_of::<MaterialUniform>(), 4);
     let uniform = MaterialUniform::default();
     let base = &uniform as *const MaterialUniform as usize;

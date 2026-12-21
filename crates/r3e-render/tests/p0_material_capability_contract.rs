@@ -30,24 +30,30 @@ fn mesh_cache_can_query_alpha_blend() {
 #[test]
 fn transparent_segment_covers_blend_and_transmission() {
     assert!(
-        MESH_CACHE.contains("pub(crate) fn mesh_needs_transparent_segment("),
-        "需要一个把 transmission 与 BLEND 合并起来的单一入口"
+        MESH_CACHE.contains("pub(crate) fn mesh_is_transmissive("),
+        "透射归属必须有独立入口"
     );
-    let combined = MESH_CACHE
-        .find("mesh_is_transmissive(mesh, scene) || self.mesh_declares_blend(mesh)")
-        .expect("合并判定必须同时包含透射与 BLEND 两条来源");
-    let _ = combined;
     assert!(
-        INSTANCING.contains("mesh_needs_transparent_segment(key.0, item.key.2)"),
-        "instancing 必须走合并判定"
+        MESH_CACHE.contains("pub(crate) fn mesh_declares_blend("),
+        "BLEND 归属必须有独立入口"
     );
+    // 三段化后 instancing 不再合并成单一「透明」段：BLEND（含节点 / 材质因子透明）
+    // 归 Segment::Blend，透射归 Segment::Transmission。两条来源都必须各自有落点。
     let seg = INSTANCING
-        .find("let transparent =")
-        .map(|i| &INSTANCING[i..(i + 400).min(INSTANCING.len())])
-        .expect("找不到透明判定");
+        .find("let is_blend =")
+        .map(|i| &INSTANCING[i..(i + 500).min(INSTANCING.len())])
+        .expect("找不到 BLEND 判定");
     assert!(
         seg.contains("material_transmission"),
-        "合并判定的结果必须真的并入 transparent，否则判了也是白判"
+        "透射判定必须参与分段，否则 BLEND 与透射会混段"
+    );
+    assert!(
+        seg.contains("declares_blend"),
+        "BLEND 材质必须真的进 BLEND 段"
+    );
+    assert!(
+        INSTANCING.contains("Segment::Blend") && INSTANCING.contains("Segment::Transmission"),
+        "三段化后 BLEND 与透射是两个独立桶段"
     );
 }
 

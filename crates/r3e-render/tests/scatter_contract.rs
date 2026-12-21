@@ -73,7 +73,7 @@ fn uniform_grows_by_two_vec4_and_two_uv_slots() {
     // B4 新增 `scatter_color`（颜色因子）与 `ext_map_flags5`（两张图的挂载标志），
     // 再加 2 个 UV 槽（强度图 / 颜色图）→ tex_uv 从 40 个 vec4 变 44。
     // 1200 + 2×16（两个 vec4）+ 2×2×16（两个 UV 槽）= 1296；
-    // 2026-12-13 再加 `surface_scale`（glTF 法线缩放 / 遮蔽强度）1×16 → 1312。
+    // 2026-12-13 再加 `surface_scale`（glTF 法线缩放 / 遮蔽强度）1×16 → 1328。
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, ext_map_flags4),
         544,
@@ -96,10 +96,10 @@ fn uniform_grows_by_two_vec4_and_two_uv_slots() {
     );
     assert_eq!(
         std::mem::offset_of!(MaterialUniform, tex_uv),
-        608,
+        624,
         "tex_uv 必须留在末尾（长度随槽位数增长，不得牵动前面的偏移）"
     );
-    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1312);
+    assert_eq!(std::mem::size_of::<MaterialUniform>(), 1328);
     assert_eq!(
         std::mem::size_of::<MaterialUniform>() - *&std::mem::offset_of!(MaterialUniform, tex_uv),
         22 * 2 * 16,
@@ -385,9 +385,11 @@ fn the_two_maps_take_bindings_twenty_nine_and_thirty() {
 #[test]
 fn flags_five_and_scatter_color_are_wired_into_the_uniform() {
     // 两个新字段必须有真正的写入点，否则 uniform 里永远是缺省（关闭）。
+    // flags5 现在带 alpha_blend 位在数组字面量里构造（z 位）
     assert!(
-        MATERIAL.contains("uniform.ext_map_flags5 = ext_map_flags5;"),
-        "flags5 没接线 = 两张图永远不采样"
+        MATERIAL.contains("uniform.ext_map_flags5 = [")
+            && MATERIAL.contains("if data.alpha_blend { 1.0 } else { 0.0 }"),
+        "flags5 没接线 = 两张图永远不采样 / BLEND 位丢失"
     );
     assert!(
         MATERIAL.contains("uniform.scatter_color = extras.8;"),
@@ -461,8 +463,8 @@ fn variant_key_is_twenty_eight_bits_and_the_tower_is_not_contiguous() {
         "导入侧登记的槽已是 17 个，入参必须跟上"
     );
     assert!(
-        VARIANTS.contains("ALL_BITS: u32 = 0xfffffff"),
-        "28 位全掩码（B5 的环绕模式位排 27）"
+        VARIANTS.contains("ALL_BITS: u32 = 0x1fffffff"),
+        "29 位全掩码（B5 的环绕模式位排 27，bit 28 起并入）"
     );
     assert!(VARIANTS.contains("{:028b}"), "Debug 位宽同步");
     // 前 15 位仍是「下标即位号」（旧代码与旧日志依赖这个塔形）。
@@ -481,4 +483,18 @@ fn the_identity_covers_all_nine_extras_groups() {
     // 打包/还原必须对称：9 组进、9 组出。
     assert!(PBR.contains("pbr_extras_bits: {"));
     assert!(PBR.contains("let (a, b, c, d, e, f, g, h, i) = decl.extras.pack();"));
+}
+
+#[test]
+fn scatter_replaces_the_punctual_btdf_instead_of_adding_to_it() {
+    // 参考 `pbr.frag:562` 是**替换**：
+    //   transmittedLight = mix(transmittedLight, scatterLobe, scatterStrength)
+    // 写成加性（`lit += sc_direct` 而 `trans_direct` 原样留着）会把镜面 BTDF 的
+    // 底色透射与散射色叠在一起 —— `ScatterTest` 的 `multiscatterColorTexture`
+    // 行最右一格是纯红 `Khronos-Red`，叠了绿色底板的 BTDF 后变成橙色。
+    let flat = joined(INJECT);
+    assert!(
+        flat.contains("+ trans_direct * radiance * shadow * (1.0 - sc_weight * sc_gate)"),
+        "直射透射的 BTDF 必须按 (1 - 散射权重) 让位，等价于参考的 mix 替换"
+    );
 }

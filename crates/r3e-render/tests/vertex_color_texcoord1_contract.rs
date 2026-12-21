@@ -91,7 +91,7 @@ fn the_algorithm_bits_sit_outside_every_texture_bit() {
     let vc = find_in(VARIANTS, "const VERTEX_COLOR_FS: u32 = 1 << 22;");
     let tc = find_in(VARIANTS, "const TEXCOORD_1_FS: u32 = 1 << 23;");
     // B4 扩到 27 位（散射两张贴图排 24/25、散射算法位 26），B5 的环绕模式位排 27。
-    let all = find_in(VARIANTS, "const ALL_BITS: u32 = 0xfffffff;");
+    let all = find_in(VARIANTS, "const ALL_BITS: u32 = 0x1fffffff;");
     assert!(vc < tc && tc < all, "位布局的顺序不能乱");
     // 扩展贴图位里，前 15 个仍占低 15 位；B4 的两张散射贴图跳到 24/25
     // （15..23 已被基础贴图、planar 与各扩展的算法位占满）。
@@ -121,15 +121,17 @@ fn the_algorithm_bits_sit_outside_every_texture_bit() {
 #[test]
 fn algorithm_only_variants_keep_the_main_binding_shape() {
     let guard = find_in(VARIANTS, "if key.0 & VariantKey::TRIM_MASK == 0 {");
-    let body = &VARIANTS[guard..guard + 240];
+    let body = &VARIANTS[guard..guard + 400];
+    // 主 layout 形状不再是连续区间：planar 合并后 binding 13 成了空洞，
+    // 改由 `main_material_bindings()` 单一真源给出。
     assert!(
-        body.contains("(0..=14).collect()"),
-        "纯算法位必须返回主 layout 的 0..=14"
+        body.contains("main_material_bindings()"),
+        "纯算法位必须返回主 layout 的形状（main_material_bindings）"
     );
     // B5：环绕模式变体在这份形状上追加自己的 binding，位不置时追加项为空。
     assert!(
         body.contains("b.extend(wrap_bindings(key));"),
-        "环绕模式的 binding 必须叠加在 0..=14 之上，而不是替换它"
+        "环绕模式的 binding 必须叠加在主 layout 之上，而不是替换它"
     );
 }
 

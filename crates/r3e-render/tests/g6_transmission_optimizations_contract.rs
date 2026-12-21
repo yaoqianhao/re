@@ -42,7 +42,9 @@ fn g6_opt_inv_view_proj_thickness() {
     assert!(UNIFORMS.contains("1424"));
     assert!(SHADER.contains("inv_view_proj: mat4x4<f32>"));
     assert!(SHADER.contains("fn world_at"));
-    assert!(SHADER.contains("length(back_world - in.world_position)"));
+    // 参考口径只用材质厚度因子（getVolumeTransmissionRay），不再用反投影实测厚度。
+    assert!(SHADER.contains("let refr_thickness = material_thickness;"));
+    assert!(!SHADER.contains("length(back_world - in.world_position)"));
     assert!(INST.contains("camera.view_projection().inverse()"));
     // 旧的线性近似已移除。
     assert!(!SHADER.contains("ndc_delta * 10.0"));
@@ -63,8 +65,8 @@ fn g6_opt_backface_depth_test() {
 
 #[test]
 fn g6_opt_zero_migration() {
-    // 精确厚度仍受 transmission>0 与 material_thickness<=0 双守卫。
-    assert!(SHADER.contains("back_ndc < 0.999 && id_match && material_thickness <= 0.0"));
+    // 厚度口径改为纯材质因子：不再有 backface 双守卫路径。
+    assert!(SHADER.contains("let refr_thickness = material_thickness;"));
     // 三项都只在 has_transmission 场景执行。
     assert!(FRAME.contains("if has_transmission"));
     let frame_compact: String = FRAME.chars().filter(|c| !c.is_whitespace()).collect();
