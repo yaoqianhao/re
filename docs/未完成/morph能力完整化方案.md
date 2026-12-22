@@ -1,7 +1,8 @@
-# morph（形变目标）能力完整化方案
+﻿# morph（形变目标）能力完整化方案
 
-> 日期：2026-12-22　｜　性质：**方案（未实施，不改实现代码）**
+> 日期：2026-12-22　｜　性质：**方案（P0 已实施，P1~P5 未实施）**
 > 修订：2026-12-22 第二轮审查 —— 新增 §4.6 计数出口约定、§6.5 判据缺口与建议用例、§7 外部验证资源调研；勘误 §2.1（`SimpleMorph` 有 weights 动画）与 §3 G-05（0 目标返回空集而非 `None`）
+> 修订：2026-12-22 第三轮 —— **P0 落地**，实施数字与偏差见 §11（含 3 处方案前提与代码不符的勘误）
 > 取证环境：`HEAD = fef9d38b`（2026-12-22），工作树除 `.trae/` 等未跟踪文件外干净
 > 门禁基线：`xtask/tests_baseline.json` total = **2644**，`capabilities.json` commands = 443 / rpc = 92 / invariants = 48，`size_debt` 上限 800 行
 > 关联文档：`docs/未完成/glTF剩余未接入项.md`（C-7 / C-10）、`docs/已完成/glTF接入能力清单_归档_20261214.md`（§A-10、§3.2 morph 行）、`docs/ARCHITECTURE.md` §4.20 / §4.21 / §5.28、`docs/未完成/R1全资产截图抓取方案.md`
@@ -473,3 +474,52 @@ impl MorphImportStats {
 * **`u16` 形状序号**（>256 形状）：无资产、无需求，只保留 `u8` 上限与告警。
 * **Draco 压缩 morph 增量**：扩展本身不支持，不实现。
 * **变体与 morph 的联动**（如每个变体独立形状集）：`KHR_materials_variants` 不涉及几何，不实现。
+
+---
+
+## 11. P0 实施记录（2026-12-22）
+
+> 本节只记**已落地的事实**与**方案前提的偏差**。判据、证据数字与提交对应关系写在这里，避免下一个人从 §8 的计划里猜「到底做没做」。
+
+### 11.1 落地清单
+
+| 项 | 落点 | 提交 |
+|---|---|---|
+| 导入期计数 `MorphImportStats`（形状截断 / primitive 补齐 / 通道丢弃 / `dropped()` / 唯一一条告警） | `crates/r3e-asset/src/gltf_morph_stats.rs`、`gltf_morph.rs`、`gltf_import.rs`、`asset_types.rs`（`AssetEntry::morph_stats`） | `feat(morph): P0 计数出口…` |
+| `--dump-asset` 的 morph 段（网格 / 形状 / 通道 / 片段时长） | `gltf_morph_stats::render_section`（由 `render_dump` 调用） | 同上 |
+| 探针行追加 `dropped=` | `RenderStats::morph_dropped` ← `MeshProvider::mesh_morph_dropped`（默认 0）← `MeshCache` 按 `AssetId` 去重 | 同上 |
+| R1 能读权重动画时长 | `r1_modules/geom.rs::parse_anim_duration` 认「条权重轨」行 | `feat(r1): P0 证据链…` |
+| `scene_json` 支持 `clip` | `r1_modules/scene.rs::scene_json` + `asset_scene_morph::register`（按片段选择） | 同上 / `fix(morph): …` |
+| 按 `morph_animations` 逐片段出 GIF | `r1_capture.rs`：多条片段 → `{label}__morph_{slug}.gif`；恰好一条 → 沿用 `{label}.gif` | 同上 |
+| GIF 帧差判据 | `scripts/gif_diff.py`（`distinct_frames` / phase-align / 逐帧平均绝对差 / 缺文件即非 0 退出） | 同上 |
+| 目标数取网格事实（去硬编码 2） | `gltf_anim::import_morph_animations` 收 `&[MeshAsset]`，`target_count = meshes[i].morph.len()` | `fix(morph): P0 功能修复…` |
+| STEP / CUBICSPLINE | `MorphInterp` + `MorphTrack::{in_tangents,out_tangents}`；`sample()` 逐段 Hermite（非均匀 Δt） | 同上 |
+| 判据测试 | `crates/r3e-asset/tests/gltf_morph_anim_import.rs`（8 目标 / STEP / cubic 非均匀 / 坏通道只丢自己） | 同上 |
+
+### 11.2 证据数字（修前 → 修后）
+
+| 对象 | 修前 | 修后 |
+|---|---|---|
+| `MorphStressTest` 导入 | 3 条 weights 通道全丢（`dropped=3`，0 条片段） | 3 条片段 × 8 条轨 / 2248 关键帧，`dropped=0`，无告警 |
+| `MorphStressTest` GIF | 1 张 `MorphStressTest_glTF.gif`，`distinct_frames = 0`（12 帧逐帧全同） | 3 张（Individuals / TheWave / Pulse），`distinct_frames = 11`（下限 8） |
+| `AnimatedMorphCube` GIF | 基线 `efe1c59c406c2706` | **逐字节一致**（`efe1c59c406c2706`，44960 B） |
+| `SimpleMorph` GIF | 12 帧 / `distinct_frames = 11` | 12 帧 / `distinct_frames = 11`（不变） |
+| `MorphStressTest` 静态五视图 | 基线 PNG | 逐字节一致（首片段在该相位无位移） |
+
+R1 产物：`_ref/r1_runs/20261222-morph-p0/R1`，已并回 `glTF-Sample-Assets/screenshot/snapshot/`；联系表 `contact_sheet.png` 已重生成（静态视图全等，故表内容不变）。
+
+### 11.3 方案前提与代码不符（勘误，均为实测）
+
+1. **「R1 的 GIF 帧时间恒为 0」不成立（对这三个资产）**：`gltf_anim::import_animations` 在判断 `target.property()` **之前**就执行了 `entry.times.extend(...)`（`gltf_anim.rs:303`），于是 weights-only 动画会额外造出一条**全绑定姿态的节点轨**（`MorphStressTest` 的 `animation["Individuals"]` 因此出现在「动画表」里，281 关键帧）。`parse_anim_duration` 正是从这条幻影轨读到 9.33s，所以帧时间本来就不是 0。本次没有删这条幻影轨（P0 要保持行为中性、且它牵动 `entry.animations` 的对外读数），**只把「权重动画行」也认成时长来源**，使幻影轨被移除后（建议 P1 顺手做）R1 仍然拿得到时长。此处是新发现的缺陷，建议登记为 G-11。
+2. **`assemble` 的 0 目标口径**（§3 G-05 勘误）与代码仍不一致：`MorphChunk` 只在 `shape_positions` 非空时被推入，所以「有 primitive 但没有 targets」时 `prim_morphs` 为空、`.max()?` 直接返回 `None`，而不是方案说的「空集」。两种结果对 `data.morph` 等价（都为空），故未改代码，仅记录。
+3. **§4.6 约定三「`RenderStats::morph_targets_truncated` 与导入期数值必须相等」在渲染层拿不到**：导入期截断到 `MAX_MORPH_TARGETS` 后，`MeshData.morph` 里已经看不到原始目标数。本次只落 `dropped`（走新增的默认方法 `MeshProvider::mesh_morph_dropped`，按 `AssetId` 去重），`targets_truncated` / `instance_overflow` / `table_dropped_shapes` 三个运行期字段留到 P4，届时归属按「导入期决定、运行期复核」写进同一张表。
+
+### 11.4 其他实施偏差
+
+* **细则：目标数不需要「导入网格时顺手收集」**（§8 P0 写的是收集）：`AssetEntry::meshes[i].morph.len()` 就是事实，导入后回算即可，少一个跨函数参数。
+* **`MorphTrack` 没走方案 §4.1 的 `MorphChannel` 重构**：P0 只把 `step: bool` 换成 `interp: MorphInterp` 并加两条切线数组，`MorphChannel` 留到 P1 与「每帧分配」一起做（避免一次改动同时动数据模型与导入）。
+* **多片段默认值改了行为**：`clip` 未声明时取**第一条**片段（与节点动画 `default_animation()` 同口径），不再是「全部登记、写回顺序撞运气」。`MorphStressTest` 的静态五视图因此与基线逐字节一致（首片段在 `0.25×周期` 处位移为 0），若按旧行为取末片段会变图。
+* **`§7.4 C-1` 的「与官方 GIF 平均差 ≤4%」在本仓取景下不可达**：`AnimatedMorphCube` 实测 25.7%（官方 82 帧 / 我们 12 帧，相位对齐后仍差 65.5/255）、`MorphStressTest` 三片段 36.7% / 37.4% / 37.7%，差异来自相机与背景模板而非形变（同一资产修前修后逐字节一致，说明我们的差分本身不抖）。P0 采用的可执行判据是 `distinct_frames`（下限 8）+ 未受影响资产逐字节一致；P5 收口时要么换「同机位重渲官方」的参考，要么把阈值改写为「与基线的相对变化」，不能直接用 4%。
+* **`import_animations` 里的幻影轨**（见 11.3-1）会影响 `default_animation()` 的返回值；P3 做片段选择时需要一并处理，否则节点动画与权重片段会出现同名同相位但内容不同的两套实例。
+* **C-1 / C-2 的夹具没有走 `scripts/gen_morph_fixtures.py`**：`gltf_morph_anim_import.rs` 直接在测试里拼 `.glb`（8 目标 LINEAR / STEP / CUBICSPLINE 非均匀 / 坏通道），比「Python 生成器 + 落盘夹具」少一份需要同步的二进制。`gen_morph_fixtures.py` 仍留给 C-3（40 目标截断）与 C-5/C-6（实例化 × morph）—— 那几条要落盘给人工复核。
+

@@ -179,7 +179,10 @@ def main(argv: list[str]) -> int:
             ok = ok and avg <= args.max_mean_diff
 
     if args.json:
+        # `--json` 时 stdout 必须是纯 JSON（便于 `| jq` / `json.load`），
+        # 结论走 stderr —— 混一行 PASS 就再也解析不了。
         print(json.dumps(report, ensure_ascii=False, indent=2))
+        print("PASS" if ok else "FAIL", file=sys.stderr)
     else:
         print(f"ours           : {report['ours']}")
         print(f"frames         : {report['frames']}")
@@ -191,7 +194,7 @@ def main(argv: list[str]) -> int:
             print(f"逐帧平均绝对差 : {report['mean_diff_per_frame']}")
             print(f"平均 / 百分比  : {report['mean_diff_avg']} / {report['mean_diff_avg_pct']}%")
             print(f"最大差帧       : {report['worst_frame']}（{report['worst_mean_diff']}）")
-    print("PASS" if ok else "FAIL")
+        print("PASS" if ok else "FAIL")
     return 0 if ok else 1
 
 
