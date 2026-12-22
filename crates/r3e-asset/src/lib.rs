@@ -664,6 +664,28 @@ pub fn render_dump(entry: &AssetEntry) -> String {
         );
     }
 
+    if let Some((imin, imax)) = entry.instanced_aabb() {
+        let _ = writeln!(
+            out,
+            "\n实例化包围盒（EXT_mesh_gpu_instancing：全部实例按 T·R·S 铺开后的并集）:"
+        );
+        let _ = writeln!(
+            out,
+            "   实例 AABB min: ({:.4}, {:.4}, {:.4})",
+            imin[0], imin[1], imin[2]
+        );
+        let _ = writeln!(
+            out,
+            "   实例 AABB max: ({:.4}, {:.4}, {:.4})  尺寸: ({:.4}, {:.4}, {:.4})",
+            imax[0],
+            imax[1],
+            imax[2],
+            imax[0] - imin[0],
+            imax[1] - imin[1],
+            imax[2] - imin[2]
+        );
+    }
+
     if !entry.skins.is_empty() {
         let _ = writeln!(out, "\n骨骼表:");
         for (i, skin) in entry.skins.iter().enumerate() {

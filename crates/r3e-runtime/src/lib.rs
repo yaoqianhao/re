@@ -15,6 +15,9 @@ mod asset_lights;
 #[cfg(test)]
 mod asset_lights_tests;
 mod asset_material_anims;
+mod asset_mesh_nodes;
+#[cfg(test)]
+mod asset_mesh_nodes_tests;
 mod asset_missing;
 mod asset_physics;
 #[cfg(test)]

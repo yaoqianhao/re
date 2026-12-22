@@ -85,3 +85,61 @@ pub(crate) fn read_instances(
     }
     out
 }
+
+impl crate::asset_types::AssetEntry {
+    /// `EXT_mesh_gpu_instancing` 铺开后的全部网格并集 AABB `[min, max]`（资产空间）。
+    ///
+    /// `MeshAsset::aabb_min/max` 只描述网格自身（节点世界变换已烘进顶点），**不含**
+    /// 实例 TRS；参考渲染器画的是 `world · instanceMatrix · v`。取景若沿用网格 AABB，
+    /// 实例铺开的区域会大面积跑出画幅（SimpleInstancing 的 125 个方块只有 1 个进画面，
+    /// 取景距离按 1×1×1 的方块算，实际分布是 0..10）。
+    ///
+    /// 口径与参考一致：每个实例 `T · R · S`（`mat4.fromRotationTranslationScale`），
+    /// 逐顶点变换后求并集；不带实例的网格按原样计入，保证「部分网格实例化、部分不实例化」
+    /// 的资产取景不缺块。蒙皮网格在参考里禁用实例化，按单份几何计入。
+    /// 资产完全不用实例化时返回 `None`（调用门口径不变）。
+    ///
+    /// 放在这里而不是 `asset_types.rs`：那边已触到 lint-size 的 800 行阈值，
+    /// 而「实例铺开后的范围」本来就是本模块的知识。
+    pub fn instanced_aabb(&self) -> Option<([f32; 3], [f32; 3])> {
+        use crate::{Mat4, Quat, Vec3};
+
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        let mut any_instance = false;
+        let mut include = |p: [f32; 3]| {
+            for i in 0..3 {
+                min[i] = min[i].min(p[i]);
+                max[i] = max[i].max(p[i]);
+            }
+        };
+        for mesh in &self.meshes {
+            if mesh.is_skinned() || mesh.instance_trs.is_empty() {
+                for p in &mesh.positions {
+                    include(*p);
+                }
+                continue;
+            }
+            any_instance = true;
+            for (t, r, s) in &mesh.instance_trs {
+                let q = Quat::from_array(*r);
+                let q = if q.length_squared() > 1e-12 {
+                    q.normalize()
+                } else {
+                    Quat::IDENTITY
+                };
+                let m = Mat4::from_scale_rotation_translation(
+                    Vec3::from_array(*s),
+                    q,
+                    Vec3::from_array(*t),
+                );
+                for p in &mesh.positions {
+                    include(m.transform_point3(Vec3::from_array(*p)).to_array());
+                }
+            }
+        }
+        let ok =
+            any_instance && min.iter().all(|v| v.is_finite()) && max.iter().all(|v| v.is_finite());
+        ok.then_some((min, max))
+    }
+}

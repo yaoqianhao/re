@@ -25,6 +25,6 @@
     "crates/r3e-render/src/text.rs": 869,
     "crates/r3e-render/src/ui.rs": 1112,
     "crates/r3e-physics/src/rapier_backend.rs": 860,
-    "crates/r3e-runtime/src/asset_scene.rs": 830
+    "crates/r3e-runtime/src/asset_scene.rs": 813
   }
 }

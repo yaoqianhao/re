@@ -102,34 +102,17 @@ pub(crate) fn spawn_asset_nodes(
             // P2 起颜色由材质 bind group 负责（贴图 + 材质因子），节点色保持白色。
             let color = [1.0, 1.0, 1.0, 1.0];
 
-            // 阶段 C3：EXT_mesh_gpu_instancing —— 每个实例 TRS 生成一个节点；
-            // 空 Vec 走原有单实例路径（spec 的 position/rotation/scale）。
-            let instances: Vec<([f32; 3], [f32; 4], [f32; 3])> = if mesh.instance_trs.is_empty() {
-                let e = spec.rotation.unwrap_or([0.0; 3]);
-                let q = glam::Quat::from_euler(glam::EulerRot::XYZ, e[0], e[1], e[2]);
-                vec![(
-                    spec.position.unwrap_or([0.0; 3]),
-                    q.to_array(),
-                    spec.scale.unwrap_or([1.0; 3]),
-                )]
-            } else {
-                mesh.instance_trs.clone()
-            };
-            for (t, r, sc) in instances {
-                // 实例旋转是 glTF 四元数；ObjectDesc.rotation 是 XYZ 欧拉角。
-                let euler = glam::Quat::from_array(r).to_euler(glam::EulerRot::XYZ);
-                let mut name = base.clone();
-                let mut suffix = 0u32;
-                while scene.find_id(&name).is_some() {
-                    suffix += 1;
-                    name = format!("{base}#{suffix}");
-                }
+            // 阶段 C3：EXT_mesh_gpu_instancing —— 每个实例 TRS 生成一个节点。
+            // 实例与资产摆放（`spec`）的复合、角度制换算的缘由见
+            // `asset_mesh_nodes::instance_transforms`。
+            for inst in crate::asset_mesh_nodes::instance_transforms(mesh, spec) {
+                let name = crate::asset_mesh_nodes::unique_name(scene, &base);
                 let desc = ObjectDesc {
                     name: name.clone(),
                     mesh: Some(format!("asset:{}#{}", path_str, index)),
-                    position: Some(t),
-                    rotation: Some([euler.0, euler.1, euler.2]),
-                    scale: Some(sc),
+                    position: Some(inst.position),
+                    rotation: Some(inst.rotation_deg),
+                    scale: Some(inst.scale),
                     color: Some(color),
                     parent: None,
                     // `KHR_node_visibility`：这个网格所属 glTF 节点的**有效**可见性
@@ -147,7 +130,7 @@ pub(crate) fn spawn_asset_nodes(
                     selectable: Some(interaction.mesh_flags(index).1),
                     // 物理：资产声明 → 节点 `physics` 段（数据层）。真正建刚体仍由
                     // `Physics::bind_scene` 统一完成，`half_extents` 已含本实例缩放。
-                    physics: physics.mesh_desc(index, sc),
+                    physics: physics.mesh_desc(index, inst.scale),
                     material: None,
                     ..ObjectDesc::default()
                 };

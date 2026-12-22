@@ -135,6 +135,15 @@ pub(crate) fn parse_anim_duration(log: &str) -> Option<f32> {
 }
 
 pub(crate) fn parse_aabb(log: &str) -> Option<[f32; 6]> {
+    // 实例化资产（`EXT_mesh_gpu_instancing`）优先取「实例 AABB」：网格自身 AABB 不含
+    // 实例 TRS，125 个实例铺开 0..10 时按方块取景只会拍到一个方块（SimpleInstancing）。
+    let instanced = parse_aabb_prefixed(
+        log,
+        &[("实例 AABB min: (", true), ("实例 AABB max: (", false)],
+    );
+    if let Some(a) = instanced {
+        return Some(a);
+    }
     // 蒙皮资产优先取 dump 报告里的「蒙皮 AABB」（含 IBM 与节点静止世界变换）：
     // 网格局部 AABB 不含关节变换，RecursiveSkeletons 这类 IBM 内嵌绑定姿态的模型
     // 局部只有 [-5..5] 而蒙皮后是 [-30..30]×[0..125.1]，用局部 AABB 定位相机会把
