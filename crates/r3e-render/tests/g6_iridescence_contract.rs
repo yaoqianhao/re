@@ -119,3 +119,41 @@ fn zero_thickness_disables_the_effect() {
     assert!(SHADER.contains("if irid_factor > 0.0 && ndl > 0.0 {"));
     assert!(SHADER.contains("if irid_factor > 0.0 {"));
 }
+
+#[test]
+fn iridescence_survives_the_transmission_ibl_branch() {
+    // 缺陷（2026-12-22 P0）：虹彩 × 透射。透射 IBL 分支按参考重算 f_diel / f_metal
+    // 之后直接覆盖 `ambient_term`，把上面算好的虹彩整块丢掉 —— IridescenceSuzanne
+    // 的中/右两只头（都是 transmissionFactor 挂在虹彩上）几乎全黑。
+    // 参考 pbr.frag:418-420 是在**把透射折进 f_diffuse 之后**才 mix 虹彩，所以修复
+    // 的正确形态是「重算之后再来一次 mix」，而不是提前把虹彩并进 diffuse_ibl。
+    let base = SHADER
+        .find("let f_diffuse_base = mix(diffuse_ibl, transmitted * albedo, strength);")
+        .expect("透射分支的 f_diffuse 基底不见了");
+    let overwrite = SHADER
+        .find("ambient_term = mix(diel_brdf, metal_brdf, metallic) * u_camera.env_zenith.w;")
+        .expect("透射分支的 ambient_term 覆盖点不见了");
+    let diel = SHADER
+        .find("diel_brdf = mix(diel_brdf, diel_irid, irid_factor);")
+        .expect("介质叶的虹彩 mix 丢了 —— ambient_term 会把虹彩整块覆盖");
+    let metal = SHADER
+        .find("metal_brdf = mix(metal_brdf, env_specular * irid_f_metal, irid_factor);")
+        .expect("金属叶的虹彩 mix 丢了（参考 pbr.frag:419）");
+    assert!(
+        base < diel && base < metal && diel < overwrite && metal < overwrite,
+        "虹彩 mix 必须夹在「透射折进 f_diffuse」与「ambient_term 覆盖」之间"
+    );
+    // `rgb_mix(a, b, c) = a·(1-c) + b·c`：菲涅尔是**逐通道**权重，
+    // 写成标量（用 a_max 之类）会把色带压成单色。
+    assert!(
+        SHADER.contains(
+            "let diel_irid = f_diffuse_base * (vec3<f32>(1.0) - irid_f_diel)\n                    + env_specular * irid_f_diel;"
+        ),
+        "介质叶的虹彩混合必须是逐通道 rgb_mix"
+    );
+    // 薄膜菲涅尔必须在分支内部用自己的 F0 重算（金属用 albedo、介质用 dielectric_f0），
+    // 直接复用上面 2056 那一段的局部变量是不可能的 —— 它们不在作用域里。
+    assert!(
+        SHADER.contains("let irid_f_metal = eval_iridescence(1.0, irid_ior, ndv, thick, albedo);")
+    );
+}

@@ -66,7 +66,10 @@ fn g6_b_four_physics_features() {
     assert!(
         SHADER.contains("let f_diffuse_base = mix(diffuse_ibl, transmitted * albedo, strength);")
     );
-    assert!(SHADER.contains("let diel_brdf = mix(f_diffuse_base, env_specular, f_diel);"));
+    // `diel_brdf` / `metal_brdf` 必须是 `var`：虹彩要在这两条叶子上**再 mix 一次**
+    // （参考 pbr.frag:419-420 在透射折进 f_diffuse 之后才做虹彩）。
+    assert!(SHADER.contains("var diel_brdf = mix(f_diffuse_base, env_specular, f_diel);"));
+    assert!(SHADER.contains("var metal_brdf = env_specular * f_metal;"));
     assert!(SHADER
         .contains("ambient_term = mix(diel_brdf, metal_brdf, metallic) * u_camera.env_zenith.w;"));
     // B-4 色散（RGB 三 IOR 分别采样）。

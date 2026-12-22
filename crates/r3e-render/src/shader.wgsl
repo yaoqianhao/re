@@ -2318,8 +2318,24 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
                         * u_camera.pbr_improve.x;
             }
             let f_diffuse_base = mix(diffuse_ibl, transmitted * albedo, strength);
-            let diel_brdf = mix(f_diffuse_base, env_specular, f_diel);
-            let metal_brdf = env_specular * f_metal;
+            var diel_brdf = mix(f_diffuse_base, env_specular, f_diel);
+            var metal_brdf = env_specular * f_metal;
+            // KHR_materials_iridescence × KHR_materials_transmission（参考 pbr.frag:419-420）：
+            // 虹彩是在**把透射折进 f_diffuse 之后**才 mix 的 —— 薄膜菲涅尔既改金属的
+            // 镜面权重，也改介质叶 `rgb_mix(f_diffuse, f_specular, F)` 的逐通道权重。
+            // 少了这一步，上面 2196-2206 算好的虹彩会被这里的重算整块覆盖，
+            // 虹彩透射材质（IridescenceSuzanne 的中/右两只头）因此丢掉全部彩色。
+            if irid_factor > 0.0 {
+                let irid_ior = clamp(u_material.pbr_extras6.y, 1.0, 3.0);
+                let thick = irid_thick;
+                let irid_f_diel = eval_iridescence(1.0, irid_ior, ndv, thick, dielectric_f0);
+                let irid_f_metal = eval_iridescence(1.0, irid_ior, ndv, thick, albedo);
+                // rgb_mix(a, b, c) = a·(1-c) + b·c：菲涅尔是逐通道权重，不是标量。
+                let diel_irid = f_diffuse_base * (vec3<f32>(1.0) - irid_f_diel)
+                    + env_specular * irid_f_diel;
+                diel_brdf = mix(diel_brdf, diel_irid, irid_factor);
+                metal_brdf = mix(metal_brdf, env_specular * irid_f_metal, irid_factor);
+            }
             ambient_term = mix(diel_brdf, metal_brdf, metallic) * u_camera.env_zenith.w;
         }
         // KHR_materials_sheen 的 IBL 合成（参考 pbr.frag:451-457）：
