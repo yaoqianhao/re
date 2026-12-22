@@ -243,6 +243,8 @@ struct CachedAsset {
 
 - `assets[].path`：绝对路径或相对**场景文件所在目录**的路径；导入后按网格逐个 spawn 成物件。
 - `assets[].position / rotation / scale`（可选）：该资产所有网格的整体变换；不写就是单位变换。
+  用 `EXT_mesh_gpu_instancing` 的资产，这个整体变换乘在**实例 TRS 的外层**（参考渲染器的
+  `worldTransform · instanceMatrix`），`rotation` 为**角度制**（与 `ObjectDesc.rotation` 同口径）。
 - `assets[].spawn`（可选，默认 `true`）：写 `false` 表示只导入不 spawn，供 `asset:` 引用或脚本使用。
 - `mesh: "asset:<路径>#<序号>"`：序号是资产内网格下标（`--dump-asset` 可查）。
   路径大小写、`/` 与 `\` 不敏感（`AssetId::from_path` 内部归一化）。
@@ -369,6 +371,8 @@ struct CachedAsset {
 
 - 新建 `r3e-asset` crate，接 `ufbx`，完成坐标/单位换算与三角化；
 - `--dump-asset` 打印：子网格数 / 顶点与三角形数 / 材质名 / 贴图（嵌入 or 外链 + 是否存在）/ 动画名与时长；
+  「蒙皮 AABB」段只在资产含 `skins` 时出现，「实例化包围盒（实例 AABB）」段只在**真用
+  `EXT_mesh_gpu_instancing`** 时出现 —— 静态资产的报告与旧版逐字节一致；
 - 验收：对 4 个来源不同的样本（Blender 2.7x、Blender 2.9x 带嵌入贴图、3ds Max 带外链贴图、Maya 带动画）
   统计数字全部正确，且 MinGW 下 `cargo build` 零 warning。
 - **不碰渲染器**，风险最低，先把「解析对不对」这件事单独坐实。

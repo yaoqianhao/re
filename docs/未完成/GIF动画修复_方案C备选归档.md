@@ -179,7 +179,9 @@ M1 与 C 不是对错关系，而是 **"应急补丁" vs "正统架构"**：
 - [ ] 重排 `spawn_asset_nodes` 顺序（骨架先、网格后），统一 id 映射表
 - [ ] 网格节点 transform 清零，摆放移到实例根，验证无双重变换
 - [ ] 4 个蒙皮模型（BrainStem/RiggedSimple/RiggedFigure/CesiumMan）L1 逐像素零漂移
-- [ ] C3 实例化模型（SimpleInstancing，125 盒）专项验证
+- [x] C3 实例化模型（SimpleInstancing，125 盒）专项验证 —— **已完成（2026-12-22）**：
+  修后五视图在 `_ref/r1_runs/20261222-instancing-after`（125 个方块按随机朝向铺满画幅），
+  修前对照在 `-before`（「一个巨方块」），对比图 `_ref/SimpleInstancing_before_after.png`
 - [ ] 命名统一后回放 golden hash `385482eb033d2964` 未漂移
 - [ ] `verify` 十门全绿 + 双仓验收
 - [ ] B+A 的临时胶水代码移除（C 上线后不再需要）
