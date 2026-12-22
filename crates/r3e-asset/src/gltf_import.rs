@@ -361,7 +361,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let animations = import_animations(&document, &nodes, &buffers, &path_of);
     // weights 通道的「每个采样点含几个权重」取**网格事实**（导入后的形状数），
     // 不再有写死的目标数。告警口径见 `import_morph_animations`（§4.6：恰好一条）。
-    let morph_animations = gltf_anim::import_morph_animations(
+    let morph_animations = gltf_morph_anim::import_morph_animations(
         &document,
         &node_mesh,
         &meshes,
@@ -840,6 +840,10 @@ fn import_mesh<'a>(
 
 #[path = "gltf_anim.rs"]
 mod gltf_anim;
+// P2：morph 权重动画（`path="weights"` + `KHR_animation_pointer`）独立成文件，
+// 与 TRS 动画分开 —— 两者不共享状态，混在 `gltf_anim.rs` 会撞 800 行门禁。
+#[path = "gltf_morph_anim.rs"]
+mod gltf_morph_anim;
 use crate::gltf_uv_anim::import_uv_tracks;
 use gltf_anim::import_animations;
 
