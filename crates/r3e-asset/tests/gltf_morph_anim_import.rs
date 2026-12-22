@@ -235,6 +235,40 @@ fn write_glb(dir: &Path, f: &Fixture<'_>) -> PathBuf {
     path
 }
 
+/// weights-only 动画**不能**顺带产出一条节点 TRS 轨。
+///
+/// 旧实现把 `entry.times.extend(...)` 放在判 `target.property()` 之前，于是 weights
+/// 通道的时间被并进该节点的 TRS 时间轴、再用绑定姿态填满整条 `AnimTrack`——
+/// `MorphStressTest` 的三条片段因此在 9.33s 处凭空多出「全绑定姿态」的节点轨。
+#[test]
+fn weights_only_animation_creates_no_trs_track() {
+    let dir = fixture_dir("morph_anim_weights_only");
+    let path = write_glb(
+        &dir,
+        &Fixture {
+            targets: 2,
+            channels: vec![Channel {
+                interp: "LINEAR",
+                times: vec![0.0, 0.5, 1.0],
+                output: vec![0.0, 0.0, 1.0, 0.5, 0.25, 0.75],
+                node: 0,
+            }],
+            second_node: false,
+            name: "WeightsOnly",
+        },
+    );
+    let entry = import_glb(&path).expect("导入失败");
+
+    assert!(
+        entry.animations.is_empty(),
+        "weights 通道不归 TRS 管：不应造出节点轨（实得 {} 条片段）",
+        entry.animations.len()
+    );
+    assert_eq!(entry.morph_animations.len(), 1, "权重片段本身必须还在");
+    assert_eq!(entry.morph_animations[0].tracks.len(), 2);
+    assert_eq!(entry.morph_stats.channels_kept, 1);
+}
+
 /// 8 目标 × LINEAR：一条通道必须拆成 8 条轨，且每条轨与自己那一列逐值相等。
 #[test]
 fn eight_targets_split_into_eight_tracks() {

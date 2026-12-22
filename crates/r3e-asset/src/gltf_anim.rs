@@ -300,13 +300,16 @@ pub(super) fn import_animations(
             };
             let interp = Interp::of(channel.sampler().interpolation());
             let entry = per_node.entry(node.index()).or_default();
-            entry.times.extend(times.iter().copied());
+            // 采样时间只在**真正收下**这条通道时才并进节点时间轴。放在 match 之前会让
+            // weights / pointer 这类不归 TRS 管的通道也把时间推进来，凭空造出一条
+            // 全绑定姿态的节点轨（`MorphStressTest` 的三条 weights 片段就是这么来的）。
             match (target.property(), outputs) {
                 (
                     gltf::animation::Property::Translation,
                     gltf::animation::util::ReadOutputs::Translations(t),
                 ) => {
                     let raw: Vec<[f32; 3]> = t.collect();
+                    entry.times.extend(times.iter().copied());
                     entry.translation = Channel::new(times, raw, interp);
                 }
                 (
@@ -315,6 +318,7 @@ pub(super) fn import_animations(
                 ) => {
                     // glTF 输出是 (x, y, z, w)
                     let raw: Vec<[f32; 4]> = r.into_f32().collect();
+                    entry.times.extend(times.iter().copied());
                     entry.rotation = Channel::new(times, raw, interp);
                 }
                 (
@@ -322,6 +326,7 @@ pub(super) fn import_animations(
                     gltf::animation::util::ReadOutputs::Scales(s),
                 ) => {
                     let raw: Vec<[f32; 3]> = s.collect();
+                    entry.times.extend(times.iter().copied());
                     entry.scale = Channel::new(times, raw, interp);
                 }
                 (property, _) => {
