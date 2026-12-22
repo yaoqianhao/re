@@ -163,7 +163,7 @@ fn quantized_target_position_is_dequantized() {
     assert_eq!(morph.targets[2].tangents.len(), 4);
 }
 
-/// C-13：基形是 f32，target 的 NORMAL / TANGENT 是量化类型。
+/// G-14 判别夹具：基形是 f32，target 的 NORMAL / TANGENT 是量化类型。
 ///
 /// 判别力：`read_morph_targets` 以前只按 target 的 **POSITION** 类型分流，这里
 /// POSITION 是 f32 → 落回 `gltf` crate 的 reader；reader 对 VEC3 SHORT 仍按 12 字节

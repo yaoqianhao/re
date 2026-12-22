@@ -21,7 +21,7 @@
   禁止从实现反推，否则夹具与实现会一起错。
 
 本批 P1 夹具（C-3 / C-3q / C-4 / C-5）之外，P2 追加 C-6 / C-6b
-（`KHR_animation_pointer` → weights）与第二批的 C-12 / C-13 / C-7
+（`KHR_animation_pointer` → weights）与第二批的 G-13 / G-14 / C-7
 （`sparse`-only 形变增量 / 逐通道类型 / morph × skin）。C-1 / C-2（cubic / step）仍在
 `crates/r3e-asset/tests/gltf_morph_anim_import.rs` 里按 glb 现场拼，不在本目录；
 实例化（C-8）与容量（C-10 / C-11）属 P3+，解锁时再往这里加。
@@ -336,11 +336,11 @@ def pointer_weights(*, dup: bool = False) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# C-12：sparse-only 的形变增量 + 逐通道类型（P2 第二批）
+# G-13 / G-14 判别夹具（P2 第二批；不在 C-1…C-11 编号里，见夹具清单 §4）
 # ---------------------------------------------------------------------------
 
 def sparse_quant_1() -> dict:
-    """C-12：target 的 POSITION / NORMAL 是 **sparse-only + SHORT normalized**。
+    """G-13 判别夹具：target 的 POSITION / NORMAL 是 **sparse-only + SHORT normalized**。
 
     判别力：target POSITION 是 SHORT → 走自写的量化解码（`gltf_quantization`），
     而那条路径以前对「没有 `bufferView` 的 accessor」直接返回空表，形状整片是 0；
@@ -367,7 +367,7 @@ def sparse_quant_1() -> dict:
 
 
 def mixed_types_1() -> dict:
-    """C-13：**基形 f32**，target 的 NORMAL / TANGENT 是量化类型。
+    """G-14 判别夹具：**基形 f32**，target 的 NORMAL / TANGENT 是量化类型。
 
     `read_morph_targets` 以前只看 target 的 POSITION 决定走不走自写解码；这里
     target 的 POSITION 是 f32、NORMAL（target0）/ TANGENT（target1）是 SHORT normalized

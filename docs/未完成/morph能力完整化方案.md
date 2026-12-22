@@ -623,6 +623,67 @@ R1 复跑命令：`bash scripts/r1_regression.sh -m <Model> 20261222-morph-p1`�
 | `morph_frame_aabb` / C-7 导入面 | `MeshAsset` 尚无该字段；`frame_aabb` 仍取静止盒（M-09 / G-11 的取景部分） | `asset_types.rs` / `gltf_import.rs` / `skin_morph.glb` |
 
 > 这三项均属 §8 P2 的改动面，但都不影响 G-12 的正确性；按「先指针」的优先级本轮未动，避免在同一提交里同时改稀疏解码、类型判定与取景盒（三者各自的回归面独立）。
+>
+> **2026-12-22 第二批已全部落地**，实施记录与四处前提勘误见 §14。
+
+---
+
+## 14. P2 第二批实施记录（2026-12-22，sparse / 逐通道 / 取景盒）
+
+三次独立提交，各自一次 `cargo xtask verify` 通过：
+
+| 项 | 提交 | 判据（红 → 绿） |
+|---|---|---|
+| sparse-only 形变增量（G-13） | `5cee1dbe` | 自建夹具修前 `target.positions` 长度 0 → 修后 4 顶点逐值 ±16384/32767 |
+| 逐通道类型判定（G-14 剩余面） | `0f547302` | 混合类型夹具修前 panic（`left: 12 right: 6`）→ 修后逐值反量化 |
+| `morph_frame_aabb` + C-7 导入面 | `9e7df554` | 取景盒 == 手算 `(0,0,0)-(1,2,0)` 且 ≠ 静止盒；morph→skin 文本顺序断言 |
+
+### 14.1 落地清单
+
+| 文件 | 改动 |
+|---|---|
+| `gltf_quantization.rs` | `read_components` 支持「无 `bufferView` + `sparse`」：基础值补 0，再把稀疏覆盖值盖上去；抽出 `read_element` / `overlay_sparse`（越界索引跳过、字节不够即停，不 panic） |
+| `gltf_f64.rs` | `Float64Accessor.view` 改 `Option<usize>`、新增 `Float64Sparse`（三组下标摊平成绝对偏移）+ `parse_sparse` / `overlay_sparse`；删掉「带 sparse 只 warn 后返回空」的分支 |
+| `gltf_primitive.rs` | `read_morph_targets` 的分流条件从「只看 target POSITION」改成「POSITION / NORMAL / TANGENT 任一非 F32」 |
+| `asset_types.rs` | `MeshAsset.morph_frame_aabb: Option<([f32;3],[f32;3])>`，注释写明只用于取景、剔除仍走静止盒 |
+| `gltf_morph.rs` | `frame_aabb(data, weights, stats)`：按默认权重 CPU 形变求 AABB 并并进统计（放在换轴 / 蒙皮压缩之后） |
+| `gltf_import.rs` | 以结构体字段表达式调用 `frame_aabb`（`gltf_import.rs` 已顶 800 行门禁，不再加局部变量） |
+| `gltf_morph_stats.rs` | `frame_aabb` 字段 + `record_frame_aabb`（并集）+ dump 打「形变取景盒」两行；`Eq` 降为 `PartialEq`（含 f32） |
+| `r1_modules/geom.rs` | `parse_aabb` 与「形变取景盒」**取并集**（见 14.3-4） |
+| `scripts/gen_morph_fixtures.py` | 新增 `add_sparse` 与 3 个夹具：`sparse_quant_1` / `mixed_types_1` / `skin_morph`；`u16` 支持 VEC4、`_dims` 支持 MAT4 |
+| `gltf_morph_sparse.rs`（新） | 自建 sparse 夹具 + `SuzanneMorphSparse` 官方资产（缺资产 **panic**，不空跑） |
+| `gltf_morph_skin.rs`（新） | 取景盒手算值 / CPU 重算 / dump 行文本 |
+| `gltf_morph_targets.rs` | `mixed_types_route_to_raw_decode` |
+| `gltf_morph_stats.rs` 单测 | 取景盒并集、dump 行前缀 |
+| `morph_shader_parity.rs` | `morph_runs_before_skin`：形变累加在蒙皮矩阵乘之前，且蒙皮吃形变后的切线 |
+| `air_import.rs` / `importer.rs` / `fbx_extract.rs` / `asset_scene_tests.rs` | 新字段填 `None`（AIR / FBX 侧不产出，行为不变） |
+
+### 14.2 证据数字（修前 → 修后）
+
+| 对象 | 修前 | 修后 |
+|---|---|---|
+| `sparse_quant_1.gltf`（sparse-only + SHORT normalized） | `morph.targets[0].positions` 长度 **0**（形状在、数据全丢） | 4 顶点：x = `0 / +0.500015 / 0 / −0.500015`；法线只有 v2 是 `+0.500015`（稀疏下标互不串门） |
+| `gltf_f64::parse` 的 sparse-only unit | `contains(0) == false`（parse 直接跳过）+ `read` 打 warn 返回空 | 长度 4，v1 = `(1.5,2.5,3.5)`、v3 = `(-4,5,-6)`、未覆盖项为 0 |
+| `mixed_types_1.gltf`（基形 f32，target0 NORMAL、target1 TANGENT 量化） | `gltf` crate reader panic：`assertion failed: left == right (left: 12, right: 6)` | 2 形状；t0 法线 `+0.500015`、t1 切线 `+0.500015`；`targets_seen/kept = 2/2`、`dropped = 0` |
+| `SuzanneMorphSparse`（1968 顶点 / `sparse.count = 208`） | 已能正确导入（走 reader，见 14.3-3） | 1 形状 / 1968 顶点 / 位移非零 132 条 / 法线覆盖 208 条 / v381、v1464 逐值 / 默认权重为空 |
+| `skin_morph.gltf` | 无该字段，取景 = 静止盒 `(0,0,0)-(1,1,0)` | 取景盒 `(0,0,0)-(1,2,0)`，与 CPU `MorphSet::apply` 重算逐轴一致（1e-6） |
+| `SimpleMorph` dump | 只有静止盒（max y = 0.5） | `形变取景盒 max: (1.0000, 1.5000, 0.0000)` |
+| R1（4 个 morph 模型，62 个产物） | — | 38 逐字节一致、23 超差（全部是取景放大：SimpleMorph 8、MorphPrimitivesTest 15）；`MorphStressTest` / `AnimatedMorphCube` 默认权重为 0 → 逐字节不变。同 stamp 复跑 SimpleMorph：12/12 文件 SHA-256 一致 |
+| 联系表 | — | `1722×28806`、153 模型、首列 153/153 逐像素一致、黑格 0、缺视图 0 → PASS |
+| 测试计数 | 上一批记录 `r3e-asset 311` / 合计 `3582` | 实测 `r3e-asset 320` / `r3e-render 707` / 合计 `3592` |
+| `verify` | 全绿 | 全绿（fmt / lint-size / check-tests / invariants 等） |
+
+> `tests_baseline.json` 仍是更早的快照（`r3e-asset 84`），本次未回写：该门禁只在「低于快照」时红，当前远高于它；回写属于独立的一批（会把 18 个 crate 的数字一起改）。
+
+### 14.3 与请求 / 方案前提不符（均实测）
+
+1. **资产不在 `glTF-Sample-Assets`**：`api.github.com/repos/KhronosGroup/glTF-Sample-Assets/contents/Models/SuzanneMorphSparse` 返回 404。实际来源是已归档的 `KhronosGroup/glTF-Sample-Models`，路径 `2.0/SuzanneMorphSparse/glTF-Binary/SuzanneMorphSparse.glb`，**82,568 B**（与 §7.3 记录的字节数一致）。已放到 `glTF-Sample-Assets/Models/SuzanneMorphSparse/glTF-Binary/`（该目录在 `.gitignore:27`，不入库）。
+2. **它没有 CC0 声明**：目录下没有 `LICENSE` / SPDX，README 只写 “Donated by ousttrue for glTF testing.”。因此只在**本机**作为验证资产使用，不随仓库分发；请求里「CC0」这一条按实测不成立。
+3. **这个资产修前就已经是对的**，所以它不能当 G-13 的红→绿判据。§13.4 假设「`SuzanneMorphSparse` 会红」，实测：它的两个 target accessor 全是 F32 → 走 `gltf` crate 的 reader（reader 本身展开 sparse），修前读出 1968 顶点 / 132 非零位移 / 208 条法线覆盖，与稀疏表逐值一致。真正的缺口只存在于**自写解码**路径（量化 / float64 / 任一通道非 F32 时的整形状回退）。因此：官方资产用例保留为真实资产锚点（缺资产即 panic），判别用例改用自建 `sparse_quant_1.gltf` —— 它修前 `target.positions` 长度为 0。
+4. **取景盒用并集而不是「优先取它」**：§4.2.7 / §13.4 写「`--dump-asset` 的 aabb 优先取 `frame_aabb`」。实现改为与既有口径（实例 AABB / 蒙皮 AABB / 网格 AABB）**取并集**：蒙皮 AABB 含 IBM 位移、实例 AABB 含铺开范围，整块替换会把这两侧几何裁掉；并集既满足「必须含默认权重形变后的范围」，也不改变无形状资产的像素（不产出行 → `base` 原样返回）。
+5. **夹具名 `skin_morph.gltf` 而不是 `.glb`**：仓内夹具生成器只产「嵌入 base64 的 `.gltf`」，同目录 12 个夹具口径一致；为这一个夹具单开 GLB 打包路径不划算，GLB 变体在 R1 资产里另有覆盖。
+6. **`lint-size` 800 行门禁的连带改动**：`gltf_import.rs` 原本 862 行（债务白名单），任何新增都会触发「债务上涨」。因此 `morph_frame_aabb` 写成结构体字段表达式（`gltf_morph::frame_aabb` 内部记 stats），并去掉该处的空行与注释，回到 862 行；`asset_scene_tests.rs` 因新字段涨到 802 行，把两处已换行的 `///` 注释合并成一行回到 800 行。两处都不改语义。
+7. **`MorphImportStats` 不能再 `derive(Eq)`**：`frame_aabb` 是 f32 元组。降为 `PartialEq` 后，`assert_eq!` 等现有用法不受影响（全仓无 `Eq` 约束的消费点）。
 
 
 

@@ -3,7 +3,7 @@
 > 日期：2026-12-22　｜　性质：**执行清单（只写文档，不改实现代码）**
 > 来源：`docs/未完成/morph能力完整化方案.md` §7.4「C 类：无公开资产，必须自建夹具」的 11 行
 > 用途：把 §7.4 的「要验的能力点 → 资产来源 → 验什么」落到**可直接复现的文件、字段值、断言数字**。本清单自成一体，不读方案原文也能照着做；需要背景时再看方案 §3（差距表）与 §6.5（判据缺口）。
-> 状态：C-1/C-2 走测试内拼 `.glb`（方案 §11.4），C-3 / C-3q / C-4 / C-5 已随 P1 落地（见 §6），C-6 / C-6b 已随 P2 落地（见 §6），C-7 及以后未开始。
+> 状态：C-1/C-2 走测试内拼 `.glb`（方案 §11.4），C-3 / C-3q / C-4 / C-5 已随 P1 落地（见 §6），C-6 / C-6b / **C-7** 已随 P2 两批落地（见 §6），C-8 及以后未开始。`SuzanneMorphSparse` 只作真实资产锚点，sparse 的**判别**用例改用自建 `sparse_quant_1.gltf`（原因见 §6 末两条）。
 > 门禁：本批只增文档与测试夹具，**不动实现代码**；`cargo xtask doc-gate` 必须通过；新增测试按 crate 回写 `xtask/tests_baseline.json`（当前 `r3e-asset = 79`、`r3e-runtime = 89`、`r3e-app = 11`，只许增不许减）。
 
 ---
@@ -465,7 +465,7 @@
 
 | 能力点 | 现成资产 | 要断言的具体参数 |
 |---|---|---|
-| sparse accessor（sparse-only 增量） | `SuzanneMorphSparse`（`glTF-Sample-Models` 2.0，82,568 B，无 SPDX 声明→仅本地） | target accessor **无 `bufferView`**、`count = 1968`、`sparse.count = 208`；默认权重 0，必须 `morph_set(...,1.0)` 才看得见 |
+| sparse accessor（sparse-only 增量） | `SuzanneMorphSparse`（`glTF-Sample-Models` 2.0，82,568 B，无 SPDX 声明→仅本地；**不在** `glTF-Sample-Assets`，该仓 404） | target accessor **无 `bufferView`**、`count = 1968`、`sparse.count = 208`；默认权重 0，必须 `morph_set(...,1.0)` 才看得见。**注意**：它全 F32 → 走 `gltf` crate reader，修前即绿，只作回归锚点；自写解码的 sparse 缺口由 `sparse_quant_1.gltf`（sparse-only + SHORT）判别 |
 | 量化（基形与增量异型） | `AnimatedMorphCube/glTF-Quantized` | 基形 POSITION `5123`(ushort)、增量 POSITION `5122`(short)，bin 1,700 B；与 f32 版逐值差 0 |
 | 量化（混合通道类型，自写解码分支） | — | 由 **C-3q** 覆盖（见 C-3 子用例） |
 | Draco × morph | `MorphPrimitivesTest/glTF-Draco` | targets 不走 Draco（指向普通 bufferView），形状仍被导入 |
@@ -499,5 +499,8 @@
 | C-5 | ✅ 已落地 | `gltf_morph_neg.rs::bad_output_length_drops_only_that_channel` + `mismatch_len.gltf` | 告警条数 **2 → 1**（逐通道 `log::warn!` 删除，明细进 `stats.notes`，只留 `warn_if_dropped` 一条，含 animation/node/期望/实际）；通道计数 1 丢 1 留不变 |
 | C-6 | ✅ 已落地（2026-12-22，P2） | `gltf_morph_pointer.rs::pointer_weights_both_addressing` + `pointer_weights.gltf` | 修前 `morph_animations=[]` / `pointer_channels=0` → 修后 1 条片段 / 2 条按节点聚合的通道（node0、node1 各 2 个 target 行）/ `pointer_channels=3`。**与清单原文的偏差**：pointer 的 target 必须省掉 `node`（写了会报 `path: Invalid value`，不进修复白名单）；`MorphChannel` 按节点聚合，故断言 2 条通道而非 3 条；`mesh` 是本仓 MeshAsset 下标（0/1），不是 glTF mesh 下标 |
 | C-6b | ✅ 已落地（2026-12-22，P2） | `gltf_morph_pointer.rs::pointer_wins_over_weights_and_warns_once` + `pointer_weights_dup.gltf` | pointer 覆盖 node0 的全部 target → 整条 weights 通道丢弃：`channels_seen/kept/skipped = 3/2/1`、`dropped=1`、morph 告警恰好 1 条；t=1.0 时 node0 为 `[1,0]`（若 weights 胜出会是 `[0,0]`，判别力就在这个值） |
+| C-7（导入面） | ✅ 已落地（2026-12-22，P2 第二批） | `gltf_morph_skin.rs::skin_morph_frame_aabb_matches_cpu_recompute` + `skin_morph.gltf`；画面侧顺序由 `r3e-render/tests/morph_shader_parity.rs::morph_runs_before_skin` 静态断言 | 取景盒修前不存在（取景只有静止盒 `(0,0,0)-(1,1,0)`）→ 修后 `(0,0,0)-(1,2,0)`（手算值：target 把顶点 0 抬 2.0，越过其余 y=1 的顶点），并与 CPU `MorphSet::apply` 重算逐轴一致。**偏差**：清单写 `skin_morph.glb`，实际落 `.gltf`（生成器只产嵌入 base64 的 `.gltf`）；GPU 逐顶点比对本轮不做，改为 dump 行 + CPU 重算 + 着色器文本顺序三层判据 |
+| G-13 判别（不属 C 类） | ✅ 已落地（2026-12-22，P2 第二批） | `gltf_morph_sparse.rs::sparse_only_quantized_target_is_decoded` + `sparse_quant_1.gltf`；`gltf_f64.rs::sparse_only_f64_accessor_is_overlaid`（内联 JSON） | 修前 `target.positions` 长度 **0**（形状在、数据全丢）/ f64 侧 `contains(0)==false` → 修后逐值 `0 / ±16384/32767`、法线只覆盖 v2。`SuzanneMorphSparse` 的用例（缺资产 **panic**）是回归锚点：它全 F32、走 reader，**修前即绿**，做不了红→绿判据（见方案 §14.3-3） |
+| G-14 判别（不属 C 类） | ✅ 已落地（2026-12-22，P2 第二批） | `gltf_morph_targets.rs::mixed_channel_types_route_to_raw_decode` + `mixed_types_1.gltf` | 修前 `gltf` crate reader panic（`assertion failed: left == right (left: 12, right: 6)`，VEC3 SHORT 按 12 字节迭代）→ 修后 t0 法线 / t1 切线各 `+0.500015`，缺的通道保持空、`dropped=0` |
 
 生成器：`scripts/gen_morph_fixtures.py`（`--check` 逐字节、缺文件非 0、`asset.generator` 认领）。C-1 / C-2 仍按方案 §11.4 的决策留在测试里拼 `.glb`；C-6 / C-6b 已随 P2（pointer→weights）落地；C-7 及以后属 P2 剩余 / P3+，未动。
