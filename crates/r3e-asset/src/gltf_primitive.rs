@@ -304,9 +304,14 @@ where
             .collect();
     }
     let quantized = primitive.morph_targets().any(|t| {
-        t.positions()
-            .map(|a| a.data_type() != gltf::accessor::DataType::F32)
-            .unwrap_or(false)
+        // 逐通道判定（G-14 的剩余面）：只看 POSITION 会让「基形 f32 + NORMAL/TANGENT
+        // 量化」的组合落回 reader —— 它对 VEC3 SHORT 仍按 12 字节元素迭代，
+        // `accessor::util::Iter::new` 的断言当场 panic。三通道任一非 F32 就整形状
+        // 走自写解码（同一个 primitive 的各 target 共用一条路线，避免同通道两种口径）。
+        [t.positions(), t.normals(), t.tangents()]
+            .into_iter()
+            .flatten()
+            .any(|a| a.data_type() != gltf::accessor::DataType::F32)
     });
     if quantized {
         return primitive

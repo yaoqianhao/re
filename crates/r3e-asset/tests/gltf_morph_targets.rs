@@ -163,6 +163,60 @@ fn quantized_target_position_is_dequantized() {
     assert_eq!(morph.targets[2].tangents.len(), 4);
 }
 
+/// C-13：基形是 f32，target 的 NORMAL / TANGENT 是量化类型。
+///
+/// 判别力：`read_morph_targets` 以前只按 target 的 **POSITION** 类型分流，这里
+/// POSITION 是 f32 → 落回 `gltf` crate 的 reader；reader 对 VEC3 SHORT 仍按 12 字节
+/// 元素迭代，`accessor::util::Iter::new` 的 `assert_eq!` 直接 panic（修前这条用例
+/// 连断言都走不到）。修后三通道任一非 F32 即整形状走自写解码，逐值可对。
+#[test]
+fn mixed_channel_types_route_to_raw_decode() {
+    let entry = r3e_asset::import_gltf(&fixture("mixed_types_1.gltf")).expect("导入失败");
+    let mesh = entry.meshes[0].to_mesh_data();
+    let morph = &mesh.morph;
+    assert_eq!(morph.len(), 2, "两个 target 都要保留");
+
+    // 判据 1：target0 的 POSITION 是 f32（0.5），NORMAL 是 SHORT normalized（+Y）。
+    let half = 16384.0 / 32767.0;
+    let t0 = &morph.targets[0];
+    for (i, p) in t0.positions.iter().enumerate() {
+        assert!(
+            (p[1] - 0.5).abs() < 1e-6 && p[0].abs() < 1e-6,
+            "t0 顶点 {i} 位置增量期望 (0,0.5,0)，实得 {p:?}"
+        );
+    }
+    assert_eq!(t0.normals.len(), 4);
+    for n in &t0.normals {
+        assert!(
+            (n[1] - half).abs() < 1e-3 && n[0].abs() < 1e-6,
+            "t0 法线增量必须反量化到 +Y 半量级，实得 {n:?}（16384 说明没反量化）"
+        );
+    }
+    assert!(t0.tangents.is_empty(), "t0 没有 TANGENT 通道");
+
+    // 判据 2：target1 的 POSITION 是 f32（z 0.25），TANGENT 是 SHORT normalized（+X）。
+    let t1 = &morph.targets[1];
+    for (i, p) in t1.positions.iter().enumerate() {
+        assert!(
+            (p[2] - 0.25).abs() < 1e-6 && p[1].abs() < 1e-6,
+            "t1 顶点 {i} 位置增量期望 (0,0,0.25)，实得 {p:?}"
+        );
+    }
+    assert_eq!(t1.tangents.len(), 4);
+    for t in &t1.tangents {
+        assert!(
+            (t[0] - half).abs() < 1e-3 && t[2].abs() < 1e-6,
+            "t1 切线增量必须反量化到 +X 半量级，实得 {t:?}"
+        );
+    }
+    assert!(t1.normals.is_empty(), "t1 没有 NORMAL 通道");
+
+    // 判据 3：计数出口照旧（没有截断 / 补齐 / 通道丢弃）。
+    assert_eq!(entry.morph_stats.targets_seen, 2);
+    assert_eq!(entry.morph_stats.targets_kept, 2);
+    assert_eq!(entry.morph_stats.dropped(), 0);
+}
+
 /// C-4：同 mesh 各 primitive 目标数不一致 → 告警 + 补 0 + 计数，形状下标不前移。
 #[test]
 fn primitive_target_mismatch_pads_and_counts() {
