@@ -438,8 +438,9 @@ pub(super) fn import_animations(
 
 /// glTF morph 权重动画（path="weights"）→ 引擎 MorphClip。
 ///
-/// 与节点 TRS 动画分开：一条 weights 通道含 `times × target_count` 个 float，
-/// 按 target 拆成多条 MorphTrack。node.mesh 决定写回哪个网格的 MorphInstance。
+/// 与节点 TRS 动画分开：一条 weights 通道含 `times × target_count` 个 float，按通道
+/// 聚合成一条 `MorphChannel`（`values[target][key]`，时间轴只存一份）。node.mesh 决定
+/// 写回哪个网格的 MorphInstance，node 下标一并留在通道里（P3 按节点直连）。
 ///
 /// `stats` 是方案 §4.6 的计数出口：这里只负责「通道见了几条 / 留了几条 / 丢了几条」，
 /// 形状侧的截断与 primitive 补齐由 `gltf_morph::assemble` 的调用方累加。
@@ -456,7 +457,7 @@ pub(super) fn import_morph_animations(
     use gltf::animation::util::{MorphTargetWeights, ReadOutputs};
     let mut clips = Vec::new();
     for animation in document.animations() {
-        let mut tracks: Vec<r3e_core::MorphTrack> = Vec::new();
+        let mut channels: Vec<r3e_core::MorphChannel> = Vec::new();
         for channel in animation.channels() {
             let target = channel.target();
             if target.property() != gltf::animation::Property::MorphTargetWeights {
@@ -527,29 +528,26 @@ pub(super) fn import_morph_animations(
                 continue;
             }
             stats.channels_kept += 1;
-            for t in 0..target_count {
-                let (weights, in_t, out_t) =
-                    split_morph_channel(&flat, times.len(), target_count, t, interp);
-                tracks.push(r3e_core::MorphTrack {
-                    mesh,
-                    target: t as u32,
-                    times: times.clone(),
-                    weights,
-                    in_tangents: in_t,
-                    out_tangents: out_t,
-                    interp,
-                });
-            }
+            let rows = split_morph_channel(&flat, times.len(), target_count, interp);
+            channels.push(r3e_core::MorphChannel {
+                node: target.node().index() as u32,
+                mesh,
+                times,
+                values: rows.values,
+                in_tangents: rows.in_tangents,
+                out_tangents: rows.out_tangents,
+                interp,
+            });
         }
-        if !tracks.is_empty() {
-            let duration = tracks
+        if !channels.is_empty() {
+            let duration = channels
                 .iter()
-                .flat_map(|t| t.times.last().copied())
+                .filter_map(|c| c.times.last().copied())
                 .fold(0.0_f32, f32::max);
             clips.push(r3e_core::MorphClip {
                 name: animation.name().unwrap_or("morph").to_string(),
                 duration,
-                tracks,
+                channels,
             });
         }
     }
@@ -568,7 +566,14 @@ fn morph_interp_of(i: gltf::animation::Interpolation) -> r3e_core::MorphInterp {
     }
 }
 
-/// 从扁平输出里拆出第 `t` 个目标的 `(weights, in_tangents, out_tangents)`。
+/// 一条 weights 通道按 target 拆开后的三段行：`[target][key]`。
+struct WeightRows {
+    values: Vec<Vec<f32>>,
+    in_tangents: Vec<Vec<f32>>,
+    out_tangents: Vec<Vec<f32>>,
+}
+
+/// 从扁平输出里拆出**全部目标**的行，行按目标下标排。
 ///
 /// 排列口径（规范 §3.11）：每个关键帧一段，段内 CUBICSPLINE 是
 /// `[in × targets, value × targets, out × targets]`，其余插值只有 `[value × targets]`。
@@ -577,27 +582,42 @@ fn split_morph_channel(
     flat: &[f32],
     keys: usize,
     targets: usize,
-    t: usize,
     interp: r3e_core::MorphInterp,
-) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+) -> WeightRows {
+    let rows = |capacity: usize| -> Vec<Vec<f32>> {
+        (0..targets).map(|_| Vec::with_capacity(capacity)).collect()
+    };
+    let mut values = rows(keys);
     match interp {
         r3e_core::MorphInterp::Cubic => {
             let block = targets * 3;
-            let mut values = Vec::with_capacity(keys);
-            let mut ins = Vec::with_capacity(keys);
-            let mut outs = Vec::with_capacity(keys);
+            let mut ins = rows(keys);
+            let mut outs = rows(keys);
             for k in 0..keys {
                 let base = k * block;
-                ins.push(flat[base + t]);
-                values.push(flat[base + targets + t]);
-                outs.push(flat[base + 2 * targets + t]);
+                for t in 0..targets {
+                    ins[t].push(flat[base + t]);
+                    values[t].push(flat[base + targets + t]);
+                    outs[t].push(flat[base + 2 * targets + t]);
+                }
             }
-            (values, ins, outs)
+            WeightRows {
+                values,
+                in_tangents: ins,
+                out_tangents: outs,
+            }
         }
-        _ => (
-            (0..keys).map(|k| flat[k * targets + t]).collect(),
-            Vec::new(),
-            Vec::new(),
-        ),
+        _ => {
+            for k in 0..keys {
+                for t in 0..targets {
+                    values[t].push(flat[k * targets + t]);
+                }
+            }
+            WeightRows {
+                values,
+                in_tangents: Vec::new(),
+                out_tangents: Vec::new(),
+            }
+        }
     }
 }

@@ -82,14 +82,14 @@ impl MorphImportStats {
         if !clips.is_empty() {
             let _ = writeln!(out, "   权重片段:");
             for clip in clips {
-                let keys: usize = clip.tracks.iter().map(|t| t.times.len()).sum();
-                let targets = clip.tracks.iter().map(|t| t.target + 1).max().unwrap_or(0);
+                let keys = clip.key_count();
+                let targets = clip.target_count();
                 let _ = writeln!(
                     out,
                     "     \"{}\"  {:.2}s  {} 条权重轨 / {keys} 关键帧（覆盖 {targets} 个目标）",
                     clip.name,
                     clip.duration,
-                    clip.tracks.len()
+                    clip.track_count()
                 );
             }
         }

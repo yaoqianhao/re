@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 
+use crate::morph_anim::MorphClip;
 use crate::{NodeId, Transform};
 
 /// 一条烘焙后的 TRS 关键帧。
@@ -156,133 +157,6 @@ impl AnimClip {
                     .position(|t| t.node_path.eq_ignore_ascii_case(node_path))
             })
             .map(|i| i as u32)
-    }
-}
-
-/// 一条 morph 权重轨的关键帧插值方式（glTF §3.11 的 sampler.interpolation）。
-///
-/// 与节点 TRS 的区别：TRS 的 CUBICSPLINE 只能「加密成更多关键帧」（`AnimKey` 装不下
-/// 切线），权重是标量，可以按段做精确 Hermite —— 更便宜也更准，且不会把关键帧表
-/// 放大 3~4 倍。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum MorphInterp {
-    #[default]
-    Linear,
-    /// 区间内保持前一帧（左闭右开），末键钳制。
-    Step,
-    /// 逐段三次 Hermite：`m0` = 前键出切线、`m1` = 后键入切线（值/秒）。
-    Cubic,
-}
-
-/// 一条 morph 权重轨：某个网格的某个形状随时间变化。
-#[derive(Debug, Clone, Default)]
-pub struct MorphTrack {
-    pub mesh: u32,
-    pub target: u32,
-    pub times: Vec<f32>,
-    pub weights: Vec<f32>,
-    /// 入切线（仅 [`MorphInterp::Cubic`]，与 `weights` 等长：每个关键帧一个值）。
-    ///
-    /// glTF 的 CUBICSPLINE 每个关键帧给 `[in, value, out]`，in / out 的单位是
-    /// 「值 / 秒」，求值时乘区间长度。
-    pub in_tangents: Vec<f32>,
-    /// 出切线（仅 Cubic，口径同 [`Self::in_tangents`]）。
-    pub out_tangents: Vec<f32>,
-    /// 插值方式。缺切线却标成 Cubic 属于非法轨道（导入期就拒绝），运行期退回线性。
-    pub interp: MorphInterp,
-}
-
-impl MorphTrack {
-    /// 按时间采样权重；空轨返回 `None`。端点按首/末关键帧钳制。
-    pub fn sample(&self, time: f32) -> Option<f32> {
-        if self.times.is_empty() || self.weights.len() != self.times.len() {
-            return None;
-        }
-        if time <= self.times[0] {
-            return Some(self.weights[0]);
-        }
-        let last = self.times.len() - 1;
-        if time >= self.times[last] {
-            return Some(self.weights[last]);
-        }
-        let mut i = 0usize;
-        while i + 1 < self.times.len() && self.times[i + 1] <= time {
-            i += 1;
-        }
-        match self.interp {
-            MorphInterp::Step => Some(self.weights[i]),
-            MorphInterp::Linear => {
-                let span = (self.times[i + 1] - self.times[i]).max(1e-6);
-                let s = ((time - self.times[i]) / span).clamp(0.0, 1.0);
-                Some(self.weights[i] + (self.weights[i + 1] - self.weights[i]) * s)
-            }
-            MorphInterp::Cubic => {
-                // 切线缺失（轨道被手改成 Cubic 但没填）时退回线性，绝不产出 NaN。
-                let (Some(m0), Some(m1)) = (
-                    self.out_tangents.get(i).copied(),
-                    self.in_tangents.get(i + 1).copied(),
-                ) else {
-                    let span = (self.times[i + 1] - self.times[i]).max(1e-6);
-                    let s = ((time - self.times[i]) / span).clamp(0.0, 1.0);
-                    return Some(self.weights[i] + (self.weights[i + 1] - self.weights[i]) * s);
-                };
-                let span = self.times[i + 1] - self.times[i];
-                let s = if span.abs() < 1e-9 {
-                    0.0
-                } else {
-                    (time - self.times[i]) / span
-                };
-                Some(hermite_scalar(
-                    self.weights[i],
-                    self.weights[i + 1],
-                    m0,
-                    m1,
-                    span,
-                    s,
-                ))
-            }
-        }
-    }
-}
-
-/// glTF 附录 C 的标量三次 Hermite：`h00·p0 + h10·Δt·m0 + h01·p1 + h11·Δt·m1`。
-///
-/// 与 TRS 侧的 `hermite_arr` 同一公式（`Δt` 乘在切线上，因为 glTF 的切线单位是
-/// 「值 / 秒」而不是「值 / 区间」）。关键帧非均匀时 `Δt` 必须逐段取真实跨度 ——
-/// 用均匀假设会把第二段的值算错（方案 §7.4 C-1 的判别力就是这么来的）。
-fn hermite_scalar(p0: f32, p1: f32, m0: f32, m1: f32, td: f32, s: f32) -> f32 {
-    let s2 = s * s;
-    let s3 = s2 * s;
-    let h00 = 2.0 * s3 - 3.0 * s2 + 1.0;
-    let h10 = s3 - 2.0 * s2 + s;
-    let h01 = -2.0 * s3 + 3.0 * s2;
-    let h11 = s3 - s2;
-    h00 * p0 + h10 * td * m0 + h01 * p1 + h11 * td * m1
-}
-
-/// 一段 morph 权重动画（与节点 TRS 动画分开）。
-#[derive(Debug, Clone, Default)]
-pub struct MorphClip {
-    pub name: String,
-    pub duration: f32,
-    pub tracks: Vec<MorphTrack>,
-}
-
-impl MorphClip {
-    pub fn is_empty(&self) -> bool {
-        self.tracks.is_empty()
-    }
-
-    /// 采样整段：返回 `(mesh, target, weight)`。
-    pub fn sample_all(&self, time: f32) -> Vec<(u32, u32, f32)> {
-        self.tracks
-            .iter()
-            .filter_map(|track| {
-                track
-                    .sample(time)
-                    .map(|weight| (track.mesh, track.target, weight))
-            })
-            .collect()
     }
 }
 

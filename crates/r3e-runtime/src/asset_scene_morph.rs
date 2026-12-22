@@ -49,7 +49,7 @@ pub(crate) fn register(
         });
         log::info!(
             "morph 动画实例 `{name}`：{} 条权重轨 / {:.2}s",
-            clip.tracks.len(),
+            clip.track_count(),
             clip.duration
         );
     }

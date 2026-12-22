@@ -265,7 +265,7 @@ fn weights_only_animation_creates_no_trs_track() {
         entry.animations.len()
     );
     assert_eq!(entry.morph_animations.len(), 1, "权重片段本身必须还在");
-    assert_eq!(entry.morph_animations[0].tracks.len(), 2);
+    assert_eq!(entry.morph_animations[0].channels.len(), 1);
     assert_eq!(entry.morph_stats.channels_kept, 1);
 }
 
@@ -303,19 +303,22 @@ fn eight_targets_split_into_eight_tracks() {
     );
     let clip = &entry.morph_animations[0];
     assert_eq!(clip.name, "All");
-    assert_eq!(clip.tracks.len(), targets, "每个目标一条轨");
+    assert_eq!(clip.channels.len(), 1, "一条 weights 通道 → 一条 channel");
+    assert_eq!(clip.track_count(), targets, "对外读数仍是每目标一条权重轨");
     assert!((clip.duration - 0.5).abs() < 1e-6, "时长取末关键帧");
 
-    for (t, track) in clip.tracks.iter().enumerate() {
-        assert_eq!(track.target, t as u32);
-        assert_eq!(track.interp, MorphInterp::Linear);
-        assert_eq!(track.times, times);
+    let channel = &clip.channels[0];
+    assert_eq!(channel.node, 0, "通道记住被驱动节点（P3 按节点直连）");
+    assert_eq!(channel.interp, MorphInterp::Linear);
+    assert_eq!(channel.times, times);
+    for t in 0..targets {
         assert_eq!(
-            track.weights,
+            channel.values[t],
             vec![output[t], output[targets + t]],
             "目标 {t} 的权重必须按列拆出来"
         );
     }
+    assert!(channel.in_tangents.is_empty(), "线性通道不带切线");
 
     // 计数出口：正资产必须 dropped == 0（方案 §4.6 约定三）。
     assert_eq!(entry.morph_stats.channels_seen, 1);
@@ -346,12 +349,9 @@ fn step_holds_previous_value() {
     );
     let entry = import_glb(&path).expect("导入失败");
     let clip = &entry.morph_animations[0];
-    assert_eq!(clip.tracks.len(), 2);
-    for track in &clip.tracks {
-        assert_eq!(track.interp, MorphInterp::Step, "STEP 必须被读进来");
-    }
-    let t0 = &clip.tracks[0];
-    let t1 = &clip.tracks[1];
+    assert_eq!(clip.channels.len(), 1);
+    let channel = &clip.channels[0];
+    assert_eq!(channel.interp, MorphInterp::Step, "STEP 必须被读进来");
 
     let samples: [(f32, f32, f32); 7] = [
         (0.0, 0.0, 1.0),
@@ -363,11 +363,12 @@ fn step_holds_previous_value() {
         (5.0, 0.25, 0.75),
     ];
     for (time, want0, want1) in samples {
-        let got0 = t0.sample(time).expect("轨道可采样");
-        let got1 = t1.sample(time).expect("轨道可采样");
+        let got = channel.sample(time).expect("通道可采样");
         assert!(
-            (got0 - want0).abs() < 1e-6 && (got1 - want1).abs() < 1e-6,
-            "t={time} 期望 ({want0}, {want1}) 实得 ({got0}, {got1})"
+            (got[0] - want0).abs() < 1e-6 && (got[1] - want1).abs() < 1e-6,
+            "t={time} 期望 ({want0}, {want1}) 实得 ({}, {})",
+            got[0],
+            got[1]
         );
     }
 }
@@ -401,19 +402,28 @@ fn cubic_matches_hermite_with_nonuniform_keys() {
     );
     let entry = import_glb(&path).expect("导入失败");
     let clip = &entry.morph_animations[0];
-    assert_eq!(clip.tracks.len(), 2);
-    for track in &clip.tracks {
-        assert_eq!(track.interp, MorphInterp::Cubic, "CUBICSPLINE 必须被读进来");
-        assert_eq!(track.times, vec![0.0, 0.2, 1.0]);
-    }
-    let t0 = &clip.tracks[0];
-    let t1 = &clip.tracks[1];
+    assert_eq!(clip.channels.len(), 1);
+    let channel = &clip.channels[0];
+    assert_eq!(
+        channel.interp,
+        MorphInterp::Cubic,
+        "CUBICSPLINE 必须被读进来"
+    );
+    assert_eq!(channel.times, vec![0.0, 0.2, 1.0]);
 
     // 切线入位：in / out 各自对应自己的位置（用 to_bits 逐位比）。
-    assert_eq!(t0.in_tangents, vec![0.0, -1.0, -2.0], "target0 的入切线");
-    assert_eq!(t0.out_tangents, vec![2.0, 1.0, 0.0], "target0 的出切线");
-    assert_eq!(t1.in_tangents, vec![0.0, 0.0, 0.0]);
-    assert_eq!(t1.out_tangents, vec![0.0, 0.0, 0.0]);
+    assert_eq!(
+        channel.in_tangents[0],
+        vec![0.0, -1.0, -2.0],
+        "target0 的入切线"
+    );
+    assert_eq!(
+        channel.out_tangents[0],
+        vec![2.0, 1.0, 0.0],
+        "target0 的出切线"
+    );
+    assert_eq!(channel.in_tangents[1], vec![0.0, 0.0, 0.0]);
+    assert_eq!(channel.out_tangents[1], vec![0.0, 0.0, 0.0]);
 
     let samples: [(f32, f32, f32); 5] = [
         (0.0, 0.0, 1.0),
@@ -423,11 +433,12 @@ fn cubic_matches_hermite_with_nonuniform_keys() {
         (1.0, 0.0, 1.0),
     ];
     for (time, want0, want1) in samples {
-        let got0 = t0.sample(time).expect("轨道可采样");
-        let got1 = t1.sample(time).expect("轨道可采样");
+        let got = channel.sample(time).expect("通道可采样");
         assert!(
-            (got0 - want0).abs() < 1e-6 && (got1 - want1).abs() < 1e-6,
-            "t={time} 期望 ({want0}, {want1}) 实得 ({got0}, {got1})"
+            (got[0] - want0).abs() < 1e-6 && (got[1] - want1).abs() < 1e-6,
+            "t={time} 期望 ({want0}, {want1}) 实得 ({}, {})",
+            got[0],
+            got[1]
         );
     }
 }
@@ -470,9 +481,10 @@ fn bad_output_length_drops_only_that_channel() {
     );
     let clip = &entry.morph_animations[0];
     assert_eq!(clip.name, "Mix");
-    assert_eq!(clip.tracks.len(), 2, "只留 node0 的两条轨（目标 0 / 1）");
-    assert_eq!(clip.tracks[0].weights, vec![0.0, 0.2]);
-    assert_eq!(clip.tracks[1].weights, vec![0.1, 0.3]);
+    assert_eq!(clip.channels.len(), 1, "只留 node0 的那条通道");
+    assert_eq!(clip.channels[0].node, 0);
+    assert_eq!(clip.channels[0].values[0], vec![0.0, 0.2]);
+    assert_eq!(clip.channels[0].values[1], vec![0.1, 0.3]);
 
     assert_eq!(entry.morph_stats.channels_seen, 2);
     assert_eq!(entry.morph_stats.channels_kept, 1);

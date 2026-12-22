@@ -34,6 +34,7 @@ pub mod material;
 pub mod material_anim;
 pub mod mesh;
 pub mod morph;
+pub mod morph_anim;
 pub mod node;
 pub mod occlusion;
 mod parallel;
@@ -80,7 +81,7 @@ pub mod volumetric_fog;
 
 pub use aabb::Aabb;
 pub use air::{AirIssue, AirIssueKind};
-pub use anim::{AnimClip, AnimInstance, AnimKey, AnimTrack, MorphClip, MorphInterp, MorphTrack};
+pub use anim::{AnimClip, AnimInstance, AnimKey, AnimTrack};
 pub use anim_blend::{
     apply_additive, blend_override, layer_report, normalize_weights, path_matches,
     sample_layer_pose, sample_layer_pose_additive, sample_layer_pose_additive_synced,
@@ -89,6 +90,7 @@ pub use anim_blend::{
 };
 pub use anim_event::{event_fps, events_in_span, AnimEventDecl, EventSpan, DEFAULT_EVENT_FPS};
 pub use anim_event_fire::{AnimEventQueue, FiredEvent, ANIM_EVENT_FRAME_CAP};
+pub use morph_anim::{MorphChannel, MorphClip, MorphInterp, NO_NODE};
 // M2：只导出**数据声明**，运行期提取 / 累积 / 剥离路径已整段删除（方案 §4.2）。
 pub use anim_root_motion::{is_ignored_at_runtime, RootMotionDecl, DEFAULT_ROOT_SCALE};
 pub use blend_space::{BlendDim, BlendSample, BlendSpace, MAX_BLEND_SAMPLES};
