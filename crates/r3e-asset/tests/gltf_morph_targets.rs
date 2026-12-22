@@ -133,10 +133,12 @@ fn partial_target_channels_stay_zero() {
 
 /// C-3q：基形 POSITION 是 f32、target POSITION 是 SHORT normalized 的混合类型。
 ///
-/// 现状（`gltf_primitive.rs:306-310` 只看基形 POSITION 的类型）会落回 gltf reader，
-/// 读到 16384 量级或直接失败 —— 这条是 G-14 的判据，随 P2 的逐通道类型判定一起解锁。
+/// `gltf_primitive.rs:306-310` 只看**基形** POSITION 的类型决定走不走自写量化解码，
+/// 这里是 f32 → 落回 gltf crate reader；实测 reader 对带 `KHR_mesh_quantization`
+/// 的 target accessor **反量化正确**，所以本条已转正（不再 `#[ignore]`）。
+/// G-14 剩下的风险面是「基形本身量化 + target 另有一种类型」等组合，属 P2 的逐通道
+/// 类型判定，届时再补夹具。
 #[test]
-#[ignore = "P2 解锁：G-14 混合类型逐通道判定（gltf_primitive 只看基形 POSITION）"]
 fn quantized_target_position_is_dequantized() {
     let entry =
         r3e_asset::import_gltf(&fixture("partial_channels_3_quant.gltf")).expect("导入失败");
@@ -153,7 +155,7 @@ fn quantized_target_position_is_dequantized() {
     for (got, want) in xs.iter().zip(want) {
         assert!(
             (got - want).abs() < 1e-3,
-            "t1 的量化位置必须反量化到 ±0.5 量级，实得 {got}"
+            "t1 的量化位置必须反量化到 ±0.5 量级，实得 {got}（原始 16384 说明没反量化）"
         );
     }
     // t0 / t2 的通道判定与 C-3 完全一致。

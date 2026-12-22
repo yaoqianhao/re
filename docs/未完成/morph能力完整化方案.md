@@ -1,8 +1,9 @@
 ﻿# morph（形变目标）能力完整化方案
 
-> 日期：2026-12-22　｜　性质：**方案（P0 已实施，P1~P5 未实施）**
+> 日期：2026-12-22　｜　性质：**方案（P0 / P1 已实施，P2~P5 未实施）**
 > 修订：2026-12-22 第二轮审查 —— 新增 §4.6 计数出口约定、§6.5 判据缺口与建议用例、§7 外部验证资源调研；勘误 §2.1（`SimpleMorph` 有 weights 动画）与 §3 G-05（0 目标返回空集而非 `None`）
 > 修订：2026-12-22 第三轮 —— **P0 落地**，实施数字与偏差见 §11（含 3 处方案前提与代码不符的勘误）
+> 修订：2026-12-22 第四轮 —— **P1 落地**（core 数据模型 + P1 夹具 + G-11 及其连带），见 §12
 > 取证环境：`HEAD = fef9d38b`（2026-12-22），工作树除 `.trae/` 等未跟踪文件外干净
 > 门禁基线：`xtask/tests_baseline.json` total = **2644**，`capabilities.json` commands = 443 / rpc = 92 / invariants = 48，`size_debt` 上限 800 行
 > 关联文档：`docs/未完成/glTF剩余未接入项.md`（C-7 / C-10）、`docs/已完成/glTF接入能力清单_归档_20261214.md`（§A-10、§3.2 morph 行）、`docs/ARCHITECTURE.md` §4.20 / §4.21 / §5.28、`docs/未完成/R1全资产截图抓取方案.md`
@@ -522,4 +523,53 @@ R1 产物：`_ref/r1_runs/20261222-morph-p0/R1`，已并回 `glTF-Sample-Assets/
 * **`§7.4 C-1` 的「与官方 GIF 平均差 ≤4%」在本仓取景下不可达**：`AnimatedMorphCube` 实测 25.7%（官方 82 帧 / 我们 12 帧，相位对齐后仍差 65.5/255）、`MorphStressTest` 三片段 36.7% / 37.4% / 37.7%，差异来自相机与背景模板而非形变（同一资产修前修后逐字节一致，说明我们的差分本身不抖）。P0 采用的可执行判据是 `distinct_frames`（下限 8）+ 未受影响资产逐字节一致；P5 收口时要么换「同机位重渲官方」的参考，要么把阈值改写为「与基线的相对变化」，不能直接用 4%。
 * **`import_animations` 里的幻影轨**（见 11.3-1）会影响 `default_animation()` 的返回值；P3 做片段选择时需要一并处理，否则节点动画与权重片段会出现同名同相位但内容不同的两套实例。
 * **C-1 / C-2 的夹具没有走 `scripts/gen_morph_fixtures.py`**：`gltf_morph_anim_import.rs` 直接在测试里拼 `.glb`（8 目标 LINEAR / STEP / CUBICSPLINE 非均匀 / 坏通道），比「Python 生成器 + 落盘夹具」少一份需要同步的二进制。`gen_morph_fixtures.py` 仍留给 C-3（40 目标截断）与 C-5/C-6（实例化 × morph）—— 那几条要落盘给人工复核。
+> ※ 本轮更正：C-3 实为「部分 target 缺通道」，`gen_morph_fixtures.py` 已按 P1 批次产 C-3 / C-3q / C-4 / C-5（见 §12.1）；40 目标截断是 C-10、实例化是 C-8，均属 P0/P3 之外的优先级（C-10 已由 `gltf_morph_stats` 的截断计数覆盖一部分）。
+
+---
+
+## 12. P1 实施记录（2026-12-22）
+
+> 与 §11 同体例：只记**已落地的事实**与**方案前提的偏差**。
+
+### 12.1 落地清单
+
+| 项 | 落点 | 提交 |
+|---|---|---|
+| `MorphChannel`（`node/mesh/times/values[target][key]/in_tangents/out_tangents/interp`）+ `MorphClip{channels}` | 新文件 `crates/r3e-core/src/morph_anim.rs`；`lib.rs` 改导出；`anim.rs` 删 `MorphTrack` / `hermite_scalar`（`MorphAnimInstance` 保留） | `refactor(morph): P1 数据模型…` |
+| 采样：线性 / STEP / 逐段 Hermite，端点钳制，形状不自洽整条跳过 | `MorphChannel::{sample, sample_into}`、`MorphClip::{sample_all, track_count, key_count, target_count}` | 同上 |
+| glTF 导入按通道聚合（一行时间轴，切线按 target 行） | `gltf_anim::import_morph_animations` + `split_morph_channel` → `WeightRows` | 同上 |
+| AIR 轨道按 `(mesh, times, interp)` 聚合成通道，`node = NO_NODE` | `air_morph.rs`（整文件重写） | 同上 |
+| dump 文本不变（`N 条权重轨 / M 关键帧`） | `gltf_morph_stats::render_section` 走 `track_count()` / `key_count()` | 同上 |
+| core 采样判据 5 条 | `crates/r3e-core/tests/morph_channel.rs` | 同上 |
+| 夹具生成器（内嵌 base64 / `--check` 逐字节 / 缺文件非 0） | `scripts/gen_morph_fixtures.py` | `test(morph): P1 自建夹具…` |
+| C-3 / C-3q / C-4 / C-5 夹具与判据 | `crates/r3e-asset/tests/fixtures/morph/{partial_channels_3,partial_channels_3_quant,prim_pad_1x2,mismatch_len}.gltf`；`tests/gltf_morph_targets.rs`、`tests/gltf_morph_neg.rs` | 同上 |
+| 告警合并：通道丢弃明细进 `stats.notes`，只留 `warn_if_dropped` 一条 | `gltf_morph_stats::record_channel_skipped`、`gltf_anim.rs` | 同上 |
+| 测试侧日志捕获（线程本地） | `crates/r3e-asset/tests/common/mod.rs` | 同上 |
+| G-11：`entry.times.extend` 移进三个 TRS 分支 | `gltf_anim::import_animations` | `fix(morph): G-11 …` |
+| G-11 连带：weights-only 资产不再被骨架门禁挡掉 | `asset_scene_morph::needs_skeleton` + `asset_scene.rs` 调用点 | `fix(morph): G-11 连带…` |
+
+### 12.2 证据数字（修前 → 修后）
+
+| 对象 | 修前 | 修后 |
+|---|---|---|
+| `MorphStressTest` 的 `entry.animations` | 3 条（各 1 条全绑定姿态的幻影节点轨） | 0 条；权重片段 3 条不变 |
+| `MorphStressTest` 的 `morph=…` 探针 | `morph=0/110016f`（G-11 后未修连带时） | `morph=1/110016f`，`inflate=0.206` |
+| R1 四个 morph 模型（AnimatedMorphCube / MorphPrimitivesTest / SimpleMorph / MorphStressTest） | `_ref/r1_runs/20261222-morph-p0/R1` | `_ref/r1_runs/20261222-morph-p1/R1`：57 个 PNG/GIF **逐字节一致**（含三份 `__morph_*.gif` 224968 / 275050 / 247239 B） |
+| 通道长度不符的告警条数 | 2 条（逐通道 `log::warn!` + 末尾 `warn_if_dropped`） | **1 条**，含 `animation` / `node` / 期望 / 实际四字段 |
+| 测试计数 | core 782 / asset 79 / runtime 89 | core 787 / asset 84 / runtime 90（`total` 2669→2671，按各 crate 之和口径） |
+
+R1 复跑命令：`bash scripts/r1_regression.sh -m <Model> 20261222-morph-p1`。本次未重冻 `screenshot/snapshot/`、未重生成联系表——所有静态视图与 GIF 与 P0 基线逐字节相同，重冻不改变任何字节（`_ref/verify_contact_sheet.py` 因此无需复跑）。
+> 已知脚本瑕疵（**非本轮引入**）：`r1_regression.sh` 的收尾核对把 manifest 的 `gif` 一律当成 `{label}.gif`，而 morph 多条片段时实际是 `{label}__morph_{片段}.gif`，于是 MorphStressTest 单模型重跑会以「成功记录的文件缺失」退出（文件本身都在）。P0 那次同样如此，归档不受影响；修脚本不在本轮范围。
+
+### 12.3 与原始请求 / 方案前提的差异
+
+1. **P1 的边界**：§8 的 P1 是「core 数据模型」，**不含** `pointer→weights`（§8 把它放在 P2，夹具清单的 C-6 也标 P2）。本轮因此只做数据模型 + P1 优先级夹具（C-3 / C-3q / C-4 / C-5），C-6 与 G-12 未动。
+2. **`MorphChannel` 落在新文件而不是 `anim.rs`**：`anim.rs` 原本 768 行、上限 800，塞不进通道聚合与 Hermite；拆成 `morph_anim.rs` 后 `anim.rs` 降到约 640 行。
+3. **`MorphTrack` 直接删除、不留别名**（§4.1 的要求）：四个调用点（glTF / AIR / dump / 运行期日志）与两处测试同步改完。
+4. **`sample_all` 保留 `(mesh, target, weight)` 薄包装**：`scene/anim.rs` 的写回仍按 `mesh → 节点` 映射，P3 改成按 `channel.node` 直连时才换签名；`MorphChannel::sample_into` 已把「逐帧复用缓冲」的口子留好（§11.4 的欠账）。
+5. **`Cubic` 缺切线的处理比旧实现更严**：旧 `MorphTrack::sample` 逐轨退回线性，新模型判「通道不自洽」整条返回 `None`（§4.1「Cubic 缺切线视为非法」）。导入期本来就拒绝这种通道，差异只在手改数据上可见。
+6. **AIR 缺 target 时补 0 行**：AIR 的轨道是逐 target 的，通道模型要求目标行连续；缺的下标补 `vec![0.0; keys]`（与 glTF「缺通道补 0」同口径）。旧模型对缺的 target 是「不写」，运行期会保留默认权重；仓内没有这种 AIR 资产，属于可接受的收窄，记录在此。
+7. **G-11 是行为变化，且牵出第二个缺陷**：移走 `entry.times.extend` 后 weights-only 资产的 `animations` 变空，而 `asset_scene` 的骨架门禁只看 `animations || skins`，导致 morph 实例整条不登记（R1 三份 GIF 变静态）。已由 `needs_skeleton` 修掉并补判据；两次提交分开，便于回滚定位。
+8. **C-3q 实测已绿，因此没有 `#[ignore]`**：基形 POSITION 是 f32、target 是 SHORT normalized 时，`gltf_primitive` 按基形类型落回 gltf crate reader，而 reader 对带 `KHR_mesh_quantization` 的 target accessor 反量化正确（`16384/32767 ≈ 0.500015`，断言 1e-3 通过）。清单里「C-3q 现状必红」的前提**不成立**；G-14 的风险面收窄为「基形本身量化 + target 另一种类型」等 P2 组合，届时再补夹具。
+
 
