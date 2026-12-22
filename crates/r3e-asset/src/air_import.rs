@@ -618,6 +618,7 @@ pub fn to_asset_entry(
         material_variants: Vec::new(),
         animations,
         morph_animations,
+        morph_stats: Default::default(),
         color_animations: Vec::new(),
         uv_animations: Vec::new(),
         visibility_animations: Vec::new(),

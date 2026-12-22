@@ -377,6 +377,18 @@ pub trait MeshProvider {
         None
     }
 
+    /// 该网格所属资产在**导入期**被丢弃的 morph 数量（方案 §4.6）。
+    ///
+    /// 口径 = 形状被截 + primitive 被补 + 权重通道被丢（`MorphImportStats::dropped()`）。
+    /// 渲染层只把它聚合成 `RenderStats::morph_dropped` 供探针行打印，**不参与绘制**
+    /// —— 运行期的表满 / 实例表满另有字段，两者不得相加。
+    ///
+    /// 默认返回 0：FBX / AIR / 程序化 / 测试替身一行都不用改（那些路径没有可丢的
+    /// 形状计数）。资产层按 `(资产, 网格)` 查导入期那份计数。
+    fn mesh_morph_dropped(&self, _key: MeshRef) -> u32 {
+        0
+    }
+
     /// 这个网格自带的 3D 高斯点云（`KHR_gaussian_splatting`，B8）。
     ///
     /// 返回**切片**而不是 `Vec`：渲染层每个可见节点每帧都要问一次，

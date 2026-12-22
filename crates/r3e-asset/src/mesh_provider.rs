@@ -112,6 +112,21 @@ impl r3e_core::mesh::MeshProvider for AssetLibrary {
         }
     }
 
+    /// 方案 §4.6：导入期 morph 丢弃数（形状截断 + primitive 补齐 + 通道丢弃）。
+    ///
+    /// 按**资产**取整份计数而不是按网格细分：`dropped` 是资产级概念（一条 weights
+    /// 通道被丢时并不属于某个网格），按网格摊派会凭空造出「这个网格丢了 0.5 条」。
+    /// 渲染层按 `AssetId` 去重累加，于是多网格资产不会被重复计。
+    fn mesh_morph_dropped(&self, key: MeshRef) -> u32 {
+        let MeshRef::Asset { asset, .. } = key else {
+            return 0;
+        };
+        self.entries
+            .get(&asset)
+            .map(|e| e.morph_stats.dropped())
+            .unwrap_or(0)
+    }
+
     /// `KHR_gaussian_splatting` 的 splat 团（B8-b）。
     ///
     /// 资产级的表在导入末尾按 `mesh` 稳定排过序，所以这里能二分出**连续一段**

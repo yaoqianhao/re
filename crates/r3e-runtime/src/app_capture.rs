@@ -172,7 +172,7 @@ impl EngineApp {
                     .map(|s| {
                         format!(
                             " | draws={} instances={} culled={} cull_unknown={} \
-                             morph={}/{}f norm={} inflate={:.3} mask={}/{}",
+                             morph={}/{}f norm={} inflate={:.3} mask={}/{} dropped={}",
                             s.draw_calls,
                             s.instances,
                             s.culled,
@@ -182,7 +182,9 @@ impl EngineApp {
                             s.morph_normalized,
                             s.morph_cull_inflate,
                             s.morph_masked,
-                            s.morph_masked_shapes
+                            s.morph_masked_shapes,
+                            // 方案 §4.6：追加字段，原有 token 顺序与语义不动
+                            s.morph_dropped
                         )
                     })
                     .unwrap_or_default();

@@ -288,6 +288,9 @@ pub struct MeshCache {
     pub(crate) morph_table: Vec<f32>,
     /// 表内容的版本号。渲染层拿它和「已传上 GPU 的版本」比，不等才重传。
     pub(crate) morph_version: u64,
+    /// 资产 → 导入期 morph 丢弃数（方案 §4.6）。按 `AssetId` 去重：
+    /// 同资产被多少网格命中都只记一份，探针行的 `dropped=` 才有可比性。
+    pub(crate) morph_dropped: HashMap<AssetId, u32>,
 }
 
 impl Default for MeshCache {
@@ -424,6 +427,7 @@ impl MeshCache {
             assets: None,
             morph_table: Vec::new(),
             morph_version: 0,
+            morph_dropped: HashMap::new(),
         }
     }
 
@@ -454,6 +458,8 @@ impl MeshCache {
         // 属于被丢弃的资产，继续留着只会让新网格读到别人的形状。
         self.morph_table.clear();
         self.morph_version = self.morph_version.wrapping_add(1);
+        // 导入期读数同批作废：旧资产的 dropped 不属于新注入的资产库。
+        self.morph_dropped.clear();
     }
 
     /// 全局形变增量表（扁平 `f32`，布局见 [`MeshMorph`]）。
@@ -469,6 +475,12 @@ impl MeshCache {
     /// 某网格的形变登记（无形状 / 校验未过时为 `None`）。
     pub fn morph_of(&self, key: MeshRef) -> Option<MeshMorph> {
         self.meshes.get(&key).and_then(|mesh| mesh.morph)
+    }
+
+    /// 导入期被丢弃的 morph 总数（跨资产去重）。方案 §4.6：探针行的 `dropped=`
+    /// 读这一个数，与导入期的 `MorphImportStats::dropped()` 是同一个量。
+    pub fn morph_dropped(&self) -> u32 {
+        self.morph_dropped.values().copied().sum()
     }
 
     /// 把网格的形状追加进全局表，返回登记信息。
@@ -626,6 +638,12 @@ impl MeshCache {
             gpu.morph = self.register_morph(&data);
             gpu
         };
+        // 方案 §4.6：把该资产的导入期丢弃数记下来（同一资产只记一份），
+        // 供探针行 `dropped=` 打印。纯读数，不改变任何绘制决策。
+        if let MeshRef::Asset { asset, .. } = key {
+            self.morph_dropped
+                .insert(asset, self.provider.mesh_morph_dropped(key));
+        }
         log::debug!(
             "网格已上传 GPU: {key:?} — {} 顶点 / {} 三角",
             data.vertices.len(),

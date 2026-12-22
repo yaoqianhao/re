@@ -1,0 +1,106 @@
+//! 导入期 morph 计数（方案 §4.6 的「唯一出口数字」）。
+//!
+//! 起这个文件的理由与 `gltf_morph.rs` 同：导入期以前只有 `log::warn!`，没有任何
+//! 机读数字，「静默降级」在自动化里永远看不见。这里把「本该有、被丢了」的量集中成
+//! 一份结构，让 `--dump-asset`、资产告警与运行期探针行三处读同一份口径。
+//!
+//! 计数口径（方案 §4.6 约定三）：
+//!
+//! * `dropped()` = 形状被截 + primitive 被补 + 通道被丢，**只此一个总和**；
+//! * `targets_truncated` 只在真超过 [`r3e_core::MAX_MORPH_TARGETS`] 时递增，
+//!   未超限时必须为 0；
+//! * `primitives_padded` 记「primitive 数」而不是补出来的顶点数 —— 形状缺某个
+//!   通道按 0 补齐是规范内的常态，不计数；
+//! * 运行期的表满 / 实例表满另有字段（方案 §5），**不得**加进这里。
+
+/// 一个资产导入期与 morph 有关的全部计数。
+///
+/// 字段全部是「累计数」而非比率：同一份资产重复导入（多节点引用同一 mesh）时按
+/// 每次导入累加，与 `AssetEntry::meshes` 的「一个节点一份网格」口径一致。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MorphImportStats {
+    /// 带 `targets` 的网格数（形状数为 0 的网格不计数）。
+    pub meshes: u32,
+    /// 各网格 target 数之和（截断前）。
+    pub targets_seen: u32,
+    /// 实际登记的形状数（每网格 ≤ `MAX_MORPH_TARGETS`）。
+    pub targets_kept: u32,
+    /// 超引擎上限被丢掉的形状数。
+    pub targets_truncated: u32,
+    /// 同 mesh 各 primitive 目标数不一致、按 0 补齐的 primitive 数。
+    pub primitives_padded: u32,
+    /// `weights` 通道总数（含 pointer 产出的通道）。
+    pub channels_seen: u32,
+    /// 真正转换成权重轨的通道数。
+    pub channels_kept: u32,
+    /// 长度不符 / 目标数取不到 / 缺切线而整条丢弃的通道数。
+    pub channels_skipped: u32,
+    /// 由 `KHR_animation_pointer` 产出的通道数（P2 之前恒 0）。
+    pub pointer_channels: u32,
+    /// 被截断 / 补齐的网格明细，供**唯一一条**告警使用。
+    ///
+    /// 形如 `P(primitives=2, targets=1/2)`。不做计数断言，只保证告警里能指认是哪个
+    /// 网格；明细超过 4 条时告警只列前 4 条 + 总数（144 网格的资产否则会刷一屏）。
+    pub notes: Vec<String>,
+}
+
+impl MorphImportStats {
+    /// 唯一出口数字：任何「本应生效却被丢」的形状 / 通道 / 补齐之和。
+    pub fn dropped(&self) -> u32 {
+        self.targets_truncated + self.primitives_padded + self.channels_skipped
+    }
+
+    /// 记一个带形状的网格（`seen` = 截断前目标数，`kept` = 实际登记数）。
+    pub fn record_mesh(&mut self, seen: u32, kept: u32) {
+        if seen == 0 {
+            return;
+        }
+        self.meshes += 1;
+        self.targets_seen += seen;
+        self.targets_kept += kept;
+        self.targets_truncated += seen.saturating_sub(kept);
+    }
+
+    /// 记一次 primitive 目标数不一致。
+    ///
+    /// `padded` = 该网格里目标数少于最大值的 primitive 个数（不是补出来的顶点数），
+    /// `primitives` = 该网格的 primitive 总数，`min` / `max` = 目标数的两端。
+    pub fn record_padded(
+        &mut self,
+        mesh_name: &str,
+        primitives: usize,
+        padded: u32,
+        min: u32,
+        max: u32,
+    ) {
+        self.primitives_padded += padded;
+        self.notes.push(format!(
+            "{mesh_name}(primitives={primitives}, targets={min}/{max})"
+        ));
+    }
+
+    /// `dropped > 0` 时打**恰好一条**告警：带资产名与三类计数，不逐网格刷屏。
+    ///
+    /// 方案 §4.6 约定二：禁止只计数不告警，也禁止每帧 / 每网格刷屏。
+    pub fn warn_if_dropped(&self, asset: &str) {
+        if self.dropped() == 0 {
+            return;
+        }
+        let shown: Vec<&str> = self.notes.iter().take(4).map(String::as_str).collect();
+        let more = self.notes.len().saturating_sub(shown.len());
+        let detail = if self.notes.is_empty() {
+            String::new()
+        } else if more > 0 {
+            format!("；明细：{} 等 {} 处", shown.join("、"), self.notes.len())
+        } else {
+            format!("；明细：{}", shown.join("、"))
+        };
+        log::warn!(
+            "glTF: `{asset}` 的 morph 有丢弃（dropped={}）：形状截断 {} / primitive 补齐 {} / 通道丢弃 {}{detail}",
+            self.dropped(),
+            self.targets_truncated,
+            self.primitives_padded,
+            self.channels_skipped
+        );
+    }
+}

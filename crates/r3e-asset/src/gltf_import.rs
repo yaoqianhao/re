@@ -282,6 +282,9 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
     let variants = crate::gltf_variants::Variants::parse(ext_src.json());
     let mut meshes: Vec<MeshAsset> = Vec::new();
     let mut node_mesh: HashMap<u32, u32> = HashMap::new();
+    // 方案 §4.6：morph 的唯一机读计数。形状 / primitive 在 `import_mesh` 里累加，
+    // weights 通道在 `import_morph_animations` 里累加，末尾统一出口（dump / 一条告警）。
+    let mut morph_stats = crate::gltf_morph_stats::MorphImportStats::default();
     for node in document.nodes() {
         let Some(mesh) = node.mesh() else {
             continue;
@@ -302,6 +305,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
             &variants,
             // 规范：节点没写 `weights` 时退回 `mesh.weights`
             node.weights().or_else(|| mesh.weights()),
+            &mut morph_stats,
         )?;
         asset.instance_trs = instance_trs;
         node_mesh.insert(node.index() as u32, meshes.len() as u32);
@@ -355,7 +359,10 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
 
     // ---- 动画 ----
     let animations = import_animations(&document, &nodes, &buffers, &path_of);
-    let morph_animations = gltf_anim::import_morph_animations(&document, &node_mesh, &buffers);
+    let morph_animations =
+        gltf_anim::import_morph_animations(&document, &node_mesh, &buffers, &mut morph_stats);
+    // 方案 §4.6 约定二：dropped > 0 时**恰好一条**告警，带资产名与三类计数。
+    morph_stats.warn_if_dropped(&display);
     let color_animations = crate::gltf_color_anim::import_color_tracks(&document, &buffers);
     // UV 动画要拿材质静态 `slot_uv` 当基线，所以必须在 materials 之后。
     let uv_animations = import_uv_tracks(&document, &buffers, &materials);
@@ -380,6 +387,7 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
         material_variants: variants.names().to_vec(),
         animations,
         morph_animations,
+        morph_stats,
         color_animations,
         uv_animations,
         visibility_animations,
@@ -557,6 +565,8 @@ fn import_mesh<'a>(
     f64: &crate::gltf_f64::Float64Accessors,
     variants: &crate::gltf_variants::Variants,
     node_weights: Option<&'a [f32]>,
+    // 形变形状的计数出口（方案 §4.6）：形状截断 / primitive 补齐都在这里累加。
+    stats: &mut crate::gltf_morph_stats::MorphImportStats,
 ) -> Result<MeshAsset, AssetError> {
     let mut data = MeshData::default();
     let mut mesh_mode: Option<u8> = None;
@@ -716,17 +726,28 @@ fn import_mesh<'a>(
 
     // 扩展三十六：形变形状必须在换轴 / 烘变换**之前**挂上 `data.morph`，
     // 这样 `bake_transform` 才会把增量一起过一遍线性部分（见 `air::normalize`）。
-    if let Some(morph) = crate::gltf_morph::assemble(
+    if let Some(assembled) = crate::gltf_morph::assemble(
         &prim_morphs,
         data.vertices.len(),
         mesh.name().unwrap_or("<unnamed>"),
     ) {
+        let kept = assembled.set.len() as u32;
+        stats.record_mesh(assembled.seen, kept);
+        if assembled.padded > 0 {
+            stats.record_padded(
+                mesh.name().unwrap_or("<unnamed>"),
+                assembled.primitives,
+                assembled.padded,
+                assembled.min,
+                assembled.seen,
+            );
+        }
         log::debug!(
             "glTF: 网格 `{}` 导入 {} 个形变形状",
             mesh.name().unwrap_or("<unnamed>"),
-            morph.len()
+            kept
         );
-        data.morph = morph;
+        data.morph = assembled.set;
     }
 
     // 形变权默认值（glTF `node.weights ?? mesh.weights`）：参考渲染器

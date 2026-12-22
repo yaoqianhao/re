@@ -19,27 +19,48 @@ pub(crate) struct MorphChunk {
     pub(crate) tangents: Vec<Vec<[f32; 3]>>,
 }
 
+/// 一次组装的产物：形状集 + 计数（计数进 `MorphImportStats`，见方案 §4.6）。
+///
+/// 为什么把计数放在返回值里而不是就地 `log::warn!`：方案 §4.6 约定二要求「每个
+/// 资产恰好一条告警」，就地打会变成「每网格一条」，144 网格的资产直接刷屏。
+pub(crate) struct AssembledMorph {
+    pub(crate) set: MorphSet,
+    /// 截断前的目标数（各 primitive 的最大值）。
+    pub(crate) seen: u32,
+    /// 目标数少于最大值的 primitive 个数（被按 0 补齐的那批）。
+    pub(crate) padded: u32,
+    /// 目标数最少的 primitive 的目标数（补 0 告警里的下界）。
+    pub(crate) min: u32,
+    /// primitive 总数（补 0 告警里与其目标数一起出场）。
+    pub(crate) primitives: usize,
+}
+
 /// 把各 primitive 的增量拼成整网格的 [`MorphSet`]（扩展三十六）。
 ///
 /// 形状下标以 glTF 的 `targets` 顺序为准：脚本里 `morph_set(name, t, w)` 的 `t`
 /// 就是这里的下标，所以**不能跳过全零形状**（跳过会让后面的下标整体前移）。
-/// 超过 [`MAX_MORPH_TARGETS`] 的形状直接丢弃并告警 —— 每实例权重只有 2 组 `vec4`
-/// （扩展三十九），第 9 个形状起没有分量可写。
+/// 超过 [`MAX_MORPH_TARGETS`] 的形状直接丢弃 —— 每实例权重只有 2 组 `vec4`
+/// （扩展三十九），第 9 个形状起没有分量可写；丢弃数量由调用方记进
+/// `MorphImportStats::targets_truncated`（这里只报数，不打日志）。
 pub(crate) fn assemble(
     prim_morphs: &[MorphChunk],
     vertex_count: usize,
-    mesh_name: &str,
-) -> Option<MorphSet> {
-    let target_count = prim_morphs
+    _mesh_name: &str,
+) -> Option<AssembledMorph> {
+    let seen = prim_morphs
         .iter()
         .map(|chunk| chunk.positions.len())
         .max()?;
-    if target_count > MAX_MORPH_TARGETS {
-        log::warn!(
-            "glTF: 网格 `{mesh_name}` 有 {target_count} 个形变形状，只取前 {MAX_MORPH_TARGETS} 个",
-        );
-    }
-    let count = target_count.min(MAX_MORPH_TARGETS);
+    let min = prim_morphs
+        .iter()
+        .map(|chunk| chunk.positions.len())
+        .min()
+        .unwrap_or(seen);
+    let padded = prim_morphs
+        .iter()
+        .filter(|chunk| chunk.positions.len() < seen)
+        .count() as u32;
+    let count = seen.min(MAX_MORPH_TARGETS);
     let mut targets = Vec::with_capacity(count);
     for t in 0..count {
         let mut positions = vec![[0.0f32; 3]; vertex_count];
@@ -81,5 +102,11 @@ pub(crate) fn assemble(
         }
         targets.push(target);
     }
-    Some(MorphSet::new(targets))
+    Some(AssembledMorph {
+        set: MorphSet::new(targets),
+        seen: seen as u32,
+        padded,
+        min: min as u32,
+        primitives: prim_morphs.len(),
+    })
 }

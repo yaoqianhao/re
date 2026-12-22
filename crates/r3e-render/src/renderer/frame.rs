@@ -712,6 +712,8 @@ impl Renderer {
                 // 扩展三十六：形变表规模与累计重传次数
                 morph_floats: self.morph_floats,
                 morph_uploads: self.morph_uploads,
+                // 方案 §4.6：导入期被丢的 morph 数量（按资产去重），探针行的 `dropped=`
+                morph_dropped: self.mesh_cache.morph_dropped(),
                 // 扩展三十六：真正参与形变的实例数（权重非零且网格带形状）
                 morph_instances,
                 // 扩展三十八：其中权重被互斥组归一化过的数量，以及本帧余量合计

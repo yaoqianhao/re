@@ -590,6 +590,12 @@ pub struct AssetEntry {
     pub camera_animations: Vec<r3e_core::camera_anim::CameraTrack>,
     /// AIR v2：morph 权重动画（与节点 TRS 分开）。
     pub morph_animations: Vec<r3e_core::MorphClip>,
+    /// 导入期 morph 计数（方案 §4.6 的唯一出口：被截的形状 / 被补的 primitive /
+    /// 被丢的通道）。非 morph 资产恒为全 0，`dropped() == 0`。
+    ///
+    /// 只进 `--dump-asset`、唯一一条告警与运行期探针行的 `dropped=`，
+    /// **不参与任何绘制决策** —— 它只让「静默降级」变得可见。
+    pub morph_stats: crate::gltf_morph_stats::MorphImportStats,
     /// AIR v2：软链（发束 / 裙摆 / 衣摆）。
     pub soft_chains: Vec<SoftChain>,
     /// AIR v2：物理碰撞体。

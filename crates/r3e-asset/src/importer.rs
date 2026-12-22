@@ -294,6 +294,7 @@ mod tests {
             material_variants: Vec::new(),
             animations: Vec::new(),
             morph_animations: Vec::new(),
+            morph_stats: Default::default(),
             color_animations: Vec::new(),
             uv_animations: Vec::new(),
             visibility_animations: Vec::new(),

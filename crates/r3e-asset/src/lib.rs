@@ -49,6 +49,7 @@ pub(crate) mod gltf_lights;
 pub(crate) mod gltf_material_extras;
 pub(crate) mod gltf_meshopt;
 pub(crate) mod gltf_morph;
+pub mod gltf_morph_stats;
 pub(crate) mod gltf_node_visible;
 pub(crate) mod gltf_physics;
 pub(crate) mod gltf_physics_scene;
@@ -467,6 +468,7 @@ pub fn import_fbx(path: &Path) -> Result<AssetEntry, AssetError> {
         material_variants: Vec::new(),
         animations,
         morph_animations: Vec::new(),
+        morph_stats: Default::default(),
         color_animations: Vec::new(),
         uv_animations: Vec::new(),
         visibility_animations: Vec::new(),
@@ -710,6 +712,49 @@ pub fn render_dump(entry: &AssetEntry) -> String {
                 clip.duration,
                 clip.tracks.len()
             );
+        }
+    }
+
+    // morph 段（方案 §4.6 约定二的第一个出口）：形状 / 通道的「本应生效却被丢」
+    // 只有在这里才看得见。行文用「条权重轨」而不是「条轨道」——R1 的
+    // `parse_anim_duration` 按这两个标记分别认节点动画与权重动画。
+    let morph = &entry.morph_stats;
+    if morph.meshes > 0 || !entry.morph_animations.is_empty() {
+        let _ = writeln!(out, "\n形变（morph）计数:");
+        let _ = writeln!(
+            out,
+            "   {} 个网格 / 形状 {} 个（见 {}，截断 {}）  primitive 补齐 {}  dropped={}",
+            morph.meshes,
+            morph.targets_kept,
+            morph.targets_seen,
+            morph.targets_truncated,
+            morph.primitives_padded,
+            morph.dropped()
+        );
+        let _ = writeln!(
+            out,
+            "   weights 通道: 见 {} / 留 {} / 丢 {}  pointer 通道 {}",
+            morph.channels_seen,
+            morph.channels_kept,
+            morph.channels_skipped,
+            morph.pointer_channels
+        );
+        if !morph.notes.is_empty() {
+            let _ = writeln!(out, "   补齐明细: {}", morph.notes.join("、"));
+        }
+        if !entry.morph_animations.is_empty() {
+            let _ = writeln!(out, "   权重片段:");
+            for clip in &entry.morph_animations {
+                let keys: usize = clip.tracks.iter().map(|t| t.times.len()).sum();
+                let targets = clip.tracks.iter().map(|t| t.target + 1).max().unwrap_or(0);
+                let _ = writeln!(
+                    out,
+                    "     \"{}\"  {:.2}s  {} 条权重轨 / {keys} 关键帧（覆盖 {targets} 个目标）",
+                    clip.name,
+                    clip.duration,
+                    clip.tracks.len()
+                );
+            }
         }
     }
 

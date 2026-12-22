@@ -435,10 +435,14 @@ pub(super) fn import_animations(
 ///
 /// 与节点 TRS 动画分开：一条 weights 通道含 `times × target_count` 个 float，
 /// 按 target 拆成多条 MorphTrack。node.mesh 决定写回哪个网格的 MorphInstance。
+///
+/// `stats` 是方案 §4.6 的计数出口：这里只负责「通道见了几条 / 留了几条 / 丢了几条」，
+/// 形状侧的截断与 primitive 补齐由 `gltf_morph::assemble` 的调用方累加。
 pub(super) fn import_morph_animations(
     document: &gltf::Document,
     node_mesh: &HashMap<u32, u32>,
     buffers: &[Vec<u8>],
+    stats: &mut crate::gltf_morph_stats::MorphImportStats,
 ) -> Vec<r3e_core::MorphClip> {
     use gltf::animation::util::{MorphTargetWeights, ReadOutputs};
     let mut clips = Vec::new();
@@ -449,15 +453,25 @@ pub(super) fn import_morph_animations(
             if target.property() != gltf::animation::Property::MorphTargetWeights {
                 continue;
             }
+            stats.channels_seen += 1;
             let Some(&mesh) = node_mesh.get(&(target.node().index() as u32)) else {
+                // 节点没挂网格 = 目标数取不到：这条通道本应生效，计入丢弃。
+                stats.channels_skipped += 1;
+                log::debug!(
+                    "glTF: 动画 `{}` 的 weights 通道指向无网格节点 {}，已跳过",
+                    animation.name().unwrap_or("<unnamed>"),
+                    target.node().index()
+                );
                 continue;
             };
             let reader =
                 channel.reader(|buffer| buffers.get(buffer.index()).map(|bytes| bytes.as_slice()));
             let Some(times) = reader.read_inputs().map(|i| i.collect::<Vec<f32>>()) else {
+                stats.channels_skipped += 1;
                 continue;
             };
             let Some(ReadOutputs::MorphTargetWeights(weights)) = reader.read_outputs() else {
+                stats.channels_skipped += 1;
                 continue;
             };
             let flat: Vec<f32> = match weights {
@@ -470,6 +484,7 @@ pub(super) fn import_morph_animations(
             if times.is_empty() || flat.len() != times.len() * 2 {
                 // glTF 规范每个采样点含全部 target 的权重；本引擎按 target 数拆分，
                 // 先用面片目标数 2 作为常见情形，后续可按 mesh.morph.len() 泛化。
+                stats.channels_skipped += 1;
                 log::warn!(
                     "glTF: morph 通道采样数不匹配（{} 时间 / {} 权重），已跳过",
                     times.len(),
@@ -477,6 +492,7 @@ pub(super) fn import_morph_animations(
                 );
                 continue;
             }
+            stats.channels_kept += 1;
             let target_count = 2usize;
             for t in 0..target_count {
                 tracks.push(r3e_core::MorphTrack {

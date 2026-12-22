@@ -198,6 +198,14 @@ pub struct RenderStats {
     pub upload_staging: StagingStats,
     /// 扩展三十六：本帧形变表规模（浮点数）。0 = 场景里没有带形状的网格。
     pub morph_floats: u64,
+    /// 方案 §4.6：**导入期**被丢弃的 morph 数量（形状截断 + primitive 补齐 + 权重
+    /// 通道丢弃），按资产去重后取合计。
+    ///
+    /// 与 `morph_floats` / `morph_instances` 这类「已生效」的读数互补：它们回答
+    /// 「现在形变了多少」，这一个回答「本该有形变、被丢了什么」。运行期的表满
+    /// （`morph_table_dropped_shapes`）与实例表溢出（`morph_instance_overflow`）
+    /// 是另外两个量，三者**不得相加**。
+    pub morph_dropped: u32,
     /// 扩展三十六：累计整表重传次数。稳态下应停止增长 —— 逐帧增长说明
     /// `MeshCache` 在每帧重传网格（版本号被无意义地推进）。
     pub morph_uploads: u64,
