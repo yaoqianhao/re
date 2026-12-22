@@ -665,7 +665,31 @@ pub(crate) fn spawn_asset_anim(
         let mesh_nodes_by_index: Vec<Option<r3e_core::NodeId>> = (0..entry.meshes.len())
             .map(|i| mesh_nodes.get(i).copied())
             .collect();
-        for clip in &entry.morph_animations {
+        // 片段选择口径（方案 §4.3.1 的前半段，P0 只做「选中哪一条」）：
+        // 声明里的 `clip` 与某个权重片段同名（大小写不敏感）时**只登记那一条**；
+        // 没有同名片段（例如 `clip` 指的是节点动画）时维持旧行为 —— 全部登记，
+        // 多条同时写同一组权重由写回顺序决定。R1 的逐片段 GIF 靠这一条选片段。
+        let wanted = decl
+            .clip
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let picked: Vec<&r3e_core::MorphClip> = match wanted {
+            Some(w)
+                if entry
+                    .morph_animations
+                    .iter()
+                    .any(|c| c.name.eq_ignore_ascii_case(w)) =>
+            {
+                entry
+                    .morph_animations
+                    .iter()
+                    .filter(|c| c.name.eq_ignore_ascii_case(w))
+                    .collect()
+            }
+            _ => entry.morph_animations.iter().collect(),
+        };
+        for clip in picked {
             if clip.is_empty() {
                 continue;
             }

@@ -190,6 +190,12 @@ fn scene_json(
     skinned: bool,
     anim_time: Option<f32>,
     asset_lit: bool,
+    // 片段名（大小写不敏感）：写进 `assets[].anim.clip`。
+    //
+    // morph 资产一个文件里有多条权重片段（`MorphStressTest` 三条），参考实现是
+    // **按片段选择播放**（官方截图也是每条片段一个 GIF）。不选的话三条同时写同一组
+    // 权重、后写者胜，画面对不上任何一条官方 GIF。
+    clip: Option<&str>,
 ) -> String {
     let f = |v: f32| format!("{v:.6}");
     // 阶段 A4：用场景 assets 段整体归一化 + spawn 全部网格。
@@ -205,7 +211,20 @@ fn scene_json(
     // GIF 抓帧用 anim.time 直接跳相位并冻结（play=false）：
     // 每帧独立场景、固定 capture-after 3，避免长动画逐帧推进导致的巨量渲染。
     let anim = anim_time
-        .map(|t| format!(r#", "anim": {{ "time": {}, "play": false }}"#, f(t)))
+        .map(|t| {
+            let clip_field = clip
+                .map(|c| {
+                    format!(
+                        r#", "clip": "{}""#,
+                        c.replace('\\', "\\\\").replace('"', "\\\"")
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                r#", "anim": {{ "time": {}, "play": false{clip_field} }}"#,
+                f(t)
+            )
+        })
         .unwrap_or_default();
     let assets = format!(
         r#"{{ "path": "{asset_abs}", "scale": [{}, {}, {}], "position": [{}, {}, {}], "spawn": true{anim} }}"#,
@@ -432,6 +451,7 @@ fn capture_variant(
                 skinned,
                 static_anim,
                 has_punctual_lights(&asset),
+                None,
             ),
         )
         .is_err()
@@ -493,82 +513,70 @@ fn capture_variant(
     let gif_cam = camera_for_view(norm, &gif_view, VIEW_FOV_DEG, aspect);
 
     // 5. 动画 GIF。`--gif-all` 时不看官方有没有给 GIF，只要资产含 animations 就出。
+    //
+    // morph 资产按**权重片段**逐条出图（方案 §8 P0）：`MorphStressTest` 一个文件里
+    // 三条片段，参考实现按片段选择播放、官方截图也是每条一个 GIF。多条片段时
+    // 文件名带 `__morph_<片段名>`；恰好一条时沿用原文件名（R1 基线不动）。
+    let morph_clips = dump
+        .as_ref()
+        .ok()
+        .map(|d| parse_morph_clips(d))
+        .unwrap_or_default();
     let mut gif_name = None;
     if !no_gif && has_animations(&asset) && (gif_all || official_is_gif(&dir)) {
-        // 每帧用 anim.time 直接跳到目标相位并冻结（play=false），固定抓第 3 帧。
-        // 不再逐帧推进到越来越大的 after —— 那是全量 17→41 分钟的根源。
-        let duration = anim_duration;
-        let gif_delay_ms = duration
-            .map(|d| ((d / GIF_FRAMES as f32) * 1000.0).round() as u32)
-            .unwrap_or(GIF_DELAY_MS);
-        let mut ok = true;
-        for i in 0..GIF_FRAMES {
-            let frame = frames_dir.join(format!("{label}_{i:03}.png"));
-            let _ = fs::remove_file(&frame);
-            // 每帧都写一份独立场景：有时长按周期等分相位，无时长退回首帧。
-            let t = duration.map_or(0.0, |d| d * i as f32 / GIF_FRAMES as f32);
-            let p = frames_dir.join(format!("_scene_gif_{label}_{i:03}.json"));
-            if fs::write(
-                &p,
-                scene_json(
-                    &label,
+        let lit = has_punctual_lights(&asset);
+        if morph_clips.len() > 1 {
+            let mut made: Vec<String> = Vec::new();
+            for (name, dur) in &morph_clips {
+                let frame_label = format!("{label}__morph_{}", slug(name));
+                let gif_path = model_out.join(format!("{frame_label}.gif"));
+                match capture_one_gif(
+                    root,
+                    frames_dir,
+                    &frame_label,
+                    &gif_path,
                     asset_arg,
                     gif_cam,
                     center,
                     scale,
                     skinned,
-                    Some(t),
-                    has_punctual_lights(&asset),
-                ),
-            )
-            .is_err()
-            {
-                ok = false;
-                break;
+                    lit,
+                    dur.or(anim_duration),
+                    Some(name.as_str()),
+                ) {
+                    Ok(()) => made.push(format!("{frame_label}.gif")),
+                    Err(e) => {
+                        eprintln!("  片段 `{name}` 的 GIF 失败: {e}");
+                        note = Some(format!("片段 `{name}` 的 GIF 抓取失败"));
+                    }
+                }
             }
-            let scene_for_frame = p.to_string_lossy().into_owned();
-            let r = run_r3e(
-                root,
-                &[
-                    &scene_for_frame,
-                    "assets/quality/stage3/pbr_noop.rhai",
-                    "--window-size",
-                    "640x360",
-                    "--capture-frame",
-                    &frame.to_string_lossy(),
-                    "--capture-after",
-                    "3",
-                    "--fixed-dt",
-                    &format!("{FIXED_DT:.8}"),
-                ],
-                120,
-            );
-            // GIF 帧是 640x360（静态图 1280x720），同样按像素判空白。
-            let frame_ok = frame.is_file() && frame_has_content(&frame);
-            if r.is_err() || !frame_ok {
-                eprintln!(
-                    "  GIF 帧 {i} 失败: run={:?} frame_ok={} size={:?}",
-                    r.as_ref().err(),
-                    frame_ok,
-                    fs::metadata(&frame).ok().map(|m| m.len())
-                );
-                ok = false;
-                break;
-            }
-        }
-        if ok {
-            let gif = model_out.join(format!("{label}.gif"));
-            match make_gif(frames_dir, &label, &gif, gif_delay_ms) {
-                Ok(()) => gif_name = Some(format!("{label}.gif")),
-                Err(e) => note = Some(format!("GIF 合成失败: {e}")),
+            gif_name = made.first().cloned();
+            if made.len() > 1 {
+                note.get_or_insert_with(|| format!("morph 片段 GIF {} 条", made.len()));
+            } else if made.is_empty() {
+                gif_name = None;
             }
         } else {
-            note = Some("动画序列帧抓取失败".into());
-        }
-        // 清理序列帧与逐帧场景（不入库）
-        for i in 0..GIF_FRAMES {
-            let _ = fs::remove_file(frames_dir.join(format!("{label}_{i:03}.png")));
-            let _ = fs::remove_file(frames_dir.join(format!("_scene_gif_{label}_{i:03}.json")));
+            let single_clip = morph_clips.first().map(|(n, _)| n.as_str());
+            let gif = model_out.join(format!("{label}.gif"));
+            match capture_one_gif(
+                root,
+                frames_dir,
+                &label,
+                &gif,
+                asset_arg,
+                gif_cam,
+                center,
+                scale,
+                skinned,
+                lit,
+                anim_duration,
+                single_clip,
+            ) {
+                Ok(()) => gif_name = Some(format!("{label}.gif")),
+                Err(e) => note = Some(format!("动画序列帧抓取失败: {e}")),
+            }
         }
     }
 
@@ -587,6 +595,94 @@ fn capture_variant(
         views: Some(captured),
         gif: gif_name,
     }
+}
+
+/// 抓 12 帧序列图并合成一张 GIF；`clip` 非空时写进 `assets[].anim.clip` 选片段。
+///
+/// 从 `capture_variant` 里拆出的唯一理由：morph 资产要**逐片段**出多张 GIF，
+/// 而「12 帧 → 合成 → 清理」这段序列帧逻辑不能复制两份。
+/// `frame_label` 既是序列帧文件名前缀，也是场景 `name`，因此单片段资产的
+/// 产物与拆分前逐字节一致。
+#[allow(clippy::too_many_arguments)]
+fn capture_one_gif(
+    root: &Path,
+    frames_dir: &Path,
+    frame_label: &str,
+    gif_path: &Path,
+    asset_arg: &str,
+    cam: [f32; 7],
+    center: [f32; 3],
+    scale: f32,
+    skinned: bool,
+    lit: bool,
+    duration: Option<f32>,
+    clip: Option<&str>,
+) -> Result<(), String> {
+    // 每帧用 anim.time 直接跳到目标相位并冻结（play=false），固定抓第 3 帧。
+    // 不再逐帧推进到越来越大的 after —— 那是全量 17→41 分钟的根源。
+    let delay_ms = duration
+        .map(|d| ((d / GIF_FRAMES as f32) * 1000.0).round() as u32)
+        .unwrap_or(GIF_DELAY_MS);
+    let mut outcome = Ok(());
+    for i in 0..GIF_FRAMES {
+        let frame = frames_dir.join(format!("{frame_label}_{i:03}.png"));
+        let _ = fs::remove_file(&frame);
+        // 每帧都写一份独立场景：有时长按周期等分相位，无时长退回首帧。
+        let t = duration.map_or(0.0, |d| d * i as f32 / GIF_FRAMES as f32);
+        let p = frames_dir.join(format!("_scene_gif_{frame_label}_{i:03}.json"));
+        if let Err(e) = fs::write(
+            &p,
+            scene_json(
+                frame_label,
+                asset_arg,
+                cam,
+                center,
+                scale,
+                skinned,
+                Some(t),
+                lit,
+                clip,
+            ),
+        ) {
+            outcome = Err(format!("写场景失败: {e}"));
+            break;
+        }
+        let scene_for_frame = p.to_string_lossy().into_owned();
+        let r = run_r3e(
+            root,
+            &[
+                &scene_for_frame,
+                "assets/quality/stage3/pbr_noop.rhai",
+                "--window-size",
+                "640x360",
+                "--capture-frame",
+                &frame.to_string_lossy(),
+                "--capture-after",
+                "3",
+                "--fixed-dt",
+                &format!("{FIXED_DT:.8}"),
+            ],
+            120,
+        );
+        // GIF 帧是 640x360（静态图 1280x720），同样按像素判空白。
+        let frame_ok = frame.is_file() && frame_has_content(&frame);
+        if r.is_err() || !frame_ok {
+            outcome = Err(format!("GIF 帧 {i} 失败: {r:?} frame_ok={frame_ok}"));
+            break;
+        }
+    }
+    if outcome.is_ok() {
+        if let Err(e) = make_gif(frames_dir, frame_label, gif_path, delay_ms) {
+            outcome = Err(format!("GIF 合成失败: {e}"));
+        }
+    }
+    // 清理序列帧与逐帧场景（不入库）。失败路径同样清理：留着残帧会让下一轮
+    // 「帧文件已存在」的判定失真。
+    for i in 0..GIF_FRAMES {
+        let _ = fs::remove_file(frames_dir.join(format!("{frame_label}_{i:03}.png")));
+        let _ = fs::remove_file(frames_dir.join(format!("_scene_gif_{frame_label}_{i:03}.json")));
+    }
+    outcome
 }
 
 fn main() {

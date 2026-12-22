@@ -103,15 +103,16 @@ pub(crate) fn camera_for_view(aabb: [f32; 6], v: &ViewDef, fov_deg: f32, aspect:
 }
 
 pub(crate) fn parse_anim_duration(log: &str) -> Option<f32> {
-    let scan = |only_trs: bool| -> Option<f32> {
+    let scan = |node_driven: bool| -> Option<f32> {
         let mut max_dur = 0.0_f32;
         let mut found = false;
         for line in log.lines() {
             let t = line.trim();
-            // 节点动画行带"条轨道"；材质动画行带"关键帧 /"。
-            // 有节点动画时优先用它，避免把颜色轨道的短时长误当周期。
-            let hit = if only_trs {
-                t.contains("条轨道")
+            // 节点动画行带「条轨道」，权重动画行带「条权重轨」（两者都是资产自身的
+            // 周期，取最大值）；材质 / UV / 灯 / 相机的 pointer 行带「关键帧 /」。
+            // 有节点或权重动画时优先用它们，避免把颜色轨道的短时长误当周期。
+            let hit = if node_driven {
+                t.contains("条轨道") || t.contains("条权重轨")
             } else {
                 t.contains("关键帧 /")
             };
@@ -132,6 +133,56 @@ pub(crate) fn parse_anim_duration(log: &str) -> Option<f32> {
         found.then_some(max_dur)
     };
     scan(true).or_else(|| scan(false))
+}
+
+/// 解析 `--dump-asset` 的「权重片段」段：`(片段名, 时长)`，保持报告里的顺序。
+///
+/// 段头是 `形变（morph）计数:`，片段行形如
+/// `"Individuals"  9.33s  1 条权重轨 / 281 关键帧（覆盖 8 个目标）`。
+/// 只认段内以引号开头的行，遇到段尾（空行或非引号行）即停 —— 报告后面还有
+/// 扩展段与审计段，不能把别的表里的引号行当成片段。
+pub(crate) fn parse_morph_clips(log: &str) -> Vec<(String, Option<f32>)> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in log.lines() {
+        let t = line.trim();
+        if !inside {
+            if t.starts_with("形变（morph）计数") {
+                inside = true;
+            }
+            continue;
+        }
+        let Some(rest) = t.strip_prefix('"') else {
+            // 「权重片段:」表头、明细行、段尾空行都不带引号：段头还没出现片段时继续，
+            // 已经收集过片段说明段结束。
+            if out.is_empty() {
+                continue;
+            }
+            break;
+        };
+        let Some(end) = rest.find('"') else {
+            break;
+        };
+        let tail = &rest[end + 1..];
+        let duration = tail
+            .split_whitespace()
+            .find_map(|tok| tok.strip_suffix('s').and_then(|n| n.parse::<f32>().ok()));
+        out.push((rest[..end].to_string(), duration));
+    }
+    out
+}
+
+/// 片段名 → 文件名安全串（非字母数字一律换成 `_`，连续的下划线压成一个）。
+pub(crate) fn slug(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_string()
 }
 
 pub(crate) fn parse_aabb(log: &str) -> Option<[f32; 6]> {
