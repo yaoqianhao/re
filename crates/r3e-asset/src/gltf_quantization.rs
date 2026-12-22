@@ -165,64 +165,158 @@ fn clamp_u16(v: f32) -> u16 {
 
 /// 把 accessor 读成 `[f32; 4]`（缺的分量填 0）。读不出时返回空表。
 ///
+/// `sparse`（规范 §3.6.2.3）在这里叠加：accessor 不写 `bufferView` 时基础值是 0
+/// （`SuzanneMorphSparse` 的 target accessor 就是这种），写出时按 dense 读完后
+/// 再把稀疏覆盖值盖上去。以前这里对「没有 `bufferView`」直接返回空表，等于把
+/// sparse-only 的数据整段丢掉；`gltf` crate 的 reader 虽然会展开 sparse，但
+/// 量化 / float64 / splat 这些路径**根本不走 reader**，所以必须在自写解码里补。
+///
 /// B8：`gltf_splat` 复用这份解码读 `KHR_gaussian_splatting:` 前缀的属性 ——
 /// 那些语义在 `gltf` crate 里没有枚举值（`Semantic::checked` 判成 `Invalid`），
 /// 而且分量类型可以是 snorm8/16、unorm8/16，reader 按 f32 宽度迭代会崩。所以
 /// 只把可见性放宽到 crate 内，签名与行为一个字都没改。
 pub(crate) fn read_components(accessor: &gltf::Accessor<'_>, buffers: &[Vec<u8>]) -> Vec<[f32; 4]> {
-    let Some(view) = accessor.view() else {
-        return Vec::new();
-    };
-    let Some(buf) = buffers.get(view.buffer().index()) else {
-        return Vec::new();
-    };
     let dtype = accessor.data_type();
-    let comp_bytes = match dtype {
+    let comp_bytes = component_bytes(dtype);
+    let dims = component_count(accessor.dimensions());
+    let normalized = accessor.normalized();
+    let sparse = accessor.sparse();
+    let mut out = match accessor.view() {
+        Some(view) => {
+            let Some(buf) = buffers.get(view.buffer().index()) else {
+                return Vec::new();
+            };
+            let stride = view.stride().unwrap_or(comp_bytes * dims);
+            let base = view.offset() + accessor.offset();
+            let mut out = Vec::with_capacity(accessor.count());
+            for i in 0..accessor.count() {
+                let off = base + i * stride;
+                if off + comp_bytes * dims > buf.len() {
+                    break;
+                }
+                out.push(read_element(buf, off, dtype, dims, normalized));
+            }
+            out
+        }
+        // 规范允许 accessor 不写 `bufferView`：那时基础值全是 0，**只有 `sparse`
+        // 能带数据**（`SuzanneMorphSparse` 的两个 target accessor 就是这样）。
+        // 以前这里直接返回空表，等于把「稀疏覆盖的数据」整段丢掉。
+        None => {
+            if sparse.is_none() {
+                return Vec::new();
+            }
+            vec![[0.0f32; 4]; accessor.count()]
+        }
+    };
+    if let Some(sparse) = sparse {
+        overlay_sparse(
+            &mut out, &sparse, dtype, dims, comp_bytes, normalized, buffers,
+        );
+    }
+    out
+}
+
+fn component_bytes(dtype: DataType) -> usize {
+    match dtype {
         DataType::I8 | DataType::U8 => 1,
         DataType::I16 | DataType::U16 => 2,
         DataType::F32 | DataType::U32 => 4,
-    };
-    let dims = match accessor.dimensions() {
+    }
+}
+
+fn component_count(dims: Dimensions) -> usize {
+    match dims {
         Dimensions::Scalar => 1,
         Dimensions::Vec2 => 2,
         Dimensions::Vec3 => 3,
         Dimensions::Vec4 | Dimensions::Mat2 => 4,
         Dimensions::Mat3 => 9,
         Dimensions::Mat4 => 16,
+    }
+}
+
+/// 读一个元素（超过 4 个分量的矩阵只取前 4 个 —— 调用方本就只用得到 VEC3/VEC4）。
+fn read_element(
+    buf: &[u8],
+    off: usize,
+    dtype: DataType,
+    dims: usize,
+    normalized: bool,
+) -> [f32; 4] {
+    let comp_bytes = component_bytes(dtype);
+    let mut v = [0.0f32; 4];
+    for (c, slot) in v.iter_mut().enumerate().take(dims.min(4)) {
+        let p = off + c * comp_bytes;
+        let raw = match dtype {
+            DataType::I8 => i8::from_le_bytes([buf[p]]) as f64,
+            DataType::U8 => buf[p] as f64,
+            DataType::I16 => i16::from_le_bytes([buf[p], buf[p + 1]]) as f64,
+            DataType::U16 => u16::from_le_bytes([buf[p], buf[p + 1]]) as f64,
+            DataType::F32 => {
+                f32::from_le_bytes([buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]) as f64
+            }
+            DataType::U32 => {
+                u32::from_le_bytes([buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]) as f64
+            }
+        };
+        *slot = if normalized {
+            denormalize(raw, dtype) as f32
+        } else {
+            raw as f32
+        };
+    }
+    v
+}
+
+/// 把 `sparse` 的覆盖值叠到已解出的基础数组上（`SparseSetAccessor`，规范 §3.6.2.3）。
+///
+/// 组件类型与维数沿用 accessor 自身的（sparse 的 `values` 与基础数据同型）；
+/// 索引越界或字节不够时**跳过该条目**而不是 panic —— 坏资产不该让整个导入崩掉。
+fn overlay_sparse(
+    out: &mut [[f32; 4]],
+    sparse: &gltf::accessor::sparse::Sparse<'_>,
+    dtype: DataType,
+    dims: usize,
+    comp_bytes: usize,
+    normalized: bool,
+    buffers: &[Vec<u8>],
+) {
+    let indices = sparse.indices();
+    let index_view = indices.view();
+    let Some(index_buf) = buffers.get(index_view.buffer().index()) else {
+        return;
     };
-    let stride = view.stride().unwrap_or(comp_bytes * dims);
-    let base = view.offset() + accessor.offset();
-    let normalized = accessor.normalized();
-    let mut out = Vec::with_capacity(accessor.count());
-    for i in 0..accessor.count() {
-        let off = base + i * stride;
-        if off + comp_bytes * dims > buf.len() {
+    let index_type = indices.index_type();
+    let index_stride = index_view.stride().unwrap_or(index_type.size());
+    let index_base = index_view.offset() + indices.offset();
+    let values = sparse.values();
+    let value_view = values.view();
+    let Some(value_buf) = buffers.get(value_view.buffer().index()) else {
+        return;
+    };
+    let value_stride = value_view.stride().unwrap_or(comp_bytes * dims);
+    let value_base = value_view.offset() + values.offset();
+    for k in 0..sparse.count() {
+        let p = index_base + k * index_stride;
+        let index = match index_type {
+            gltf::accessor::sparse::IndexType::U8 => index_buf.get(p).map(|v| *v as usize),
+            gltf::accessor::sparse::IndexType::U16 => index_buf
+                .get(p..p + 2)
+                .map(|v| u16::from_le_bytes([v[0], v[1]]) as usize),
+            gltf::accessor::sparse::IndexType::U32 => index_buf
+                .get(p..p + 4)
+                .map(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]) as usize),
+        };
+        let Some(index) = index else { break };
+        let off = value_base + k * value_stride;
+        if off + comp_bytes * dims > value_buf.len() {
             break;
         }
-        let mut v = [0.0f32; 4];
-        for (c, slot) in v.iter_mut().enumerate().take(dims.min(4)) {
-            let p = off + c * comp_bytes;
-            let raw = match dtype {
-                DataType::I8 => i8::from_le_bytes([buf[p]]) as f64,
-                DataType::U8 => buf[p] as f64,
-                DataType::I16 => i16::from_le_bytes([buf[p], buf[p + 1]]) as f64,
-                DataType::U16 => u16::from_le_bytes([buf[p], buf[p + 1]]) as f64,
-                DataType::F32 => {
-                    f32::from_le_bytes([buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]) as f64
-                }
-                DataType::U32 => {
-                    u32::from_le_bytes([buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]) as f64
-                }
-            };
-            *slot = if normalized {
-                denormalize(raw, dtype) as f32
-            } else {
-                raw as f32
-            };
-        }
-        out.push(v);
+        let Some(slot) = out.get_mut(index) else {
+            continue;
+        };
+        *slot = read_element(value_buf, off, dtype, dims, normalized);
     }
-    out
 }
 
 fn denormalize(raw: f64, dtype: DataType) -> f64 {

@@ -21,9 +21,10 @@
   禁止从实现反推，否则夹具与实现会一起错。
 
 本批 P1 夹具（C-3 / C-3q / C-4 / C-5）之外，P2 追加 C-6 / C-6b
-（`KHR_animation_pointer` → weights）。C-1 / C-2（cubic / step）仍在
+（`KHR_animation_pointer` → weights）与第二批的 C-12 / C-13 / C-7
+（`sparse`-only 形变增量 / 逐通道类型 / morph × skin）。C-1 / C-2（cubic / step）仍在
 `crates/r3e-asset/tests/gltf_morph_anim_import.rs` 里按 glb 现场拼，不在本目录；
-C-7 之后（skin / 实例化 / 容量）属 P3+，解锁时再往这里加。
+实例化（C-8）与容量（C-10 / C-11）属 P3+，解锁时再往这里加。
 
 **C-6 的 pointer 通道不写 `node`**：`gltf-json` 的 `Target.node` 是必填字段，
 带上 `node` 时严格校验报的是 `path: Invalid value`（不在 `gltf_strict_repair`
@@ -86,7 +87,8 @@ class Builder:
             view = self.buf.add(b"".join(struct.pack("<f", c) for c in flat))
             ctype = 5126
         elif component == "u16":
-            view = self.buf.add(b"".join(struct.pack("<H", int(v)) for v in values))
+            flat = [c for v in values for c in (v if isinstance(v, (tuple, list)) else (v,))]
+            view = self.buf.add(b"".join(struct.pack("<H", int(c)) for c in flat))
             ctype = 5123
         elif component == "s16":
             flat = [c for v in values for c in v]
@@ -106,6 +108,37 @@ class Builder:
         self.accessors.append(acc)
         return len(self.accessors) - 1
 
+    def add_sparse(self, component: str, kind: str, count: int, entries: list, *,
+                   normalized=False) -> int:
+        """`sparse`-only 的 accessor：**不写 `bufferView`**，基础值全 0。
+
+        `entries` 是 `[(顶点下标, 元组值), ...]`，下标必须严格递增且在 `[0, count)` 内
+        （规范要求，`gltf` crate 的严格校验会查）。索引固定写 `UNSIGNED_INT`（5125）。
+        """
+        iview = self.buf.add(b"".join(struct.pack("<I", int(i)) for i, _ in entries))
+        if component == "f32":
+            vview = self.buf.add(b"".join(struct.pack("<f", c) for _, v in entries for c in v))
+            ctype = 5126
+        elif component == "s16":
+            vview = self.buf.add(b"".join(struct.pack("<h", int(c)) for _, v in entries for c in v))
+            ctype = 5122
+        else:  # pragma: no cover - 脚本内部只有这两种
+            raise ValueError(component)
+        acc = {
+            "componentType": ctype,
+            "count": count,
+            "type": kind,
+            "sparse": {
+                "count": len(entries),
+                "indices": {"bufferView": iview, "byteOffset": 0, "componentType": 5125},
+                "values": {"bufferView": vview, "byteOffset": 0},
+            },
+        }
+        if normalized:
+            acc["normalized"] = True
+        self.accessors.append(acc)
+        return len(self.accessors) - 1
+
     def doc(self, *, nodes: list[dict], meshes: list[dict], **extra) -> dict:
         out = {
             "asset": {"version": "2.0", "generator": GENERATOR},
@@ -122,7 +155,7 @@ class Builder:
 
 
 def _dims(kind: str) -> int:
-    return {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[kind]
+    return {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}[kind]
 
 
 def add_quad_base(b: Builder) -> dict[str, int]:
@@ -303,6 +336,115 @@ def pointer_weights(*, dup: bool = False) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# C-12：sparse-only 的形变增量 + 逐通道类型（P2 第二批）
+# ---------------------------------------------------------------------------
+
+def sparse_quant_1() -> dict:
+    """C-12：target 的 POSITION / NORMAL 是 **sparse-only + SHORT normalized**。
+
+    判别力：target POSITION 是 SHORT → 走自写的量化解码（`gltf_quantization`），
+    而那条路径以前对「没有 `bufferView` 的 accessor」直接返回空表，形状整片是 0；
+    `gltf` crate 的 reader 能展开 sparse，但它在这条路上根本不会被调用。
+
+    覆盖顶点刻意错开：POSITION 覆盖 1 / 3，NORMAL 只覆盖 2 —— 「两个通道各自
+    稀疏」也是判据的一部分（不能拿一个通道的下标去覆盖另一个）。
+    """
+    b = Builder()
+    base = add_quad_base(b)
+    pos = b.add_sparse(
+        "s16", "VEC3", 4,
+        [(1, (16384, 0, 0)), (3, (-16384, 0, 0))],
+        normalized=True,
+    )
+    nrm = b.add_sparse("s16", "VEC3", 4, [(2, (0, 16384, 0))], normalized=True)
+    attributes = {k: base[k] for k in ("POSITION", "NORMAL", "TANGENT", "TEXCOORD_0")}
+    return b.doc(
+        nodes=[{"name": "S", "mesh": 0}],
+        meshes=[quad_mesh("S", attributes, base["indices"], [{"POSITION": pos, "NORMAL": nrm}])],
+        extensionsUsed=["KHR_mesh_quantization"],
+        extensionsRequired=["KHR_mesh_quantization"],
+    )
+
+
+def mixed_types_1() -> dict:
+    """C-13：**基形 f32**，target 的 NORMAL / TANGENT 是量化类型。
+
+    `read_morph_targets` 以前只看 target 的 POSITION 决定走不走自写解码；这里
+    target 的 POSITION 是 f32、NORMAL（target0）/ TANGENT（target1）是 SHORT normalized
+    → 落回 `gltf` crate 的 reader → 它对 VEC3 SHORT 按 12 字节元素迭代，直接断言失败。
+    """
+    b = Builder()
+    base = add_quad_base(b)
+    t0_pos = b.add("f32", "VEC3", [(0.0, 0.5, 0.0)] * 4)
+    t0_nrm = b.add("s16", "VEC3", [(0, 16384, 0)] * 4, normalized=True)
+    t1_pos = b.add("f32", "VEC3", [(0.0, 0.0, 0.25)] * 4)
+    t1_tan = b.add("s16", "VEC3", [(16384, 0, 0)] * 4, normalized=True)
+    attributes = {k: base[k] for k in ("POSITION", "NORMAL", "TANGENT", "TEXCOORD_0")}
+    return b.doc(
+        nodes=[{"name": "X", "mesh": 0}],
+        meshes=[
+            quad_mesh(
+                "X",
+                attributes,
+                base["indices"],
+                [{"POSITION": t0_pos, "NORMAL": t0_nrm}, {"POSITION": t1_pos, "TANGENT": t1_tan}],
+            )
+        ],
+        extensionsUsed=["KHR_mesh_quantization"],
+        extensionsRequired=["KHR_mesh_quantization"],
+    )
+
+
+def skin_morph() -> dict:
+    """C-7：1 个四边形 + 2 骨骼 + 1 个形变形状（morph × skin 的导入面）。
+
+    几何刻意取「静止盒 y ∈ [0,1]、target 把顶点 0 沿 +Y 抬 1.0、节点默认权重 1.0」，
+    于是形变后的取景盒解析解就是 `(0,0,0)-(1,2,0)`（静止盒是 `(0,0,0)-(1,1,0)`）——
+    AABB 判据不靠「从实现反推」，而是这个手算值。
+
+    骨骼：Root 在原点、Bone 在 x=1；逆绑定矩阵因此是 `I` 与 `translate(-1,0,0)`。
+    顶点权重：v0/v2 跟 Root，v1/v3 跟 Bone（每顶点单骨骼，权重 1，避开 LBS 混权）。
+    """
+    b = Builder()
+    positions = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+    normals = [(0.0, 0.0, 1.0)] * 4
+    tangents = [(1.0, 0.0, 0.0, 1.0)] * 4
+    uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    pos = b.add("f32", "VEC3", positions, minmax=True)
+    nrm = b.add("f32", "VEC3", normals)
+    tan = b.add("f32", "VEC4", tangents)
+    uv = b.add("f32", "VEC2", uvs)
+    idx = b.add("u16", "SCALAR", QUAD_INDICES)
+    joints = b.add("u16", "VEC4", [(0, 0, 0, 0), (1, 0, 0, 0), (0, 0, 0, 0), (1, 0, 0, 0)])
+    weights = b.add("f32", "VEC4", [(1.0, 0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0),
+                                    (1.0, 0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0)])
+    # 逆绑定：Root = I；Bone = translate(-1,0,0)（列主序摊平）。
+    ibm = b.add("f32", "MAT4", [
+        (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+        (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 1.0),
+    ])
+    # 形状：顶点 0 沿 +Y 抬 1.0。
+    t_pos = b.add("f32", "VEC3", [(0.0, 1.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)])
+    mesh = quad_mesh(
+        "Skinned",
+        {"POSITION": pos, "NORMAL": nrm, "TANGENT": tan, "TEXCOORD_0": uv,
+         "JOINTS_0": joints, "WEIGHTS_0": weights},
+        idx,
+        [{"POSITION": t_pos}],
+    )
+    return b.doc(
+        nodes=[
+            # 0 = 挂网格 + 蒙皮的节点（默认权重 1.0，取景盒必须按形变后算）
+            {"name": "Skinned", "mesh": 0, "skin": 0, "weights": [1.0]},
+            {"name": "Root", "children": [2]},
+            {"name": "Bone", "translation": [1.0, 0.0, 0.0]},
+        ],
+        meshes=[mesh],
+        skins=[{"name": "Arm", "joints": [1, 2], "inverseBindMatrices": ibm}],
+    )
+
+
+# ---------------------------------------------------------------------------
 # 期望值表（Rust 侧另写一份同样的数字）
 # ---------------------------------------------------------------------------
 
@@ -357,6 +499,35 @@ EXPECTED = {
         # pointer 胜：t=1 时 node0 是 [1,0]，不是 weights 通道的 [0,0]。
         "sample_end_node0": [1.0, 0.0],
     },
+    "sparse_quant_1.gltf": {
+        "targets": 1,
+        "vertices": 4,
+        # SHORT normalized：16384 / 32767 ≈ 0.500015。
+        "half": 16384 / 32767.0,
+        # POSITION 稀疏覆盖 1 / 3，NORMAL 只覆盖 2。
+        "pos_x": [0.0, 16384 / 32767.0, 0.0, -16384 / 32767.0],
+        "normal_y_at": 2,
+    },
+    "mixed_types_1.gltf": {
+        "targets": 2,
+        "half": 16384 / 32767.0,
+        # target0：POSITION f32 抬 0.5，NORMAL 量化（+Y）。
+        "t0_position_y": 0.5,
+        "t0_normal_y": 16384 / 32767.0,
+        # target1：POSITION f32，TANGENT 量化（+X）。
+        "t1_position_z": 0.25,
+        "t1_tangent_x": 16384 / 32767.0,
+    },
+    "skin_morph.gltf": {
+        "targets": 1,
+        "vertices": 4,
+        "joints": 2,
+        # 节点默认权重 1.0：形变后顶点 0 抬到 y=1，取景盒 y 上限因此是 2。
+        "weights": [1.0],
+        "static_max": [1.0, 1.0, 0.0],
+        "frame_min": [0.0, 0.0, 0.0],
+        "frame_max": [1.0, 2.0, 0.0],
+    },
 }
 
 
@@ -368,6 +539,10 @@ def fixtures() -> dict[str, dict]:
         "mismatch_len.gltf": mismatch_len(),
         "pointer_weights.gltf": pointer_weights(),
         "pointer_weights_dup.gltf": pointer_weights(dup=True),
+        # P2 第二批：sparse-only 解码 / 逐通道类型 / morph × skin
+        "sparse_quant_1.gltf": sparse_quant_1(),
+        "mixed_types_1.gltf": mixed_types_1(),
+        "skin_morph.gltf": skin_morph(),
     }
 
 

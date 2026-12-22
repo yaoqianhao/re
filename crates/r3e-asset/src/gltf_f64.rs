@@ -28,7 +28,8 @@ use super::gltf_ext_json::{array, f64_or};
 /// float64 accessor 的原始布局。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Float64Accessor {
-    pub view: usize,
+    /// 基础数据的 bufferView；`None` = accessor 没写 `bufferView`（基础值全 0）。
+    pub view: Option<usize>,
     /// bufferView 所属 buffer 下标。
     pub buffer: usize,
     /// bufferView 的 byteOffset（解析时就摊平，读取端不用再拿文档）。
@@ -39,8 +40,47 @@ pub struct Float64Accessor {
     pub dims: usize,
     /// bufferView 里显式声明的步长（缺省 = 8 × dims）。
     pub stride: Option<usize>,
-    /// 是否带 sparse（本实现不读，只记录）。
-    pub sparse: bool,
+    /// 稀疏覆盖块（`sparse`，规范 §3.6.2.3）；`None` = 没有。
+    pub sparse: Option<Float64Sparse>,
+}
+
+/// float64 accessor 的 `sparse` 块（三组下标都已经摊平成绝对字节偏移）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Float64Sparse {
+    pub count: usize,
+    /// 索引所在 buffer 与首元素偏移、步长（步长按 componentType 推）。
+    pub index_buffer: usize,
+    pub index_offset: usize,
+    pub index_stride: usize,
+    /// 索引的字节宽度（1 / 2 / 4），由 `componentType` 决定。
+    pub index_width: usize,
+    /// 覆盖值所在 buffer 与首元素偏移、步长（缺省 8 × dims）。
+    pub value_buffer: usize,
+    pub value_offset: usize,
+    pub value_stride: usize,
+}
+
+/// 一个 bufferView 的（buffer, byteOffset, byteStride）。
+fn view_layout(views: &[Value], index: usize) -> (usize, usize, Option<usize>) {
+    let Some(v) = views.get(index) else {
+        return (0, 0, None);
+    };
+    (
+        v.get("buffer").and_then(|b| b.as_u64()).unwrap_or(0) as usize,
+        f64_or(v, "byteOffset", 0.0) as usize,
+        v.get("byteStride")
+            .and_then(|s| s.as_u64())
+            .map(|s| s as usize),
+    )
+}
+
+/// `sparse` 的索引类型字节数（只允许 5121 / 5123 / 5125）。
+fn index_bytes(component: u64) -> usize {
+    match component {
+        5121 => 1,
+        5123 => 2,
+        _ => 4,
+    }
 }
 
 /// 一张资产里全部 float64 accessor，带**窄化结果缓存**。
@@ -90,6 +130,7 @@ fn type_dims(t: &str) -> Option<usize> {
 impl Float64Accessors {
     /// 扫描文档里的 `componentType: 5130` accessor。
     pub fn parse(doc: &Value) -> Self {
+        let views = array(doc, "bufferViews");
         let mut map = BTreeMap::new();
         for (i, a) in array(doc, "accessors").iter().enumerate() {
             if a.get("componentType").and_then(|v| v.as_u64()) != Some(5130) {
@@ -98,39 +139,33 @@ impl Float64Accessors {
             let Some(dims) = a.get("type").and_then(|v| v.as_str()).and_then(type_dims) else {
                 continue;
             };
-            let Some(view) = a
+            let view = a
                 .get("bufferView")
                 .and_then(|v| v.as_u64())
-                .map(|v| v as usize)
-            else {
-                // 没有 bufferView 的 accessor 全 0；f64 下也一样，交给读取端补 0。
+                .map(|v| v as usize);
+            // 规范允许「没有 bufferView + 带 sparse」：基础值全 0，数据全在 sparse 里。
+            let sparse = parse_sparse(a, views, dims);
+            if view.is_none() && sparse.is_none() {
+                // 既没有基础数据也没有 sparse：非法 accessor，交给读取端当空数据。
                 continue;
+            }
+            let (buffer, view_offset, stride) = match view {
+                Some(v) => view_layout(views, v),
+                None => (0, 0, None),
             };
             map.insert(
                 i,
                 Float64Accessor {
                     view,
-                    buffer: 0,
-                    view_offset: 0,
+                    buffer,
+                    view_offset,
                     byte_offset: a.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
                     count: a.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
                     dims,
-                    stride: None,
-                    sparse: a.get("sparse").is_some(),
+                    stride,
+                    sparse,
                 },
             );
-        }
-        // 步长在 bufferView 上；二次遍历补上。
-        let views = array(doc, "bufferViews");
-        for spec in map.values_mut() {
-            if let Some(v) = views.get(spec.view) {
-                spec.stride = v
-                    .get("byteStride")
-                    .and_then(|s| s.as_u64())
-                    .map(|s| s as usize);
-                spec.buffer = v.get("buffer").and_then(|b| b.as_u64()).unwrap_or(0) as usize;
-                spec.view_offset = f64_or(v, "byteOffset", 0.0) as usize;
-            }
         }
         Self {
             map,
@@ -166,41 +201,32 @@ impl Float64Accessors {
         let Some(spec) = self.map.get(&index).cloned() else {
             return Vec::new();
         };
-        if spec.sparse {
-            log::warn!("glTF: float64 accessor {index} 带 sparse，本实现未读，按空处理");
-            return Vec::new();
-        }
-        let Some(bytes) = buffers.get(spec.buffer) else {
-            return Vec::new();
-        };
-        let stride = spec.stride.unwrap_or(spec.dims * 8);
-        let base = spec.view_offset + spec.byte_offset;
-        let mut out = Vec::with_capacity(spec.count);
-        let mut max_abs = self.stats.borrow().max_abs;
-        for i in 0..spec.count {
-            let off = base + i * stride;
-            if off + spec.dims * 8 > bytes.len() {
-                break;
+        let mut out: Vec<[f64; 4]> = Vec::with_capacity(spec.count);
+        if spec.view.is_some() {
+            let Some(bytes) = buffers.get(spec.buffer) else {
+                return Vec::new();
+            };
+            let stride = spec.stride.unwrap_or(spec.dims * 8);
+            let base = spec.view_offset + spec.byte_offset;
+            let mut max_abs = self.stats.borrow().max_abs;
+            for i in 0..spec.count {
+                let off = base + i * stride;
+                if off + spec.dims * 8 > bytes.len() {
+                    break;
+                }
+                let (v, abs) = read_element(bytes, off, spec.dims);
+                max_abs = max_abs.max(abs);
+                out.push(v);
             }
-            let mut v = [0.0f64; 4];
-            for (c, slot) in v.iter_mut().enumerate().take(spec.dims.min(4)) {
-                let p = off + c * 8;
-                let raw = f64::from_le_bytes([
-                    bytes[p],
-                    bytes[p + 1],
-                    bytes[p + 2],
-                    bytes[p + 3],
-                    bytes[p + 4],
-                    bytes[p + 5],
-                    bytes[p + 6],
-                    bytes[p + 7],
-                ]);
-                *slot = raw;
-                max_abs = max_abs.max(raw.abs());
-            }
-            out.push(v);
+            self.stats.borrow_mut().max_abs = max_abs;
         }
-        self.stats.borrow_mut().max_abs = max_abs;
+        if let Some(sparse) = &spec.sparse {
+            // `sparse` 的下标作用在**完整长度**上，基础数据短了要先补齐（缺的按 0）。
+            out.resize(spec.count, [0.0f64; 4]);
+            let mut max_abs = self.stats.borrow().max_abs;
+            overlay_sparse(&mut out, sparse, spec.dims, buffers, &mut max_abs);
+            self.stats.borrow_mut().max_abs = max_abs;
+        }
         out
     }
 
@@ -234,6 +260,101 @@ impl Float64Accessors {
     pub fn read_scalars(&self, index: usize, buffers: &[Vec<u8>]) -> Vec<f32> {
         self.read_f32(index, buffers).iter().map(|v| v[0]).collect()
     }
+}
+
+/// 读一个 f64 元素，同时返回本次读到的最大绝对值（供窄化统计）。
+fn read_element(bytes: &[u8], off: usize, dims: usize) -> ([f64; 4], f64) {
+    let mut v = [0.0f64; 4];
+    let mut max_abs = 0.0f64;
+    for (c, slot) in v.iter_mut().enumerate().take(dims.min(4)) {
+        let p = off + c * 8;
+        let raw = f64::from_le_bytes([
+            bytes[p],
+            bytes[p + 1],
+            bytes[p + 2],
+            bytes[p + 3],
+            bytes[p + 4],
+            bytes[p + 5],
+            bytes[p + 6],
+            bytes[p + 7],
+        ]);
+        *slot = raw;
+        max_abs = max_abs.max(raw.abs());
+    }
+    (v, max_abs)
+}
+
+/// 把 `sparse` 的覆盖值叠到基础数组上（索引或字节不够时跳过该条目，不 panic）。
+fn overlay_sparse(
+    out: &mut [[f64; 4]],
+    sparse: &Float64Sparse,
+    dims: usize,
+    buffers: &[Vec<u8>],
+    max_abs: &mut f64,
+) {
+    let Some(index_buf) = buffers.get(sparse.index_buffer) else {
+        return;
+    };
+    let Some(value_buf) = buffers.get(sparse.value_buffer) else {
+        return;
+    };
+    for k in 0..sparse.count {
+        let p = sparse.index_offset + k * sparse.index_stride;
+        let index = match sparse.index_width {
+            1 => index_buf.get(p).map(|v| *v as usize),
+            2 => index_buf
+                .get(p..p + 2)
+                .map(|v| u16::from_le_bytes([v[0], v[1]]) as usize),
+            _ => index_buf
+                .get(p..p + 4)
+                .map(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]) as usize),
+        };
+        let Some(index) = index else { break };
+        let off = sparse.value_offset + k * sparse.value_stride;
+        if off + dims * 8 > value_buf.len() {
+            break;
+        }
+        let (v, abs) = read_element(value_buf, off, dims);
+        *max_abs = max_abs.max(abs);
+        if let Some(slot) = out.get_mut(index) {
+            *slot = v;
+        }
+    }
+}
+
+/// 解析 accessor 的 `sparse` 块（三组下标摊平成绝对字节偏移）。
+fn parse_sparse(a: &Value, views: &[Value], dims: usize) -> Option<Float64Sparse> {
+    let s = a.get("sparse")?;
+    let indices = s.get("indices")?;
+    let values = s.get("values")?;
+    let index_view = indices.get("bufferView")?.as_u64()? as usize;
+    let value_view = values.get("bufferView")?.as_u64()? as usize;
+    let (index_buffer, index_view_offset, index_view_stride) = view_layout(views, index_view);
+    let (value_buffer, value_view_offset, value_view_stride) = view_layout(views, value_view);
+    let index_width = index_bytes(
+        indices
+            .get("componentType")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(5125),
+    );
+    Some(Float64Sparse {
+        count: s.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+        index_buffer,
+        index_offset: index_view_offset
+            + indices
+                .get("byteOffset")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize,
+        index_stride: index_view_stride.unwrap_or(index_width),
+        index_width,
+        value_buffer,
+        value_offset: value_view_offset
+            + values
+                .get("byteOffset")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize,
+        value_stride: value_view_stride.unwrap_or(dims * 8),
+    })
 }
 
 #[cfg(test)]
@@ -307,5 +428,51 @@ mod tests {
         let f = Float64Accessors::parse(&doc);
         let buffers = vec![bytes_of(&[[1.0, 2.0, 3.0]])];
         assert_eq!(f.read(0, &buffers).len(), 1);
+    }
+
+    /// `sparse`-only 的 f64 accessor：没有 `bufferView`，数据全在 sparse 里。
+    ///
+    /// 旧实现把这种 accessor 直接跳过（`parse` 里 `continue`），并且在 `read` 里
+    /// 对带 sparse 的 accessor 打一条 warn 后按空返回 —— 判据必须能看见「非空且
+    /// 逐值正确」，否则「没报错」与「修对了」分不开。
+    #[test]
+    fn sparse_only_f64_accessor_is_overlaid() {
+        let doc = serde_json::json!({
+            "accessors": [
+                {
+                    "componentType": 5130, "type": "VEC3", "count": 4,
+                    "sparse": {
+                        "count": 2,
+                        "indices": { "bufferView": 0, "byteOffset": 0, "componentType": 5123 },
+                        "values": { "bufferView": 1, "byteOffset": 0 }
+                    }
+                }
+            ],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 4 },
+                { "buffer": 0, "byteOffset": 8, "byteLength": 48 }
+            ]
+        });
+        let f = Float64Accessors::parse(&doc);
+        assert!(f.contains(0), "sparse-only 的 f64 accessor 必须被认出来");
+        let mut bytes = Vec::new();
+        // 两个 u16 下标：1 与 3（bufferView 0，4 字节）。
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&3u16.to_le_bytes());
+        while bytes.len() < 8 {
+            bytes.push(0);
+        }
+        // 两个 VEC3 覆盖值（bufferView 1 从第 8 字节起）。
+        for v in [[1.5f64, 2.5, 3.5], [-4.0, 5.0, -6.0]] {
+            for c in v {
+                bytes.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let out = f.read(0, &[bytes]);
+        assert_eq!(out.len(), 4, "长度必须是 accessor.count（基础值补 0）");
+        assert_eq!(out[0], [0.0, 0.0, 0.0, 0.0], "未被覆盖的顶点保持 0");
+        assert_eq!(out[1], [1.5, 2.5, 3.5, 0.0]);
+        assert_eq!(out[2], [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(out[3], [-4.0, 5.0, -6.0, 0.0]);
     }
 }
