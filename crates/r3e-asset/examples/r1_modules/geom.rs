@@ -188,25 +188,39 @@ pub(crate) fn slug(name: &str) -> String {
 pub(crate) fn parse_aabb(log: &str) -> Option<[f32; 6]> {
     // 实例化资产（`EXT_mesh_gpu_instancing`）优先取「实例 AABB」：网格自身 AABB 不含
     // 实例 TRS，125 个实例铺开 0..10 时按方块取景只会拍到一个方块（SimpleInstancing）。
-    let instanced = parse_aabb_prefixed(
+    let base = parse_aabb_prefixed(
         log,
         &[("实例 AABB min: (", true), ("实例 AABB max: (", false)],
-    );
-    if let Some(a) = instanced {
-        return Some(a);
-    }
-    // 蒙皮资产优先取 dump 报告里的「蒙皮 AABB」（含 IBM 与节点静止世界变换）：
-    // 网格局部 AABB 不含关节变换，RecursiveSkeletons 这类 IBM 内嵌绑定姿态的模型
-    // 局部只有 [-5..5] 而蒙皮后是 [-30..30]×[0..125.1]，用局部 AABB 定位相机会把
-    // 画面放大到触边裁切。旧格式日志没有这一段时回退逐网格 AABB（静态资产逐字节不变）。
-    let skin = parse_aabb_prefixed(
+    )
+    .or_else(|| {
+        // 蒙皮资产优先取 dump 报告里的「蒙皮 AABB」（含 IBM 与节点静止世界变换）：
+        // 网格局部 AABB 不含关节变换，RecursiveSkeletons 这类 IBM 内嵌绑定姿态的模型
+        // 局部只有 [-5..5] 而蒙皮后是 [-30..30]×[0..125.1]，用局部 AABB 定位相机会把
+        // 画面放大到触边裁切。旧格式日志没有这一段时回退逐网格 AABB（静态资产逐字节不变）。
+        parse_aabb_prefixed(
+            log,
+            &[("蒙皮 AABB min: (", true), ("蒙皮 AABB max: (", false)],
+        )
+    })
+    .or_else(|| parse_aabb_prefixed(log, &[("AABB min: (", true), ("AABB max: (", false)]))?;
+    // 形变取景盒（方案 §4.2.7）：按默认权重形变后的范围，上面三种口径都不含它。
+    // 与 base **取并集**而不是整块替换 —— 蒙皮 AABB 含 IBM 位移、实例 AABB 含铺开
+    // 范围，只取形变盒会把这两侧的几何裁掉；反之形变盒又是静止盒之外的位移。
+    // 没有形状的资产不产出这一行，`base` 原样返回（像素逐字节不变）。
+    let Some(frame) = parse_aabb_prefixed(
         log,
-        &[("蒙皮 AABB min: (", true), ("蒙皮 AABB max: (", false)],
-    );
-    if let Some(a) = skin {
-        return Some(a);
-    }
-    parse_aabb_prefixed(log, &[("AABB min: (", true), ("AABB max: (", false)])
+        &[("形变取景盒 min: (", true), ("形变取景盒 max: (", false)],
+    ) else {
+        return Some(base);
+    };
+    Some([
+        base[0].min(frame[0]),
+        base[1].min(frame[1]),
+        base[2].min(frame[2]),
+        base[3].max(frame[3]),
+        base[4].max(frame[4]),
+        base[5].max(frame[5]),
+    ])
 }
 
 fn parse_aabb_prefixed(log: &str, prefixes: &[(&str, bool)]) -> Option<[f32; 6]> {

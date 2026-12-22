@@ -803,7 +803,6 @@ fn import_mesh<'a>(
     } else {
         Vec::new()
     };
-
     Ok(MeshAsset {
         name: mesh
             .name()
@@ -831,6 +830,7 @@ fn import_mesh<'a>(
         weights: weights_out,
         skin: if skinned { skin } else { None },
         morph: data.morph.clone(),
+        morph_frame_aabb: crate::gltf_morph::frame_aabb(&data, &morph_weights, stats),
         morph_weights,
         source_vertex_count: data.vertices.len(),
         source_face_count: data.indices.len() / 3,

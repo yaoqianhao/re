@@ -291,6 +291,7 @@ fn tri_mesh(name: &str, node_path: &str) -> r3e_asset::MeshAsset {
         skin: None,
         morph: r3e_core::MorphSet::new(Vec::new()),
         morph_weights: Vec::new(),
+        morph_frame_aabb: None,
         source_vertex_count: 3,
         source_face_count: 1,
         source_triangle_count: 1,
@@ -658,6 +659,7 @@ pub(crate) fn empty_mesh(node_path: &str) -> r3e_asset::MeshAsset {
         skin: None,
         morph: Default::default(),
         morph_weights: Default::default(),
+        morph_frame_aabb: None,
         source_vertex_count: 0,
         source_face_count: 0,
         source_triangle_count: 0,
@@ -667,8 +669,7 @@ pub(crate) fn empty_mesh(node_path: &str) -> r3e_asset::MeshAsset {
 /// D-3：`KHR_node_hoverability` / `KHR_node_selectability` 必须落到场景节点上。
 ///
 /// 夹具刻意让**父节点写 false、子节点自己写 true**：资产层沿 glTF 父链解析出的
-/// 有效值应当是 false，装配只负责搬运，不再重新解释扩展语义。可选中反向
-/// （父不写、子写 false），用来证明两个开关互不牵连。
+/// 有效值应当是 false，装配只负责搬运，不再重新解释扩展语义。可选中反向（父不写、子写 false），用来证明两个开关互不牵连。
 #[test]
 fn interaction_flags_land_on_spawned_mesh_nodes() {
     use r3e_asset::extensions::InteractionFlags;
@@ -743,8 +744,7 @@ fn interaction_flags_default_true_without_extension() {
 /// B8-D2：`KHR_interactivity` 的图实例只能在这一刻建立映射。
 ///
 /// 夹具刻意让**父节点没有网格、子节点有网格**：父的 glTF 下标在 `nodes` 表里必须是
-/// `None`（本实现不支持无网格节点的指针读写），子节点必须正好指向装配出来的那个
-/// 场景节点。随后真跑一帧 `tick_graphs`，证明图写的是这一个实例的节点。
+/// `None`（本实现不支持无网格节点的指针读写），子节点必须正好指向装配出来的那个场景节点。随后真跑一帧 `tick_graphs`，证明图写的是这一个实例的节点。
 #[test]
 fn asset_graph_maps_mesh_nodes_and_writes_them() {
     use r3e_core::interactivity::Graph;

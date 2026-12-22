@@ -100,3 +100,37 @@ fn morph_table_binding_unchanged() {
         "形变增量表仍是 binding(1)"
     );
 }
+
+/// C-7：`vs_main` 里「先 morph、后 skin」的顺序是规范要求的固定口径（M-09）。
+///
+/// 判据用**文本位置**而不是「读代码确认」：
+/// * 形变累加（`local_position += shape.position`）必须出现在蒙皮矩阵乘（
+///   `skinned * vec4<f32>(local_position, 1.0)`）之前；
+/// * 蒙皮的切线输入必须是**形变累积后**的 `local_tangent`（写成 `in.tangent.xyz`
+///   就等于把切线增量悄悄丢掉，只有 morph + skin 同时存在的资产才会暴露）；
+/// * 深度 pass 的注释契约也一起钉住（影子必须跟随形变，否则同一网格两套变换）。
+#[test]
+fn morph_runs_before_skin() {
+    let body = SHADER
+        .split("fn vs_main(")
+        .nth(1)
+        .expect("必须找得到 vs_main");
+    let morph = body
+        .find("local_position += shape.position")
+        .expect("vs_main 里必须有形变累加");
+    let skin = body
+        .find("skinned * vec4<f32>(local_position, 1.0)")
+        .expect("vs_main 里必须有蒙皮矩阵乘");
+    assert!(
+        morph < skin,
+        "形变必须在蒙皮之前（当前 morph@{morph} skin@{skin}）"
+    );
+    assert!(
+        body.contains("local_tangent = skin_adjugate * local_tangent;"),
+        "蒙皮必须吃形变累积后的切线（写成 in.tangent.xyz 会丢掉切线增量）"
+    );
+    assert!(
+        !body.contains("local_tangent = skin_adjugate * in.tangent.xyz;"),
+        "不得回退成蒙皮原始切线"
+    );
+}

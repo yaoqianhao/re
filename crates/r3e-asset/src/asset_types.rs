@@ -219,6 +219,15 @@ pub struct MeshAsset {
     /// 缺省为空 = 全 0 权重（既有行为逐字节不变）。长度可小于 `morph.len()`，
     /// 消费方按 `target_count` 截断、缺位补 0。
     pub morph_weights: Vec<f32>,
+    /// 形变取景盒（方案 §4.2.7）：按默认权重 `morph_weights` 做一次 CPU 形变后
+    /// 求出的 AABB；没有形状时 `None`。
+    ///
+    /// 与 `aabb_min` / `aabb_max`（静止几何）分开存：取景必须含默认权重形变后的
+    /// 范围，否则 `SimpleMorph`（默认 0.5）这类资产会被裁边。渲染侧剔除**不**用它
+    /// （继续走静止盒 + 逐形状动态外扩，避免与静态盒双重放大）。
+    ///
+    /// 目前只有 glTF 导入产出；FBX 不导入 blend shape，AIR 侧留待后续批次。
+    pub morph_frame_aabb: Option<([f32; 3], [f32; 3])>,
     /// 源文件侧的原始统计，便于和导入后的 AIR 交叉验证（与格式无关）。
     pub source_vertex_count: usize,
     pub source_face_count: usize,

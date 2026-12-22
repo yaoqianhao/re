@@ -278,6 +278,7 @@ mod tests {
             skin: None,
             morph: r3e_core::morph::MorphSet::default(),
             morph_weights: Vec::new(),
+            morph_frame_aabb: None,
             source_vertex_count: 3,
             source_face_count: 1,
             source_triangle_count: 1,

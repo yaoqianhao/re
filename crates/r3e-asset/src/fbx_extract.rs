@@ -594,6 +594,8 @@ pub(super) fn extract_mesh(
             // 空集即「没有形变」，渲染与脚本侧行为与扩展三十五一致。
             morph: MorphSet::default(),
             morph_weights: Vec::new(),
+            // FBX 不导入 blend shape，自然也没有形变取景盒。
+            morph_frame_aabb: None,
             node_local_matrix: world.to_cols_array_2d(),
             source_path: source_path.to_string(),
             source_vertex_count: mesh.num_vertices,

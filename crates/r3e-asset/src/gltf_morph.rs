@@ -4,6 +4,7 @@
 //! 不碰文档、不碰缓冲，是**可整体删除**的纯函数，正该独立成文件（也给 `import_mesh`
 //! 的体量留出余量 —— 那个文件贴着 800 行门禁）。
 
+use crate::gltf_morph_stats::MorphImportStats;
 use r3e_core::morph::{MorphSet, MorphTarget, MAX_MORPH_TARGETS};
 
 /// 一个 primitive 贡献的形变增量（扩展三十六）。
@@ -84,6 +85,45 @@ pub(crate) fn attach(
     }
     log::debug!("glTF: 网格 `{mesh_name}` 导入 {kept} 个形变形状");
     data.morph = assembled.set;
+}
+
+/// 形变取景盒（方案 §4.2.7）：按默认权重做一次 CPU 形变，求顶点位置的 AABB，
+/// 同时并进资产级统计（`--dump-asset` 与 R1 取景读的都是那一份）。
+///
+/// 调用点必须在**换轴 / 烘变换之后**（那时 `morph.targets` 的增量与 `vertices`
+/// 在同一个坐标系里，`MorphSet::apply` 才等于着色器算出来的形状）。
+///
+/// 没有形状时返回 `None`：`morph_frame_aabb` 的 `None` 就代表「取景盒只有静止盒」，
+/// 消费方不必再判空集。权重按 `MAX_MORPH_TARGETS` 截断、非有限值当 0
+/// （与 `MorphSet::apply` 同口径）。
+pub(crate) fn frame_aabb(
+    data: &r3e_core::MeshData,
+    weights: &[f32],
+    stats: &mut MorphImportStats,
+) -> Option<([f32; 3], [f32; 3])> {
+    if data.morph.is_empty() {
+        return None;
+    }
+    let mut w = [0.0f32; r3e_core::MAX_MORPH_TARGETS];
+    for (i, v) in weights.iter().take(w.len()).enumerate() {
+        if v.is_finite() {
+            w[i] = *v;
+        }
+    }
+    let deformed = data.morph.apply(data, &w);
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for v in &deformed.vertices {
+        for k in 0..3 {
+            min[k] = min[k].min(v.position[k]);
+            max[k] = max[k].max(v.position[k]);
+        }
+    }
+    if !min.iter().chain(max.iter()).all(|v| v.is_finite()) {
+        return None;
+    }
+    stats.record_frame_aabb(min, max);
+    Some((min, max))
 }
 
 /// 把各 primitive 的增量拼成整网格的 [`MorphSet`]（扩展三十六）。

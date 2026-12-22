@@ -829,6 +829,9 @@ fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
             // AIR 的形变默认权重：`morph_sets` 里没有这一项定义（AIR v1/v2 只存形状增量），
             // 因此留空 = 全 0（与 glTF 侧缺省 `weights` 同口径）。
             morph_weights: Vec::new(),
+            // AIR 侧暂不产出取景盒（方案 §4.2.7 先落 glTF 导入面）：`None` =
+            // 取景只有静止盒，与本次改动前的行为一致。
+            morph_frame_aabb: None,
             source_vertex_count: mesh.source_vertex_count as usize,
             source_face_count: mesh.source_face_count as usize,
             source_triangle_count: mesh.source_triangle_count as usize,
