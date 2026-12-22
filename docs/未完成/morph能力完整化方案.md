@@ -574,4 +574,55 @@ R1 复跑命令：`bash scripts/r1_regression.sh -m <Model> 20261222-morph-p1`�
 7. **G-11 是行为变化，且牵出第二个缺陷**：移走 `entry.times.extend` 后 weights-only 资产的 `animations` 变空，而 `asset_scene` 的骨架门禁只看 `animations || skins`，导致 morph 实例整条不登记（R1 三份 GIF 变静态）。已由 `needs_skeleton` 修掉并补判据；两次提交分开，便于回滚定位。
 8. **C-3q 实测已绿，因此没有 `#[ignore]`**：基形 POSITION 是 f32、target 是 SHORT normalized 时，`gltf_primitive` 按基形类型落回 gltf crate reader，而 reader 对带 `KHR_mesh_quantization` 的 target accessor 反量化正确（`16384/32767 ≈ 0.500015`，断言 1e-3 通过）。清单里「C-3q 现状必红」的前提**不成立**；G-14 的风险面收窄为「基形本身量化 + target 另一种类型」等 P2 组合，届时再补夹具。
 
+---
+
+## 13. P2 实施记录（2026-12-22，pointer→weights）
+
+> 与 §11 / §12 同体例：只记**已落地的事实**与**方案前提的偏差**。本轮按「先指针、后其余」推进：G-12 与 C-6 / C-6b 已落地，P2 中其余三项（sparse、逐通道类型、`morph_frame_aabb`/C-7）留待下一批，见 §13.4。
+
+### 13.1 落地清单
+
+| 项 | 落点 | 提交 |
+|---|---|---|
+| 权重动画导入整体搬出 `gltf_anim.rs`（行为中性） | 新文件 `crates/r3e-asset/src/gltf_morph_anim.rs`；`gltf_import.rs` 的 `#[path] mod` 接线 | `refactor(morph): P2 …` |
+| `KHR_animation_pointer` → weights（两种寻址） | 新文件 `crates/r3e-asset/src/gltf_morph_pointer.rs`：`/nodes/{n}/weights/{t}` 单节点、`/meshes/{m}/weights/{t}` 按「每个引用该网格的节点」展开；复用 `pointer_from_extras` | `feat(morph): P2 …` |
+| 逐节点聚合（`MorphChannel.values` 下标即 target） | `gltf_morph_anim::merge_node_channel`：pointer 按 target 覆盖、未被覆盖的 target 保持 `node.weights ?? mesh.weights` 默认值 | 同上 |
+| pointer 优先规则 | pointer 覆盖节点全部 target → 整条 weights 通道丢弃并计入 `channels_skipped`；部分覆盖 → 合并并打一条 warn（不计数） | 同上 |
+| 计数出口 | `MorphImportStats::pointer_channels` 按产出的 `(node,target)` 绑定数计；`channels_seen/kept/skipped` 仍按 glTF 通道计 | 同上 |
+| C-6 / C-6b 夹具 | `crates/r3e-asset/tests/fixtures/morph/{pointer_weights,pointer_weights_dup}.gltf`；`scripts/gen_morph_fixtures.py --check` 认领 | `test(morph): P2 …` |
+| 判据 | `crates/r3e-asset/tests/gltf_morph_pointer.rs`（2 条）；`tests/common/mod.rs` 增加 `infos()`（严格修复器打的是 info，`warnings()` 读不到） | 同上 |
+
+### 13.2 证据数字（修前 → 修后）
+
+| 对象 | 修前（纯搬迁 `31889b8`） | 修后 |
+|---|---|---|
+| `pointer_weights.gltf` 导入 | `morph_animations = []`、`pointer_channels = 0`、`channels_seen = 0` | 1 条片段 `Ptr` / 2 条聚合通道（node0、node1 各 2 行）/ `pointer_channels = 3` / `dropped = 0` |
+| C-6 判据 1（片段数） | `left: 0, right: 1` | 绿（逐值：t=0.5 → node0 `[0.5,0.5]`、node1 `[0,0.5]`；t=1.0 → `[1,0]`、`[0,0]`） |
+| `pointer_weights_dup.gltf` | 只剩 base weights 通道（`values = [[0,0],[0,0]]`） | pointer 胜：t=1.0 时 node0 `[1,0]`；`channels_seen/kept/skipped = 3/2/1`，`dropped = 1`，morph 告警恰好 1 条 |
+| 严格修复日志 | 已保留 2 条（但无人消费） | 断言「保留 2 个 KHR_animation_pointer 通道」 |
+| 测试计数 | `r3e-asset 84`、合计 `3579` | `r3e-asset 311`、合计 `3582` |
+| 既有资产 | — | `cargo xtask verify` 全绿；权重通道输出顺序按 glTF 出现序保留，纯 weights 路径逐字段不变 |
+
+> **渲染**：本轮不改变任何既有资产的渲染结果 —— pointer 权重通道在仓内资产中不存在（`AnimationPointerUVs` 的 pointer 全是材质 / UV），而纯 `path="weights"` 路径的通道内容、顺序与插值都保持不变。因此未跑 R1、未重生成联系表；这不是省略门禁，而是「没有渲染结果可回图」。
+
+### 13.3 与方案 / 清单前提不符（实测）
+
+1. **C-6 的 pointer 通道不能写 `node`**：清单写的是 `target {"node":0,"path":"pointer"}`。`gltf-json` 的 `Target.node` 是必填字段，带 `node` 时严格校验报 `path: Invalid value`（不在 `gltf_strict_repair` 的四类可回退错误里），导入直接失败；只有**省掉 `node`** 才会命中 `missing field 'node'` 的占位修复路径。官方 `AnimationPointerUVs` 与扩展规范都不写 `node`，夹具已按此生成。
+2. **「3 条 morph 通道」改判为「2 条聚合通道」**：P1 落地的 `MorphChannel` 是「一个节点、共享时间轴、`values[target][key]`」，没有 target 偏移字段；pointer 逐 target 寻址，只能按节点聚合。若强行一条 pointer 一个通道，`sample_all` 会把 target1 的数值写到 target0。判据改为「2 条通道 + 逐 target 行」，`pointer_channels = 3` 仍在（按绑定数）。
+3. **`MorphChannel.mesh` 是「本仓 MeshAsset 下标」不是 glTF mesh 下标**：本仓一个节点一份 `MeshAsset`，所以两个节点引用同一 glTF mesh 时，两条通道的 `mesh` 分别是 0 / 1；清单写的「每条 `mesh == 0`」不成立。运行期写回仍按 `mesh_nodes` 查表，P3 改按 `channel.node` 直连后这层差异消失。
+4. **严格修复日志的数量是 2 不是 3**：修复器按 glTF 通道计数（`/nodes/0/weights/0` 与 `/meshes/0/weights/1` 共 2 条），展开后的 3 条是导入器的绑定数，两者不是同一个量。
+5. **§8 P2「新增 `gltf_morph_stats.rs`」已过期**：该文件在 P0 已落地（§11.1），本轮只补 `pointer_channels` 的消费点，没有新建同义文件。
+6. **优先规则的粒度**：清单写「同一 (mesh,target) 以 pointer 为准」。实现按 target 合并：pointer 覆盖该节点**全部** target 时整条 weights 通道丢弃（C-6b 的 `channels_skipped = 1`）；只覆盖一部分时保留 weights 通道的其余行，并打一条 warn。若两种写法时间轴不同，合并后按线性重采样（保留 STEP/Cubic 需要单一时间轴 + 单一插值，模型表达不了），这条路径有显式 warn，不静默。
+
+### 13.4 P2 仍未做的部分（下一批）
+
+| 项 | 现状 / 阻塞 | 落点 |
+|---|---|---|
+| sparse accessor × morph（G-13） | `gltf_quantization::read_components` 对 sparse-only 仍返回空；`gltf_f64` 仍「按空处理」。清单指定外部资产 `SuzanneMorphSparse`，本机 `glTF-Sample-Assets/Models` 下**不存在**（§7.3 的 B 类，需拉取一次），按「缺资产不许静默跳过」的约定不能先写空跑测试 | `gltf_quantization.rs` / `gltf_f64.rs` + 外部资产用例 |
+| 逐通道类型判定（G-14 剩余面） | `gltf_primitive.rs:306-310` 仍只看基形 `POSITION` 的类型；基形 f32 + NORMAL/TANGENT 量化时仍落回 reader | `gltf_primitive.rs` + 一条混合类型夹具 |
+| `morph_frame_aabb` / C-7 导入面 | `MeshAsset` 尚无该字段；`frame_aabb` 仍取静止盒（M-09 / G-11 的取景部分） | `asset_types.rs` / `gltf_import.rs` / `skin_morph.glb` |
+
+> 这三项均属 §8 P2 的改动面，但都不影响 G-12 的正确性；按「先指针」的优先级本轮未动，避免在同一提交里同时改稀疏解码、类型判定与取景盒（三者各自的回归面独立）。
+
+
 

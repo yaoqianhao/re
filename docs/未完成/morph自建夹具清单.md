@@ -3,7 +3,7 @@
 > 日期：2026-12-22　｜　性质：**执行清单（只写文档，不改实现代码）**
 > 来源：`docs/未完成/morph能力完整化方案.md` §7.4「C 类：无公开资产，必须自建夹具」的 11 行
 > 用途：把 §7.4 的「要验的能力点 → 资产来源 → 验什么」落到**可直接复现的文件、字段值、断言数字**。本清单自成一体，不读方案原文也能照着做；需要背景时再看方案 §3（差距表）与 §6.5（判据缺口）。
-> 状态：C-1/C-2 走测试内拼 `.glb`（方案 §11.4），C-3 / C-3q / C-4 / C-5 已随 P1 落地（见 §6），C-6 及以后未开始。
+> 状态：C-1/C-2 走测试内拼 `.glb`（方案 §11.4），C-3 / C-3q / C-4 / C-5 已随 P1 落地（见 §6），C-6 / C-6b 已随 P2 落地（见 §6），C-7 及以后未开始。
 > 门禁：本批只增文档与测试夹具，**不动实现代码**；`cargo xtask doc-gate` 必须通过；新增测试按 crate 回写 `xtask/tests_baseline.json`（当前 `r3e-asset = 79`、`r3e-runtime = 89`、`r3e-app = 11`，只许增不许减）。
 
 ---
@@ -497,5 +497,7 @@
 | C-3q | ✅ 已落地（**无 `#[ignore]`**） | `gltf_morph_targets.rs::quantized_target_position_is_dequantized` + `partial_channels_3_quant.gltf` | 清单原判「修前必红」**不成立**：基形 f32 → 落回 gltf reader，reader 对 `KHR_mesh_quantization` 的 target accessor 反量化正确（0.500015 ± 1e-3 通过）。已转正；G-14 的剩余风险面见方案 §12.3-8 |
 | C-4 | ✅ 已落地 | `gltf_morph_targets.rs::primitive_target_mismatch_pads_and_counts` + `prim_pad_1x2.gltf` | P0 的 `record_padded` 已按 max 补 0；本条把判据钉到「6 顶点 / t1 前 3 个补 0 后 3 个 0.25 / `primitives_padded==1` / 唯一一条告警含 `primitives=2`、`targets=1/2`」 |
 | C-5 | ✅ 已落地 | `gltf_morph_neg.rs::bad_output_length_drops_only_that_channel` + `mismatch_len.gltf` | 告警条数 **2 → 1**（逐通道 `log::warn!` 删除，明细进 `stats.notes`，只留 `warn_if_dropped` 一条，含 animation/node/期望/实际）；通道计数 1 丢 1 留不变 |
+| C-6 | ✅ 已落地（2026-12-22，P2） | `gltf_morph_pointer.rs::pointer_weights_both_addressing` + `pointer_weights.gltf` | 修前 `morph_animations=[]` / `pointer_channels=0` → 修后 1 条片段 / 2 条按节点聚合的通道（node0、node1 各 2 个 target 行）/ `pointer_channels=3`。**与清单原文的偏差**：pointer 的 target 必须省掉 `node`（写了会报 `path: Invalid value`，不进修复白名单）；`MorphChannel` 按节点聚合，故断言 2 条通道而非 3 条；`mesh` 是本仓 MeshAsset 下标（0/1），不是 glTF mesh 下标 |
+| C-6b | ✅ 已落地（2026-12-22，P2） | `gltf_morph_pointer.rs::pointer_wins_over_weights_and_warns_once` + `pointer_weights_dup.gltf` | pointer 覆盖 node0 的全部 target → 整条 weights 通道丢弃：`channels_seen/kept/skipped = 3/2/1`、`dropped=1`、morph 告警恰好 1 条；t=1.0 时 node0 为 `[1,0]`（若 weights 胜出会是 `[0,0]`，判别力就在这个值） |
 
-生成器：`scripts/gen_morph_fixtures.py`（`--check` 逐字节、缺文件非 0、`asset.generator` 认领）。C-1 / C-2 仍按方案 §11.4 的决策留在测试里拼 `.glb`；C-6 及以后属 P2+，未动。
+生成器：`scripts/gen_morph_fixtures.py`（`--check` 逐字节、缺文件非 0、`asset.generator` 认领）。C-1 / C-2 仍按方案 §11.4 的决策留在测试里拼 `.glb`；C-6 / C-6b 已随 P2（pointer→weights）落地；C-7 及以后属 P2 剩余 / P3+，未动。
