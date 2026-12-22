@@ -844,6 +844,8 @@ mod gltf_anim;
 // 与 TRS 动画分开 —— 两者不共享状态，混在 `gltf_anim.rs` 会撞 800 行门禁。
 #[path = "gltf_morph_anim.rs"]
 mod gltf_morph_anim;
+#[path = "gltf_morph_pointer.rs"]
+mod gltf_morph_pointer;
 use crate::gltf_uv_anim::import_uv_tracks;
 use gltf_anim::import_animations;
 

@@ -3,7 +3,7 @@
   "limit": 800,
   "files": {
     "crates/r3e-asset/src/air_import.rs": 1172,
-    "crates/r3e-asset/src/gltf_import.rs": 865,
+    "crates/r3e-asset/src/gltf_import.rs": 862,
     "crates/r3e-audio/src/lib.rs": 1375,
     "crates/r3e-core/src/air.rs": 953,
     "crates/r3e-core/src/anim_blend.rs": 2137,
