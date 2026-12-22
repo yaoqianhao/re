@@ -18,7 +18,7 @@
 - **本地提交不推送**，按 D1…Dn 分段提交，每段对应一次 verify 通过。
 - **文档与代码同频**：改动触及 crate 结构 / 门禁 / 基线时，同一批提交里改文档，不留到下一个 Sprint（口径见 §五）。
 - **不许硬扛**：某项工作包实测成本突破铁律 2（会改语义）时，按"降级记账"处理，见 §四。
-- **渲染修正必须回图**：任何改变渲染结果的修正，都要对涉及的 model 跑抓图（落 `_ref/r1_runs/<stamp>/R1`），并把结果并回联系表 `glTF-Sample-Assets/screenshot/snapshot/contact_sheet.png`（模型清单 `_ref/models_153.txt`，生成 `scripts/r1_contact_sheet.py`，校验 `_ref/verify_contact_sheet.py`）。只改代码、不更新联系表视为未完成。
+- **渲染修正必须回图**：任何改变渲染结果的修正，都要对涉及的 model 跑抓图（落 `_ref/r1_runs/<stamp>/R1`），并把结果并回联系表 `glTF-Sample-Assets/screenshot/contact_sheet.png`（基线树 `glTF-Sample-Assets/screenshot/snapshot/`、模型清单 `_ref/models_153.txt`，生成 `scripts/r1_contact_sheet.py --run glTF-Sample-Assets/screenshot/snapshot --out glTF-Sample-Assets/screenshot/contact_sheet.png`，校验 `_ref/verify_contact_sheet.py`）。只改代码、不更新联系表视为未完成。联系表**不放**在 `snapshot/` 里：比对会把它当基线项，每次全量回归多一条假红。
 
 ---
 
