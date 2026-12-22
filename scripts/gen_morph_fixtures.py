@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""生成 morph 自建夹具（`docs/未完成/morph自建夹具清单.md` 的 C 类，P1 批次）。
+
+为什么必须自建：C-3 / C-4 / C-5 验的是「部分 target 缺通道」「primitive 目标数不一致」
+「weights 输出长度不符」这三类**结构**，glTF-Sample-Assets 里没有任何一个资产同时满足
+（四个官方 morph 样例的 primitive 目标数一律一致、输出长度一律正确）。没有夹具就等于
+没有判据，所以按清单自己拼。
+
+用法：
+    python scripts/gen_morph_fixtures.py            # 写进 crates/r3e-asset/tests/fixtures/morph/
+    python scripts/gen_morph_fixtures.py --check    # 只校验磁盘文件与脚本逐字节一致
+
+约定（改这里之前先读清单 §1）：
+
+* 全部用**内嵌 base64** buffer：单文件、无外部 `.bin`、可 diff、可手工改。
+* 基准四边形永远是 POSITION/NORMAL/TANGENT/TEXCOORD_0 + 6 个索引（清单 §1.5）；
+  TEXCOORD_0 是必需的 —— `to_mesh_data` 的 `recompute_tangents` 要有 UV 才会给出
+  `(1,0,0,1)` 这组切线，缺了它 C-3 的「不借别的 target 的通道」就退化成「本来就没有」。
+* `asset.generator` 固定写本脚本名，`--check` 据此认领；缺文件即非 0 退出，不静默跳过。
+* 期望值表写成 [`EXPECTED`]（语义数字），Rust 测试里另写一份 —— 两边都从语义出发，
+  禁止从实现反推，否则夹具与实现会一起错。
+
+本批只产 P1 夹具（C-3 / C-3q / C-4 / C-5）。C-1 / C-2（cubic / step）在
+`crates/r3e-asset/tests/gltf_morph_anim_import.rs` 里按 glb 现场拼，不在本目录；
+C-6 之后（pointer / skin / 实例化 / 容量）属 P2+，解锁时再往这里加。
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import struct
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT_DIR = ROOT / "crates/r3e-asset/tests/fixtures/morph"
+
+GENERATOR = "r3e scripts/gen_morph_fixtures.py"
+
+# 基准四边形（清单 §1.5）：z=0 平面，逆时针两个三角形。
+QUAD = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+QUAD_NORMALS = [(0.0, 0.0, 1.0)] * 4
+QUAD_TANGENTS = [(1.0, 0.0, 0.0, 1.0)] * 4
+QUAD_UVS = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+QUAD_INDICES = [0, 1, 2, 0, 2, 3]
+
+
+class Buffer:
+    """一个内嵌 base64 的 buffer，按 4 字节对齐追加 bufferView。"""
+
+    def __init__(self) -> None:
+        self.blob = bytearray()
+        self.views: list[dict] = []
+
+    def add(self, data: bytes) -> int:
+        while len(self.blob) % 4:  # glTF 要求 bufferView 偏移 4 字节对齐
+            self.blob.append(0)
+        offset = len(self.blob)
+        self.blob.extend(data)
+        self.views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(data)})
+        return len(self.views) - 1
+
+    def uri(self) -> str:
+        return "data:application/octet-stream;base64," + base64.b64encode(self.blob).decode()
+
+
+class Builder:
+    """把「加数据 + 记 accessor」收成一次调用，避免手工维护下标。"""
+
+    def __init__(self) -> None:
+        self.buf = Buffer()
+        self.accessors: list[dict] = []
+
+    def add(self, component: str, kind: str, values: list, *, normalized=False, minmax=False) -> int:
+        """`values` 是逐元素的元组 / 标量列表，按 component + kind 打包。"""
+        if component == "f32":
+            flat = [c for v in values for c in (v if isinstance(v, (tuple, list)) else (v,))]
+            view = self.buf.add(b"".join(struct.pack("<f", c) for c in flat))
+            ctype = 5126
+        elif component == "u16":
+            view = self.buf.add(b"".join(struct.pack("<H", int(v)) for v in values))
+            ctype = 5123
+        elif component == "s16":
+            flat = [c for v in values for c in v]
+            view = self.buf.add(b"".join(struct.pack("<h", int(c)) for c in flat))
+            ctype = 5122
+        else:  # pragma: no cover - 脚本内部只有这三种
+            raise ValueError(component)
+
+        acc = {"bufferView": view, "componentType": ctype, "count": len(values), "type": kind}
+        if normalized:
+            acc["normalized"] = True
+        if minmax:
+            # 只有 POSITION 与动画 input 必填（glTF 的 MUST，gltf crate 会查）。
+            dims = _dims(kind)
+            acc["min"] = [min(flat[i::dims]) for i in range(dims)]
+            acc["max"] = [max(flat[i::dims]) for i in range(dims)]
+        self.accessors.append(acc)
+        return len(self.accessors) - 1
+
+    def doc(self, *, nodes: list[dict], meshes: list[dict], **extra) -> dict:
+        out = {
+            "asset": {"version": "2.0", "generator": GENERATOR},
+            "scene": 0,
+            "scenes": [{"nodes": list(range(len(nodes)))}],
+            "nodes": nodes,
+            "meshes": meshes,
+            "accessors": self.accessors,
+            "bufferViews": self.buf.views,
+            "buffers": [{"byteLength": len(self.buf.blob), "uri": self.buf.uri()}],
+        }
+        out.update(extra)
+        return out
+
+
+def _dims(kind: str) -> int:
+    return {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[kind]
+
+
+def add_quad_base(b: Builder) -> dict[str, int]:
+    """基准四边形：返回各属性的 accessor 下标。"""
+    return {
+        "POSITION": b.add("f32", "VEC3", QUAD, minmax=True),
+        "NORMAL": b.add("f32", "VEC3", QUAD_NORMALS),
+        "TANGENT": b.add("f32", "VEC4", QUAD_TANGENTS),
+        "TEXCOORD_0": b.add("f32", "VEC2", QUAD_UVS),
+        "indices": b.add("u16", "SCALAR", QUAD_INDICES),
+    }
+
+
+def quad_mesh(name: str, attributes: dict[str, int], indices: int, targets: list[dict]) -> dict:
+    return {
+        "name": name,
+        "primitives": [{"attributes": attributes, "indices": indices, "targets": targets}],
+    }
+
+
+# ---------------------------------------------------------------------------
+# C-3：部分 target 缺 NORMAL / TANGENT
+# ---------------------------------------------------------------------------
+
+def partial_channels_3() -> dict:
+    b = Builder()
+    base = add_quad_base(b)
+    # 三个 target 各只带一种通道；幅度 0.5 / 1.0 / 0.75 互不相同。
+    t0 = b.add("f32", "VEC3", [(0.0, 0.5, 0.0)] * 4)   # 仅 NORMAL
+    t1 = b.add("f32", "VEC3", [(1.0, 0.0, 0.0)] * 4)   # 仅 POSITION
+    t2 = b.add("f32", "VEC3", [(0.0, 0.0, 0.75)] * 4)  # 仅 TANGENT（VEC3，基形是 VEC4）
+    attributes = {k: base[k] for k in ("POSITION", "NORMAL", "TANGENT", "TEXCOORD_0")}
+    return b.doc(
+        nodes=[{"name": "M", "mesh": 0}],
+        meshes=[quad_mesh("M", attributes, base["indices"], [{"NORMAL": t0}, {"POSITION": t1}, {"TANGENT": t2}])],
+    )
+
+
+def partial_channels_3_quant() -> dict:
+    """C-3q：基形 POSITION 仍是 f32，t1 的 POSITION 换成 SHORT normalized。
+
+    清单 C-3q 的判别力：现状只按基形 POSITION 的类型决定走不走自写量化解码，
+    基形是 f32 → 落回 gltf reader → 读到 16384 量级或直接失败。
+    """
+    b = Builder()
+    base = add_quad_base(b)
+    t0 = b.add("f32", "VEC3", [(0.0, 0.5, 0.0)] * 4)
+    # 原始 SHORT：16384 / -16384 / 16384 / -16384，z=0；normalized 后 ≈ ±0.500015。
+    t1 = b.add(
+        "s16",
+        "VEC3",
+        [(16384, 0, 0), (-16384, 0, 0), (16384, 0, 0), (-16384, 0, 0)],
+        normalized=True,
+    )
+    t2 = b.add("f32", "VEC3", [(0.0, 0.0, 0.75)] * 4)
+    attributes = {k: base[k] for k in ("POSITION", "NORMAL", "TANGENT", "TEXCOORD_0")}
+    return b.doc(
+        nodes=[{"name": "M", "mesh": 0}],
+        meshes=[quad_mesh("M", attributes, base["indices"], [{"NORMAL": t0}, {"POSITION": t1}, {"TANGENT": t2}])],
+        extensionsUsed=["KHR_mesh_quantization"],
+        extensionsRequired=["KHR_mesh_quantization"],
+    )
+
+
+# ---------------------------------------------------------------------------
+# C-4：同 mesh 各 primitive 目标数不一致（1 / 2）
+# ---------------------------------------------------------------------------
+
+def prim_pad_1x2() -> dict:
+    b = Builder()
+    tri0 = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+    tri1 = [(0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (0.0, 1.0, 1.0)]
+    p0 = b.add("f32", "VEC3", tri0, minmax=True)
+    i0 = b.add("u16", "SCALAR", [0, 1, 2])
+    p1 = b.add("f32", "VEC3", tri1, minmax=True)
+    i1 = b.add("u16", "SCALAR", [0, 1, 2])
+    a0 = b.add("f32", "VEC3", [(0.0, 0.5, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)])
+    b0 = b.add("f32", "VEC3", [(0.0, 0.5, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)])
+    b1 = b.add("f32", "VEC3", [(0.0, 0.0, 0.25)] * 3)
+    mesh = {
+        "name": "P",
+        "primitives": [
+            {"attributes": {"POSITION": p0}, "indices": i0, "targets": [{"POSITION": a0}]},
+            {"attributes": {"POSITION": p1}, "indices": i1, "targets": [{"POSITION": b0}, {"POSITION": b1}]},
+        ],
+    }
+    return b.doc(nodes=[{"name": "P", "mesh": 0}], meshes=[mesh])
+
+
+# ---------------------------------------------------------------------------
+# C-5：weights 输出长度不符（node0 写坏，node1 正确）
+# ---------------------------------------------------------------------------
+
+def mismatch_len() -> dict:
+    b = Builder()
+    base = add_quad_base(b)
+    t0 = b.add("f32", "VEC3", [(0.0, 0.5, 0.0)] * 4)
+    t1 = b.add("f32", "VEC3", [(0.0, 0.0, 0.5)] * 4)
+    attributes = {"POSITION": base["POSITION"]}
+    mesh_a = quad_mesh("A", attributes, base["indices"], [{"POSITION": t0}, {"POSITION": t1}])
+    mesh_b = quad_mesh("B", attributes, base["indices"], [{"POSITION": t0}, {"POSITION": t1}])
+    # 时间轴 2 键；ch0（node0）输出 5 个（正确应为 2 键 × 2 目标 = 4），ch1（node1）正确。
+    input_acc = b.add("f32", "SCALAR", [0.0, 1.0], minmax=True)
+    bad = b.add("f32", "SCALAR", [0.0, 0.1, 0.2, 0.3, 0.4])
+    good = b.add("f32", "SCALAR", [0.0, 0.1, 0.2, 0.3])
+    return b.doc(
+        nodes=[{"name": "A", "mesh": 0}, {"name": "B", "mesh": 1}],
+        meshes=[mesh_a, mesh_b],
+        animations=[
+            {
+                "name": "Mix",
+                "channels": [
+                    {"sampler": 0, "target": {"node": 0, "path": "weights"}},
+                    {"sampler": 1, "target": {"node": 1, "path": "weights"}},
+                ],
+                "samplers": [
+                    {"input": input_acc, "output": bad, "interpolation": "LINEAR"},
+                    {"input": input_acc, "output": good, "interpolation": "LINEAR"},
+                ],
+            }
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# 期望值表（Rust 侧另写一份同样的数字）
+# ---------------------------------------------------------------------------
+
+EXPECTED = {
+    "partial_channels_3.gltf": {
+        "targets": 3,
+        "target0": {"normal": [0.0, 0.5, 0.0], "has_positions_zero": True, "has_tangents": False},
+        "target1": {"position": [1.0, 0.0, 0.0], "has_normals": False, "has_tangents": False},
+        "target2": {"tangent": [0.0, 0.0, 0.75], "has_positions_zero": True, "has_normals": False},
+        # 只给 t0 时法线 = base(0,0,1) + (0,0.5,0)，不归一。
+        "applied_normal_t0": [0.0, 0.5, 1.0],
+        # 只给 t2 时切线 = base xyz(1,0,0) + (0,0,0.75)，手性 w 仍 1。
+        "applied_tangent_t2": [1.0, 0.0, 0.75, 1.0],
+    },
+    "partial_channels_3_quant.gltf": {
+        "targets": 3,
+        "target1_x": [16384 / 32767.0, -16384 / 32767.0, 16384 / 32767.0, -16384 / 32767.0],
+    },
+    "prim_pad_1x2.gltf": {
+        "targets": 2,
+        "vertices": 6,
+        "primitives_padded": 1,
+        "targets_seen": 2,
+        "target1_delta": [0.0, 0.0, 0.25],
+    },
+    "mismatch_len.gltf": {
+        "clip": "Mix",
+        "channels_kept": 1,
+        "channels_skipped": 1,
+        "expected_len": 4,
+        "actual_len": 5,
+        "kept_values": [[0.0, 0.2], [0.1, 0.3]],
+    },
+}
+
+
+def fixtures() -> dict[str, dict]:
+    return {
+        "partial_channels_3.gltf": partial_channels_3(),
+        "partial_channels_3_quant.gltf": partial_channels_3_quant(),
+        "prim_pad_1x2.gltf": prim_pad_1x2(),
+        "mismatch_len.gltf": mismatch_len(),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="只校验，不写文件")
+    args = parser.parse_args()
+
+    docs = fixtures()
+    # 期望值表必须与产物一一对应：加了夹具忘了写期望数字，判据就没有语义锚点。
+    missing = [name for name in docs if name not in EXPECTED]
+    if missing:
+        print("[gen-morph] 缺 EXPECTED 条目：" + ", ".join(missing), file=sys.stderr)
+        return 1
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    dirty: list[str] = []
+    for filename, doc in sorted(docs.items()):
+        text = json.dumps(doc, indent=1) + "\n"
+        target = OUT_DIR / filename
+        if args.check:
+            if not target.is_file():
+                dirty.append(f"{filename}（缺失）")
+            elif target.read_text(encoding="utf-8") != text:
+                dirty.append(f"{filename}（内容不一致）")
+        else:
+            target.write_text(text, encoding="utf-8")
+            print(f"[gen-morph] {filename}  {target.stat().st_size} 字节")
+
+    if args.check:
+        if dirty:
+            print("[gen-morph] 与脚本不一致：" + "、".join(dirty), file=sys.stderr)
+            return 1
+        print(f"[gen-morph] 全部 {len(docs)} 个夹具与脚本一致")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

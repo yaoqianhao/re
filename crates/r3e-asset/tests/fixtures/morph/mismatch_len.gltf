@@ -1,0 +1,234 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "r3e scripts/gen_morph_fixtures.py"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0,
+    1
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "A",
+   "mesh": 0
+  },
+  {
+   "name": "B",
+   "mesh": 1
+  }
+ ],
+ "meshes": [
+  {
+   "name": "A",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0
+     },
+     "indices": 4,
+     "targets": [
+      {
+       "POSITION": 5
+      },
+      {
+       "POSITION": 6
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "B",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0
+     },
+     "indices": 4,
+     "targets": [
+      {
+       "POSITION": 5
+      },
+      {
+       "POSITION": 6
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3",
+   "min": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "max": [
+    1.0,
+    1.0,
+    0.0
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5123,
+   "count": 6,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5126,
+   "count": 2,
+   "type": "SCALAR",
+   "min": [
+    0.0
+   ],
+   "max": [
+    1.0
+   ]
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 5,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 4,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 48
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 48,
+   "byteLength": 48
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 96,
+   "byteLength": 64
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 160,
+   "byteLength": 32
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 192,
+   "byteLength": 12
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 204,
+   "byteLength": 48
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 252,
+   "byteLength": 48
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 300,
+   "byteLength": 8
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 308,
+   "byteLength": 20
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 328,
+   "byteLength": 16
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 344,
+   "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAABAAIAAAACAAMAAAAAAAAAAD8AAAAAAAAAAAAAAD8AAAAAAAAAAAAAAD8AAAAAAAAAAAAAAD8AAAAAAAAAAAAAAAAAAAA/AAAAAAAAAAAAAAA/AAAAAAAAAAAAAAA/AAAAAAAAAAAAAAA/AAAAAAAAgD8AAAAAzczMPc3MTD6amZk+zczMPgAAAADNzMw9zcxMPpqZmT4="
+  }
+ ],
+ "animations": [
+  {
+   "name": "Mix",
+   "channels": [
+    {
+     "sampler": 0,
+     "target": {
+      "node": 0,
+      "path": "weights"
+     }
+    },
+    {
+     "sampler": 1,
+     "target": {
+      "node": 1,
+      "path": "weights"
+     }
+    }
+   ],
+   "samplers": [
+    {
+     "input": 7,
+     "output": 8,
+     "interpolation": "LINEAR"
+    },
+    {
+     "input": 7,
+     "output": 9,
+     "interpolation": "LINEAR"
+    }
+   ]
+  }
+ ]
+}

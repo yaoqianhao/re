@@ -125,6 +125,16 @@ impl MorphImportStats {
         ));
     }
 
+    /// 记一条被丢弃的通道明细（供唯一告警指认「哪条、差多少」）。
+    ///
+    /// 方案 §4.6 约定二：通道级丢弃**不再各打一条 `log::warn!`**，而是把明细攒进
+    /// [`Self::notes`]，由 [`Self::warn_if_dropped`] 打恰好一条（否则一条动画里几条坏
+    /// 通道就是几条告警，`MorphStressTest` 那类资产直接刷屏）。
+    pub fn record_channel_skipped(&mut self, detail: String) {
+        self.channels_skipped += 1;
+        self.notes.push(detail);
+    }
+
     /// `dropped > 0` 时打**恰好一条**告警：带资产名与三类计数，不逐网格刷屏。
     ///
     /// 方案 §4.6 约定二：禁止只计数不告警，也禁止每帧 / 每网格刷屏。

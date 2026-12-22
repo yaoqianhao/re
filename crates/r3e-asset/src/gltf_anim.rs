@@ -516,15 +516,14 @@ pub(super) fn import_morph_animations(
             let expected = times.len() * target_count * stride;
             if times.is_empty() || flat.len() != expected {
                 // 只丢这一条通道：同动画的其它通道照常导入（方案 §4.2.1）。
-                stats.channels_skipped += 1;
-                log::warn!(
-                    "glTF: morph 通道长度不符（animation=`{}` node={} 期望 {expected} 实际 {}，\
-                     {} 时间 × {target_count} 目标 × {stride}），已跳过该通道",
+                // 明细进 notes，由末尾 `warn_if_dropped` 打**恰好一条**告警（§4.6）。
+                stats.record_channel_skipped(format!(
+                    "通道 animation=`{}` node={} 期望 {expected} 实际 {}（{} 时间 × {target_count} 目标 × {stride}）",
                     animation.name().unwrap_or("<unnamed>"),
                     target.node().index(),
                     flat.len(),
                     times.len()
-                );
+                ));
                 continue;
             }
             stats.channels_kept += 1;
