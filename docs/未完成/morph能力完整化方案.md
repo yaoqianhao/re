@@ -1,0 +1,475 @@
+# morph（形变目标）能力完整化方案
+
+> 日期：2026-12-22　｜　性质：**方案（未实施，不改实现代码）**
+> 修订：2026-12-22 第二轮审查 —— 新增 §4.6 计数出口约定、§6.5 判据缺口与建议用例、§7 外部验证资源调研；勘误 §2.1（`SimpleMorph` 有 weights 动画）与 §3 G-05（0 目标返回空集而非 `None`）
+> 取证环境：`HEAD = fef9d38b`（2026-12-22），工作树除 `.trae/` 等未跟踪文件外干净
+> 门禁基线：`xtask/tests_baseline.json` total = **2644**，`capabilities.json` commands = 443 / rpc = 92 / invariants = 48，`size_debt` 上限 800 行
+> 关联文档：`docs/未完成/glTF剩余未接入项.md`（C-7 / C-10）、`docs/已完成/glTF接入能力清单_归档_20261214.md`（§A-10、§3.2 morph 行）、`docs/ARCHITECTURE.md` §4.20 / §4.21 / §5.28、`docs/未完成/R1全资产截图抓取方案.md`
+> 目标：把 morph 从「够用的最小闭环」补成「能容纳所有 morph 相关功能」的完整能力面，并把判据固化成可回归的数字。
+
+---
+
+## 0. 一句话
+
+当前 morph 的**数据面**（形状增量、默认权重、多 primitive 合并、每实例槽位、GPU 表）已经是可用状态，真正断的是**动画面**（导入写死 `target=2`、STEP 被硬编码成线性、CUBICSPLINE 无表示、pointer→weights 未接）和**控制面**（多个 weights 片段同时播放、实例化网格只驱动一个实例、容量超限静默降级）；本方案按「数据模型 → 导入 → 运行时 → GPU 容量 → 对拍」五段补齐，每段带可断言的验收数字。
+
+---
+
+## 1. 需求清单与规范依据
+
+规范口径：glTF 2.0 §3.7.2.2（Morph Targets）、§3.11（Animation / `weights` 通道与插值）、§3.6.2.3（sparse accessor）、`KHR_mesh_quantization`、`KHR_animation_pointer`（`/meshes/{m}/weights/{t}`、`/nodes/{n}/weights/{t}`）、`EXT_mesh_gpu_instancing`、`KHR_materials_variants`。
+
+| ID | 需求 | 规范依据 | 验收口径（可断言） |
+|---|---|---|---|
+| M-01 | `mesh.weights` 作为默认权重；`node.weights` 覆盖之（同一 mesh 多节点可不同） | §3.7.2.2「node.weights overrides mesh.weights」 | 导入后 `MorphInstance` 初值 == `node.weights ?? mesh.weights`；长度不足补 0、超出按形状数截断 |
+| M-02 | 任意目标数：0 / 1 / 2 / 8 / >32 | §3.7.2.2 未限上限；同 mesh 所有 primitive 的 `targets` 数量与顺序 MUST 一致 | 0 目标不建形状集；1..N 全量导入；超引擎上限时**按形状截断并计数**，不得整网格丢弃 |
+| M-03 | 多 primitive 各自的 morph 集合按 target 下标合并 | §3.7.2.2（顺序一致） | 每个 primitive 只填自己的顶点区间；某 primitive 缺某 target / 缺某通道按 0 补齐；数量不一致必须告警并计数 |
+| M-04 | 动画 `weights` 的 LINEAR / STEP / CUBICSPLINE | §3.11（sampler.interpolation） | 三种插值采样值与解析解逐点相等；CUBICSPLINE 的 in/out 切线参与求值 |
+| M-05 | 动画输出语义：输出 accessor 是 SCALAR，长度 = 关键帧数 × 目标数，按关键帧排列 | §3.11 | 按 target 拆出的每轨采样值与扁平数组逐项对齐；长度不匹配只丢**该通道**并告警 |
+| M-06 | morph 的 POSITION / NORMAL / TANGENT，含「只给部分 target 某通道」 | §3.7.2.2（target 可只含部分属性；TANGENT 为 VEC3） | 缺 NORMAL/TANGENT 的 target 对该通道贡献 0；不得因某 target 有法线就为其它 target 造非零法线 |
+| M-07 | sparse accessor、量化、meshopt、Draco 与 morph 的交互 | §3.6.2.3、`KHR_mesh_quantization`、`EXT/KHR_meshopt_compression`、`KHR_draco_mesh_compression` | 四类路径下形状增量与纯 f32 路径逐值相等（容差 0）；不可用路径必须显式 `Err`/告警，不得静默空数据 |
+| M-08 | `KHR_animation_pointer` 指向 weights | 扩展「Animatable node/mesh weights」 | `/nodes/{n}/weights/{t}`、`/meshes/{m}/weights/{t}` 均产出可用权重轨，且与 TRS 片段同名同步 |
+| M-09 | morph 与蒙皮：先 morph 后蒙皮；AABB 与取景 | §3.7.2.2 实现注记 + 官方 viewer 口径 | 顶点路径顺序固定；AABB = 静止盒 ⊕ 蒙皮余量 ⊕ 逐形状位移；取景盒必须含默认权重形变后的范围 |
+| M-10 | 运行时容量：每实例目标数 / 权重缓冲 / uniform 与顶点属性预算 / 超限降级 | 引擎自定（WebGPU 限制） | 每个上限都有常量、有读数字段、有降级路径、有日志与计数；不得静默 |
+| M-11 | 与变体、`EXT_mesh_gpu_instancing`、GPU 实例化的交叉 | `KHR_materials_variants`、`EXT_mesh_gpu_instancing` | 变体切换不改形变；实例化网格的**每个**实例都能被 morph 动画驱动 |
+| M-12 | 验证：单测 + 官方样例对拍 + GIF 帧差判据 | 仓库惯例（R1 / `morph_deform` / `morph_shader_parity`） | 四个样例的对拍数字入库；GIF「12 帧里至少 8 帧互不相同」成为硬判据 |
+
+---
+
+## 2. 现状核查（实测，非估计）
+
+### 2.1 四个官方 morph 样例的真实结构
+
+`E:\re\glTF-Sample-Assets\Models\` 下逐 JSON 解析所得（`glTF/<name>.gltf`）：
+
+| 资产 | mesh 数 / primitive 数 | 每个 primitive 的 targets | `mesh.weights` | `node.weights` | 动画 |
+|---|---|---|---|---|---|
+| `MorphStressTest` | 1 / **2** | **8 / 8** | `[0,0,0,0,0,0,0,0]` | 无 | 3 条：`Individuals` 281 键、`TheWave` 59 键、`Pulse` 191 键（各 1 条 `weights` 通道） |
+| `MorphPrimitivesTest` | 1 / **2** | 1 / 1 | `[0.5]` | 无 | 无 |
+| `AnimatedMorphCube` | 1 / 1 | 2 | `[0.0,0.0]` | 无 | 1 条：`Square`（LINEAR，127 键 × 2 目标） |
+| `SimpleMorph` | 1 / 1 | 2 | `[0.5,0.5]` | 无 | 1 条：`weights`（**LINEAR，5 键 × 2 目标，输出 accessor 计数 10**）—— 旧版本写「无」，已勘误 |
+
+逐资产补充事实（本轮实测，均是判据要用到的字段）：
+
+* **morph 通道**：`AnimatedMorphCube` 的每个 target 同时含 `POSITION` / `NORMAL` / `TANGENT`（2 目标 × 3 通道，是本机 4 个样例里唯一能验 TANGENT 增量的；本机没有的 `AnimatedMorphSphere` 也带 TANGENT，见 §7.3）；`MorphStressTest` 每 target 含 `POSITION` + `NORMAL`（18 个顶点属性，官方 README 明确说「可能超限」）；`MorphPrimitivesTest` 与 `SimpleMorph` 只有 `POSITION`。
+* **变体**：`AnimatedMorphCube` 有 `glTF-Quantized`（`extensionsUsed = KHR_mesh_quantization`；基形 POSITION 是 `5123`（ushort）、target POSITION 是 `5122`（short），bin 仅 1,700 B）；`MorphPrimitivesTest` 有 `glTF-Draco`（targets 指向普通 bufferView，`KHR_draco_mesh_compression` 只压 `POSITION/NORMAL/TEXCOORD_0`，即 Draco 不压 morph 增量）；`SimpleMorph` 有 `glTF-Embedded`。
+* **规模**：`MorphStressTest` 顶点 24 / **1504**；`MorphPrimitivesTest` 21 / 9；`AnimatedMorphCube` 24；`SimpleMorph` 9。
+
+`MorphStressTest` 顶点规模：primitive 0 = 24 顶点、primitive 1 = **1504** 顶点，合计 1528。动画输出 accessor 计数分别是 2248 / 472 / 1528 = 关键帧数 × 8，与规范「关键帧 × 目标数」一致。
+
+官方截图（用于对拍）：
+
+| 文件 | 尺寸 | 帧数 | 帧延迟 |
+|---|---|---|---|
+| `MorphStressTest/screenshot/Anim_Individuals.gif` | 320×180 | 66 | 140 ms |
+| `MorphStressTest/screenshot/Anim_TheWave.gif` | 320×180 | 14 | 140 ms |
+| `MorphStressTest/screenshot/Anim_Pulse.gif` | 320×180 | 45 | 140 ms |
+| `AnimatedMorphCube/screenshot/screenshot.gif` | 324×342 | 82 | 50 ms |
+
+> 这三条官方 GIF 是「每个片段一条」——直接证明参考实现是**按片段选择播放**，不是三条同时叠。本仓当前行为恰好相反（见 G-09）。
+
+### 2.2 关键结论
+
+1. **形状数据面是好的**：`MorphStressTest` 的 8 个形状全量导入（`gltf_morph::assemble` 按实际数量组装），运行时 `MorphInstance.target_count = 8`，GPU 表容量也够（1528 × 8 × 9 = 110,016 floats，占 `MAX_MORPH_TABLE_FLOATS = 262,144` 的 42%）。
+2. **动画面断在写死的 2**：`gltf_anim.rs:470` 用 `flat.len() != times.len() * 2` 判定，`gltf_anim.rs:480` 把 `target_count` 写成 `2`。8 目标资产的三条通道全部被跳过（`log::warn!` 只在导入期打一次，R1 抓图看不出），于是 mesh 默认权重全 0 → 12 帧逐帧差 0.00。反过来看，`SimpleMorph`（5 键 × 2 目标）与 `AnimatedMorphCube`（127 键 × 2 目标）恰好穿过写死的 2，所以这两个资产「动画正常、GIF 能对拍」**不能**证明任意目标数成立——只有 8 目标的 `MorphStressTest` 能把 G-01 判红。
+3. **STEP 也没真的接**：`gltf_anim.rs:489` 硬编码 `step: false`，从未读 `channel.sampler().interpolation()`。
+4. **多片段同时播放**：`asset_scene.rs:663-688` 为**每个** `MorphClip` 各建一个 `MorphAnimInstance`，且 `play_anim` / `stop_anim` 只作用于节点动画实例（`scene/anim.rs:490-508`），morph 实例没有任何选择/暂停入口。修好 G-01 后，`MorphStressTest` 会变成「三条片段同时写同一组权重、后写者胜」，画面不可对拍。
+5. **实例化网格只驱动一个实例**：`asset_scene.rs:108-145` 每个实例都 `mesh_nodes.push(node_id)`，但 `mesh_nodes` 同时被当作「mesh 下标 → 节点」表使用（`bind_asset_skins` 与 `asset_scene.rs:663-688`）；`EXT_mesh_gpu_instancing` 的资产一旦出现在多 mesh 资产里，morph 动画会写到错误节点，其余实例完全不动。
+
+---
+
+## 3. 现状差距表（逐条：已支持 / 部分 / 未支持 + 代码位置）
+
+| # | 能力 | 状态 | 代码位置与事实 |
+|---|---|---|---|
+| G-01 | `weights` 动画的任意目标数 | **未支持** | `gltf_anim.rs:470`（长度按 `×2` 校验）、`gltf_anim.rs:480-491`（`target_count = 2usize` 写死，循环只拆 2 条轨） |
+| G-02 | `weights` 的 STEP 插值 | **未支持** | `gltf_anim.rs:489` `step: false`；未读 `sampler().interpolation()` |
+| G-03 | `weights` 的 CUBICSPLINE 插值 | **未支持** | `core/anim.rs:162-197` `MorphTrack` 只有 `step: bool`，无切线字段；导入侧连插值枚举都没读；cubic 输出是 3× 长度，会被 G-01 的长度校验顺带挡掉 |
+| G-04 | `mesh.weights` / `node.weights` 优先级与默认值 | **已支持** | `gltf_import.rs:304` `node.weights().or_else(|| mesh.weights())`；`gltf_import.rs:732-749` 补 0 / 截断；`core/morph.rs:686-693` `with_weights`；`asset_scene.rs:309-339` 绑定初值 |
+| G-05 | 0 目标 / 1..32 目标 / 多 primitive 合并 | **已支持**（含告警） | `gltf_morph.rs:28-85` 按 target 下标合并、缺通道补 0；`gltf_import.rs:719-730`。**判据勘误**：0 目标时 `assemble` 返回的是 **`Some(MorphSet)` 且 `MorphSet` 为空集**，不是 `None`——`gltf_morph.rs:33-36` 的 `.max()?` 仅在 `prim_morphs` 为空（该网格连 primitive 都没有）时给 `None`；有 primitive 但 `targets` 全缺时 `target_count == 0`，仍组装出空集。所以断言必须写 `MorphSet::is_empty()`（`core/morph.rs:458`），写 `is_none()` 会恒真，把「无形状」与「无网格」混为一谈 |
+| G-06 | >32 目标的处理 | **部分** | 导入侧 `gltf_morph.rs:37-42` 只取前 32 并 warn；渲染侧 `mesh_cache.rs:490` 再截一次；**没有**「按形状部分保留」的路径，也**没有**读数字段 |
+| G-07 | 同 mesh 各 primitive 目标数一致性校验 | **未支持** | `gltf_morph.rs:33-36` 取 `max` 后补 0，规范要求「数量与顺序 MUST 一致」，不一致时当前静默补齐 |
+| G-08 | morph 的 POSITION / NORMAL / TANGENT，部分 target 缺通道 | **已支持** | `gltf_primitive.rs:274-333`；`gltf_import.rs:626-649`；`gltf_morph.rs:44-83`（`has_normals` / `has_tangents` 逐 target 判定，缺的保持 0）；`air.rs:406-424` 换轴时增量只走线性部分 |
+| G-09 | 多个 weights 片段的**选择**（同一时刻只播一条） | **未支持** | `asset_scene.rs:663-688` 全部登记为独立实例；`scene/anim.rs:198-218` 全部 `advance` 并写回；`set_anim_clip` / `play_anim` / `stop_anim` 不触及 `morph_anims` |
+| G-10 | 动画写入的确定性 / 复杂度 | **部分** | `scene/anim.rs:210-217` 每条写入都线性扫 `self.morphs`，多条片段同时写时「谁最后写谁生效」；`set_weight` 越界静默 `false`（`core/morph.rs:907-913`），无计数 |
+| G-11 | morph × 蒙皮（顺序、AABB、取景） | **部分** | 顺序正确：`shader.wgsl:596-623` 先 morph 再 skin；AABB：`instancing.rs:377-406` 蒙皮余量 + 逐形状位移外扩；**取景未含形变**：`r1_capture.rs:364` 的 `aabb` 来自 dump 的静止几何，`SimpleMorph`（默认权重 0.5）的取景盒不含抬起后的顶点 |
+| G-12 | `KHR_animation_pointer` → weights | **未支持** | pointer 已接四类：颜色（`gltf_color_anim`）、UV（`gltf_uv_anim.rs:87` `pointer_from_extras`）、可见性（`gltf_visibility_anim.rs:84`）、相机（C-8）；weights 指针仍在 `gltf_anim.rs:327-329` 落进「不支持，跳过」 |
+| G-13 | sparse accessor × morph | **部分** | f32 常规路径经 `gltf` crate 1.4 reader 可读（C-10 已实测 `SimpleSparseAccessor`）；**自写 raw 路径不读 sparse**：`gltf_quantization.rs:172-226` 只按 `accessor.view()` 迭代，sparse-only accessor 直接返回空；`gltf_f64.rs:169-171` 显式 warn 后按空处理 |
+| G-14 | 量化 × morph | **部分** | `gltf_quantization.rs:149-154` + `read_components` 支持整数增量（仅 `normalized` 才归一）；`gltf_primitive.rs:306-310` **只看 POSITION 的类型**决定是否走量化分支 → POSITION 是 F32 而 NORMAL/TANGENT 是量化时，落回 `gltf` crate reader，可能断言失败或读错 |
+| G-15 | meshopt / Draco × morph | **部分 / 未验证** | meshopt：`gltf_import.rs:159-199` 先把 bufferView 展开成虚拟缓冲，morph accessor 自然走同一条路，但**无任何 morph × meshopt 测试**；Draco：`gltf_primitive::decode_primitive` 解基础属性，morph targets 按扩展定义不经 Draco 压缩，`gltf_import.rs:634-640` 仍走 accessor → 代码路径成立但**无测试** |
+| G-16 | 运行时容量与降级 | **部分** | 每实例 32 槽（`core/morph.rs:52`）、实例表 4096（`render/mesh.rs:31`）、形变表 262,144 floats（`mesh_cache.rs:136`）；表满 → **整网格**按无形变处理（`mesh_cache.rs:495-502`，warn）；实例表满 → `morph_count = 0` 且**无日志无计数**（`instancing.rs:590-599`） |
+| G-17 | 变体 × morph | **已支持（无冲突）** | 变体只换 primitive 的材质（`gltf_import.rs:281-282`、`699-704`），几何与形状不动；每实例变体仍未支持（C-9），与 morph 无交叉 |
+| G-18 | `EXT_mesh_gpu_instancing` × morph | **未支持** | `asset_mesh_nodes.rs:42-79` 每实例生成一个节点；`asset_scene.rs:250-287` 的 morph 绑定按 `MeshRef` 覆盖**所有**节点（这点是对的）；但动画绑定用的 `mesh_nodes`（`asset_scene.rs:663-688`）在实例化时被 push 成「每个实例一条」，`mesh_nodes[mesh]` 只指向第一个实例 → 其余实例不参与动画 |
+| G-19 | 诊断与统计 | **部分** | `stats.rs:199-223` 有 7 个 morph 计数（`morph_floats` / `morph_instances` / `morph_masked` 等）；**没有**「被丢弃的通道 / 被截断的形状 / 表满 / 实例表满」四类计数 |
+| G-20 | 测试覆盖 | **薄弱** | `crates/r3e-asset/tests/gltf_morph_import.rs` 只测 2 形状静态导入；`morph_shader_parity.rs` 测常量与 binding；`morph_deform.rs` 测像素差异；**weights 动画导入 0 条测试**（全仓 grep `morph_animations` 只命中 AIR 转换） |
+
+> 补充的文档漂移（顺手记下，不在本方案改实现）：`render/mesh.rs:95-98` 注释仍写「实例记录 160 字节」，实际 `InstanceRaw` 已是 96 字节（`instance_upload_contract.rs` 有 `size_of` 断言）；`shader.wgsl:345` 注释写「一致（12）」但常量是 32；`docs/README.md` 与根 `README.md` 的 morph 描述仍是 12 权重版本。
+
+---
+
+## 4. 设计
+
+### 4.1 数据模型（core）
+
+**问题**：`MorphTrack` 是「每 (mesh, target) 一条轨」，`times` 被复制 N 份（`MorphStressTest` 是 8 份），插值只有 `step: bool`，没有切线表；采样语义绑死在线性上。
+
+**目标模型**（按网格聚合，时间轴共享）：
+
+```rust
+pub enum MorphInterp { Linear, Step, Cubic }
+
+pub struct MorphChannel {
+    pub node: u32,              // 资产内被驱动节点下标（glTF channel.target.node，权威口径）
+    pub mesh: u32,              // 解析出的 mesh 下标（校验 + 表登记用）
+    pub times: Vec<f32>,
+    pub values: Vec<Vec<f32>>,  // [target][key]
+    pub in_tangents: Vec<Vec<f32>>,   // 仅 Cubic，[target][key]
+    pub out_tangents: Vec<Vec<f32>>,  // 仅 Cubic，[target][key]
+    pub interp: MorphInterp,
+}
+
+pub struct MorphClip { pub name: String, pub duration: f32, pub channels: Vec<MorphChannel> }
+```
+
+> **为什么权威口径是 node 而不是 mesh**：glTF 的 `path="weights"` 通道挂在**节点**上（`channel.target.node`），`node.weights` 可以逐节点不同；本仓现在的 `MorphTrack.mesh` + 「mesh 下标 → 第一个节点」把这两件事合并了，正是 G-18 的根因。新模型保留 `node` 作为驱动目标、`mesh` 只做形状数校验，`EXT_mesh_gpu_instancing` 下的同一节点派生出的多个场景节点一起跟随。
+
+要点：
+
+* **采样**：Linear / Step 沿用 `MorphTrack::sample` 的口径（端点钳制、`span.max(1e-6)`）；Cubic 用 §3.11 的 Hermite：
+  `p(t) = h00·v0 + h10·Δt·m0 + h01·v1 + h11·Δt·m1`，其中 `m0 = out_tangent[i]`、`m1 = in_tangent[i+1]`、`h00 = 2t³-3t²+1` 等。**不要**沿用节点 TRS 的「加密成线性关键帧」做法（`gltf_anim.rs:338-349`）：权重是标量、逐段 Hermite 更便宜也更准，且不会把关键帧数量放大 2~4 倍。
+* **兼容面**：保留 `MorphClip::sample_all(time) -> Vec<(u32, u32, f32)>` 为薄包装（遍历 channel × target），`scene/anim.rs:198-218` 的写回逻辑与 AIR 转换只需改构造处，调用点不变。
+* **`MorphTrack` 的处置**：删除该类型（`r3e-core/src/lib.rs:83` 的导出同步去掉），改到的位置只有 `gltf_anim.rs`、`air_import.rs:685-704`、`core/anim.rs` 自身与少数测试。**不做**保留别名——两套表示会让「插值语义」再次分叉。
+* **内存**：`MorphStressTest` 三条片段的关键帧数分别是 281 / 59 / 191（合计 531），聚合后 `times` 从 8 份降为 1 份，8 目标下时间轴开销降到原来的 1/8。
+* **不变量**：`values.len() == in_tangents.len() == out_tangents.len()`（Cubic 时），且每个内层长度 == `times.len()`；`Cubic` 缺切线视为非法（导入期拒绝，不做静默降级）。
+
+### 4.2 导入（asset）
+
+1. **目标数来源改为网格事实**
+   `import_morph_animations` 增参 `mesh_target_counts: &[usize]`（导入网格时顺手收集），不再出现字面量 `2`。校验：
+   * 期望长度 = `times.len() × targets × (cubic ? 3 : 1)`；
+   * 不等 → **只丢这一条通道**，warn 带 `animation / node / 期望 / 实际` 四个字段，并计入 `morph_channels_skipped`；
+   * `targets == 0`（节点网格没有形状）→ debug 后跳过，不告警。
+2. **插值**
+   读 `channel.sampler().interpolation()` 映射到 `MorphInterp`；Cubic 时按 glTF 布局 `[in, value, out]` 每 3 个取一组（`stride = 3`），分别填 `values / in_tangents / out_tangents`。
+3. **输出通道类型覆盖**
+   现有 `MorphTargetWeights::{F32,I8,U8,I16,U16}` 的除法口径保留（`gltf_anim.rs:463-469`），但按 `accessor.normalized()` 决定是否归一，与 `gltf_quantization` 的口径对齐（当前是无条件除满量程）。
+4. **多 primitive 一致性**
+   在 `gltf_morph::assemble` 前加一次校验：各 primitive `positions.len()` 若不同 → warn 一次（带 mesh 名与逐 primitive 数量），并用「最大数 + 0 补齐」保持旧行为；同时记 `morph_targets_padded`。
+5. **`KHR_animation_pointer` → weights**
+   新增 `gltf_morph_pointer.rs`（与 `gltf_uv_anim` / `gltf_visibility_anim` 同构，复用 `pointer_from_extras`）：
+   * `/nodes/{n}/weights/{t}`：`channel.node = n`，`channel.mesh = node.mesh()`，只驱动该节点（及其实例化派生节点）；
+   * `/meshes/{m}/weights/{t}`：为**每个**引用 `m` 的节点各产出一条 `channel`（`node` 逐条不同），语义与 `path="weights"` 完全一致；
+   * 输出 SCALAR；与同动画的 TRS 通道**同名同片段**，保证 `set_anim_clip` 一次切全；
+   * 优先级：同一 (mesh,target) 同时出现 `path="weights"` 与 pointer 两种写法时，以 pointer 为准并在导入期告警一次（两种写法同时出现属于资产侧冗余，规范未定义合并语义）。
+6. **sparse / 量化 / 压缩**
+   * 统一 accessor 解码：给 `gltf_quantization::read_components` 增加 sparse 叠加（`sparse.indices` 覆盖到 `sparse.values`，其余取 base；`view == None` 且带 sparse 时以 0 为基），`gltf_f64` 的 sparse 支持同批补（去掉 `gltf_f64.rs:169-171` 的「按空处理」）；
+   * 逐通道类型判定：`read_morph_targets` 分别检查 POSITION / NORMAL / TANGENT 的 `data_type()`，任一非 F32 即整形状走自写解码（避免 G-14 的混合类型落回 reader）；
+   * Draco / meshopt：不改代码路径，补测试（Draco 侧至少断言「带 draco 的 primitive 若声明 targets，形状仍被导入」；仓内无 draco+morph 夹具时，用自拼 glb 的 fallback accessor 验证）。
+7. **默认权重与取景**
+   `MeshAsset` 新增 `morph_frame_aabb: Option<([f32; 3], [f32; 3])>`：导入后按 `node.weights ?? mesh.weights` 对顶点做一次 CPU 形变（复用 `MorphSet::apply` 口径）求 AABB；`--dump-asset` 的 `aabb` 优先取它。渲染侧剔除**不改**（继续用静止盒 + 动态逐形状外扩，避免与静态盒双重放大）。
+
+### 4.3 运行时（runtime / core）
+
+1. **片段选择**
+   * `Scene` 增加 `morph_clips: HashMap<String, Arc<MorphClip>>` 与「每个资产前缀只保留一个 `MorphAnimInstance`」的约定；
+   * `spawn` 时按 `decl.clip`（大小写不敏感）否则第一个片段创建实例，其余登记为可切换；
+   * `set_anim_clip` / `set_anim_clip_fade` / `play_anim` / `stop_anim` / `set_anim_speed` / `set_anim_looping` **同步作用于同前缀的 morph 实例**；`set_anim_time` 已按前缀同步（`scene/anim.rs:526-548`），保持；
+   * 淡入淡出：morph 侧只做「切换时时间归零 + 可选权重斜坡」，不复用节点动画的双片段混合（避免两套权重叠加语义）；文档明说这一口径。
+2. **写回路径**
+   * 采样一次得到 `Vec<(node, target, weight)>`，按 `node` 聚合后对每个资产节点的**全部场景实例**写整组 target（而不是逐条线性扫 `morphs`）；
+   * 建立 `NodeId → morph 下标` 的反查表（每帧重建或场景变更时失效），把 `scene/anim.rs:210-217` 的 O(片段×目标×实例) 降为 O(节点×目标)；
+   * 越界 target（轨目标数 > 实例 `target_count`）计 `morph_track_dropped` 并在导入期已经告警，运行期只计数不上日志。
+3. **实例化网格**
+   `spawn` 收敛出 `node_instances: Vec<Vec<NodeId>>`（资产节点下标 → 它的全部场景实例，`EXT_mesh_gpu_instancing` 时一条多个），morph 动画实例持有它；skin 绑定继续用「首个」口径不动（那是蒙皮侧的既有约束，不在本方案扩面），但 morph 写回覆盖**全部**实例。
+4. **容量与降级**（详见 §5）
+   * 实例表满：目前静默 → 改为「优先保留权重非零的实例 + warn 一次 + `morph_instance_overflow` 计数」；
+   * 形变表满：目前整网格丢 → 改为「按形状逐个尝试登记，装入多少算多少」，并把 `morph_table_dropped_shapes` 计数写进 `RenderStats`；
+   * 表容量：`MAX_MORPH_TABLE_FLOATS` 从 `1 << 18`（1 MB）提到 `1 << 22`（16 MB）。依据：1504 顶点 × 8 形状已占 42%，一个 5k 顶点 × 40 形状的脸需要 1.8M floats，1 MB 完全不够；16 MB 仍在 `maxStorageBufferBindingSize` 默认 128 MB 之内。
+
+### 4.4 GPU / 着色器
+
+* **现状是好的**：`morph_weights` / `morph_slots` 走 storage（`shader.wgsl:266-270`），顶点属性只占 0..4、11..13 与实例 5..=10，合计 14 格（上限 16）；per-instance 32 槽 + 8 序号字 = 160 B。
+* **清理**：`shader.wgsl:410-470` 的 `morph_offset`（按属性静态展开权重的旧版）**无任何调用点**（只有 `morph_offset_p5` 在 602 / 932 被调用），属于死代码，P0 删除；同批修正 345 行「12 槽」的过时注释。
+* **槽容量若上调（可选）**：`MORPH_SLOTS` 32 → 64 只改常量、`morph_weights` 缓冲（4096×64×4 = 1 MB）、`morph_slots` 字数（16 字/实例 = 256 KB）与 `MORPH_SLOT_CAPACITY`；着色器循环本来就是动态 `for slot < count`，`sbase = offset * (MORPH_SLOTS / 4)` 自动成立。**前置条件**：`state_hash` 的 `mix_morph`（`state_hash.rs:576-585`）会遍历整个 `weights` / `exclusive` 数组，改容量等于**换掉所有 morph 场景的哈希**——所以这件事必须在 P4 单独拍板，不能顺手做（见 §9 R-3）。
+* **可选的降本**：当前每帧把 `morph_weights` + `morph_slots` 全量 `write_buffer`（`frame.rs:84-96`），实例少时是浪费；P4 可改成「只写前 `morph_instance_weights.len()` 的一段」，`write_buffer` 本来支持长度。
+
+### 4.5 工具链
+
+* **dump**：`--dump-asset` 增加 `morph: {shapes, truncated, clips:[{name, keys}], frame_aabb}`；`r1_capture` 的相机取景改用 `frame_aabb`。
+* **统计**：`RenderStats` 增加三个字段：`morph_targets_truncated`、`morph_instance_overflow`、`morph_table_dropped_shapes`；`morph_channels_skipped` 属于导入期读数，随 `--dump-asset` 的 morph 段输出，不放进每帧统计。
+* **GIF 帧差**：新增 `scripts/gif_diff.py`（与 `r1_contact_sheet.py` 同目录）：
+  * 输入两组 GIF（本仓产物 / 官方），输出：帧数、`distinct_frames`（相邻帧最大通道差 > 8 的像素占比 > 0.05% 记为不同）、逐帧平均绝对差、不匹配帧数；
+  * 支持 `--phase-align`：按 `round(i/N × n_official)` 采样官方帧，解决 12 帧 vs 66 帧的节奏差。
+
+### 4.6 计数出口约定（导入期 `MorphImportStats` + 探针行 `dropped=`）
+
+**问题**：现在导入期只有 `log::warn!`，没有任何机读数字；`--dump-asset` 的 morph 段只报「结果」不报「丢弃」；`app_capture.rs:172-186` 的探针行（`draws=… morph={}/{}f norm=… inflate=… mask={}/{}`）报的全是**已经生效**的量，看不出「本该有、被丢了」的量。于是「静默降级」在自动化里永远不可见。
+
+**约定一：导入期统计结构**（新文件 `crates/r3e-asset/src/gltf_morph_stats.rs`，避免 `gltf_import.rs` 续债）：
+
+```rust
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorphImportStats {
+    pub meshes: u32,            // 带 targets 的 mesh 数
+    pub targets_seen: u32,      // 各 mesh 的 target 数之和（截断前）
+    pub targets_kept: u32,      // 实际登记的形状数（每网格 ≤ MAX_MORPH_TARGETS）
+    pub targets_truncated: u32, // 超 32 被丢掉的形状数
+    pub primitives_padded: u32, // 同 mesh 各 primitive 目标数不一致、被补 0 的 primitive 数
+    pub channels_seen: u32,     // weights / pointer 通道总数
+    pub channels_kept: u32,
+    pub channels_skipped: u32,  // 长度不符 / cubic 缺切线 / 目标数取不到
+    pub pointer_channels: u32,  // 由 KHR_animation_pointer 产出的通道数
+    pub frame_aabb: Option<([f32; 3], [f32; 3])>,
+}
+
+impl MorphImportStats {
+    /// 唯一出口数字：任何「本应生效却被丢」的形状 / 通道 / 补齐之和。
+    pub fn dropped(&self) -> u32 {
+        self.targets_truncated + self.primitives_padded + self.channels_skipped
+    }
+}
+```
+
+**约定二：出口只此三处**
+
+| 出口 | 位置 | 形态 |
+|---|---|---|
+| 资产 dump | `--dump-asset` 的 `morph` 段 | `{shapes, truncated, padded, clips:[{name, keys}], frame_aabb, dropped}` |
+| 运行期探针行 | `crates/r3e-runtime/src/app_capture.rs:172-186` | 在 `mask={}/{}` 之后**追加** ` dropped={}`，取 `RenderStats::morph_dropped` |
+| 告警 | 导入期 | `dropped > 0` 时**恰好一条** `log::warn!`，带资产名与三类计数；禁止只计数不告警，也禁止每帧刷屏 |
+
+**约定三：口径**（免得三个数字各说各话）
+
+* `dropped` 是**导入期**概念（形状被截 / 通道被丢 / primitive 被补）；运行期的表满与实例表满另有 `morph_table_dropped_shapes` / `morph_instance_overflow`（§5），**不得相加**；
+* `targets_truncated` 只在真超过 `MAX_MORPH_TARGETS`（32）时递增；`targets_seen == targets_kept` 时必须为 0；
+* `primitives_padded` 记「primitive 数」而不是「补出来的顶点数」——缺通道补 0 是常态，不计数；
+* 断言写法：正资产统一 `assert_eq!(stats.dropped(), 0)`；截断用例必须逐分量断言（`targets_truncated == 20` 之类），禁止只断言总和；
+* 命名对齐：导入期 `MorphImportStats::targets_truncated` 与运行期 `RenderStats::morph_targets_truncated` 是**同一个量的两个视角**（导入期决定、运行期复核），数值必须相等；`dropped` 只在导入期定义，运行期不重复报。
+
+> `dropped=` 是**追加**字段，不改现有 `morph={}/{}f … mask={}/{}` 的顺序与语义，按 `morph=` 前缀取 token 的既有解析不受影响。
+
+---
+
+## 5. 兼容与降级策略
+
+| 超限点 | 现值 | 超限时的行为（目标） | 读数字段 | 迁移风险 |
+|---|---|---|---|---|
+| 每 mesh 形状数（`u8` 序号） | 256 硬上限（序号 0..=255） | 超 256 需要换 `u16` 序号；当前在导入期拒绝后半段并告警 | `morph_targets_truncated` | 无（无资产接近） |
+| 每实例可同时启用形状 | 32（`MAX_MORPH_TARGETS`） | 导入截断到 32；实例侧只上传前 32 个启用槽 | 同上 | 0（样本最大 8） |
+| 形变表容量 | 262,144 floats（1 MB） | **按形状部分登记**（新），装不下的形状丢并计数；不允许整网格丢 | `morph_table_dropped_shapes` | 提容量到 16 MB 后一般不再触发 |
+| 每帧 morph 实例数 | 4096 | 权重非零者优先；超出的实例 `morph_count = 0` 并 warn 一次 | `morph_instance_overflow` | 需在文档写明「超出部分不形变」 |
+| 顶点属性 / 实例属性 | 14 / 16 格 | 不再新增属性；新需求一律走 storage | — | 无 |
+| storage binding | 4 个（joints / table / weights / slots） | 默认上限 8 个/阶段，余量 4 | — | 无 |
+| 权重片段冲突 | 全部播放 | 修复后同一前缀只播一条；脚本若刻意叠表情请直接写 `morph_set` | — | 行为变化，需在 CHANGELOG 式段落写明 |
+
+降级总原则：**任何丢弃都必须是「可数的 + 有一次日志 + 有文档」**，禁止静默（G-06 / G-10 / G-16 的共同病根）。
+
+---
+
+## 6. 验证策略
+
+### 6.1 单测矩阵（新增，按 crate 归属）
+
+| 层 | 用例 | 断言要点 | 预估 |
+|---|---|---|---|
+| `r3e-asset` | 8 目标 weights 动画导入 | 1 条通道 → 8 个 target；每条 `values` 与扁平输出逐项相等；`duration` = 末关键帧 | 3 |
+| `r3e-asset` | STEP / CUBICSPLINE | STEP 采样保持前帧；Cubic 的 in/out 切线各自入位，采样与 Hermite 解析值差 < 1e-6 | 4 |
+| `r3e-asset` | 长度不匹配 | 只丢该通道，其它通道仍导入；`morph_channels_skipped` 计数 | 2 |
+| `r3e-asset` | 默认权重 / 覆盖 | `node.weights` 覆盖 `mesh.weights`；仅 `mesh.weights` 生效；长度不足补 0 | 3 |
+| `r3e-asset` | 多 primitive 目标数不一致 | 告警 + 补 0；形状下标顺序不乱 | 2 |
+| `r3e-asset` | sparse / 量化 / 混合类型 | sparse 覆盖值生效（含 quantized + sparse）；POSITION F32 + NORMAL I16 不 panic 且值正确 | 4 |
+| `r3e-asset` | pointer → weights | `/nodes/0/weights/1` 与 `/meshes/0/weights/1` 两种寻址 | 3 |
+| `r3e-core` | `MorphChannel` 采样 | Linear / Step / Cubic 边界（t=0、t=末、区间内）与解析解 | 5 |
+| `r3e-core` | 片段选择与写回 | 同前缀只播一条；切片段后权重来自新片段；`set_anim_time` / `speed` / `looping` / `play` 同步 | 6 |
+| `r3e-runtime` | 实例化网格 | 一个 mesh × 3 实例，三个节点的权重都随时间变 | 2 |
+| `r3e-render` | 容量降级 | 表满按形状部分登记；实例表满计数 + 优先非零权重 | 4 |
+| `r3e-render` | 着色器契约 | `MORPH_SLOTS` / `MORPH_VERTEX_FLOATS` 与 core 一致；`morph_offset` 死代码不再存在 | 2 |
+
+合计约 **+40 tests**（另加 §6.5 的 5 组 ≈ +14），`tests_baseline.json` 需按 crate 分别回写。
+
+### 6.2 官方样例对拍（R1）
+
+| 资产 | 判据 | 当前 |
+|---|---|---|
+| `MorphStressTest` | 三个片段可按名切换（`Individuals` / `TheWave` / `Pulse`）；每片段 12 帧 GIF 的 `distinct_frames ≥ 8`；与官方 GIF（66 / 14 / 45 帧）按相位对齐后，逐帧平均绝对差 ≤ 4%，且「最大差帧」出现在形变最剧烈处而不是位移最大处 | 三条动画全部丢失，`distinct_frames = 1` |
+| `AnimatedMorphCube` | `distinct_frames ≥ 8`；与官方 82 帧 GIF 相位对齐后差 ≤ 4%；第 5 帧的并发抖动按已知偶发登记（见 `R1全资产截图抓取方案.md` §6） | 2 目标 LINEAR 已可用，GIF 正常 |
+| `SimpleMorph` | 静态帧与官方 `screenshot.png` 差 ≤ 3%；取景盒必须包含权重 0.5 的形变（否则会被裁切） | 形状可用，取景风险未验 |
+| `MorphPrimitivesTest` | 两个 primitive 同步形变：与官方 `screenshot.jpg` 差 ≤ 3%；权重 0.5 时两部分都抬起 | 已可用，无数字 |
+
+> `SimpleMorph` 实测**含一条 5 键 LINEAR weights 动画**（§2.1），因此 R1 对它会产 GIF 而不是单帧：静态判据改成「GIF 第 0 帧与官方 `screenshot.png` 比」，动画面另加 `distinct_frames ≥ 6`（5 个关键帧插值到 12 帧，取 6 而不是全局门槛 8——这是资产特性，不是缺陷）。
+
+判据写法：每条都落到 `crates/r3e-asset/tests/*`（导入面）或 `scripts/gif_diff.py` 的输出（画面对拍），**不接受**「肉眼看是对的」。
+
+### 6.3 GIF / 像素判据的归属（固化）
+
+前两节定了阈值，这里定「谁跑、跑不到怎么算」，否则判据会在 CI 里静默失效：
+
+| 判据 | 归属 | 硬性要求 |
+|---|---|---|
+| GIF 帧差（`distinct_frames`、相位对齐差） | 新增 **`cargo xtask r1-gif`** 子命令，内部调 `scripts/gif_diff.py` 并读 `_ref/r1_runs/**` 产物 | 子命令**必须**非 0 退出码表示「没跑成」，不得以「没图」当通过 |
+| 若本轮不新增 xtask 子命令 | 明写为**人工门禁** | 在本文档 §8 P5 与 `docs/未完成/R1全资产截图抓取方案.md` 各登记一行，并由执行人在归档里贴 `gif_diff` 原始输出；无输出视为未验收 |
+| 画面像素对拍 | `scripts/gif_diff.py`（单帧）与 `_ref/parity/compare.py`（参考图 vs 本仓） | **口径复用 `_ref/parity/compare.py` 的 body mask**：背景取参考图左上角 4×4 中位色、`--bg-tol 6`，只在 `body` 像素集上取均值/超阈比；GIF 对拍沿用同一函数，逐帧对「参考帧」建掩码而不是对整幅帧比 |
+
+**已知的「假绿」通道（必须登记，否则判据形同虚设）**：
+
+1. **4 个 env 门控用例文件**：`crates/r3e-app/tests/` 下 `morph_deform.rs`(2 test)、`morph_eight_shapes.rs`(2)、`morph_mask.rs`(3)、`morph_twelve_shapes.rs`(2)，共 **9 个 `#[test]`，其中 8 个以 `R3E_VISUAL_REGRESSION=1` 为闸门**；未设时 `eprintln!("跳过：需要 R3E_VISUAL_REGRESSION=1")` 后直接返回（测试算通过），进程退出码 2 时按「没有 GPU」跳过，`R3E_VISUAL_STRICT=1` 才禁止跳过。`tests_baseline.json` 的 `r3e-app: 11` 把这 9 个都算进去了 → **CI 全绿但一个形变像素都没验**。
+2. **样例缺失即跳过**：`gltf_compressed_import.rs:73` 一类写法（`glTF-Sample-Assets` 不在仓库里就 `eprintln` 后返回）在精简镜像里会让所有基于官方资产的对拍静默变绿。
+3. **处置**：P0 起在 CI 里固定 `R3E_VISUAL_STRICT=1` 且挂上 `glTF-Sample-Assets`（本机已有、`.gitignore` 排除），并在 `docs/CI_GPU_RUNNER.md` 登记；无 GPU 的作业显式标注「morph 判据不在此作业覆盖」，不允许默认通过。
+
+### 6.4 门禁
+
+`cargo xtask verify` 全绿；`lint-size` 800 行不得突破（`gltf_import.rs` 已 865 债务，新增逻辑一律另起文件：`gltf_morph_anim.rs`、`gltf_morph_pointer.rs`、`gltf_morph_stats.rs`、`morph_channel.rs`）；`doc-gate` 若新增写点按规则登记（本次纯文档改动，`doc-gate` 仍须通过）；`tests_baseline.json` 逐 crate 回写。
+
+### 6.5 判据缺口与建议用例（逐 ID）
+
+§1 的验收口径是「能力面」，落到能红的用例还差以下 5 处。**缺口列写的是「现在写不出断言的点」，不是「还没实现的功能」**（实现缺口见 §3）。
+
+| ID | 现有判据 | 缺口 | 建议用例（资产 → 断言） |
+|---|---|---|---|
+| M-02（>32） | 「超引擎上限时按形状截断并计数，不得整网格丢弃」 | 公开资产最大只有 8 目标（`MorphStressTest`），32/33/40 的边界从未被测；`morph_targets_truncated` 也没有确定分母（截断前还是后） | ① 合成 40 目标夹具（`tests/fixtures` 自拼 GLB，每个 target 1 个顶点位移，KB 级）→ `targets_seen=40`、`targets_kept=32`、`targets_truncated=8`、`dropped=8`、恰好一条 warn；② 边界 32 → `truncated=0`、`dropped=0`；③ 交叉验证 `three.js/facecap.glb`（52 目标，需先确认许可，见 §7.3）→ 前 32 块动、后 20 块不动，且 `morph_targets_truncated=20` |
+| M-07（负向） | 「四类路径下形状增量与纯 f32 路径逐值相等；不可用路径必须显式 `Err`/告警」 | 只有正向「相等」，没有失败面：sparse-only、量化、Draco、坏 accessor 四种「读不到」的错误方式没有一条被钉住；自写 raw 路径把 sparse-only 当空集返回，正好绕开「必须显式失败」 | ① `SuzanneMorphSparse`（accessor 无 `bufferView`、`sparse.count=208`/`count=1968`）→ 形状必须非空且被稀疏覆盖的 208 个顶点位移正确；② `AnimatedMorphCube/glTF-Quantized`（基形 POSITION `5123` + 增量 `5122`）→ 与 f32 版逐值差 0；③ `MorphPrimitivesTest/glTF-Draco` → targets 仍被导入（Draco 不压增量，target accessor 指向普通 bufferView）；④ 坏 accessor（componentType 与 type 不匹配）→ 必须 `Err` 或 `channels_skipped+1`，**禁止静默空集** |
+| M-09（AABB / 顺序） | 「顶点路径顺序固定；AABB = 静止盒 ⊕ 蒙皮余量 ⊕ 逐形状位移；取景盒必须含默认权重形变」 | 顺序只有「读着色器确认」这一种证据（`shader.wgsl:596-623`），没有 CPU 参考；AABB 判据只写到导入侧 `frame_aabb`，取景是否真用上未验；全仓无 morph+skin 资产 | ① 合成「1 mesh + 1 skin + 1 target」夹具（2 骨骼）：CPU 侧按 `morph → skin` 逐顶点算参考值，与渲染读回的顶点差 < 1e-4；② 同一夹具 `frame_aabb` 必须等于权重 1.0 时的包围盒，且严格大于静止盒；③ `SimpleMorph`（默认 0.5）R1 取景：物体像素占比落在 5%~70%（复用 `r1_capture` 的 `aabb` → 相机口径） |
+| M-10（实例表满） | 「4096 满 → 权重非零者优先；超出的实例 `morph_count=0` 并 warn 一次」 | 无 4097 实例夹具，`morph_instance_overflow` 连字段都还没有；「优先非零权重」的排序口径（等价时按什么排）未定 | ① rhai 场景生成 4097 个带形状的实例 → `morph_instance_overflow=1`、被挤掉的实例其 `morph_count=0` 且画面不动、warn 恰好一次；② 4096 个零权重 + 1 个 1.0 权重 → 后者必须有名额（`overflow=0`）；③ 全部零权重 → 4097 个里丢 1 个，且丢的是**最后登记**的那个（顺序确定，供回归比对） |
+| M-11（变体侧） | 「变体切换不改形变；实例化网格的每个实例都能被 morph 驱动」 | 实例化侧已有 G-18 的修复方案，变体侧完全无资产也无断言；「切变体不改形变」目前只有代码阅读 | ① 合成「2 变体 × 2 target」夹具：切变体前后 `morph_floats`、实例 `weights[]`、`active_shapes()` 逐值不变；② 同一帧切变体前后逐像素最大差 ≤ 1；③ morph 动画播放中切变体 → 权重不被重置（时间轴连续，采样值前后衔接）；④ 交叉：`MaterialsVariantsShoe` + 脚本给同 node 挂形状，确认变体只换材质不动几何 |
+
+> 以上 5 组共约 +14 tests，全部进 §6.1 的矩阵（`r3e-asset` / `r3e-runtime` / `r3e-render` 按归属拆分），且每条都必须在「资产缺失」时**失败或显式标记跳过并计入登记表**，不允许静默通过。
+
+---
+
+## 7. 外部验证资源调研（2026-12-22）
+
+> 调研目的：把「判据」落到**具体文件**上。以下结论均为实测（本地克隆逐 JSON 解析 / GitHub tree API / 原始文件下载解析），不是检索摘要。
+
+### 7.1 先说三个否定结论（省得下一个人再找一遍）
+
+| 传闻来源 | 实测结论 | 依据 |
+|---|---|---|
+| Khronos `glTF-Asset-Generator` 有 Positive/Negative 的 **morph 组** | **不存在**。`Output/Positive` 只有 26 个模型（`Accessor_Sparse`、`Accessor_SparseType`、`Animation_Node`、`Animation_NodeMisc`、`Animation_SamplerType`、`Animation_Skin`、`Animation_SkinType`、`Instancing`、`Mesh_Primitives*`、`Node_*`、`Material*`、`Texture_Sampler`、`Compatibility` 等），`Output/Negative` 只有 2 个（`Mesh_NoPosition`、`Mesh_PrimitiveRestart`）；`main` 与 `v0.6.1` 两棵树里文件名/路径匹配 `orph` 的条目数都是 **0** | GitHub tree API + `Output/Positive/Manifest.json` |
+| Khronos 有独立的 `glTF-Test-Assets` 仓放着 morph 夹具 | **公开访不到**（repo API 返回 404：不存在或已私有/改名）；公开可用的只有 `glTF-Test-Assets-Interactivity`（Interactivity 扩展，与 morph 无关，本机已克隆为 `glTF-Test-Assets-Interactivity/`） | 仓名检索 + API |
+| gltfpack / gltf-transform 仓内有 morph 测试资产 | **没有**。meshoptimizer 全仓 127 个路径里唯一的 glTF 文件是 `gltf/fuzz.glb`；gltf-transform 664 个路径里没有匹配 `orph` 的资产（它的 morph 测试是代码里现场构造文档） | GitHub tree API |
+
+> 所以「官方现成的 morph 测试清单」只有一条主线：**`glTF-Sample-Assets` 的 4 个核心样例 + 历史 `glTF-Sample-Models` 里的 2 个（`AnimatedMorphSphere` / `SuzanneMorphSparse`）+ 三方示例（three.js `facecap.glb`）**。其余缺口一律自建。
+
+### 7.2 A 类：本机已有、可直接跑（`glTF-Sample-Assets/`，`.gitignore` 排除，不入版本库）
+
+> 用法约定：测试按仓库根相对路径 `glTF-Sample-Assets/Models/<name>/<variant>/...` 读（与 `gltf_draco_test.rs` / `gltf_meshopt_import.rs` 一致）；本机克隆 `HEAD = e124e8d`。**这是环境资产，不是仓库资产**，所以「缺失即跳过」必须按 §6.3 的假绿规则处理。
+
+| 资产（变体） | 覆盖能力点 | 体积（关键文件） | 许可 | 自动化 |
+|---|---|---|---|---|
+| `AnimatedMorphCube`（`glTF` / `glTF-Binary` / `glTF-Quantized`） | 2 目标 × `POSITION/NORMAL/TANGENT`（本机 4 个样例里唯一能验 TANGENT 增量）；LINEAR 127 键；`mesh.weights=[0,0]`；量化 × morph（基形 `5123`、增量 `5122`） | GLB 6,752 B；Quantized 4,072 B + bin 1,700 B | 模型 CC0-1.0 / 元数据 CC-BY-4.0 | 是（`r3e-asset` 导入 + R1 GIF） |
+| `SimpleMorph`（`glTF` / `glTF-Embedded`） | 2 目标 POSITION-only；`mesh.weights=[0.5,0.5]`；**LINEAR 5 键 weights 动画（输出 10）** | 2,737 + 116 + 60 B（Embedded 3,000 B） | CC0-1.0 | 是（最小 weights 动画夹具，5×2 恰好穿过写死的 `×2`） |
+| `MorphPrimitivesTest`（`glTF` / `glTF-Binary` / `glTF-Draco`） | 多 primitive 合并（2 prim × 1 target，顶点 21/9）；`mesh.weights=[0.5]`；Draco × morph（targets 不走 Draco） | GLB 53,656 B；Draco 5,295 + 880 B + jpg 49,535 B | CC-BY-4.0（ft-lab / Frank Galligan） | 是 |
+| `MorphStressTest`（`glTF` / `glTF-Binary`） | 8 目标 × `POSITION/NORMAL`（18 属性）；3 条 LINEAR 片段（281/59/191 键）；`mesh.weights` 全 0；顶点 24/1504 | GLB 575,900 B；bin 388,084 B + PNG 178,434 B | CC-BY-4.0（AGI / Ed Mackey） | 是（导入 + 三片段各一 GIF） |
+| 旁证（非 morph，用于交叉） | `SimpleSparseAccessor`（sparse 基线）、`MeshoptCubeTest`（meshopt 基线）、`SimpleInstancing` / `MaterialsVariantsShoe`（M-11 交叉侧）、`InterpolationTest`（CUBICSPLINE TRS 口径参照）、`AnimationPointerUVs` / `AnimatedColorsCube` / `CubeVisibility` / `LightVisibility` / `PotOfCoalsAnimationPointer`（pointer 已接的颜色 / UV / 可见性三类既有样例，**无一指 weights**） | 均 < 21 MB | 各自 CC0 / CC-BY-4.0 | 是 |
+
+> **本机 `assets/` 下另有 3 个未跟踪的 morph 相关文件**（`git status` 可见；来源与许可见文档未声明，未入库，使用前须补「从哪拿」）：`vertexcolor_-_morphing_floor.glb`（704,684 B，**144 个 mesh × 每 mesh 2 目标 + 144 条 `weights` 通道** + `KHR_materials_unlit` —— 多网格多通道压测的好夹具，正好压 §5 的「每帧 morph 实例数」与「片段通道数」）、`morph_mk1.glb`（4,368,564 B，5 个 mesh、**targets 全为 0** —— 是普通网格，不是 morph 夹具，别再拿它验形变）、`morph-with-weight-gain.fbx`（FBX，不是 glTF，需先转）。
+
+### 7.3 B 类：可下载、但仍可自动化（本机没有，需拉取一次）
+
+| 资产 | 覆盖能力点 | 体积 / 许可 | 获取方式 | 自动化 |
+|---|---|---|---|---|
+| `AnimatedMorphSphere` | 2 目标 × `POSITION/NORMAL/TANGENT`；LINEAR **217 键**（长片段采样/相位对齐）；球面顶点密度高于 cube | GLB 221,004 B（bin 218,476 B）/ **CC0**（Microsoft 捐赠） | `https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/main/2.0/AnimatedMorphSphere/glTF-Binary/AnimatedMorphSphere.glb` | 是 |
+| `SuzanneMorphSparse` | **sparse-only 的 morph 增量**：target 的 accessor `4/5` 没有 `bufferView`，`count=1968`、`sparse.count=208`；1 目标含 `POSITION+NORMAL`；`node` 无 weights → 默认 0，必须 `morph_set(...,1.0)` 才看得见 | GLB 82,568 B（bin 80,424 B）/ 来源注明「Donated by ousttrue」，**无 SPDX 声明** → 只在本地用，入库前需人工确认 | `.../glTF-Sample-Models/main/2.0/SuzanneMorphSparse/glTF-Binary/SuzanneMorphSparse.glb` | 是（但当前 raw 路径会返回空 → 这是一条**应当变红**的用例） |
+| three.js `facecap.glb` | **52 目标 + `mesh.weights` 52 条**；1 条 weights 动画通道；扩展同时带 `KHR_mesh_quantization` + `EXT_meshopt_compression` + `KHR_texture_transform` + `KHR_texture_basisu` → 一个文件同时压 M-02(>32) 与 M-07(meshopt+量化) | 332,808 B；仓内**未见单独 LICENSE 声明**（three.js 示例资产）→ 许可需人工确认后才可入库/分发 | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/facecap.glb` | 是（导入面）；**许可未确认前只能本机临时验证** |
+| 自生成 meshopt 变体（工具链，不是资产） | meshopt × morph：规范明确「morph target deltas 可与其他顶点属性同等处理，建议用量化存储、可用更窄类型」；gltfpack 源码有 target 流（`gltf/mesh.cpp` 的 `Mesh::targets` / `compareMeshTargets`） | 产物 ≈ 源资产 KB 级 | `gltfpack -i <A 类资产>.glb -o out.glb -c`（具体开关以本机 `gltfpack -h` 为准；`-cc` 走 `EXT_meshopt_compression` 编码）；gltf-transform 可生成 `quantize` / `draco` 变体 | 是（需在 CI 镜像装 gltfpack） |
+
+### 7.4 C 类：无公开资产，必须自建夹具（收集清单）
+
+「收集清单」= 要验的能力点 → 资产从哪来 → 验什么。**自建一律放 `crates/r3e-asset/tests/fixtures/`**：该目录现有 26 个文件（`*.air`、`splat_*.gltf`、`reject_*.gltf` 反例，单件 2–7 KB），已证明「小件 + 反例也能入库」，morph 负向夹具照同一写法即可；大资产（Sample-Assets / facecap）不进版本库，只登记来源。
+
+> **逐条执行细节见 [`docs/未完成/morph自建夹具清单.md`](morph自建夹具清单.md)**：11 条各自的构造参数（目标数、缺哪个通道、插值类型与关键帧间距、量化的分量类型与 `normalized`、40 目标取多少、4097 实例的构成）、字段级文件形态、制作方式（生成器 `scripts/gen_morph_fixtures.py`）、落点命名、逐值验收判据与优先级都在那里；sparse / Draco / meshopt 一类「已有现成资产」的条目在该文 §4 单列，不重复自建。本表只保留「要验什么」的一行摘要。夹具实际落 `crates/r3e-asset/tests/fixtures/morph/`（按既有 `air/`、`splat/` 子目录惯例，而非平铺）。
+
+| # | 要验的能力点 | 资产来源 | 验什么 | 阻塞 |
+|---|---|---|---|---|
+| C-1 | weights 的 **CUBICSPLINE** | 自建：生成器产出 3 键 × 2 目标 + 每帧 `[in,value,out]`（`cubic_2x3.gltf`，< 4 KB） | 采样等于 Hermite 解析值（< 1e-6）；`out[i]`/`in[i+1]` 入位；缺切线 `Err` | 无 |
+| C-2 | weights 的 **STEP** | 自建：同 C-1，`interpolation:"STEP"` | t 落在区间内恒取前值；端点钳制 | 无 |
+| C-3 | **部分 target 缺通道**（target0 只有 NORMAL、target1 只有 POSITION、target2 只有 TANGENT） | 自建：3 目标小网格 | 缺的通道贡献为 0，且不得「借」别的 target 的法线 | 无 |
+| C-4 | **同 mesh 各 primitive 目标数不一致**（负向，规范 MUST 一致） | 自建：2 primitive，1/2 targets | 告警 + `primitives_padded=1` + 形状下标顺序不乱 | 无 |
+| C-5 | **weights 输出长度不符**（负向） | 自建：key 数 × 目标数 ≠ 输出 count | 只丢该通道、其它通道保留、`channels_skipped=1` | 无 |
+| C-6 | **`KHR_animation_pointer` → weights** | 自建：从 `AnimationPointerUVs` 的 pointer 写法照抄，把 pointer 改成 `/nodes/0/weights/1` 与 `/meshes/0/weights/1` | 两种寻址都产出权重轨；与 TRS 同片段同名字 | 无公开夹具（Sample-Assets 的 5 个 pointer 资产分别指材质色 / UV / 节点与灯可见性 / 灯光参数等，**无一指 weights**） |
+| C-7 | **morph × skin 顺序 + AABB** | 自建：2 骨骼 + 1 target（或用 Blender 导出后减面） | `morph → skin` 与 CPU 参考逐顶点一致；`frame_aabb` 含权重 1.0 包络 | 无公开 morph+skin 资产 |
+| C-8 | **`EXT_mesh_gpu_instancing` × morph** | 自建：`SimpleInstancing` 的写法 + 1 target | 每个派生实例都随权重动 | 无公开交叉资产 |
+| C-9 | **`KHR_materials_variants` × morph** | 自建：2 变体 × 2 target | 切变体不改形变（§6.5 M-11） | 无公开交叉资产 |
+| C-10 | **>32 目标** | 优先用 `facecap.glb`（52，许可待确认）；不行则脚本生成 40 目标（每目标 1 顶点位移） | §6.5 M-02 的三段计数 | 许可 / 生成脚本 |
+| C-11 | **实例表满 4097** | 脚本场景（rhai）批量 spawn，不需要资产 | §6.5 M-10 | 无 |
+
+### 7.5 覆盖矩阵（能力点 × 现成资源）
+
+| 能力点 | 现成资源 | 缺口处置 |
+|---|---|---|
+| 任意目标数 0/1/2 | `SimpleMorph`、`AnimatedMorphCube`、`MorphPrimitivesTest` | — |
+| 多目标 8 | `MorphStressTest` | — |
+| 多目标 >32 | `facecap.glb`（52，许可待确认） | 否则 C-10 |
+| LINEAR 采样 + 长片段 | `AnimatedMorphCube`(127) / `AnimatedMorphSphere`(217) / `MorphStressTest`(281/59/191) | — |
+| STEP / CUBICSPLINE | **无** | C-1 / C-2 |
+| 稀疏 accessor | `SuzanneMorphSparse`（sparse-only，强用例）；`SimpleSparseAccessor`（非 morph 基线） | — |
+| 量化 | `AnimatedMorphCube/glTF-Quantized` | 混合类型（POSITION f32 + NORMAL i16）→ 自建 |
+| meshopt | `facecap.glb`（同时量化）；`MeshoptCubeTest`（非 morph 基线） | gltfpack 自造变体（§7.3） |
+| Draco | `MorphPrimitivesTest/glTF-Draco` | — |
+| morph + skin 顺序 / AABB | **无** | C-7 |
+| 部分 target 缺 NORMAL/TANGENT | **无** | C-3 |
+| pointer → weights | **无** | C-6 |
+| 多片段独立播放 | `MorphStressTest`（3 条 + 3 条官方 GIF） | — |
+| 默认权重 / node 覆盖 | `SimpleMorph`、`MorphPrimitivesTest`（mesh）、**无 node.weights 资产** | node 覆盖 → 自建 |
+| 变体 / 实例化交叉 | **无** | C-8 / C-9 |
+| 负向（非法资产） | **无**（Asset-Generator Negative 只有 2 个 mesh 用例） | C-4 / C-5 |
+
+---
+
+## 8. 分阶段实施计划
+
+> 顺序原则：先补判据（能红）→ 再改数据模型 → 再改导入 → 再改运行时 → 最后动容量与对拍。每阶段都可独立合入并保持其余资产零迁移。
+
+### P0 取证、判据与死代码（行为中性）
+
+* **改动面**：`r3e-render/src/shader.wgsl`（删 `morph_offset` 死函数 + 修注释）、`crates/r3e-asset/tests/gltf_morph_import.rs`（新增 `#[ignore]` 的 8 目标 / STEP / cubic 用例）、`scripts/gif_diff.py`（新增）、`--dump-asset` 的 morph 字段。
+* **验收**：`cargo test` 全绿（新用例标 `#[ignore]`，附「P2 解锁」说明）；`gif_diff.py` 能对现存 R1 产物给出 12 帧与 `distinct_frames`：`AnimatedMorphCube` 作为正对照必须 > 1，`MorphStressTest` 必须 = 1（复现缺陷；若本地无该 GIF，用一次 `--model MorphStressTest` 抓图现场产出）；`cargo xtask verify` 绿。
+
+### P1 数据模型（core）
+
+* **改动面**：`r3e-core/src/anim.rs`（`MorphChannel` / `MorphInterp` / `MorphClip`，删 `MorphTrack`）、`r3e-core/src/lib.rs:83`、`r3e-asset/src/air_import.rs:685-704`、`r3e-core/src/scene/anim.rs`（写回改为按片段采样后聚合）、相关测试 9 处。
+* **验收**：线性路径对现有两个可用资产（`AnimatedMorphCube` / `MorphPrimitivesTest`）像素零差异；`MorphStressTest` 静态形状仍 8 个；新增 5 条 core 采样测试全绿；R1 对 `AnimatedMorphCube` 的 GIF 帧差与 P0 基线逐字节一致。
+
+### P2 导入（asset）
+
+* **改动面**：`gltf_anim.rs` 的 `import_morph_animations` 整体搬到 `gltf_morph_anim.rs`；新增 `gltf_morph_pointer.rs` 与 `gltf_morph_stats.rs`（§4.6 的 `MorphImportStats`）；`gltf_morph.rs`（一致性校验 + 计数）；`gltf_quantization.rs` / `gltf_f64.rs`（sparse）；`gltf_primitive.rs:274-333`（逐通道类型）；`asset_types.rs`（`morph_frame_aabb`）；`gltf_import.rs` 的调用点（只做接线，控制在 +30 行内）。
+* **验收**：`MorphStressTest` 导入出 3 个片段、每片段 1 条 channel × 8 个 target；STEP/Cubic 单测通过；sparse/量化/混合类型用例通过（含 §7.3 的 `SuzanneMorphSparse` 与 `glTF-Quantized` 两条外部资产用例）；8 目标资产的 GPU 表登记成功（`morph_floats = 110016`）；`MorphImportStats::dropped() == 0` 对 4 个正资产成立；非 morph 资产导入结果逐字段不变。
+
+### P3 运行时（runtime / core）
+
+* **改动面**：`asset_scene.rs`（片段选择、`node_instances` 收敛）、`scene/anim.rs`（`play_anim`/`stop_anim`/`set_anim_speed`/`set_anim_looping`/`set_anim_clip` 同步 morph）、`scene/morph.rs`（必要时加反查）、`core/anim.rs`（`MorphAnimInstance` 增加 `clip_name` 与按资产节点的实例表）。
+* **验收**：`MorphStressTest` 三个片段**分别**出 GIF，每个 `distinct_frames ≥ 8`；同场景内未选中的片段不再写权重（用脚本读 `morph_weight` 前后不变断言）；`EXT_mesh_gpu_instancing` 夹具 3 个实例同步形变；`AnimatedMorphCube` / `SimpleMorph` / `MorphPrimitivesTest` 画面零回归。
+
+### P4 容量、GPU 与诊断（render / core）
+
+* **改动面**：`mesh_cache.rs`（表容量 16 MB、按形状部分登记）、`instancing.rs`（实例表满计数与优先级）、`stats.rs`（3 个新字段）、`frame.rs`（按长度写 buffer）、`core/morph.rs`（若拍板上调 32→64 槽，同批改 `state_hash` 与常量）。
+* **验收**：构造「表不够」的夹具，断言丢的是尾部形状而不是整网格，且 `morph_table_dropped_shapes` 数值正确；实例表超 4096 有计数与一次告警；`state_hash` 若不改容量则所有金标不变；若改容量，金标重冻并在文档记录（见 R-3）。
+
+### P5 对拍收口与归档
+
+* **改动面**：`docs/已完成/` 新归档（实施数字）、`docs/未完成/glTF剩余未接入项.md` 销 C-7、更新 `docs/README.md` 与根 `README.md` 的 morph 描述（12 → 32 槽）、`docs/ARCHITECTURE.md` §5.28 容量段、§7.3 的外部资产（`AnimatedMorphSphere` / `SuzanneMorphSparse` / `facecap`）在 `docs/ASSETS.md` 登记来源与许可。
+* **验收**：四个资产的 R1 数字（GIF 帧数、`distinct_frames`、官方差）入库；`cargo xtask verify` + R1 全量自检通过；`SimpleMorph` 取景不再裁切（贴图判据：物体像素占画面比例落在 5%~70%）；`cargo xtask r1-gif`（或人工门禁）的原始输出贴在归档里。
+
+---
+
+## 9. 风险与回退
+
+| # | 风险 | 触发条件 | 缓解 / 回退 |
+|---|---|---|---|
+| R-1 | **行为变化**：多片段不再叠加播放 | 脚本依赖「若干 weights 片段同时播放」 | P3 前全仓 grep 脚本与资产（`assets/**/*.rhai`、场景 JSON）；若有用例，保留「显式 `morph_set` 叠加」路径；回退开关：`MorphAnimInstance` 保留 `all_play` 兼容位（默认关） |
+| R-2 | CUBICSPLINE 与节点 TRS 的 cubic 口径不一致（一个精确 Hermite、一个加密） | 同一节点同时有 cubic TRS 与 cubic weights | 记录差异；若对拍发现相位错位，把 weights 的 cubic 也改成「按 1/60 s 加密」，两种实现都保留测试 |
+| R-3 | **上调槽容量（32→64）会换掉所有 morph 场景的 `state_hash`** | P4 拍板上调 | `mix_morph`（`state_hash.rs:576-585`）遍历整个定长数组；先在 P4 单独提交、重冻金标并在归档里写「哈希变更口径」；不改容量则零影响 |
+| R-4 | 形变表 1 MB→16 MB 的显存与上传 | 低端 GPU / 大资产 | 默认仍按需增长（`morph_table` 实际长度决定 `write_buffer` 长度），容量只是上限；提供 `R3E_MORPH_TABLE_FLOATS` 环境变量覆盖（诊断用） |
+| R-5 | sparse 叠加改变既有资产读数 | 自写 raw 路径此前把 sparse 当空 | 只对「带 sparse 且此前读不到」的 accessor 生效；纯 f32 常规路径不经新代码；R1 全量自检对比 |
+| R-6 | 多 primitive 目标数不一致从「静默补齐」变「告警 + 补齐」 | 非法资产 | 行为值不变，只是多一条日志与计数；不影响像素 |
+| R-7 | 取景改 `frame_aabb` 会让个别资产相机距离变化 | `SimpleMorph` 等带默认权重的资产 | 只影响 R1 自产图，不影响运行时；对拍以官方图为准，若官方也按静止盒取景则回退该项 |
+
+---
+
+## 10. 明确不做
+
+* **每实例独立相位/权重的动画**（同一资产节点经 `EXT_mesh_gpu_instancing` 派生出的多个实例共用同一份动画权重）：若需要逐实例不同表情，走脚本 `morph_set`，不在本方案扩面。
+* **morph 的 dual-quaternion / 加法混合**（glTF 未定义混合模式，参考实现也只做线性叠加）。
+* **`u16` 形状序号**（>256 形状）：无资产、无需求，只保留 `u8` 上限与告警。
+* **Draco 压缩 morph 增量**：扩展本身不支持，不实现。
+* **变体与 morph 的联动**（如每个变体独立形状集）：`KHR_materials_variants` 不涉及几何，不实现。
