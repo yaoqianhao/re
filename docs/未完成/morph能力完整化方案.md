@@ -558,7 +558,8 @@ R1 产物：`_ref/r1_runs/20261222-morph-p0/R1`，已并回 `glTF-Sample-Assets/
 | 通道长度不符的告警条数 | 2 条（逐通道 `log::warn!` + 末尾 `warn_if_dropped`） | **1 条**，含 `animation` / `node` / 期望 / 实际四字段 |
 | 测试计数 | core 782 / asset 79 / runtime 89 | core 787 / asset 84 / runtime 90（`total` 2669→2671，按各 crate 之和口径） |
 
-R1 复跑命令：`bash scripts/r1_regression.sh -m <Model> 20261222-morph-p1`。本次未重冻 `screenshot/snapshot/`、未重生成联系表——所有静态视图与 GIF 与 P0 基线逐字节相同，重冻不改变任何字节（`_ref/verify_contact_sheet.py` 因此无需复跑）。
+R1 复跑命令：`bash scripts/r1_regression.sh -m <Model> 20261222-morph-p1`。本次未重冻 `screenshot/snapshot/`、未重生成联系表——所有静态视图与 GIF 与 P0 基线逐字节相同，重冻不改变任何字节。
+> 联系表校验现状（**本轮未触碰该文件**）：`python _ref/verify_contact_sheet.py` 目前在首列比对上报 BoomBox / BoomBoxWithAxes 的 `max/mean` 超阈（`src=screenshot.jpg`），`contact_sheet.png` 的落盘时间 18:15 早于本轮改动，属既有状态；morph 相关行不受影响。要收口需另做一次「官方截图 vs 现行取景」的对齐，不在 P1 范围。
 > 已知脚本瑕疵（**非本轮引入**）：`r1_regression.sh` 的收尾核对把 manifest 的 `gif` 一律当成 `{label}.gif`，而 morph 多条片段时实际是 `{label}__morph_{片段}.gif`，于是 MorphStressTest 单模型重跑会以「成功记录的文件缺失」退出（文件本身都在）。P0 那次同样如此，归档不受影响；修脚本不在本轮范围。
 
 ### 12.3 与原始请求 / 方案前提的差异
