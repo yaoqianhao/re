@@ -359,10 +359,16 @@ pub fn import_gltf(path: &Path) -> Result<AssetEntry, AssetError> {
 
     // ---- 动画 ----
     let animations = import_animations(&document, &nodes, &buffers, &path_of);
-    let morph_animations =
-        gltf_anim::import_morph_animations(&document, &node_mesh, &buffers, &mut morph_stats);
-    // 方案 §4.6 约定二：dropped > 0 时**恰好一条**告警，带资产名与三类计数。
-    morph_stats.warn_if_dropped(&display);
+    // weights 通道的「每个采样点含几个权重」取**网格事实**（导入后的形状数），
+    // 不再有写死的目标数。告警口径见 `import_morph_animations`（§4.6：恰好一条）。
+    let morph_animations = gltf_anim::import_morph_animations(
+        &document,
+        &node_mesh,
+        &meshes,
+        &buffers,
+        &mut morph_stats,
+        &display,
+    );
     let color_animations = crate::gltf_color_anim::import_color_tracks(&document, &buffers);
     // UV 动画要拿材质静态 `slot_uv` 当基线，所以必须在 materials 之后。
     let uv_animations = import_uv_tracks(&document, &buffers, &materials);
@@ -726,48 +732,12 @@ fn import_mesh<'a>(
 
     // 扩展三十六：形变形状必须在换轴 / 烘变换**之前**挂上 `data.morph`，
     // 这样 `bake_transform` 才会把增量一起过一遍线性部分（见 `air::normalize`）。
-    if let Some(assembled) = crate::gltf_morph::assemble(
-        &prim_morphs,
-        data.vertices.len(),
-        mesh.name().unwrap_or("<unnamed>"),
-    ) {
-        let kept = assembled.set.len() as u32;
-        stats.record_mesh(assembled.seen, kept);
-        if assembled.padded > 0 {
-            stats.record_padded(
-                mesh.name().unwrap_or("<unnamed>"),
-                assembled.primitives,
-                assembled.padded,
-                assembled.min,
-                assembled.seen,
-            );
-        }
-        log::debug!(
-            "glTF: 网格 `{}` 导入 {} 个形变形状",
-            mesh.name().unwrap_or("<unnamed>"),
-            kept
-        );
-        data.morph = assembled.set;
-    }
+    let mesh_name = mesh.name().unwrap_or("<unnamed>");
+    crate::gltf_morph::attach(&mut data, &prim_morphs, mesh_name, stats);
 
-    // 形变权默认值（glTF `node.weights ?? mesh.weights`）：参考渲染器
-    // `renderer.js` 用 `node.getWeights(gltf)` 取值并直接写进 `u_morphWeights`，
-    // 所以「默认权重为 0」在参考里并不成立。`MorphPrimitivesTest` 的基形是
-    // y=0 的平面、权重写的是 `[0.5]`，丢掉它几何会整片消失。
-    // 长度不足按 0 补齐、超出按形状数截断（规范允许只写一部分）。
-    let morph_weights: Vec<f32> = match node_weights {
-        Some(w) if !data.morph.is_empty() => {
-            let n = data.morph.len();
-            let mut out = vec![0.0f32; n];
-            for (i, v) in w.iter().take(n).enumerate() {
-                if v.is_finite() {
-                    out[i] = *v;
-                }
-            }
-            out
-        }
-        _ => Vec::new(),
-    };
+    // 形变权默认值（glTF `node.weights ?? mesh.weights`）：口径见
+    // `gltf_morph::default_weights` —— 参考渲染器会把默认权重直接写进实例。
+    let morph_weights = crate::gltf_morph::default_weights(node_weights, data.morph.len());
 
     // 蒙皮网格的顶点按 glTF 规范处于「骨架空间」，忽略节点自身的变换；
     // 静态网格则把世界变换烘进顶点（与 FBX 导入一致：`positions` 即世界空间）。

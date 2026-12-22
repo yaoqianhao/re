@@ -441,9 +441,13 @@ pub(super) fn import_animations(
 pub(super) fn import_morph_animations(
     document: &gltf::Document,
     node_mesh: &HashMap<u32, u32>,
+    meshes: &[crate::MeshAsset],
     buffers: &[Vec<u8>],
     stats: &mut crate::gltf_morph_stats::MorphImportStats,
+    asset: &str,
 ) -> Vec<r3e_core::MorphClip> {
+    // 目标数取**导入后的形状数**（= 截断上限内的真实数量），不做二次推算。
+    let mesh_target_counts: Vec<u32> = meshes.iter().map(|m| m.morph.len() as u32).collect();
     use gltf::animation::util::{MorphTargetWeights, ReadOutputs};
     let mut clips = Vec::new();
     for animation in document.animations() {
@@ -453,9 +457,9 @@ pub(super) fn import_morph_animations(
             if target.property() != gltf::animation::Property::MorphTargetWeights {
                 continue;
             }
-            stats.channels_seen += 1;
             let Some(&mesh) = node_mesh.get(&(target.node().index() as u32)) else {
                 // 节点没挂网格 = 目标数取不到：这条通道本应生效，计入丢弃。
+                stats.channels_seen += 1;
                 stats.channels_skipped += 1;
                 log::debug!(
                     "glTF: 动画 `{}` 的 weights 通道指向无网格节点 {}，已跳过",
@@ -464,6 +468,20 @@ pub(super) fn import_morph_animations(
                 );
                 continue;
             };
+            // 目标数取**网格事实**（格子里真有几个形状），不再写死 2。
+            //
+            // 0 目标（节点网格没有形状）按规范是无意义通道：debug 后跳过，
+            // 既不计数也不告警 —— 它不属于「本应生效却被丢」。
+            let target_count = mesh_target_counts.get(mesh as usize).copied().unwrap_or(0) as usize;
+            if target_count == 0 {
+                log::debug!(
+                    "glTF: 动画 `{}` 的 weights 通道指向的网格 {} 没有形变形状，已跳过",
+                    animation.name().unwrap_or("<unnamed>"),
+                    mesh
+                );
+                continue;
+            }
+            stats.channels_seen += 1;
             let reader =
                 channel.reader(|buffer| buffers.get(buffer.index()).map(|bytes| bytes.as_slice()));
             let Some(times) = reader.read_inputs().map(|i| i.collect::<Vec<f32>>()) else {
@@ -481,28 +499,40 @@ pub(super) fn import_morph_animations(
                 MorphTargetWeights::I16(w) => w.map(|v| v as f32 / 32767.0).collect(),
                 MorphTargetWeights::U16(w) => w.map(|v| v as f32 / 65535.0).collect(),
             };
-            if times.is_empty() || flat.len() != times.len() * 2 {
-                // glTF 规范每个采样点含全部 target 的权重；本引擎按 target 数拆分，
-                // 先用面片目标数 2 作为常见情形，后续可按 mesh.morph.len() 泛化。
+            // 规范 §3.11：每个采样点含**全部** target 的权重；CUBICSPLINE 每点再乘 3
+            // （按 `[in × targets, value × targets, out × targets]` 排列）。
+            let interp = morph_interp_of(channel.sampler().interpolation());
+            let stride = if interp == r3e_core::MorphInterp::Cubic {
+                3
+            } else {
+                1
+            };
+            let expected = times.len() * target_count * stride;
+            if times.is_empty() || flat.len() != expected {
+                // 只丢这一条通道：同动画的其它通道照常导入（方案 §4.2.1）。
                 stats.channels_skipped += 1;
                 log::warn!(
-                    "glTF: morph 通道采样数不匹配（{} 时间 / {} 权重），已跳过",
-                    times.len(),
-                    flat.len()
+                    "glTF: morph 通道长度不符（animation=`{}` node={} 期望 {expected} 实际 {}，\
+                     {} 时间 × {target_count} 目标 × {stride}），已跳过该通道",
+                    animation.name().unwrap_or("<unnamed>"),
+                    target.node().index(),
+                    flat.len(),
+                    times.len()
                 );
                 continue;
             }
             stats.channels_kept += 1;
-            let target_count = 2usize;
             for t in 0..target_count {
+                let (weights, in_t, out_t) =
+                    split_morph_channel(&flat, times.len(), target_count, t, interp);
                 tracks.push(r3e_core::MorphTrack {
                     mesh,
                     target: t as u32,
                     times: times.clone(),
-                    weights: (0..times.len())
-                        .map(|i| flat[i * target_count + t])
-                        .collect(),
-                    step: false,
+                    weights,
+                    in_tangents: in_t,
+                    out_tangents: out_t,
+                    interp,
                 });
             }
         }
@@ -518,5 +548,51 @@ pub(super) fn import_morph_animations(
             });
         }
     }
+    // 方案 §4.6 约定二：dropped > 0 时**恰好一条**告警（带资产名与三类计数），
+    // 放在这里而不是每条通道各喊一次 —— 144 网格的资产否则刷一屏。
+    stats.warn_if_dropped(asset);
     clips
+}
+
+/// glTF 插值枚举 → 引擎 `MorphInterp`（权重与 TRS 共用同一套语义）。
+fn morph_interp_of(i: gltf::animation::Interpolation) -> r3e_core::MorphInterp {
+    match i {
+        gltf::animation::Interpolation::Linear => r3e_core::MorphInterp::Linear,
+        gltf::animation::Interpolation::Step => r3e_core::MorphInterp::Step,
+        gltf::animation::Interpolation::CubicSpline => r3e_core::MorphInterp::Cubic,
+    }
+}
+
+/// 从扁平输出里拆出第 `t` 个目标的 `(weights, in_tangents, out_tangents)`。
+///
+/// 排列口径（规范 §3.11）：每个关键帧一段，段内 CUBICSPLINE 是
+/// `[in × targets, value × targets, out × targets]`，其余插值只有 `[value × targets]`。
+/// 线性 / STEP 的切线为空 —— 求值不走 Hermite，留着只会让采样分支多一条判断。
+fn split_morph_channel(
+    flat: &[f32],
+    keys: usize,
+    targets: usize,
+    t: usize,
+    interp: r3e_core::MorphInterp,
+) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    match interp {
+        r3e_core::MorphInterp::Cubic => {
+            let block = targets * 3;
+            let mut values = Vec::with_capacity(keys);
+            let mut ins = Vec::with_capacity(keys);
+            let mut outs = Vec::with_capacity(keys);
+            for k in 0..keys {
+                let base = k * block;
+                ins.push(flat[base + t]);
+                values.push(flat[base + targets + t]);
+                outs.push(flat[base + 2 * targets + t]);
+            }
+            (values, ins, outs)
+        }
+        _ => (
+            (0..keys).map(|k| flat[k * targets + t]).collect(),
+            Vec::new(),
+            Vec::new(),
+        ),
+    }
 }

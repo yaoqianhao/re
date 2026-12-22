@@ -35,6 +35,57 @@ pub(crate) struct AssembledMorph {
     pub(crate) primitives: usize,
 }
 
+/// 形变权默认值（glTF `node.weights ?? mesh.weights`）→ 等长权重向量。
+///
+/// 参考渲染器的 `renderer.js` 用 `node.getWeights(gltf)` 取值并直接写进
+/// `u_morphWeights`，所以「缺省权重为 0」在参考里**并不成立**：
+/// `MorphPrimitivesTest` 的基形是 y=0 的平面、权重写 `[0.5]`，丢掉它几何整片消失。
+///
+/// 长度不足按 0 补齐、超出按形状数截断（规范允许只写一部分）；
+/// 非有限值当 0（与着色器「非法权重当 0」同口径），避免 NaN 传到 GPU。
+pub(crate) fn default_weights(node_weights: Option<&[f32]>, targets: usize) -> Vec<f32> {
+    let Some(w) = node_weights else {
+        return Vec::new();
+    };
+    if targets == 0 {
+        return Vec::new();
+    }
+    let mut out = vec![0.0f32; targets];
+    for (i, v) in w.iter().take(targets).enumerate() {
+        if v.is_finite() {
+            out[i] = *v;
+        }
+    }
+    out
+}
+
+/// 把组装结果挂到网格数据上，并把计数记进 `stats`（方案 §4.6 的导入期出口）。
+///
+/// 调用点必须在换轴 / 烘变换**之前**（`bake_transform` 要连增量一起过线性部分）。
+pub(crate) fn attach(
+    data: &mut r3e_core::MeshData,
+    prim_morphs: &[MorphChunk],
+    mesh_name: &str,
+    stats: &mut crate::gltf_morph_stats::MorphImportStats,
+) {
+    let Some(assembled) = assemble(prim_morphs, data.vertices.len(), mesh_name) else {
+        return;
+    };
+    let kept = assembled.set.len() as u32;
+    stats.record_mesh(assembled.seen, kept);
+    if assembled.padded > 0 {
+        stats.record_padded(
+            mesh_name,
+            assembled.primitives,
+            assembled.padded,
+            assembled.min,
+            assembled.seen,
+        );
+    }
+    log::debug!("glTF: 网格 `{mesh_name}` 导入 {kept} 个形变形状");
+    data.morph = assembled.set;
+}
+
 /// 把各 primitive 的增量拼成整网格的 [`MorphSet`]（扩展三十六）。
 ///
 /// 形状下标以 glTF 的 `targets` 顺序为准：脚本里 `morph_set(name, t, w)` 的 `t`
