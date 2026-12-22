@@ -709,10 +709,8 @@ impl Renderer {
                 joint_upload: self.joint_upload,
                 // 扩展三十五：暂存环（一帧一次写入 + 多帧飞行）的累计读数
                 upload_staging: self.staging.snapshot(),
-                // 扩展三十六：形变表规模与累计重传次数
                 morph_floats: self.morph_floats,
                 morph_uploads: self.morph_uploads,
-                // 方案 §4.6：导入期被丢的 morph 数量（按资产去重），探针行的 `dropped=`
                 morph_dropped: self.mesh_cache.morph_dropped(),
                 // 扩展三十六：真正参与形变的实例数（权重非零且网格带形状）
                 morph_instances,

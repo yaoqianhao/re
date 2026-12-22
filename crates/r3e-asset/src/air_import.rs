@@ -684,24 +684,7 @@ fn convert_meta(doc: &AirDoc) -> Option<AssetMeta> {
 }
 
 fn convert_morph_animations(doc: &AirDoc) -> Vec<r3e_core::MorphClip> {
-    doc.morph_animations
-        .iter()
-        .map(|clip| r3e_core::MorphClip {
-            name: clip.name.clone(),
-            duration: clip.duration,
-            tracks: clip
-                .tracks
-                .iter()
-                .map(|track| r3e_core::MorphTrack {
-                    mesh: track.mesh,
-                    target: track.target,
-                    times: track.times.clone(),
-                    weights: track.weights.clone(),
-                    step: track.interpolation.eq_ignore_ascii_case("step"),
-                })
-                .collect(),
-        })
-        .collect()
+    crate::air_morph::convert(doc)
 }
 
 fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo> {

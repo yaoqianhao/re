@@ -65,6 +65,7 @@ pub(crate) use buffers::{
 };
 pub(crate) use material::MaterialCache;
 pub(crate) use mesh_cache::{GpuMesh, GpuPart, MeshMorph, MAX_MORPH_TABLE_FLOATS};
+mod mesh_morph;
 pub(crate) use staging::{staging_enabled_from_env, StagingTarget, UploadStaging};
 pub(crate) use stats::StagingStats;
 pub(crate) use types::{

@@ -50,6 +50,52 @@ impl MorphImportStats {
         self.targets_truncated + self.primitives_padded + self.channels_skipped
     }
 
+    /// `--dump-asset` 的 morph 段（方案 §4.6 约定二的第一个出口）。
+    ///
+    /// 形不成段时返回空串（无形状、无权重片段、无丢弃的资产不该多出四行）。
+    /// 片段行固定写成 `"名字"  X.XXs  N 条权重轨 / M 关键帧`：R1 的
+    /// `parse_morph_clips` 与 `parse_anim_duration` 按这个形状读，改格式要一起改。
+    pub fn render_section(&self, clips: &[r3e_core::MorphClip]) -> String {
+        use std::fmt::Write as _;
+        if self.meshes == 0 && clips.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from("\n形变（morph）计数:\n");
+        let _ = writeln!(
+            out,
+            "   {} 个网格 / 形状 {} 个（见 {}，截断 {}）  primitive 补齐 {}  dropped={}",
+            self.meshes,
+            self.targets_kept,
+            self.targets_seen,
+            self.targets_truncated,
+            self.primitives_padded,
+            self.dropped()
+        );
+        let _ = writeln!(
+            out,
+            "   weights 通道: 见 {} / 留 {} / 丢 {}  pointer 通道 {}",
+            self.channels_seen, self.channels_kept, self.channels_skipped, self.pointer_channels
+        );
+        if !self.notes.is_empty() {
+            let _ = writeln!(out, "   补齐明细: {}", self.notes.join("、"));
+        }
+        if !clips.is_empty() {
+            let _ = writeln!(out, "   权重片段:");
+            for clip in clips {
+                let keys: usize = clip.tracks.iter().map(|t| t.times.len()).sum();
+                let targets = clip.tracks.iter().map(|t| t.target + 1).max().unwrap_or(0);
+                let _ = writeln!(
+                    out,
+                    "     \"{}\"  {:.2}s  {} 条权重轨 / {keys} 关键帧（覆盖 {targets} 个目标）",
+                    clip.name,
+                    clip.duration,
+                    clip.tracks.len()
+                );
+            }
+        }
+        out
+    }
+
     /// 记一个带形状的网格（`seen` = 截断前目标数，`kept` = 实际登记数）。
     pub fn record_mesh(&mut self, seen: u32, kept: u32) {
         if seen == 0 {
