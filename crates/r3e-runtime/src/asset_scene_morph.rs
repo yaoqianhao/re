@@ -55,6 +55,18 @@ pub(crate) fn register(
     }
 }
 
+/// 该资产是否需要「骨架节点树 + 播放器」这一套（`asset_scene::spawn_asset_nodes` 的
+/// 进门条件）。
+///
+/// 为什么 `morph_animations` 也算：G-11 修掉「weights 通道顺带造节点轨」之后，
+/// weights-only 资产（`MorphStressTest` 的三条片段、`SimpleMorph` 的 `weights`、
+/// `AnimatedMorphCube` 的 `Square`）的 `animations` **是空的**。只认 `animations` /
+/// `skins` 会把这类资产整条挡在门外 —— morph 实例永远不登记，画面退化成静态
+/// （症状：R1 的 `__morph_*.gif` 三份一模一样）。
+pub(crate) fn needs_skeleton(entry: &AssetEntry) -> bool {
+    !entry.animations.is_empty() || !entry.skins.is_empty() || !entry.morph_animations.is_empty()
+}
+
 /// 本次该登记哪几条片段：`clip` 命中同名片段就只留那几条，否则取**第一条**。
 ///
 /// 「否则取第一条」与节点动画的 `default_animation()` 同口径。旧行为是「全部登记」，
@@ -81,5 +93,46 @@ fn pick<'a>(entry: &'a AssetEntry, decl: &AnimDecl) -> Vec<&'a MorphClip> {
                 .collect()
         }
         _ => entry.morph_animations.iter().take(1).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../r3e-asset/tests/fixtures/morph")
+            .join(name);
+        assert!(
+            path.is_file(),
+            "缺夹具 {path:?}：请先跑 `python scripts/gen_morph_fixtures.py`"
+        );
+        path
+    }
+
+    /// weights-only 资产（`animations` 为空）必须进门，否则 morph 实例永不登记。
+    ///
+    /// 这条直接钉 G-11 的连带坑：修掉「weights 通道造节点轨」之后，`MorphStressTest`
+    /// 一类资产的 `animations` 变空，进门条件只认它就会让 GIF 退化成静态。
+    #[test]
+    fn morph_only_asset_needs_skeleton() {
+        let entry = r3e_asset::import_gltf(&fixture("mismatch_len.gltf")).expect("导入失败");
+        assert!(!entry.nodes.is_empty(), "前提：资产有节点树");
+        assert!(
+            entry.animations.is_empty(),
+            "前提：weights-only 不动节点 TRS"
+        );
+        assert!(!entry.morph_animations.is_empty(), "前提：权重片段在");
+        assert!(
+            needs_skeleton(&entry),
+            "weights-only 资产必须建骨架，否则 morph 动画实例永不登记"
+        );
+
+        let plain = r3e_asset::import_gltf(&fixture("partial_channels_3.gltf")).expect("导入失败");
+        assert!(
+            !needs_skeleton(&plain),
+            "只有形状、没有任何轨道的资产不该额外造骨架"
+        );
     }
 }

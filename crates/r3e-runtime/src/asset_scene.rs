@@ -195,8 +195,9 @@ pub(crate) fn spawn_asset_nodes(
             spec.anim.as_ref().unwrap_or(&decl),
         );
 
-        // 有节点树时建骨架（动画片段顺带登记）；纯静态资产不额外造节点
-        if !entry.nodes.is_empty() && (!entry.animations.is_empty() || !entry.skins.is_empty()) {
+        // 有节点树时建骨架（动画片段顺带登记）；纯静态资产不额外造节点。
+        // 进门条件见 `asset_scene_morph::needs_skeleton`（含 weights-only 资产）。
+        if !entry.nodes.is_empty() && crate::asset_scene_morph::needs_skeleton(entry) {
             let skel = spawn_asset_anim(scene, entry, spec, &path_str, show_bones, &mesh_nodes);
 
             // P4：骨架就位后立刻以「静止姿态」绑定蒙皮 —— 逆绑定矩阵必须取这一刻的
