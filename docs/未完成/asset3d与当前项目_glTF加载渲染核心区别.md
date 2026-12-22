@@ -68,19 +68,29 @@ let view = Mat4::look_at_rh(self.eye(), self.target, Vec3::Y);  // up 固定 +Y
 - up 恒为 +Y；配合上一条的 Y-up 数据 → 角色永远正立
 - 距离用包围球算（`radius / tan(fov/2) * 1.2`），不是按投影面算
 
-### 当前项目 R1：`examples/r1_capture.rs camera_for_model()`
+### 当前项目 R1：`examples/r1_modules/geom.rs camera_for_view()`（2026-12-22 更正）
+
+> 本节原写 `examples/r1_capture.rs camera_for_model()`（按 AABB 最短轴选视线），
+> 该函数已随「单相机 → 五视图固定机位」一起删除，现为 `r1_modules/geom.rs` 的
+> `camera_for_view(aabb, view, fov_deg, aspect)`。下面的旧代码只作历史对照。
 
 ```rust
-// 按 AABB 最短轴选视线
+// 旧实现（已删）：按 AABB 最短轴选视线
 let mut axis = 0;
 for (i, v) in size.iter().enumerate().skip(1) { if *v < size[axis] { axis = i; } }
 pos[axis] += d * sign;
 // up 由 camera_up() 决定：skinned → [0,0,-1]，否则 [0,1,0]
 ```
 
-- 视线 = **AABB 最短轴**（投影面积最大）
-- 对 Z-up 角色：最短轴是 y（厚度 0.33）→ 相机沿 y → 从头顶俯视
-- 之前加的 `up=[0,0,-1]` 只解决 lookAt 退化（不斜躺），不改变视线轴向
+旧口径（仅存档）：视线 = **AABB 最短轴**（投影面积最大）；对 Z-up 角色最短轴是 y
+（厚度 0.33）→ 相机沿 y → 从头顶俯视；`up=[0,0,-1]` 只解决 lookAt 退化（不斜躺），
+不改变视线轴向。
+
+现口径：方向与资产无关，五个固定视图（`front` / `iso` / `top` / `side` / `back`），
+距离由 **AABB 八角投影反解**（`D ≥ z + y/tan(half_y)`、`D ≥ z + x/tan(half_x)` 取最大值
+再乘 1.04），FOV 固定 45°。喂进来的 AABB 按 **实例 AABB → 蒙皮 AABB → 网格 AABB**
+三级回退（`parse_aabb`）：少了前两级，Z-up / 蒙皮 / 实例化资产都会「几何对、取景错」——
+RiggedFigure 这类纯蒙皮资产靠蒙皮 AABB，`SimpleInstancing` 靠实例 AABB。
 
 ---
 
@@ -111,4 +121,4 @@ pos[axis] += d * sign;
 | asset3d 视口相机 fit/look_at | `E:\asset3d\src\bin\viewport\camera.rs` L23-71 |
 | asset3d AIR roundtrip 截图 | `E:\asset3d\assets\AIR\RiggedFigure\compare.png` |
 | 当前项目 glTF 顶点烘焙 | `E:\re\crates\r3e-asset\src\gltf_import.rs` `build_nodes()` / `bake_transform` / `mirror_matrix` |
-| 当前项目 R1 相机 | `E:\re\crates\r3e-asset\examples\r1_capture.rs` `camera_for_model()` / `camera_up()` |
+| 当前项目 R1 相机 | `E:\re\crates\r3e-asset\examples\r1_modules\geom.rs` `camera_for_view()` / `parse_aabb()` / `camera_up()`（五视图固定机位；AABB 三级回退：实例 → 蒙皮 → 网格） |

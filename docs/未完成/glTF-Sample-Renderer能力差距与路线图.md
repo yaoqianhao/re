@@ -82,7 +82,7 @@ Sample-Renderer 是 Khronos 官方**规范一致性参考实现**，支持 glTF 
 | KHR_node_visibility | ✅ | ❌ | 无痕迹 |
 | KHR_node_selectability | ✅ | ◐ | 2026-12-12：导入层已解析（`gltf_interaction.rs`，含父链继承），拾取射线尚未过滤 |
 | KHR_node_hoverability | ✅ | ◐ | 2026-12-12：同上游解析 + `first_hoverable`，未接进拾取 |
-| EXT_mesh_gpu_instancing | ✅ | ◐ | 本仓有实例化渲染（`InstanceRaw`/`instance_buffer`），但非 glTF 扩展解析路径 |
+| EXT_mesh_gpu_instancing | ✅ | ✅（2026-12-22 销项） | 已按 glTF 扩展解析路径接入：`gltf_instancing.rs` 读 `attributes.TRANSLATION/ROTATION/SCALE`（阶段 C3），`asset_mesh_nodes.rs` 装配节点（实例 TRS 乘在资产摆放**外层**、`ObjectDesc.rotation` 角度制），`AssetEntry::instanced_aabb` 供 `--dump-asset` 与抓图取景。原判定「有实例化渲染（`InstanceRaw`/`instance_buffer`）但非扩展解析路径」指渲染器**逐物件实例缓冲**，与本扩展无关；本清单的实例化条目已由归档清单 §D 取代 |
 | KHR_xmp_json_ld | ✅ | ❌ | 无痕迹 |
 
 ### 2.3 运行时能力
@@ -128,7 +128,7 @@ Sample-Renderer 是 Khronos 官方**规范一致性参考实现**，支持 glTF 
 6. KHR_materials_unlit — 简单渲染路径
 7. ~~KHR_materials_diffuse_transmission~~ — 已于 2026-12-12 完成（见 `全套glTF渲染对齐路线图.md` §2 B1）
 8. KHR_texture_transform 完整语义 — 需 URI 级纹理变换矩阵
-9. EXT_mesh_gpu_instancing 解析 — 已有实例化渲染，补 glTF 扩展解析
+9. ~~EXT_mesh_gpu_instancing 解析~~ — 已于 2026-12-22 完成（解析 + 节点装配 + 摆放语义，见归档清单 §D 该行；`e1b91af`）
 
 **P2 — 大工程（需新子系统）**
 10. 几何压缩（Draco / meshopt / quantization）— 需引入解码库
@@ -151,7 +151,8 @@ Sample-Renderer 是 Khronos 官方**规范一致性参考实现**，支持 glTF 
 - 风险：低（与刚完成的扩展贴图接齐同构）
 
 ### 阶段 B：渲染路径扩展（P1）
-- 目标：补 unlit / spec-gloss / texture transform / instancing 解析
+- 目标：补 unlit / spec-gloss / texture transform 解析（~~instancing 解析~~ 已于 2026-12-22
+  完成，见 §2.2 与 P1 第 9 条）
 - 做法：新增 shader 分支或渲染路径，扩展 L3 覆盖
 - 验证：新增 A/B 场景
 - 风险：中（需改管线选择逻辑）

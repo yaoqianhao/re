@@ -89,7 +89,7 @@
 | `cameras` | 场景相机可切换 | ◐（B6 后半） | **B6 已完成导入 + 登记（2026-12-12）**：`CameraAsset` 透视 / 正交双形态，登记进 `Scene::asset_cameras`，名字 `<资产 stem>/<相机名>`。**只登记不接管** —— 16 模型 / 32 变体的构图会全变，启用必须显式 `Scene::apply_asset_camera`。**正交相机已补齐（2026-12-13）**：`Camera::projection` 枚举化（`Perspective` 缺省 / `Orthographic{xmag,ymag}`），投影 / 阴影拟合角点 / 拾取射线 / splat 雅可比 / 平面反射全链路认两种投影；`apply_asset_camera` 不再拒绝正交（也不做 `xmag→yfov` 换算）。缺的只剩**相机动画**（pointer 打 `/cameras/N/…`，样本内无用例） |
 | 动画 `STEP` / `CUBICSPLINE` | `animation.glsl` | ✅（B5 前半） | **B5 已完成（2026-12-12）**：`STEP` 加 `AnimTrack.step`，区间**左闭右开**（写成闭区间会让整条轨道晚一帧跳变）；`CUBICSPLINE` 在导入期按 `(in, 顶点, out)` 三段切分 + 附录 C Hermite，四元数求值后归一化，并在**原始区间内部加密**（每段 3 个内点，5 帧 → 17 帧）—— `AnimKey` 装不下切线 |
 | `KHR_animation_pointer` 全路径 | 逐贴图 UV + 可见性 + 灯光 | ✅ 108/108（B5 后半 + B6 前半） | **样本内全覆盖**：`baseColorFactor` 1 条、`KHR_texture_transform` 105 条（B5 后半，`AnimationPointerUVs` 103 条收敛成 **99 条逐槽轨道 / 19 槽**，运行期按 `TEX_UV_OFFSET(592)+slot*32` 热写 32 字节、不涨 uniform）、`KHR_node_visibility/visible` 2 条（B6 前半）。**样本外的灯光强度通道也已接（2026-12-13）**：`lights/N/intensity` → `IntensityTrack`（STEP / LINEAR / CUBICSPLINE 加密），按**灯定义**展开到所有引用它的节点，与可见性正确组合；验收靠 4 条导入夹具 + 4 条运行期判据 + 3 条采样单元（样本内无此用法）。缺：灯颜色动画 |
-| `EXT_mesh_gpu_instancing` | ✅ | ✅ | — |
+| `EXT_mesh_gpu_instancing` | ✅ | ✅ | **已修（2026-12-22，`e1b91af`）**：实例 TRS 乘在资产摆放（`spec`）**外层**、`ObjectDesc.rotation` 按**角度制**换算，取景改用 `AssetEntry::instanced_aabb`（逐实例 `T·R·S` 顶点并集）。修复前 125 个实例只铺开成「一个巨方块」，见 §5.4 |
 | `EXT_texture_webp` | ✅ | ✅ | — |
 
 ### 1.5 运行时 / 交互 / 物理扩展（原判「明确不做」，2026-12-12 已做）
@@ -221,6 +221,12 @@
 - `AnimatedMorphCube_glTF.gif` 第 5 帧在满载并发下偶发不同（4 次测量 3 次一致，
   其余 11 帧逐字节相同）。已排除 `--fixed-dt`，指向 `parallel = min(核数,4)` 的负载竞争；
   见 `B8_gaussian_splatting_PLAN.md` §13.4。
+- **`SimpleInstancing` 五视图曾是「一个巨方块」（旧基线，2026-12-22 已修）**：三处缺陷叠加
+  ——实例 TRS 顶替了资产摆放（缩放丢失，相机落进实例云内部）、实例四元数转出的**弧度**
+  被当成**角度**（125 个方块全部立正）、取景只读网格 AABB（1×1×1，而实例铺在 0..10）。
+  旧产物留在 `_ref/r1_runs/20261222-instancing-before`，修复后见同批 `-after`，
+  对比图 `_ref/SimpleInstancing_before_after.png`。凡引用 2026-12-22 之前的该模型截图，
+  都不代表实例化能力（口径见 `R1全资产截图抓取方案.md` §11.4 / §11.5）。
 
 ### 5.5 五视图口径带来的两处取舍（2026-12-13 复核）
 
