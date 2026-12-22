@@ -61,3 +61,18 @@ pub fn warnings() -> Vec<String> {
             .collect()
     })
 }
+
+/// 当前线程从 `start_capture()` 起收到的 INFO 行。
+///
+/// 用于「严格修复器保留了几个 pointer 通道」这类**非告警**读数：修复器本身
+/// 打的是 info，若只取 `warnings()` 就断言不到（C-6 的判据 6 需要它）。
+pub fn infos() -> Vec<String> {
+    RECORDS.with(|records| {
+        records
+            .borrow()
+            .iter()
+            .filter(|line| line.starts_with("INFO"))
+            .cloned()
+            .collect()
+    })
+}

@@ -20,9 +20,15 @@
 * 期望值表写成 [`EXPECTED`]（语义数字），Rust 测试里另写一份 —— 两边都从语义出发，
   禁止从实现反推，否则夹具与实现会一起错。
 
-本批只产 P1 夹具（C-3 / C-3q / C-4 / C-5）。C-1 / C-2（cubic / step）在
+本批 P1 夹具（C-3 / C-3q / C-4 / C-5）之外，P2 追加 C-6 / C-6b
+（`KHR_animation_pointer` → weights）。C-1 / C-2（cubic / step）仍在
 `crates/r3e-asset/tests/gltf_morph_anim_import.rs` 里按 glb 现场拼，不在本目录；
-C-6 之后（pointer / skin / 实例化 / 容量）属 P2+，解锁时再往这里加。
+C-7 之后（skin / 实例化 / 容量）属 P3+，解锁时再往这里加。
+
+**C-6 的 pointer 通道不写 `node`**：`gltf-json` 的 `Target.node` 是必填字段，
+带上 `node` 时严格校验报的是 `path: Invalid value`（不在 `gltf_strict_repair`
+的可回退白名单里），导入会直接失败；官方 `AnimationPointerUVs` 与扩展规范都不写。
+省掉 `node` 才会命中 `missing field 'node'` 的占位修复路径。
 """
 
 from __future__ import annotations
@@ -242,6 +248,61 @@ def mismatch_len() -> dict:
 
 
 # ---------------------------------------------------------------------------
+# C-6 / C-6b：KHR_animation_pointer → weights
+# ---------------------------------------------------------------------------
+
+def _pointer(path: str) -> dict:
+    """pointer 通道的 target：**不写 node**（见文件头说明），扩展里放路径。"""
+    return {
+        "path": "pointer",
+        "extensions": {"KHR_animation_pointer": {"pointer": path}},
+    }
+
+
+def pointer_weights(*, dup: bool = False) -> dict:
+    """C-6（dup=False）/ C-6b（dup=True）。
+
+    两个节点引用同一个 mesh：`/meshes/0/weights/1` 必须展开成「每个引用节点一条」。
+    C-6b 额外加一条 node0 的 `path="weights"` 通道，它与 pointer 指向同一
+    (node0,target0/target1) —— 期望 pointer 胜、该通道整条丢弃并计数。
+    """
+    b = Builder()
+    base = add_quad_base(b)
+    t0 = b.add("f32", "VEC3", [(0.5, 0.0, 0.0)] * 4)  # target0：+X
+    t1 = b.add("f32", "VEC3", [(0.0, 0.5, 0.0)] * 4)  # target1：+Y
+    attributes = {k: base[k] for k in ("POSITION", "NORMAL", "TANGENT", "TEXCOORD_0")}
+    mesh = quad_mesh("M", attributes, base["indices"], [{"POSITION": t0}, {"POSITION": t1}])
+    mesh["weights"] = [0.0, 0.0]
+
+    inp = b.add("f32", "SCALAR", [0.0, 1.0], minmax=True)
+    w0 = b.add("f32", "SCALAR", [0.0, 1.0])  # /nodes/0/weights/0
+    w1 = b.add("f32", "SCALAR", [1.0, 0.0])  # /meshes/0/weights/1
+    pivot = b.add("f32", "VEC3", [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0)])
+    channels = [
+        {"sampler": 0, "target": _pointer("/nodes/0/weights/0")},
+        {"sampler": 1, "target": _pointer("/meshes/0/weights/1")},
+        {"sampler": 2, "target": {"node": 2, "path": "translation"}},
+    ]
+    samplers = [
+        {"input": inp, "output": w0, "interpolation": "LINEAR"},
+        {"input": inp, "output": w1, "interpolation": "LINEAR"},
+        {"input": inp, "output": pivot, "interpolation": "LINEAR"},
+    ]
+    if dup:
+        # 2 键 × 2 目标；全 0，若它胜出则 t=1 时 node0/target0 会是 0 而不是 1。
+        w = b.add("f32", "SCALAR", [0.0, 0.0, 0.0, 0.0])
+        channels.append({"sampler": 3, "target": {"node": 0, "path": "weights"}})
+        samplers.append({"input": inp, "output": w, "interpolation": "LINEAR"})
+
+    return b.doc(
+        nodes=[{"name": "N0", "mesh": 0}, {"name": "N1", "mesh": 0}, {"name": "Pivot"}],
+        meshes=[mesh],
+        animations=[{"name": "Ptr", "channels": channels, "samplers": samplers}],
+        extensionsUsed=["KHR_animation_pointer"],
+    )
+
+
+# ---------------------------------------------------------------------------
 # 期望值表（Rust 侧另写一份同样的数字）
 # ---------------------------------------------------------------------------
 
@@ -275,6 +336,27 @@ EXPECTED = {
         "actual_len": 5,
         "kept_values": [[0.0, 0.2], [0.1, 0.3]],
     },
+    "pointer_weights.gltf": {
+        "clip": "Ptr",
+        # /nodes/0/weights/0 + /meshes/0/weights/1 展开到 node0/node1 = 3 条绑定。
+        "pointer_bindings": 3,
+        # 按节点聚合成 2 条 MorphChannel（node0 两行、node1 两行）。
+        "channels": 2,
+        "targets": 2,
+        # t=0.5 逐节点（node0 两行 / node1 两行；node1 的 target0 保持默认 0）。
+        "sample_half": [[0.5, 0.5], [0.0, 0.5]],
+        # t=1.0。
+        "sample_end": [[1.0, 0.0], [0.0, 0.0]],
+    },
+    "pointer_weights_dup.gltf": {
+        "clip": "Ptr",
+        "pointer_bindings": 3,
+        "channels": 2,
+        # 与 pointer 完全重叠的 path="weights" 通道整条丢弃。
+        "channels_skipped": 1,
+        # pointer 胜：t=1 时 node0 是 [1,0]，不是 weights 通道的 [0,0]。
+        "sample_end_node0": [1.0, 0.0],
+    },
 }
 
 
@@ -284,6 +366,8 @@ def fixtures() -> dict[str, dict]:
         "partial_channels_3_quant.gltf": partial_channels_3_quant(),
         "prim_pad_1x2.gltf": prim_pad_1x2(),
         "mismatch_len.gltf": mismatch_len(),
+        "pointer_weights.gltf": pointer_weights(),
+        "pointer_weights_dup.gltf": pointer_weights(dup=True),
     }
 
 
