@@ -140,7 +140,14 @@ for r in recs:
     label = f"{model}_{variant}"
     # 成功记录 = manifest 里 views 列出的那些视图文件（+ 可选 GIF）。
     wanted = [r1 / model / f"{label}__{v}.png" for v in (r.get("views") or [])]
-    if r.get("gif"):
+    # GIF 按 manifest 记录的**实际文件名**核对：morph 多片段资产产出的是
+    # `{label}__morph_{片段}.gif`，机械拼 `{label}.gif` 会让单跑 MorphStressTest
+    # 在收尾校验里误报「文件缺失」（文件其实都在）。
+    # 没有实名记录（旧格式 manifest）时回退旧规则。
+    gif_name = r.get("gif")
+    if isinstance(gif_name, str) and gif_name:
+        wanted.append(r1 / model / gif_name)
+    elif gif_name:
         wanted.append(r1 / model / f"{label}.gif")
     for f in wanted:
         if not f.is_file() or f.stat().st_size < 5000:
