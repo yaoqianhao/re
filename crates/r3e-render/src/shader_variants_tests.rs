@@ -155,7 +155,7 @@ fn representative_keys() -> Vec<u32> {
         out.push(vc | uv1 | extra);
         out.push(vc | uv1 | extra | 0x3c000);
     }
-    // B4：散射的真实形态 —— 有因子没图、只有一张图、两张都有、外加基础贴图。
+    // B4：散射的真实形态 —— 有因子没图、只有一张图、两张都有、外加基础贴图；体积模式那一支的厚度贴图采样由末尾 `ALL_BITS` 覆盖。
     let sc = VariantKey::SCATTER_FS;
     for tex in [
         0,

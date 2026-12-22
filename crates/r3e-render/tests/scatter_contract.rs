@@ -251,33 +251,160 @@ fn thin_wall_mode_surrenders_front_diffuse_and_adds_a_back_bsdf() {
 }
 
 #[test]
-fn volume_mode_weights_by_optical_depth_and_shuts_off_when_sigma_is_zero() {
-    // 路由判据只有厚度一个：`thicknessFactor = 0` 是薄壁，> 0 是体积。
-    assert!(INJECT.contains("let sc_thick = clamp(u_material.pbr_extras3.x, 0.0, 1e4);"));
-    // σ_t = 1 / attenuationDistance。**缺省 0 表示「无限 = 无吸收」**，
-    // 此时散射权重必须是 0 而不是 1：否则「只是透射的资产」会凭空变成
-    // 不透明的散射体（`ScatterAnemone` 实测 0.89% → 6.2%）。
+fn volume_mode_marches_the_refracted_ray_instead_of_scaling_a_thin_wall_bsdf() {
+    // 缺陷（2026-12-22 P0）：体积模式被薄壁近似压成全黑。旧实现把薄壁 BSDF 的
+    // 前向项乘 `pow(attenColor, t/dist)`（ScatteringSkull 上 t/dist ≈ 11.8 →
+    // 1.5e-5），骷髅身 RGB 接近 0。参考 `pbr.frag:552` 的 `if (thickness <= 0.0)`
+    // 说明体积模式**不改表面 BSDF**，散射改为沿折射射线累积（`pbr.frag:45-133`）。
+    let flat = joined(INJECT);
+    // ① 路由：薄壁权重按厚度归零，体积模式改走 `sc_volume`。
     assert!(
-        INJECT.contains("let sc_sigma = u_material.pbr_extras4.x;"),
-        "σ_t 直接读衰减距离（uniform 里非有限值已被收敛成 0）"
-    );
-    let vol = find_in(
-        INJECT,
-        "sc_vol = select(0.0, 1.0 - exp(-sc_thick / max(sc_sigma, 1e-4)), sc_sigma > 0.0);",
+        flat.contains("let sc_weight = select(sc_strength, 0.0, sc_thick > 0.0);"),
+        "体积模式下薄壁 BSDF 的权重必须归零"
     );
     assert!(
-        INJECT.contains("let sc_weight = sc_strength * sc_vol;"),
-        "权重 = 强度 × 光学深度比例"
+        flat.contains("if sc_thick > 0.0 && sc_strength > 0.0 && transmission_strength > 0.0 {")
     );
-    // `select` 的**第一支是 0**：σ_t = 0 时「无穷吸收」与「无吸收」在数学上
-    // 都要落到 0，写成 `select(1.0, …)` 就会把 Anemone 的触手染黑。
-    let sigma_guard = INJECT.find("sc_sigma > 0.0").expect("缺少 σ_t > 0 的门槛");
-    assert!(vol < sigma_guard, "先算权重再判门槛不成立");
-    // 体积模式**不改表面 BSDF**：`diffuse` 只在薄壁分支里让位。
+    // ② 旧的「光学深度比例」权重必须彻底消失：`sc_vol` 与
+    // `1 - exp(-sc_thick / …)` 都是那条错公式的指纹。
     assert!(
-        INJECT.contains("只有**薄壁**模式这么做"),
-        "体积模式不动正面漫反射这条注释必须留着，它是后人别踩坑的唯一提示"
+        !flat.contains("let sc_weight = sc_strength * sc_vol;"),
+        "旧的「光学深度比例」权重必须删掉"
     );
+    assert!(
+        !flat.contains("sc_vol = select("),
+        "旧的 select(0.0, 1.0 - exp(...)) 权重必须删掉"
+    );
+    assert!(
+        !flat.contains("exp(-sc_thick"),
+        "旧的 1 - exp(-t·σ_t) 权重必须删掉"
+    );
+    // ③ 散射瓣上不许再乘 Beer-Lambert 的 `absorb` —— 参考的薄壁散射瓣没有介质厚度，
+    // 那是本仓曾自行加的耦合。
+    assert!(
+        !flat.contains("sc_ibl_fwd = sc_color * env_irradiance(-n) * sc_fwd * absorb"),
+        "散射瓣不许再乘 absorb"
+    );
+    // ④ 射线累积四件套：σ_t、σ_s = σ_t·ρ_ss、16 步、Beer-Lambert 透射率。
+    assert!(flat.contains("sigma_t = max(-log(atten) / atten_dist, vec3<f32>(0.0));"));
+    assert!(flat.contains("let sigma_s = sigma_t * single_scatter;"));
+    // σ_t 的缺省语义：attenuationDistance = 0 表示「既不吸收也不散射」，
+    // 单散射必须恒 0 —— 否则「只是透射的资产」（ScatterAnemone 的 attenuD 缺省）
+    // 会凭空变成一块不透明的散射体。
+    assert!(flat.contains("var sigma_t = vec3<f32>(0.0);"));
+    assert!(flat.contains("if atten_dist > 0.0 {"));
+    assert!(flat.contains("for (var i = 1u; i <= SCATTER_VOLUME_STEPS; i = i + 1u) {"));
+    assert!(
+        flat.contains("let inscatter = (light_intensity * phase + ambient_irr / PI) * sigma_s;")
+    );
+    assert!(flat.contains("let transmittance = exp(-sigma_t * (t * (1.0 + cos_ray)));"));
+    assert!(flat.contains("scattered = scattered + inscatter * transmittance * step_len;"));
+    // ρ_ss 映射必须是 Kulla-Conty 的那三个常数（手调系数过不了这一关）。
+    assert!(flat.contains("vec3<f32>(4.09712) + vec3<f32>(4.20863) * rho_ms"));
+    assert!(flat.contains("sqrt(vec3<f32>(9.59217) + vec3<f32>(41.6808) * rho_ms"));
+    // ⑤ 参考 `pbr.frag:690` 的四道门。
+    assert!(flat.contains("sc_volume = sc_volume * (1.0 - metallic) * (1.0 - cc_weight)"));
+    assert!(flat.contains("(1.0 - irid_factor) * transmission_strength;"));
+    // ⑥ 必须真的接进 `lit`（两种 `lit` 形状都要认）。
+    assert!(INJECT.contains(" * shadow + dt_btdf + sc_direct + sc_volume\\n"));
+    assert!(INJECT.contains(") * radiance * ndl * shadow + sc_direct + sc_volume\\n"));
+    // ⑦ 三段辅助函数只在变体里出现（主 shader 一行都不许有）。
+    for needle in [
+        "sc_volume_single",
+        "sc_henyey_greenstein",
+        "sc_multi_to_single",
+    ] {
+        assert!(
+            !SHADER.contains(needle),
+            "主 shader 里不该出现 {needle} —— 那会漂移无关资产"
+        );
+        assert!(
+            flat.contains(&format!("fn {needle}(")),
+            "变体里缺 {needle} 的定义"
+        );
+    }
+}
+
+/// 单散射的**数值判据**：用参考公式在两个工况上对账。
+///
+/// 为什么要有这一条：字符串锚点只能证明式子还在，证明不了量级。
+///
+/// * 工况 A（光学薄，`thickness = 1e-3` → σ_t·t ≈ 0.06）：16 步中点求积完全
+///   分辨介质，必须与解析解 `σ_s·(1 - e^{-2σ_t·t})/(2σ_t)·phase` 对上 0.5% ——
+///   步长、`1 + cosRay`、`/ π`、相位函数任何一处写错都会偏出量级；
+/// * 工况 B（ScatteringSkull 的真实参数，σ_t·t ≈ 11.8）：修复后必须亮
+///   （每单位入射辐亮度 > 0.01），而旧的「薄壁 × Beer-Lambert」必然全黑
+///   （< 1e-3）。这一对就是 2026-12-22 那条 P0 的量化判据。
+#[test]
+fn single_scattering_matches_the_analytic_limit_and_the_skull_is_no_longer_black() {
+    const STEPS: u32 = 16;
+    const RADIANCE: f32 = 1.0;
+
+    // 参考 `punctual.glsl:178-189` 的 Kulla-Conty 映射。
+    fn multi_to_single(rho: f32, g: f32) -> f32 {
+        let s = (4.097_12 + 4.208_63 * rho
+            - (9.592_17 + 41.680_8 * rho + 17.712_6 * rho * rho).sqrt())
+        .clamp(0.0, 1.0);
+        let s = if rho == 0.0 { 1.0 } else { s };
+        ((1.0 - s * s) / (1.0 - g * s * s)).clamp(0.0, 1.0)
+    }
+
+    // 沿折射射线的 16 步中点累积（与 `sc_volume_single` 同步长、同积分点）。
+    fn march(sigma_t: f32, sigma_s: f32, thick: f32, phase: f32) -> f32 {
+        let step_len = thick / STEPS as f32;
+        let mut acc = 0.0_f32;
+        for k in 1..=STEPS {
+            let t = (k as f32 - 0.5) * step_len;
+            let inscatter = RADIANCE * phase * sigma_s;
+            // 出射光内部走 t、出射再走 t·cosRay（cosRay = 1）。
+            acc += inscatter * (-sigma_t * (t * 2.0)).exp() * step_len;
+        }
+        acc
+    }
+
+    // HG 相位在 g = 0 时退化成 1/(4π)（参考 `pbr.frag:36-43`）。
+    let g = 0.0_f32;
+    let phase = (1.0 - g * g) / (4.0 * std::f32::consts::PI);
+
+    // ---- 工况 A：光学薄，与解析解对账 ----
+    let sigma_t = 60.0_f32;
+    let sigma_s = sigma_t * multi_to_single(0.55, g);
+    let thin = 1e-3_f32;
+    let marched = march(sigma_t, sigma_s, thin, phase);
+    let analytic = sigma_s * (1.0 - (-2.0 * sigma_t * thin).exp()) / (2.0 * sigma_t) * phase;
+    assert!(
+        (marched - analytic).abs() / analytic < 0.005,
+        "射线累积 {marched:.6} 与解析解 {analytic:.6} 不符 —— 步长/因子写错了"
+    );
+
+    // ---- 工况 B：ScatteringSkull 的真实材质参数 ----
+    // 取自 glTF-Sample-Assets/Models/ScatteringSkull（`subsurface_material`），
+    // 按 f32 精度取值即可 —— 判据是量级（亮的通道 vs 全黑的吸收），不是逐位复现。
+    const ATTEN: [f32; 3] = [0.367_9, 0.485_7, 0.396_4];
+    const ATTEN_DIST: f32 = 0.016_89;
+    const THICK: f32 = 0.2; // thicknessFactor × thicknessTexture.g（≈1）
+    const MS_COLOR: [f32; 3] = [0.168_3, 0.527_1, 0.590_6];
+    let sigma_t: [f32; 3] = std::array::from_fn(|i| -ATTEN[i].ln() / ATTEN_DIST);
+    let sigma_s: [f32; 3] = std::array::from_fn(|i| sigma_t[i] * multi_to_single(MS_COLOR[i], g));
+    for (c, _) in ATTEN.iter().enumerate() {
+        let v = march(sigma_t[c], sigma_s[c], THICK, phase);
+        // ① 修复后不是黑的：远高于 8 bit 量化的一档（1/255 ≈ 0.0039）。
+        assert!(v > 0.01, "通道 {c} 的单散射只有 {v:.5}，骷髅会被压成黑块");
+        // ② 上限：粗求积在光学厚介质上只会**低估**（σ_t·t ≈ 11.8，16 步采不到
+        //    头部），所以 0.5×解析极限是合理下界，超过解析极限说明能量凭空多出。
+        let analytic = sigma_s[c] / (2.0 * sigma_t[c]) * phase;
+        assert!(
+            v < analytic * 1.05,
+            "通道 {c} 的单散射 {v:.5} 超过了能量上界 {analytic:.5}"
+        );
+        // ③ 旧公式（薄壁前向项 × Beer-Lambert）必然全黑：三个通道都 < 1e-3
+        //    （实测 R 7.2e-6 / G 1.9e-4 / B 1.7e-5，8 bit 量化后全是 0）。
+        let old_absorb = ATTEN[c].powf(THICK / ATTEN_DIST);
+        assert!(
+            old_absorb < 1e-3,
+            "通道 {c} 的旧吸收 {old_absorb:.3e} 没到全黑量级，参数抄错或公式理解有误"
+        );
+    }
 }
 
 #[test]
@@ -419,11 +546,20 @@ fn scatter_is_mutually_exclusive_with_diffuse_transmission_in_the_variant() {
         INJECT.contains("if s.contains(\" * shadow + dt_btdf\\n\")"),
         "必须认出漫透射已改写的 lit 形状"
     );
-    assert!(INJECT.contains(" * shadow + dt_btdf + sc_direct\\n"));
-    assert!(INJECT.contains(") * radiance * ndl * shadow + sc_direct\\n"));
-    // 两条路径都接完必须留下自检：`sc_direct` 存在但没进 `lit` 是静默丢光，
-    // 只在 debug 构建里炸，正好覆盖 `cargo test`。
-    assert!(INJECT.contains("debug_assert!(s.contains(\"sc_direct\")"));
+    // 每条注入都必须留自检：锚点失效时 `String::replace` 是**静默空操作**，
+    // 2026-12-22 之前 IBL 那一段（`sc_trans_lobe`）就因为锚点对不上而整段
+    // 从未落地，却没有任何测试报警。`debug_assert!` 在 `cargo test` 里必炸。
+    for needle in [
+        "s.contains(\"sc_direct = sc_btdf\")",
+        "s.contains(\"let sc_trans_lobe = mix(transmitted * albedo\")",
+        "s.contains(from)",
+        "s.contains(FS_ANCHOR)",
+    ] {
+        assert!(
+            INJECT.contains(needle),
+            "注入器缺自检 {needle} —— 锚点失效会静默丢光"
+        );
+    }
 
     // 变体身份里 `SCATTER_FS` 与 `DIFFUSE_TRANSMISSION_FS` 各占一位，互不覆盖。
     assert!(VARIANTS.contains("DIFFUSE_TRANSMISSION_FS: u32 = 1 << 20"));

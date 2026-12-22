@@ -295,9 +295,9 @@ pub(super) fn no_normal_unlit(src: &str, key: VariantKey) -> String {
     s
 }
 
-/// B4：`KHR_materials_scatter` 的**薄壁散射**注入。
+/// B4：`KHR_materials_scatter` 的散射注入（薄壁改写 BSDF / 体积走射线累积）。
 ///
-/// 规范把薄壁模式写成一次替换（`material.KHR_materials_scatter` 的
+/// 规范把**薄壁**模式写成一次替换（`material.KHR_materials_scatter` 的
 /// dielectric_brdf 改写）：
 ///
 /// ```text
@@ -317,9 +317,32 @@ pub(super) fn no_normal_unlit(src: &str, key: VariantKey) -> String {
 /// forward = (1+g)/2, backward = (1-g)/2
 /// ```
 ///
-/// 本仓的四处落点：
+/// **体积**模式（`KHR_materials_volume` 且 `thicknessFactor > 0`）在参考里是
+/// 另一条公式分支，判据写死在 `pbr.frag:552` 的 `if (materialInfo.thickness <= 0.0)`：
+/// 表面 BSDF **一个字都不改**，散射发生在介质内部，最后整块加到颜色上
+/// （`pbr.frag:657-691`）：
 ///
-/// 1. 参数块（强度 / 颜色 / 半球份额 / 透射门）；
+/// ```text
+/// color += (singleScattering + diffuseScattering)
+///        * (1 - metallic) * (1 - clearcoat·F) * (1 - iridescence) * transmission
+/// ```
+///
+/// * `singleScattering`：沿折射后的视线在介质里走 16 步，每步累加
+///   `入射光 × HG 相位 × σ_s × Beer-Lambert`（`pbr.frag:36-133`）；σ_t =
+///   `-ln(attenColor)/attenDistance`、σ_s = σ_t·ρ_ss（Kulla-Conty 映射，
+///   `punctual.glsl:178-189`）。入射光 = 主方向光（HG 相位）+ 环境辐照；
+/// * `diffuseScattering`：屏幕空间 Burley 剖面卷积，本仓由 C-4 的
+///   [`crate::scatter_pass`] 承担（主 pass 之后做，LUT 里正是本注入画出的
+///   单次散射色）。
+///
+/// 旧实现把体积模式按「薄壁 BSDF × Beer-Lambert 吸收」处理：前向项乘
+/// `absorb = pow(attenColor, t/dist)`，在 ScatteringSkull 上（t/dist ≈ 11.8）
+/// 等于 1.5e-5 —— 前向散射被整块乘没、骷髅身 RGB 接近 0。那是**公式错**，
+/// 不是系数偏，所以体积模式整条换成射线累积，薄壁那套 BSDF 的权重恒 0。
+///
+/// 本仓薄壁模式的四处落点（与参考 `pbr.frag:388-397 / 551-563` 同序）：
+///
+/// 1. 参数块（强度 / 颜色 / 半球份额 / 透射门 / 厚度路由）；
 /// 2. 正面漫反射按 `1 - transmission` 让位 —— 规范那个最外层的 `mix` 就是把
 ///    漫反射整块换掉，只做加法会让 `transmission = 1` 的面板多出一份底色；
 /// 3. IBL：`mix(specular_btdf, scatter, strength)` 里的 specular_btdf 在本仓是
@@ -327,11 +350,6 @@ pub(super) fn no_normal_unlit(src: &str, key: VariantKey) -> String {
 ///    `irr(-n)`、后向用 `irr(n)`，各乘自己那份份额）；
 /// 4. 直接光：光在背面时主漫反射为 0（`n·l ≤ 0`），只能靠 BtDF 透过来 ——
 ///    与漫透射同一形状，只是颜色换成散射色、份额换成 `forward`。
-///
-/// **体积模式**（`KHR_materials_volume` 且 `thicknessFactor > 0`）按规范允许的
-/// 近似处理：仍用薄壁 BSDF，但前向项额外乘 Beer-Lambert 的 `absorb`
-/// （那一段本来就在作用域里），所以厚介质的透光会被衰减色染深。真正的
-/// 体积输运（随机游走 / 扩散剖面）没有做，这一点在文档里明说。
 pub(super) fn scatter(src: &str, key: VariantKey) -> String {
     if !key.has(VariantKey::SCATTER_FS) {
         return src.to_string();
@@ -352,6 +370,14 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
     } else {
         "    let sc_color = clamp(u_material.scatter_color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));\n"
     };
+    // 厚度：体积模式下参考按 `thicknessFactor × thicknessTexture.g` 取
+    // （`material_info.glsl:314-317`），与漫透射路径同一个 `.g` 通道。
+    let thickness = if key.has(VariantKey::THICKNESS) {
+        "    let sc_thick = clamp(u_material.pbr_extras3.x * textureSample(t_ext_thickness, \
+         s_base_color, slot_uv(in.uv, UV_SLOT_THICKNESS)).g, 0.0, 1e4);\n"
+    } else {
+        "    let sc_thick = clamp(u_material.pbr_extras3.x, 0.0, 1e4);\n"
+    };
     let mut s = src.to_string();
     // ① 参数块。插在 `dielectric_f0` 之后：后面 `sc_direct` 要用它算正面透射率。
     s = s.replace(
@@ -359,7 +385,7 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
         &format!(
             "    let dielectric_f0 = dielectric_f0_base * spec_factor;\n\
              // B4 散射参数：强度 = 因子 × 强度图.a，颜色 = 因子 × 颜色图.rgb。\n\
-             {strength}{color}\
+             {strength}{color}{thickness}\
              // 各向异性一个参数管两件事：两半球的能量分割（薄壁），\n\
              // 相位函数的偏向前向/后向（体积）。区间 [-1, 1]。\n\
              let sc_g = clamp(u_material.pbr_extras7.w, -1.0, 1.0);\n    \
@@ -367,19 +393,13 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
              let sc_bwd = (1.0 - sc_g) * 0.5;\n    \
              // 规范要求本扩展必须与 KHR_materials_transmission 同挂才有作用。\n    \
              let sc_gate = clamp(u_material.pbr_extras.w, 0.0, 1.0) * (1.0 - metallic);\n    \
-             // 两种模式的权重不同：\n    \
-             // 薄壁（thicknessFactor = 0）直接按 scatterStrength 混合；\n    \
-             // 体积模式则按「光学深度」加权 —— σ_s = σ_t · ρ，被散射掉的比例是\n    \
-             // `1 - exp(-σ_t·t)`，σ_t = 1 / attenuationDistance。规范里没写\n    \
-             // attenuationDistance 就等于 σ_t = 0（介质不散射），此时权重必须是 0，\n    \
-             // 否则「只是透射的资产」会凭空变成一块不透明的散射体。\n    \
-             let sc_thick = clamp(u_material.pbr_extras3.x, 0.0, 1e4);\n    \
-             let sc_sigma = u_material.pbr_extras4.x;\n    \
-             var sc_vol = 1.0;\n    \
-             if sc_thick > 0.0 {{\n        \
-             sc_vol = select(0.0, 1.0 - exp(-sc_thick / max(sc_sigma, 1e-4)), sc_sigma > 0.0);\n    \
-             }}\n    \
-             let sc_weight = sc_strength * sc_vol;\n"
+             // 路由：参考 `pbr.frag:552` 的 `if (thickness <= 0.0)` 只在薄壁下\n    \
+             // 改写表面 BSDF（`scatterStrength` 权重）；体积模式改走射线累积，\n    \
+             // 薄壁那套 BSDF 的权重恒 0。旧实现把体积模式也压进薄壁 BSDF、再乘\n    \
+             // `1 - exp(-t·σ_t)` 与 Beer-Lambert，前向散射被整块乘没（见函数头）。\n    \
+             let sc_weight = select(sc_strength, 0.0, sc_thick > 0.0);\n    \
+             // 单散射 albedo ρ_ss：σ_s = σ_t · ρ_ss（Kulla-Conty 映射）。\n    \
+             let sc_single = sc_multi_to_single(sc_color * sc_strength, sc_g);\n"
         ),
     );
 
@@ -391,6 +411,10 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
          // 只有**薄壁**模式这么做：体积模式的规范写法是「不改表面 BSDF，只往\n    \
          // 介质里加 σ_s」，正面漫反射仍然归表面所有。\n    \
          if sc_thick <= 0.0 { diffuse = diffuse * (1.0 - sc_gate); }\n",
+    );
+    debug_assert!(
+        s.contains("if sc_thick <= 0.0 { diffuse = diffuse * (1.0 - sc_gate); }"),
+        "薄壁的正面让位没落地"
     );
 
     // ③ 直接光的背面 BtDF。`ml` 与 `ndl` 互斥，一次表达式覆盖两个半球。
@@ -409,38 +433,84 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
          sc_direct = sc_btdf * radiance * shadow * sc_weight * sc_gate * sc_transmittance;\n    \
          }\n",
     );
-
-    // ④ IBL：把镜面透射换成散射。前向项乘 `absorb`（体积模式下的 Beer-Lambert，
-    //    与主路径同一变量）；后向项不穿表面，不乘。主路径已去掉双界面 `through`
-    //    （对齐参考 getIBLVolumeRefraction），这里同步。
-    s = s.replace(
-        "            let trans_diffuse = mix(diffuse_ibl_irid, transmitted * albedo * fresnel_keep, trans_mix);",
-        "            let sc_ibl_fwd = sc_color * env_irradiance(-n) * sc_fwd * absorb \
-         * diffuse_shape / PI;\n            \
-         let sc_ibl_bwd = sc_color * irradiance * sc_bwd * diffuse_shape / PI;\n            \
-         // B4：`mix(specular_btdf, scatter, scatterStrength)`（只替换漫反射叶，\n            \
-         // 镜面 IBL 仍按 Fresnel 保留，与 pbr.frag:399 同序）。\n            \
-         let sc_trans = mix(transmitted * albedo, sc_ibl_fwd + sc_ibl_bwd, sc_weight);\n            \
-         let trans_diffuse = mix(diffuse_ibl_irid, sc_trans * fresnel_keep, trans_mix);",
+    debug_assert!(
+        s.contains("sc_direct = sc_btdf"),
+        "直接光的散射 BtDF 没落地"
     );
 
-    // ⑤ 把 `sc_direct` 接进 `lit`。两种形状都要认：漫透射注入会把这一行改写成
-    //    `… * shadow + dt_btdf`（两者规范上互斥，但坏资产可能同时写，不能崩）。
-    if s.contains(" * shadow + dt_btdf\n") {
-        s = s.replace(" * shadow + dt_btdf\n", " * shadow + dt_btdf + sc_direct\n");
-    } else if s.contains("    let lit = (diffuse + specular) * radiance * ndl * shadow\n") {
-        s = s.replace(
+    // ④ IBL：参考 `pbr.frag:388-397` 先在 `f_specular_transmission` 上做一次
+    //    `mix(trans, scatterLobe, scatterStrength)`，再按 `pbr.frag:399` 折进
+    //    `f_diffuse`。薄壁的散射瓣**不**乘 Beer-Lambert：参考那条分支里没有
+    //    介质厚度，`applyVolumeAttenuation` 只出现在 `MATERIAL_VOLUME` 的
+    //    IBL 折射与 BtDF 上，散在散射瓣上是本仓曾自行加的耦合。
+    //    体积模式下 `sc_weight = 0`，这四处 mix 退化为直通。
+    s = s.replace(
+        "            let f_diffuse_base = mix(diffuse_ibl, transmitted * albedo, strength);",
+        "            // B4 薄壁散射：只替换透射这一叶，镜面 IBL 仍按 Fresnel 保留。\n            \
+         let sc_ibl_fwd = sc_color * env_irradiance(-n) * sc_fwd * diffuse_shape / PI;\n            \
+         let sc_ibl_bwd = sc_color * irradiance * sc_bwd * diffuse_shape / PI;\n            \
+         let sc_trans_lobe = mix(transmitted * albedo, sc_ibl_fwd + sc_ibl_bwd, sc_weight);\n            \
+         let f_diffuse_base = mix(diffuse_ibl, sc_trans_lobe, strength);",
+    );
+    debug_assert!(
+        s.contains("let sc_trans_lobe = mix(transmitted * albedo"),
+        "IBL 的散射替换没落地（锚点形状变了？）"
+    );
+
+    // ⑤ 体积单次散射。位置与参考一致：直接光之后、`lit` 合成之前
+    //    （`pbr.frag:657-691` 在 punctual 循环之后、emissive 之前）。
+    s = s.replace(
+        "    let lit = (diffuse + specular) * radiance * ndl * shadow",
+        "    // B4 体积模式：沿折射射线累积单次散射（`pbr.frag:45-133`）。\n    \
+         // 表面 BSDF 一个字都不改，光在介质里被「染」出来 —— 旧实现把前向散射\n    \
+         // 乘上 `pow(attenColor, t/dist)`（ScatteringSkull 上约 1.5e-5），骷髅身\n    \
+         // 因此全黑。多散射的屏幕空间扩散由 C-4 的 scatter_pass 另行叠加。\n    \
+         var sc_volume = vec3<f32>(0.0);\n    \
+         if sc_thick > 0.0 && sc_strength > 0.0 && transmission_strength > 0.0 {\n        \
+         sc_volume = sc_volume_single(\n            \
+         v,\n            \
+         n,\n            \
+         clamp(u_material.pbr_extras2.x, 1.0, 3.0),\n            \
+         clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0)),\n            \
+         u_material.pbr_extras4.x,\n            \
+         sc_g,\n            \
+         sc_thick,\n            \
+         u_material.model_scale.x,\n            \
+         -l,\n            \
+         radiance,\n            \
+         max(env_irradiance(n), vec3<f32>(0.0)) * u_camera.env_zenith.w,\n            \
+         sc_single,\n        \
+         );\n        \
+         // 参考 pbr.frag:690 的四个门：金属不透光、清漆盖住的部分、薄膜占走的\n        \
+         // 能量、以及 transmissionFactor 本身（含贴图调制）。\n        \
+         sc_volume = sc_volume * (1.0 - metallic) * (1.0 - cc_weight)\n            \
+         * (1.0 - irid_factor) * transmission_strength;\n    \
+         }\n    \
+         let lit = (diffuse + specular) * radiance * ndl * shadow",
+    );
+
+    // ⑥ 把 `sc_direct` / `sc_volume` 接进 `lit`。两种形状都要认：漫透射注入会把
+    //    这一行改写成 `… * shadow + dt_btdf`（两者规范上互斥，但坏资产可能同时
+    //    写，不能崩）。
+    let (from, to) = if s.contains(" * shadow + dt_btdf\n") {
+        (
+            " * shadow + dt_btdf\n",
+            " * shadow + dt_btdf + sc_direct + sc_volume\n",
+        )
+    } else {
+        (
             "    let lit = (diffuse + specular) * radiance * ndl * shadow\n",
-            "    let lit = (diffuse + specular) * radiance * ndl * shadow + sc_direct\n",
-        );
-    }
-    debug_assert!(s.contains("sc_direct"), "散射直接光必须接进 lit");
-    // ⑥ 参考 pbr.frag:562 是 **替换**（`transmittedLight = mix(transmittedLight,
+            "    let lit = (diffuse + specular) * radiance * ndl * shadow + sc_direct + sc_volume\n",
+        )
+    };
+    debug_assert!(s.contains(from), "没找到 lit 的锚点，散射项无处可接");
+    s = s.replace(from, to);
+    // ⑦ 参考 pbr.frag:562 是 **替换**（`transmittedLight = mix(transmittedLight,
     //    scatterLobe, scatterStrength)`）而不是加性：直射透射的镜面 BTDF 必须按
     //    `(1 - scatterStrength·gate)` 让位，否则绿色/底色透射与散射色叠加
     //    （ScatterTest 的 `multiscatterColorTexture` 行因此从红变橙）。
-    //    这里把 `lit` 里那一条 `trans_direct` 项乘上让位因子，与 `sc_direct`
-    //    的加法合起来精确等于参考的 `mix`。
+    //    体积模式下 `sc_weight = 0` → 让位因子 1，正对参考「体积模式不动
+    //    `transmittedLight`」。
     if s.contains("        + trans_direct * radiance * shadow\n") {
         s = s.replace(
             "        + trans_direct * radiance * shadow\n",
@@ -449,8 +519,92 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
     } else {
         debug_assert!(false, "未找到 trans_direct 项，散射替换语义失效");
     }
+    // ⑧ 体积散射的辅助函数（ρ_ss 映射 / HG 相位 / 射线累积）。放 `fs_main` 之前：
+    //    WGSL 不要求先定义后使用，但读起来顺。
+    const FS_ANCHOR: &str = "@fragment\nfn fs_main(in: VsOut, @builtin(front_facing) \
+                             front_facing: bool) -> @location(0) vec4<f32> {";
+    debug_assert!(s.contains(FS_ANCHOR), "找不到 fs_main 锚点");
+    s = s.replacen(FS_ANCHOR, &format!("{VOLUME_HELPERS}{FS_ANCHOR}"), 1);
     s
 }
+
+/// 体积散射的三段辅助函数（只在带 `SCATTER_FS` 的变体里出现）。
+///
+/// 逐字对齐参考：`punctual.glsl:178-189` 的 `multiToSingleScatter`、
+/// `pbr.frag:36-43` 的 `henyeyGreenstein`、`pbr.frag:45-133` 的
+/// `getVolumeSingleScattering`。差异只有两处结构性适配：
+///
+/// * 参考在 `getVolumeSingleScattering` 内部遍历 `u_Lights`；本仓的主光是
+///   `u_camera.light_color`（单方向光），局部光源走独立的 `local_lighting`，
+///   所以光路只含主光 + 环境辐照（R1 抓图都是单光场景）；
+/// * 环境项乘 `env_zenith.w`（本仓 IBL 强度开关），与 `ambient_term` 同口径。
+const VOLUME_HELPERS: &str = "// B4 体积散射的射线步数（参考 SCATTER_VOLUME_STEPS）。\n\
+const SCATTER_VOLUME_STEPS: u32 = 16u;\n\
+// B4 体积散射：多散射 albedo → 单散射 albedo（Kulla & Conty 2017）。\n\
+fn sc_multi_to_single(rho_ms: vec3<f32>, g: f32) -> vec3<f32> {\n    \
+    let s0 = vec3<f32>(4.09712) + vec3<f32>(4.20863) * rho_ms\n        \
+        - sqrt(vec3<f32>(9.59217) + vec3<f32>(41.6808) * rho_ms\n            \
+            + vec3<f32>(17.7126) * rho_ms * rho_ms);\n    \
+    let s_cl = clamp(s0, vec3<f32>(0.0), vec3<f32>(1.0));\n    \
+    // 输入为 0 时强制 s = 1，保证 rho_ss 精确为 0（参考的 zeroInput 分支）。\n    \
+    let zero_in = select(vec3<f32>(0.0), vec3<f32>(1.0), rho_ms == vec3<f32>(0.0));\n    \
+    let s = mix(s_cl, vec3<f32>(1.0), zero_in);\n    \
+    let rho_ss = (vec3<f32>(1.0) - s * s) / (vec3<f32>(1.0) - g * s * s);\n    \
+    return clamp(rho_ss, vec3<f32>(0.0), vec3<f32>(1.0));\n\
+}\n\
+/// Henyey-Greenstein 相位函数（Henyey & Greenstein 1941）。\n\
+fn sc_henyey_greenstein(g: f32, cos_theta: f32) -> f32 {\n    \
+    let g2 = g * g;\n    \
+    let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 1e-4);\n    \
+    return (1.0 - g2) / (4.0 * PI * pow(denom, 1.5));\n\
+}\n\
+/// 体积单次散射：沿折射后的视线在介质里走 `SCATTER_VOLUME_STEPS` 步。\n\
+/// 每步取「入射光 × HG 相位 × σ_s」，再乘这一段进出表面的 Beer-Lambert。\n\
+fn sc_volume_single(\n    \
+    view_dir: vec3<f32>,\n    \
+    normal: vec3<f32>,\n    \
+    ior: f32,\n    \
+    atten_color: vec3<f32>,\n    \
+    atten_dist: f32,\n    \
+    g: f32,\n    \
+    thickness: f32,\n    \
+    model_scale: f32,\n    \
+    light_dir: vec3<f32>,\n    \
+    light_intensity: vec3<f32>,\n    \
+    ambient_irr: vec3<f32>,\n    \
+    single_scatter: vec3<f32>,\n\
+) -> vec3<f32> {\n    \
+    let outgoing_dir = normalize(view_dir);\n    \
+    // 全反射时 `refract` 返回 0 向量，退回未折射的视线（参考同一兜底）。\n    \
+    var refracted = refract(-outgoing_dir, normal, 1.0 / ior);\n    \
+    if dot(refracted, refracted) < 1e-4 {\n        \
+        refracted = -outgoing_dir;\n    \
+    }\n    \
+    refracted = normalize(refracted);\n    \
+    // 薄壁口径：厚度按模型矩阵第一列的长度换算到世界空间（与\n    \
+    // `getVolumeTransmissionRay` 的 modelScale 同源），弦长 = 厚度 × 缩放。\n    \
+    let cos_ray = 1.0;\n    \
+    let chord_len = thickness * model_scale;\n    \
+    // σ_t = -ln(attenColor)/attenDist；attenDist = 0 表示既不吸收也不散射。\n    \
+    var sigma_t = vec3<f32>(0.0);\n    \
+    if atten_dist > 0.0 {\n        \
+        let atten = max(atten_color, vec3<f32>(1e-4));\n        \
+        sigma_t = max(-log(atten) / atten_dist, vec3<f32>(0.0));\n    \
+    }\n    \
+    let sigma_s = sigma_t * single_scatter;\n    \
+    let step_len = chord_len / f32(SCATTER_VOLUME_STEPS);\n    \
+    let phase = sc_henyey_greenstein(g, dot(light_dir, outgoing_dir));\n    \
+    var scattered = vec3<f32>(0.0);\n    \
+    for (var i = 1u; i <= SCATTER_VOLUME_STEPS; i = i + 1u) {\n        \
+        let t = (f32(i) - 0.5) * step_len;\n        \
+        // 入射光：主方向光的相位散射 + 环境当各向同性入射（参考的 getDiffuseLight/π）。\n        \
+        let inscatter = (light_intensity * phase + ambient_irr / PI) * sigma_s;\n        \
+        // 散射光从正面射出，内部走 t、出射再走 t·cosRay。\n        \
+        let transmittance = exp(-sigma_t * (t * (1.0 + cos_ray)));\n        \
+        scattered = scattered + inscatter * transmittance * step_len;\n    \
+    }\n    \
+    return scattered;\n\
+}\n\n";
 
 /// 中性化被删纹理的采样调用。每个纹理的采样表达式形态不同，逐一匹配。
 pub(super) fn neutralize_sampling(src: &str, key: VariantKey) -> String {
