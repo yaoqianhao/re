@@ -191,9 +191,9 @@ pub struct MorphClip { pub name: String, pub duration: f32, pub channels: Vec<Mo
 
 ### 4.4 GPU / 着色器
 
-* **现状是好的**：`morph_weights` / `morph_slots` 走 storage（`shader.wgsl:266-270`），顶点属性只占 0..4、11..13 与实例 5..=10，合计 14 格（上限 16）；per-instance 32 槽 + 8 序号字 = 160 B。
+* **现状是好的**：`morph_weights` / `morph_slots` 走 storage（`shader.wgsl:266-270`），顶点属性只占 0..4、11..13 与实例 5..=10，合计 14 格（上限 16）；B4 起 per-instance 64 槽 + 16 序号字，权重与序号都在 storage，实例属性仍是 96 B。
 * **清理**：`shader.wgsl:410-470` 的 `morph_offset`（按属性静态展开权重的旧版）**无任何调用点**（只有 `morph_offset_p5` 在 602 / 932 被调用），属于死代码，P0 删除；同批修正 345 行「12 槽」的过时注释。
-* **槽容量若上调（可选）**：`MORPH_SLOTS` 32 → 64 只改常量、`morph_weights` 缓冲（4096×64×4 = 1 MB）、`morph_slots` 字数（16 字/实例 = 256 KB）与 `MORPH_SLOT_CAPACITY`；着色器循环本来就是动态 `for slot < count`，`sbase = offset * (MORPH_SLOTS / 4)` 自动成立。**前置条件**：`state_hash` 的 `mix_morph`（`state_hash.rs:576-585`）会遍历整个 `weights` / `exclusive` 数组，改容量等于**换掉所有 morph 场景的哈希**——所以这件事必须在 P4 单独拍板，不能顺手做（见 §9 R-3）。
+* **槽容量若上调（可选）**（**B4 已按此落地**，见 §15.12）：`MORPH_SLOTS` 32 → 64 只改常量、`morph_weights` 缓冲（4096×64×4 = 1 MB）、`morph_slots` 字数（16 字/实例 = 256 KB）与 `MORPH_SLOT_CAPACITY`；着色器循环本来就是动态 `for slot < count`，`sbase = offset * (MORPH_SLOTS / 4)` 自动成立。**前置条件**：`state_hash` 的 `mix_morph`（`state_hash.rs:576-585`）会遍历整个 `weights` / `exclusive` 数组，改容量等于**换掉所有 morph 场景的哈希**——所以这件事必须在 P4 单独拍板，不能顺手做（见 §9 R-3）。
 * **可选的降本**：当前每帧把 `morph_weights` + `morph_slots` 全量 `write_buffer`（`frame.rs:84-96`），实例少时是浪费；P4 可改成「只写前 `morph_instance_weights.len()` 的一段」，`write_buffer` 本来支持长度。
 
 ### 4.5 工具链
@@ -1175,6 +1175,96 @@ bash scripts/r1_regression.sh -m SimpleMorph          # 12 项
   `20261223-131113` SimpleMorph 12；超差 0、新增 0、错误 0，与 §15.11 的表逐行相同）。
 * `MORPH_SLOT_CAPACITY > 64` 会把门面重新变成「部分可表达」，`mask_facade_round_trips_through_slots`
   的 `const {}` 断言会先炸 —— 届时该改用 `active_shapes()` 或位集门面，别直接把数字改大。
+
+---
+
+## 15.13 B5 收尾：GIF 判据进门禁、口径统一、C-10 / C-11 登记（2026-12-23）
+
+> 对应 §15.4 的 P5-1 / P5-2。**不含 P5-3（基线重冻）**：那部分等用户确认收口口径，
+> `glTF-Sample-Assets/screenshot/snapshot/` 未动，仍是 `20261223-morph-p2` 那份。
+
+### 15.13.1 选了「新增 `cargo xtask gif-diff`」，不选「人工门禁」
+
+三条理由，按重要性：
+
+1. **人工门禁在这条链上已被证明失效**：`scripts/gif_diff.py` 从 P0 写到现在**零调用方**
+   （`scripts/r1_regression.sh` 里 grep 不到一次），§6.3 写的「缺产物返回 2」没有任何执行点。
+   再补一行「请记得手动跑」，等于把同一个缺陷原样留在原地。
+2. **只有可执行入口表达得了「skip ≠ pass」**：子命令缺产物返回 **2**，能接进 GPU 作业；
+   人工门禁在 CI 里不可表达，「跳过」与「通过」长得一模一样（§6.3 假绿通道第 2 条）。
+3. **成本可接受**：**不进 `verify`**（那 11 步必须无 GPU、无 Python 三方依赖），只在 R1 之后加一步；
+   xtask 不新增任何 Rust 依赖 —— 它 exec 的仍是 `scripts/gif_diff.py`。
+
+行为口径（`xtask/src/gif_diff.rs`）：
+
+* `--ours <file|dir>`：目录递归取全部 `.gif`；`--min-distinct` 默认 **8**（§6.2 门槛），传 `0` 关掉；
+* `--official` 只允许配单个 `--ours`（多份时无法确定谁对谁，直接 2）；
+* 退出码 `0` 通过 / `1` 判据不通过 / `2` 没跑成，与脚本同义；**目录里只要有一份读不出就整体 2**；
+* `--self-test` 用 PIL 现场合成 GIF，钉住「缺文件 = 2 / 冻住 = 1 / 正常 = 0」，
+  不需要 GPU、官方资产或任何仓库产物。
+
+实测（本机 `_ref/r1_runs/20261223-*`，四个官方 morph 资产共 **11 份** GIF）：全部
+`frames = 12` / `distinct_frames = 11`，11/11 过 `--min-distinct 8`；
+`MorphStressTest` 一次 `--ours <模型目录>` 得到「通过 6 / 不通过 0 / 没跑成 0」。
+「冻住」通道由 `--self-test` 的三帧全同 GIF 钉住（`distinct_frames = 0` → 退出 1），
+「只剩一对相邻帧不同」是 `distinct_frames = 1` → 退出 1（§15.6 P5-1a 的那条）。
+
+接线位置写进 `docs/CI_GPU_RUNNER.md` 第 8 节：GPU 作业在 R1 之后跑，缺产物拿到 2 → 作业红；
+归档贴原始输出（帧数 / `distinct_frames` / 逐帧差），**没有输出视为未验收**。
+
+### 15.13.2 文档与代码注释口径统一（实测漂移，逐处）
+
+原则：**历史扩展段保留当时的值，当前契约一律写 64 槽 / 96 B**；两者混在一句里的补「B4 起」限定。
+
+| 位置 | 修前（漂移） | 修后 |
+|---|---|---|
+| `shader.wgsl` storage 绑定注释 | 「per-instance 32 slot weights … 8 slot-index words」 | 64 槽 + 16 个序号字 |
+| `shader.wgsl` `morph_accumulate` / `morph_slot_shape` 注释 | 「累加 8 个形状」「静态展开的 12 段代码」 | 按 `morph_count` 循环；「静态展开的槽代码」 |
+| `shader.wgsl` `VsIn` 尾部 | 仍声明 location 12..15 的权重 / 序号（B4 已删） | 换成「权重与序号在 storage」的说明 |
+| `mesh.rs` `InstanceRaw` 文档 | 「总长 = 96 + 16 × 组数 + …」→ 112 / 128 / 132 / 148 / **160** | 96 B = model64 + color16 + meta16；旧值标注为历史口径 |
+| `mesh.rs` `ATTRIBUTES` 文档 | 「12 起每组权重一格」「15 = 形状序号」 | 5..=10 六条；12..=15 是历史空位 |
+| `core/morph.rs` `MORPH_WEIGHT_GROUPS` | 「权重按 `vec4` 一组进顶点属性，加一组涨 16 字节」 | 权重 / 序号在 storage，`InstanceRaw` 恒 96 B |
+| `instance_upload_contract.rs` | 160 B + 属性布局的旧账 | 96 B + 「B4 搬进 storage」 |
+| `instance_upload.rs` / `upload_staging.rs` / `renderer/upload.rs` | `InstanceRaw` 112 B | 96 B |
+| `mesh_cache.rs` | 「每实例权重是 `MORPH_WEIGHT_GROUPS` 组 `vec4`」 | 只取前 `MAX_MORPH_TARGETS` |
+| `ARCHITECTURE` §4.20 / §5.1 / §5.28 / §5.29 / §6 / §11 | 12 形状、三组 `vec4`、160 B、148 B 影子 | 64 槽、96 B；§5.29 开头加 B4 对照表，历史算法保留 |
+| `README` 脚本表 / §10.3 / §12 / 构建命令块 | 12 形状、`index 0..3`、148 B 影子 | 64、`0..63`、96 B；构建块登记 `cargo xtask gif-diff` |
+| `ASSETS` §14 | 「每实例上限 12 个形状（三组 `vec4`）」 | 12 → 64（B4），权重 / 序号在 storage |
+
+自查时顺带发现的同类漂移一并修了：`InstanceRaw` 的 **112 B** 在 `instance_upload.rs`、
+`upload_staging.rs`、`renderer/upload.rs` 三处注释里都存在（B4 后实测 96 B），
+`mesh_cache.rs` 还把「权重是 8 组 `attr`」当成现状。§5.29 的 `MORPH_SLOT_LOCATION_BASE` /
+`MORPH_SLOT_OFFSET` 已随属性删除，原文加了删除标记而不是删段 —— 那份推导仍是「为什么这样设计」的证据。
+
+### 15.13.3 B1 ~ B4 实测结论（汇总，供归档引用）
+
+| 批 | 实测结论 | 证据 |
+|---|---|---|
+| B1（片段选择 + 播放控制） | 四个官方 morph 资产 R1 **61 项逐字节一致**（其中 11 份是逐片段 GIF）；weights-only 资产可切片段、`stop_anim` 冻结、空片段名不解析 | §15.10 / §15.11（`_ref/r1_runs/20261223-1210~1213`） |
+| B2（写回按 `channel.node` 直连） | 60 帧全部目标权重 `to_bits` 与旧 mesh 映射**逐位等价**；144 mesh 压力口径写回从 41,472 次比较/帧降到 288 次查表 + 144 项建表；稳态 **0 分配** | §15.10、`morph_writeback::*` / `morph_alloc::steady_state_writeback_never_allocates` |
+| B3-1（表满按形状部分登记） | 容量 100 / stride 36 / 3 形状 → `count 2`、表长 `72`、丢弃 `1`；容量 107 已占 72 → room 0、整网格无形变、丢弃照记 | §15.12.1（`r3e-render/renderer/tests.rs`） |
+| B3-2（instance 溢出 + 每帧写前缀） | 容量 2 / 3 个非零 → `overflow 1`、第 3 个 `offset == None`；4096 个零权重 + 1 非零 → `overflow 0`；写入量 = 实例数 × 槽数 | §15.12.2（`morph_alloc`） |
+| B4（32 → 64 槽） | `MORPH_WEIGHT_GROUPS 16` / `MAX_MORPH_TARGETS 64` / `MORPH_SLOT_CAPACITY 64` 三个字面量对得上；`InstanceRaw` 仍 **96 B**；`morph_weights` 缓冲 1,048,576 B、`morph_slots` 262,144 B；掩码门面 `u64` 能原样折回 `1<<33` / `1<<40` / `1<<63` 三个位；6 个金标场景哈希逐位不变 | §15.12.3 / §15.12.4 / §15.12.6（`morph_capacity`） |
+| B3 + B4 回图 | 四个官方 morph 资产再跑 R1，仍是 **61 项逐字节一致**（`20261223-131215` / `131417` / `131500` / `131113`），超差 0 / 新增 0 / 错误 0 | §15.12.5 |
+| B5（本轮） | GIF 判据 11/11 过 `--min-distinct 8`（12 帧 / distinct 11）；`--self-test` 5 项全过；`cargo xtask verify` 全绿 | 本节 15.13.1 / 15.13.4 |
+
+### 15.13.4 C-10 / C-11：夹具未造，但降级路径已被参数化容量判据覆盖
+
+两条夹具（`forty_targets.gltf` / `inst_4097.glb`）**本轮仍未造**，理由与 §15.12.5 相同：
+它们是「先造资产再验」，与 B3/B4「改容量与降级路径」不是一件事。覆盖情况分开说清楚：
+
+| 项 | 未造的部分 | 已被什么覆盖 | 剩余风险 |
+|---|---|---|---|
+| C-10（>32 目标截断） | 真实 40 / 72 目标资产的端到端导入 | **B3-1** 的 `register_morph_with(data, limit)`：容量 100 / 107 的纯算术用例把「装得下 k 个就装 k 个、`count` 写 k、丢弃计数」逐条钉住；**B4** 的 `morph_capacity` 把 64 槽常量与「组数 × 4」的关系钉死 | 没有资产级证据证明「72 目标的通道仍能导入、只有形状被截」——但导入期截断（`gltf_morph.rs`）与运行期登记是两条独立路径，前者已有 C-1/C-3 的通道用例覆盖 |
+| C-11（实例表 4097） | 4097 实例的端到端探针（`morph=` / `overflow=` 四个脚本） | **B3-2** 的 `morph_alloc::reserve` 纯函数：容量 2 / 3 个非零 → overflow 1；4096 零权重 + 1 非零 → 0；口径「权重非零才占名额」写进文本契约 | 缺「真 4096 实例 + 第 4097 个被挤掉」的接线验证；探针字段 `RenderStats::morph_instance_overflow` 已在 B3-2 落地 |
+
+**B4 让 C-10 的数字口径变了**（造夹具时必须按新口径写，别照抄方案 §7.4 的旧表）：
+
+* 40 目标：B4 起 `morph.len() == 40`、`targets_truncated == 0`（旧口径的「截断 8」只适用于 32 槽时代）；
+* 要验「截断」应造 **72 目标**：`morph.len() == 64`、`targets_truncated == 8`、`dropped() == 8`；
+* 两条都写死数字，**禁止**「跟随 `MAX_MORPH_TARGETS`」—— 那会让判据与实现一起错。
+
+
 
 
 

@@ -21,7 +21,7 @@
 | C-7 | morph 在 skin **之前**；`frame_aabb` 含默认权重后的包络 | M-09 | G-11 | `skin_morph.glb` | `r3e-asset/tests/gltf_morph_skin.rs` + `r3e-app/tests/morph_skin_order.rs` | P2 |
 | C-8 | `EXT_mesh_gpu_instancing` 派生出的**每个**实例都被 morph 驱动 | M-11 | G-18 | `instancing_morph.gltf` | `r3e-runtime/tests/morph_instancing.rs` | P3 |
 | C-9 | 切 `KHR_materials_variants` 不改形变 | M-11 | G-17（防回归） | `variants_morph.gltf` | `r3e-runtime/tests/morph_variants.rs`（+ 可选 `r3e-app/tests/morph_variants_px.rs`） | P3 |
-| C-10 | >32 目标：按形状截断到 32 + 逐分量计数，不整网格丢 | M-02 | G-06 | `forty_targets.gltf`、`thirtytwo_targets.gltf` | `r3e-asset/tests/gltf_morph_capacity.rs` | P0 |
+| C-10 | >32 目标：按形状截断到 32 + 逐分量计数，不整网格丢（B4 起上限 64，数字见 §6.1） | M-02 | G-06 | `forty_targets.gltf`、`thirtytwo_targets.gltf` | `r3e-asset/tests/gltf_morph_capacity.rs` | P0 |
 | C-11 | 实例表恰好 4097：容量 4096 + 溢出 1 + 一次告警 | M-10 | G-16 | `inst_4097.glb` | `r3e-app/tests/morph_overflow.rs` | P4 |
 
 > 优先级＝与方案 §8 分期的对应关系：P0（判据前移，能立刻把现有缺陷判红）→ P1（P2 导入改动的门）→ P2（pointer / skin）→ P3（运行时交叉）→ P4（容量与降级）。同一优先级内按表序做。
@@ -374,6 +374,11 @@
 
 ### C-10　>32 目标（截断与计数）
 
+> **B4 之后（2026-12-23）本条的数字口径已过期**：现在 `MAX_MORPH_TARGETS = 64`，40 目标**全保留**
+> （`targets_truncated == 0`）；要验截断应造 **72 目标** → `morph.len() == 64` / `targets_truncated == 8`。
+> 下面的 32 / 40 构造细节保留为当时的**设计记录**，实际夹具与断言以 §6.1 为准。
+> 本条夹具至今未造，降级路径已由 B3-1 的参数化容量用例覆盖（见 §6.1）。
+
 * **目的**：目标数超引擎上限（`MAX_MORPH_TARGETS = 32`）时**按形状截断并逐分量计数**，绝不整网格丢弃（M-02 / G-06）。
 * **覆盖与构造参数**
   * 主夹具 **40 个 target**（超 32 八个）：每个 target 只位移 1 个顶点，幅度 `0.01 × (i+1)`，落在顶点 `i % 4` 上 —— 这样「保留的是前 32 个、且下标没前移」可以用单个数（`0.32`）钉死。
@@ -504,3 +509,34 @@
 | G-14 判别（不属 C 类） | ✅ 已落地（2026-12-22，P2 第二批） | `gltf_morph_targets.rs::mixed_channel_types_route_to_raw_decode` + `mixed_types_1.gltf` | 修前 `gltf` crate reader panic（`assertion failed: left == right (left: 12, right: 6)`，VEC3 SHORT 按 12 字节迭代）→ 修后 t0 法线 / t1 切线各 `+0.500015`，缺的通道保持空、`dropped=0` |
 
 生成器：`scripts/gen_morph_fixtures.py`（`--check` 逐字节、缺文件非 0、`asset.generator` 认领）。C-1 / C-2 仍按方案 §11.4 的决策留在测试里拼 `.glb`；C-6 / C-6b 已随 P2（pointer→weights）落地；C-7 及以后属 P2 剩余 / P3+，未动。
+
+---
+
+## 6.1 状态更新（2026-12-23，B1 ~ B5 之后）
+
+> 本节只登记**状态变化**，逐条构造细节仍以上面 §2 为准。执行记录见方案
+> `morph能力完整化方案.md` §15.10 ~ §15.13；**基线重冻未做**（等用户确认，`snapshot/` 未动）。
+
+### B1 ~ B4 的实测结论（与夹具相关的部分）
+
+| 批 | 结论 | 对本清单的影响 |
+|---|---|---|
+| B1（片段选择 + 播放控制） | 四个官方 morph 资产 R1 **61 项逐字节一致**（11 份是逐片段 GIF） | 不需要新夹具：片段语义的判据落在 `asset_scene_morph_tests::*`（weights-only 资产、`stop_anim` 冻结、空名不解析） |
+| B2（写回按 `channel.node` 直连） | 60 帧全部目标权重 `to_bits` 逐位等价；稳态 **0 分配**；写回条数 = 采样条数 | `skin_morph.gltf`（C-7）仍够用；实例化语义由 `node_writeback_is_bit_identical_to_mesh_mapping` 覆盖 |
+| B3-1（形变表按形状部分登记） | 容量 100 / stride 36 / 3 形状 → `count 2`、表长 `72`、丢弃 `1`；容量 107 已占 72 → room 0 | **替代了 C-10 的截断判据**：参数化容量不需要资产 |
+| B3-2（实例表溢出 + 每帧写前缀） | 容量 2 / 3 个非零 → `overflow 1`；4096 零权重 + 1 非零 → `overflow 0` | **替代了 C-11 的溢出判据**：`morph_alloc::reserve` 纯函数 |
+| B4（32 → 64 槽） | `MORPH_WEIGHT_GROUPS 16` / `MAX_MORPH_TARGETS 64` / 槽容量 64；`InstanceRaw` 仍 96 B；6 个金标场景哈希不变；R1 再跑仍 61 项一致 | **C-10 的期望数字作废**：40 目标不再是「截断 8」，详见下条 |
+
+### C-10（>32 目标截断）与 C-11（实例表 4097）：未造，但已被参数化容量判据覆盖
+
+| # | 状态 | 覆盖方式（可执行） | 仍未覆盖的部分 |
+|---|---|---|---|
+| C-10 | ⛔ **未造夹具**；降级路径已被覆盖 | **B3-1**：`MeshCache::register_morph_with(data, limit)` 把容量做成参数，`r3e-render` 三条用例用 100 / 107 的纯算术钉住「装得下 k 个就装 k 个、`count` 写 k、丢弃计数、表不扩容」；**B4**：`r3e-core/tests/morph_capacity.rs` 用字面量钉住 16 组 / 64 槽 / 64 上限 | 没有资产级证据证明「72 目标的通道仍能导入、只有形状被截」；但导入期截断（`gltf_morph.rs`）与运行期登记是两条独立路径，前者已由 C-1 / C-3 的通道用例覆盖 |
+| C-11 | ⛔ **未造夹具**；降级路径已被覆盖 | **B3-2**：`renderer/morph_alloc.rs` 的 `reserve(used, capacity, has_nonzero)` —— 容量 2 / 3 个非零 → `overflow == 1` 且第 3 个 `offset == None`；4096 个零权重 + 1 个非零 → `overflow == 0`；口径「权重非零才占名额」写进文本契约 | 缺「真 4096 实例 + 第 4097 个被挤掉」的端到端探针（`morph=` / `overflow=` 四脚本）；字段 `RenderStats::morph_instance_overflow` 已在 B3-2 落地 |
+
+**C-10 的数字口径已随 B4 变更，造夹具时按新口径写死，别照抄 §2 的 C-10 原文**：
+
+* 40 目标：`morph.len() == 40`、`targets_truncated == 0`（旧文「截断到 32 / truncated 8」只适用于 32 槽时代）；
+* 要验截断应造 **72 目标**：`morph.len() == 64`、`targets_truncated == 8`、`dropped() == 8`；
+* 两条都写死数字，**禁止**「跟随 `MAX_MORPH_TARGETS`」——那会让判据与实现一起错（方案 §15.6 P4-4c 同一口径）。
+
