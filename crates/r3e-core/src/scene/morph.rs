@@ -122,16 +122,17 @@ impl Scene {
         weights.get(index).copied()
     }
 
-    /// 扩展四十：读某个实例的生效形状掩码；没有绑定返回 `None`。
+    /// 扩展四十 / B4：读某个实例的生效形状掩码；没有绑定返回 `None`。
     ///
     /// 返回值已按 `target_count` 裁剪 —— 脚本写进去的越界位不会回显。
-    pub fn morph_mask_by_name(&self, name: &str) -> Option<u32> {
+    /// B4 起位图是 `u64`（与 64 槽等宽），不再有 33+ 槽无法表达的缺口。
+    pub fn morph_mask_by_name(&self, name: &str) -> Option<u64> {
         let node = self.find_id(name)?;
         Some(self.morph_of(node)?.shape_mask())
     }
 
     /// 扩展四十：整块替换形状掩码，返回裁剪后的生效值；没有绑定返回 `None`。
-    pub fn set_morph_mask_by_name(&mut self, name: &str, mask: u32) -> Option<u32> {
+    pub fn set_morph_mask_by_name(&mut self, name: &str, mask: u64) -> Option<u64> {
         let node = self.find_id(name)?;
         let morph = self.morphs.iter_mut().find(|m| m.mesh_node == node)?;
         Some(morph.set_shape_mask(mask))

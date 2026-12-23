@@ -145,8 +145,8 @@ fn script_mask_rejects_bad_arguments_without_touching_scene() {
     );
     assert_eq!(
         f.int("morph_mask_set(\"face\", 4294967296)"),
-        -1,
-        "超出 u32 不许静默回绕"
+        0,
+        "B4：掩码已扩到 64 位，第 32 位是合法位（对 2 形状网格被裁掉）"
     );
     assert_eq!(f.int("morph_mask_set(\"nobody\", 1)"), -1);
     assert_eq!(f.int("morph_mask(\"nobody\")"), -1);

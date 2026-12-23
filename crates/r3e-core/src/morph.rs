@@ -38,17 +38,17 @@ use crate::NodeId;
 /// 就多 4 个**。与「加宽单个 `vec4`」（WGSL 里不存在这种类型）或「同一帧内分批切
 /// 权重」（帧内做不到）相比，这是唯一既线性又不损帧内表达能力的扩展方式。
 ///
-/// 取 3 组的原因：表情（`mouthOpen` / `blinkL` / `blinkR` / 微笑）加口型（8 个视素）
-/// 的实际用量会到 10~12 个，8 个槽位装不下时只能靠「换网格」绕开；12 个槽位
-/// 一次装下，付的仍是每实例 16 字节。再加组（16 形状）的容量收益已低于表与属性开销，
-/// 见 ARCHITECTURE §4.20 的容量表。
-pub const MORPH_WEIGHT_GROUPS: usize = 8;
+/// B4 把它抬到 16 组 = **64 槽**：这是「槽容量」的唯一真源，`shader.wgsl` 的
+/// `MORPH_SLOTS`、`MORPH_SLOT_ATTR_WORDS`、`MorphUpload.slots` 与两处缓冲尺寸都由
+/// 它推出来。改这一个数即可整体扩容，不要再出现手抄的 32 / 64。
+pub const MORPH_WEIGHT_GROUPS: usize = 16;
 
 /// 单个实例可同时启用的形状数上限 = [`MORPH_WEIGHT_GROUPS`] 组 × 每组 4 个。
 ///
-/// 扩展三十九把 4 抬成 8、扩展四十一再抬成 12，**形状数随组数线性扩展**：每加一组
-/// 只多付每实例 16 字节顶点属性，着色器多 4 次乘加。着色器按下标 `g * 4 + 分量`
-/// 取权重，所以这个数必须是 4 的倍数 —— 下面那条 `assert!` 把约束钉在编译期。
+/// 扩展三十九把 4 抬成 8、扩展四十一再抬成 12，B4 抬到 **64**（16 组 × 4）。
+/// **形状数随组数线性扩展**：每加一组只多付每实例 16 字节权重，着色器多 4 次乘加。
+/// 着色器按下标 `g * 4 + 分量` 取权重，所以这个数必须是 4 的倍数 —— 下面那条
+/// `assert!` 把约束钉在编译期。
 pub const MAX_MORPH_TARGETS: usize = MORPH_WEIGHT_GROUPS * 4;
 
 const _: () = assert!(
@@ -66,14 +66,15 @@ pub const NO_EXCLUSIVE_GROUP: u8 = u8::MAX;
 /// 一个互斥组最多容纳的形状数 = 每实例的形状上限。
 pub const MAX_EXCLUSIVE_GROUP_MEMBERS: usize = MAX_MORPH_TARGETS;
 
-/// 「全部形状启用」的掩码（扩展四十）。
+/// 「全部形状启用」的掩码（扩展四十 / B4）。
 ///
 /// 第 `i` 位为 1 表示形状 `i` 在本实例启用；默认就是这个值，所以不碰掩码时
-/// 行为与上一扩展逐位相同。形状上限 12（扩展四十一），掩码只用到低 12 位（0xFFF）。
-pub const ALL_SHAPE_MASK: u32 = if MAX_MORPH_TARGETS >= 32 {
-    u32::MAX
+/// 行为与上一扩展逐位相同。B4 把门面从 `u32` 抬到 `u64`：槽容量 64 时每一位
+/// 都有地方放，**不会再有「第 33+ 槽无法经掩码开关」的静默丢位**。
+pub const ALL_SHAPE_MASK: u64 = if MAX_MORPH_TARGETS >= 64 {
+    u64::MAX
 } else {
-    (1u32 << MAX_MORPH_TARGETS) - 1
+    (1u64 << MAX_MORPH_TARGETS) - 1
 };
 
 /// 把掩码裁剪到「这个网格真有这么多形状」：`count` 位以上一律清零（扩展四十）。
@@ -85,16 +86,16 @@ pub const ALL_SHAPE_MASK: u32 = if MAX_MORPH_TARGETS >= 32 {
 /// 同时夹到 [`MAX_MORPH_TARGETS`]：调用方传进来的可能是网格登记数（不受
 /// `target_count` 约束），不夹的话返回的掩码会比形状上限还宽 —— 自己写着
 /// 「生效 12 个」，着色器却只有 12 个槽位可查。
-pub const fn shape_mask_bits(count: usize) -> u32 {
+pub const fn shape_mask_bits(count: usize) -> u64 {
     let count = if count >= MAX_MORPH_TARGETS {
         MAX_MORPH_TARGETS
     } else {
         count
     };
-    if count >= 32 {
-        u32::MAX
+    if count >= 64 {
+        u64::MAX
     } else {
-        (1u32 << count) - 1
+        (1u64 << count) - 1
     }
 }
 
@@ -150,13 +151,13 @@ impl ShapeSlots {
     }
 
     /// 从位图转换（扩展四十的掩码入口）：`count` 以上的位静默丢掉，与
-    /// [`shape_mask_bits`] 的裁剪口径一致。
-    pub fn from_mask(mask: u32, count: usize) -> Self {
+    /// [`shape_mask_bits`] 的裁剪口径一致。B4 起位图是 `u64`，槽容量 64 全覆盖。
+    pub fn from_mask(mask: u64, count: usize) -> Self {
         let mut slots = Self::empty();
         let count = count.min(MORPH_SLOT_CAPACITY);
         for index in 0..count {
-            // `count ≤ 12`，`1u32 << index` 不会溢出
-            if mask & (1u32 << index) != 0 {
+            // `count ≤ 64`，`1u64 << index` 不会溢出
+            if mask & (1u64 << index) != 0 {
                 slots.shape[slots.len as usize] = index as u8;
                 slots.len += 1;
             }
@@ -164,14 +165,11 @@ impl ShapeSlots {
         slots
     }
 
-    /// 折回位图。槽容量 12 < 32，所以每一位都有地方放；升级容量后超过 32 的序号
-    /// 会被静默丢掉（那时应改用 [`ShapeSlots::indices`] 而不是位图）。
-    pub fn to_mask(&self) -> u32 {
-        let mut mask = 0u32;
+    /// 折回位图。B4 起槽容量 64 与位宽一致，**每一位都有地方放**（不再静默丢位）。
+    pub fn to_mask(&self) -> u64 {
+        let mut mask = 0u64;
         for &index in self.indices() {
-            if (index as usize) < 32 {
-                mask |= 1u32 << index;
-            }
+            mask |= 1u64 << index;
         }
         mask
     }
@@ -692,20 +690,20 @@ impl MorphInstance {
         instance
     }
 
-    /// 本实例**生效**的形状掩码：已按 `target_count` 裁剪（扩展四十二）。
+    /// 本实例**生效**的形状掩码：已按 `target_count` 裁剪（扩展四十二 / B4）。
     ///
-    /// 位图现在是**兼容门面**：内部真值是槽列表（[`ShapeSlots`]），折回 `u32` 是为了
-    /// 让脚本侧 `morph_mask(...)` 的读写口径与扩展四十逐位相同。槽容量 12 < 32，
-    /// 折回不丢位；形状总数涨到 32 以上时应改用 [`MorphInstance::active_shapes`]。
+    /// 位图现在是**兼容门面**：内部真值是槽列表（[`ShapeSlots`]），折回 `u64` 是为了
+    /// 让脚本侧 `morph_mask(...)` 的读写口径与扩展四十一致。B4 把门面抬到 `u64`
+    /// 之后槽容量 64 与位宽相等，折回**不丢位**（旧 `u32` 门面在第 33+ 槽就会说谎）。
     ///
     /// 越界序号不会报错，只是不生效 —— 场景侧先绑 `target_count`、脚本后写掩码，
     /// 顺序反过来时也不该让整个实例静默失效。
-    pub fn shape_mask(&self) -> u32 {
+    pub fn shape_mask(&self) -> u64 {
         self.slots.to_mask() & shape_mask_bits(self.target_count.min(MAX_MORPH_TARGETS))
     }
 
     /// 整块替换掩码（位图门面），返回裁剪后的生效值。越界位被静默丢掉。
-    pub fn set_shape_mask(&mut self, mask: u32) -> u32 {
+    pub fn set_shape_mask(&mut self, mask: u64) -> u64 {
         self.slots = ShapeSlots::from_mask(mask, self.target_count.min(MAX_MORPH_TARGETS));
         self.shape_mask()
     }
@@ -1341,7 +1339,7 @@ mod tests {
     /// 着色器按下标 `g * 4 + 分量` 取权重，组数一旦不是「每组 4 个」就会整体串位。
     #[test]
     fn target_limit_is_groups_times_four() {
-        assert_eq!(MORPH_WEIGHT_GROUPS, 8, "P5 取 8 组 = 32 个形状");
+        assert_eq!(MORPH_WEIGHT_GROUPS, 16, "B4 取 16 组 = 64 个形状");
         assert_eq!(MAX_MORPH_TARGETS, MORPH_WEIGHT_GROUPS * 4);
         assert_eq!(MAX_MORPH_TARGETS % 4, 0, "每组固定 4 个分量");
         assert_eq!(MAX_EXCLUSIVE_GROUP_MEMBERS, MAX_MORPH_TARGETS);
@@ -1473,7 +1471,7 @@ mod tests {
         );
 
         let mut instance = MorphInstance::new(0, 3);
-        assert_eq!(instance.set_shape_mask(u32::MAX), 0b111);
+        assert_eq!(instance.set_shape_mask(u64::MAX), 0b111);
         assert_eq!(instance.enabled_shape_count(), 3);
         assert!(!instance.set_shape_enabled(5, true), "越界下标直接拒");
     }
@@ -1578,16 +1576,14 @@ mod tests {
 
     /// 扩展四十二（契约二）：位图门面与槽列表互为无损转换。
     ///
-    /// `MORPH_SLOT_CAPACITY ≤ 32` 是位图门面成立的前提。以后把槽容量抬到 32 以上时
-    /// 这条断言会先炸 —— 提醒「`morph_mask()` 该退役了，别让它静默丢位」。
+    /// B4 把槽容量抬到 64 的同时把门面抬到 `u64`：位宽与槽容量相等，**不再有
+    /// 「33+ 槽静默丢位」**。下面两条断言钉住这个等式，改容量必须先改门面。
     #[test]
     fn mask_facade_round_trips_through_slots() {
-        // 编译期常量断言：槽容量一旦抬到 32 以上，位图门面就会静默丢位。
-        // 写成 `const {}` 而不是运行期 `assert!`，否则 clippy 会当「常量断言」报错。
         const {
             assert!(
-                MORPH_SLOT_CAPACITY <= 32,
-                "槽容量超过 32 后 u32 位图门面会丢位，应改用 active_shapes()"
+                MORPH_SLOT_CAPACITY <= 64,
+                "槽容量超过 64 后 u64 位图门面会丢位，应改用 active_shapes()"
             )
         };
         let mut instance = MorphInstance::new(0, MAX_MORPH_TARGETS);

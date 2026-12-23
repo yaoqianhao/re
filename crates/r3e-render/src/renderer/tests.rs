@@ -432,7 +432,11 @@ mod morph_upload_tests {
         assert_eq!(upload.count, 2, "网格 4 个形状、实例只用 2 个 → 槽数 2");
         assert_eq!(&upload.weights[..2], &[0.5, 0.25], "槽 0/1 配形状 1/3");
         assert_eq!(upload.slots[0], 1 | (3 << 8), "序号按字节小端打包");
-        assert_eq!(&upload.slots[1..], &[0, 0, 0, 0, 0, 0, 0], "未用槽必须留 0");
+        assert_eq!(
+            &upload.slots[1..],
+            &[0u32; mesh::MORPH_SLOT_ATTR_WORDS - 1],
+            "未用槽必须留 0"
+        );
         assert_eq!(upload.weights[2], 0.0, "未用槽的权重不得残留");
     }
 

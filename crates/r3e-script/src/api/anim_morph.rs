@@ -192,13 +192,18 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     // 同一个网格可以有十几个实例，各用一套形状子集：掩码第 i 位 = 形状 i 启用。
     // 掩码关空的实例整段摘掉形变（`morph_count` 写 0），半掩的实例权重按掩码归零。
 
-    // 整块写掩码，返回裁剪到「网格形状数」之后的生效值；没有绑定返回 -1
+    // 整块写掩码，返回裁剪到「网格形状数」之后的生效值；没有绑定返回 -1。
+    //
+    // B4：掩码门面已扩到 64 位（与 `MORPH_SLOT_CAPACITY` 等宽），但脚本侧是 i64 ——
+    // 第 63 位会让值变负、与「没有绑定 = -1」撞车。因此：
+    // * 写入只接受 `0..=i64::MAX`（覆盖槽 0..62；槽 63 用 `morph_show` 单形状入口）；
+    // * 读取遇到第 63 位启用时返回 **-2**（明确的「超出脚本可表达范围」），不再静默截断。
     let c = ctx.clone();
     engine.register_fn("morph_mask_set", move |name: &str, mask: i64| -> i64 {
-        if !(0..=u32::MAX as i64).contains(&mask) {
+        if !(0..=i64::MAX).contains(&mask) {
             return -1;
         }
-        match c.write(|s| s.set_morph_mask_by_name(name, mask as u32)) {
+        match c.write(|s| s.set_morph_mask_by_name(name, mask as u64)) {
             Some(effective) => effective as i64,
             None => -1,
         }
@@ -207,6 +212,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     let c = ctx.clone();
     engine.register_fn("morph_mask", move |name: &str| -> i64 {
         match c.doc.borrow().morph_mask_by_name(name) {
+            Some(mask) if mask & (1u64 << 63) != 0 => -2,
             Some(mask) => mask as i64,
             None => -1,
         }

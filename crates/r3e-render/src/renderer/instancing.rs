@@ -40,7 +40,7 @@ impl Renderer {
         // 材质变体只拷已选资产（没选的按默认材质画）；随后更新相机 / 光照 uniform。
         self.material_variant_selection = scene.material_variant_selections();
         let mut camera = scene.camera;
-        // P5：每帧重新收集 morph 实例表（权重 32 f32 + 槽序号 8 u32）
+        // P5 / B4：每帧重新收集 morph 实例表（每实例 MORPH_SLOT_CAPACITY 权重 + 序号字）
         self.morph_instance_weights.clear();
         self.morph_instance_slots.clear();
         camera.aspect = self.aspect();

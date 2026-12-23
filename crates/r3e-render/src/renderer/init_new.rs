@@ -123,13 +123,13 @@ impl Renderer {
         });
         let morph_weight_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-morph-weight-buffer"),
-            size: (crate::mesh::MAX_MORPH_INSTANCES * 32 * std::mem::size_of::<f32>()) as u64,
+            size: (crate::mesh::MAX_MORPH_INSTANCES * MORPH_SLOT_CAPACITY * 4) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let morph_slot_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-morph-slot-buffer"),
-            size: (crate::mesh::MAX_MORPH_INSTANCES * 8 * std::mem::size_of::<u32>()) as u64,
+            size: (crate::mesh::MAX_MORPH_INSTANCES * MORPH_SLOT_ATTR_WORDS * 4) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });

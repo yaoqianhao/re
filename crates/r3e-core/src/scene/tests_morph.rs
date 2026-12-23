@@ -106,7 +106,7 @@ fn scene_mask_defaults_to_all_enabled() {
 #[test]
 fn scene_mask_write_returns_clipped_value() {
     let mut scene = face_scene(3);
-    assert_eq!(scene.set_morph_mask_by_name("face", u32::MAX), Some(0b111));
+    assert_eq!(scene.set_morph_mask_by_name("face", u64::MAX), Some(0b111));
     assert_eq!(scene.morph_mask_by_name("face"), Some(0b111));
 }
 

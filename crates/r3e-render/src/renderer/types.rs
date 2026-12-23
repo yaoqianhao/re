@@ -146,7 +146,7 @@ pub(crate) struct ShadowPlan {
 /// 与扩展四十的 `u32` 位图不只是「换了表示」：这里是**压缩过的**槽列表 ——
 /// 被掩码挡掉的形状不占槽、不占带宽，循环次数是「真用到的形状数」而不是
 /// 「网格形状总数」。位图方案里那 4 个字节是死的，还得逐个形状比较一次。
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Debug)]
 pub(crate) struct MorphUpload {
     /// 槽序权重：第 `k` 个 = 第 `k` 槽的形状权重（已互斥归一化）。
     pub(crate) weights: [f32; r3e_core::MAX_MORPH_TARGETS],
@@ -154,6 +154,13 @@ pub(crate) struct MorphUpload {
     pub(crate) slots: [u32; mesh::MORPH_SLOT_ATTR_WORDS],
     /// 槽数 = 上传的 `morph_count`。0 = 该实例整段摘掉形变。
     pub(crate) count: u32,
+}
+
+impl Default for MorphUpload {
+    fn default() -> Self {
+        // 数组长度 64 > 32，`[f32; 64]` 不再自动实现 `Default`（B4），这里显式给出。
+        Self::zero()
+    }
 }
 
 impl MorphUpload {

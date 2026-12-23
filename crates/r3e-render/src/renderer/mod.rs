@@ -56,6 +56,8 @@ pub use uniforms::{
 };
 
 // ---- crate 内部跨模块可见（拆分前是同文件私有项）----
+/// B4：槽容量的单一常量 —— 缓冲尺寸与实例表步长都从这两个数推出来。
+pub(crate) use crate::mesh::{MORPH_SLOT_ATTR_WORDS, MORPH_SLOT_CAPACITY};
 pub(crate) use crate::pbr::SceneMaterialKey;
 pub(crate) use buffers::{
     create_black_cube_array_texture, create_black_cube_texture, create_depth_placeholder,

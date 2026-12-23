@@ -342,18 +342,13 @@ fn slot_uv(uv: vec2<f32>, slot: u32) -> vec2<f32> {
     return vec2<f32>(scaled.x * c + scaled.y * s, -scaled.x * s + scaled.y * c) + head.xy;
 }
 
-/// 单实例可同时生效的形状**槽**数 —— 必须与 `r3e_core::MORPH_SLOT_CAPACITY` 一致（12）。
+/// 单实例可同时生效的形状**槽**数 —— 必须与 `r3e_core::MORPH_SLOT_CAPACITY` 一致（64）。
 ///
-/// 扩展四十二之后这个数不再是「网格形状数上限」：形状总数可以超过 32，
-/// 槽只是「这个实例同时启用的形状」的容量上限。权重按 `vec4` 分组进顶点属性，
-/// 所以槽容量恒等于组数 × 4 —— 加组的代价是每个实例多 16 字节权重 + 序号字。
+/// 扩展四十二之后这个数不再是「网格形状数上限」：形状总数可以超过槽数，
+/// 槽只是「这个实例同时启用的形状」的容量上限。权重与序号都在 storage 里，
+/// 按实例偏移 `offset * MORPH_SLOTS` / `offset * (MORPH_SLOTS / 4)` 取。
 /// `tests/morph_shader_parity.rs` 会把这里与 Rust 常量逐字比对，改一处漏另一处会直接红。
-///
-/// 12 个槽 = 3 个字，装进**一个** `vec4<u32>` 属性（`@location(15)`）。之所以不在
-/// 属性上摊成 3 个 `u32`：webgpu 的顶点属性 location 只有 0..=15 共 16 个，
-/// 顶点侧已占 6 个、实例侧 model / 色 / 元数据 / 三组权重占 9 个，只剩 1 格。
-/// 打成一个 `vec4` 既省 location，又允许槽容量靠 `MORPH_SLOT_CAPACITY` 单独涨到 16。
-const MORPH_SLOTS: u32 = 32u;
+const MORPH_SLOTS: u32 = 64u;
 
 /// 累加单个形状的增量。`at` = 该形状在本顶点上的浮点起点，`w` = 权重。
 ///

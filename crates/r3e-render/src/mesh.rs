@@ -15,19 +15,18 @@ pub use r3e_core::mesh::{MeshData as CoreMeshData, Vertex as CoreVertex};
 /// `@location(12 + 组号)` 与这里的偏移必须由同一个数推出来，两处手抄必错。
 pub const MORPH_WEIGHT_OFFSET: u32 = 96;
 
-/// 打包形状序号用的 `u32` 字数：每字装 4 个 `u8` 序号（槽容量按 4 向上取整）。
+/// 槽序号在 storage 里每实例占的 `u32` 字数：每字装 4 个 `u8` 序号（槽容量按 4 向上取整）。
 ///
 /// 用 `u8` 而不是 `u32` 存单个序号是这次改造的核心 —— 形状总数因此**与 32 位宽脱钩**
 /// （位图方案里「第 32 个形状」根本无处安放），加槽只是多一个字，不换表示。
 // 用移位而不是 `(n + 3) / 4`：`div_ceil` 还不是 const fn，`/ 4` 又会被 clippy 判成
 // 「手写 div_ceil」。槽容量恒为 4 的倍数时两者等价。
 pub const MORPH_SLOT_WORDS: usize = (MORPH_SLOT_CAPACITY + 3) >> 2;
-/// 槽序号**属性**的字数：往上的 `vec4<u32>` 属性固定吃 4 字，第 `MORPH_SLOT_WORDS..4`
-/// 字恒 0。多出来的 4 字节是「location 换容量」的票价：`MORPH_SLOT_CAPACITY` 涨到 16
-/// 时不需要动布局，只需把这里多出来的字填上。
-pub const MORPH_SLOT_ATTR_WORDS: usize = 8;
+/// 每实例序号字在 **storage** 里的步长（B4：从「顶点属性占位」改成纯 storage 后
+/// 与 [`MORPH_SLOT_WORDS`] 相等，不再是「按 `vec4` 向上取整」）。
+pub const MORPH_SLOT_ATTR_WORDS: usize = MORPH_SLOT_WORDS;
 
-/// morph 实例表容量（每实例 32 个 f32 权重 + 8 个 u32 序号字）。
+/// morph 实例表容量（每实例 [`MORPH_SLOT_CAPACITY`] 个 f32 权重 + [`MORPH_SLOT_ATTR_WORDS`] 个序号字）。
 pub const MAX_MORPH_INSTANCES: usize = 4096;
 
 /// 顶点属性：0 = position(f32x3)、1 = normal(f32x3)、2 = uv(f32x2)、
@@ -295,8 +294,8 @@ mod tests {
         );
         assert_eq!(
             &words[1..],
-            &[0, 0, 0, 0, 0, 0, 0],
-            "槽 3..32 没用，必须留 0"
+            &[0u32; 15],
+            "槽 3..64 没用，必须留 0（B4 起每实例 16 字）"
         );
 
         // 单字四槽逐字节校验（含上界 255，形状序号不会到这么大但字节序必须对）
@@ -310,7 +309,9 @@ mod tests {
         }
 
         // 短切片：剩余槽必须留 0，不能拿脏数据
-        assert_eq!(pack_morph_slots(&[7]), [7, 0, 0, 0, 0, 0, 0, 0]);
+        let mut short = [0u32; MORPH_SLOT_ATTR_WORDS];
+        short[0] = 7;
+        assert_eq!(pack_morph_slots(&[7]), short);
         assert_eq!(pack_morph_slots(&[]), [0; MORPH_SLOT_ATTR_WORDS]);
     }
 
