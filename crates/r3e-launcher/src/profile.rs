@@ -2,11 +2,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const VIEW_NAMES: [&str; 5] = ["front", "iso", "top", "side", "back"];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum SizePreset {
     Small,
     Hd,
@@ -34,7 +34,7 @@ impl SizePreset {
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct BloomSettings {
     pub enabled: bool,
     pub threshold: f32,
@@ -42,7 +42,7 @@ pub struct BloomSettings {
     pub intensity: f32,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SsaoSettings {
     pub enabled: bool,
     pub radius: f32,
@@ -51,7 +51,7 @@ pub struct SsaoSettings {
     pub samples: u32,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PostFxSettings {
     pub tonemap: String,
     pub exposure: f32,
@@ -60,7 +60,7 @@ pub struct PostFxSettings {
     pub ssao: SsaoSettings,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RenderProfile {
     pub size_preset: SizePreset,
     pub width: u32,
@@ -258,4 +258,123 @@ pub fn write_postfx(out_dir: &Path, settings: &PostFxSettings) -> Result<PathBuf
     fs::write(&path, json)
         .map_err(|error| format!("写入后处理参数 {} 失败：{error}", path.display()))?;
     Ok(path)
+}
+
+/// 参数档（Profile）存档目录：跟着仓库根走，和 `_ref/launcher_runs` 一样不进库。
+pub fn profiles_dir(root: &Path) -> PathBuf {
+    root.join("_ref").join("launcher_profiles")
+}
+
+/// 把面板全部取值存成一份命名档。名字里只保留文件系统安全字符。
+pub fn save_profile(root: &Path, name: &str, profile: &RenderProfile) -> Result<PathBuf, String> {
+    let safe: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe.is_empty() {
+        return Err("参数档名称不能为空".to_owned());
+    }
+    let directory = profiles_dir(root);
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("创建参数档目录 {} 失败：{error}", directory.display()))?;
+    let path = directory.join(format!("{safe}.json"));
+    let json = serde_json::to_string_pretty(profile)
+        .map_err(|error| format!("序列化参数档失败：{error}"))?;
+    fs::write(&path, json)
+        .map_err(|error| format!("写入参数档 {} 失败：{error}", path.display()))?;
+    Ok(path)
+}
+
+pub fn load_profile(path: &Path) -> Result<RenderProfile, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|error| format!("读取参数档 {} 失败：{error}", path.display()))?;
+    serde_json::from_str(&text)
+        .map_err(|error| format!("解析参数档 {} 失败：{error}", path.display()))
+}
+
+/// 已存档列表（按文件名排序，界面直接用来填下拉）。
+pub fn list_profiles(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(profiles_dir(root))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".json"))
+                .map(|name| name.trim_end_matches(".json").to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 存 → 列 → 载：面板每个开关都必须原样回来，否则「加载参数档」是假的。
+    #[test]
+    fn profile_roundtrip_keeps_every_switch() {
+        let root = std::env::temp_dir().join("r3e_launcher_profile_test");
+        let _ = fs::create_dir_all(&root);
+        let profile = RenderProfile {
+            size_preset: SizePreset::Custom,
+            width: 1024,
+            height: 576,
+            views: [true, false, true, false, true],
+            tonemap: "aces".to_owned(),
+            exposure: 1.5,
+            bloom: BloomSettings {
+                enabled: true,
+                intensity: 0.42,
+                ..RenderProfile::default().bloom
+            },
+            fxaa: true,
+            ssao: SsaoSettings {
+                enabled: true,
+                samples: 32,
+                ..RenderProfile::default().ssao
+            },
+        };
+
+        let path = save_profile(&root, "unit-test", &profile).expect("保存参数档失败");
+        assert!(list_profiles(&root).contains(&"unit-test".to_owned()));
+
+        let loaded = load_profile(&path).expect("加载参数档失败");
+        assert_eq!(loaded.width, 1024);
+        assert_eq!(loaded.height, 576);
+        assert_eq!(loaded.views, [true, false, true, false, true]);
+        assert_eq!(loaded.tonemap, "aces");
+        assert!((loaded.exposure - 1.5).abs() < 1e-6);
+        assert!(loaded.bloom.enabled);
+        assert!((loaded.bloom.intensity - 0.42).abs() < 1e-6);
+        assert!(loaded.fxaa);
+        assert!(loaded.ssao.enabled);
+        assert_eq!(loaded.ssao.samples, 32);
+        assert_eq!(loaded.size_preset, SizePreset::Custom);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    /// 名称里的路径分隔符必须被替换，否则存档会写到自己想去的目录外面。
+    #[test]
+    fn profile_name_is_sanitized() {
+        let root = std::env::temp_dir().join("r3e_launcher_profile_name");
+        let _ = fs::create_dir_all(&root);
+        let path =
+            save_profile(&root, "../evil/name", &RenderProfile::default()).expect("保存参数档失败");
+        assert_eq!(
+            path.parent(),
+            Some(profiles_dir(&root).as_path()),
+            "存档必须落在参数档目录里"
+        );
+        let _ = fs::remove_file(&path);
+    }
 }

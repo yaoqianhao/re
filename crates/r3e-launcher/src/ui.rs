@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -5,10 +6,11 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, ColorImage, Context, FontData, FontDefinitions, FontFamily};
 use eframe::egui::{Pos2, Rect, Sense, TextureHandle, TextureOptions};
 
+use crate::gifplayer::GifPlayer;
 use crate::jobs::{open_with_system, JobAction, JobManager, JobMessage, JobRequest};
 use crate::profile::{
-    default_output_dir, resolve_output_dir, scan_models, ModelAsset, RenderProfile, SizePreset,
-    VIEW_NAMES,
+    default_output_dir, list_profiles, load_profile, profiles_dir, resolve_output_dir,
+    save_profile, scan_models, ModelAsset, RenderProfile, SizePreset, VIEW_NAMES,
 };
 
 const TONEMAPS: [&str; 5] = ["none", "reinhard", "aces", "neutral", "agx"];
@@ -49,7 +51,13 @@ pub struct LauncherApp {
     filter: String,
     selected_model: Option<usize>,
     selected_variant: usize,
+    /// 批量任务的勾选集合（模型下标）。
+    batch: BTreeSet<usize>,
     profile: RenderProfile,
+    profile_name: String,
+    profile_list: Vec<String>,
+    /// 下拉里当前选中的存档名。
+    profile_pick: String,
     output_dir: String,
     jobs: JobManager,
     status: TaskStatus,
@@ -58,6 +66,10 @@ pub struct LauncherApp {
     preview_path: Option<PathBuf>,
     preview_texture: Option<TextureHandle>,
     preview_error: Option<String>,
+    /// 界面内播放的 GIF（点了「播放 GIF」才有）。
+    gif: Option<GifPlayer>,
+    /// 预览区当前显示 GIF 而不是 PNG。
+    show_gif: bool,
     log_lines: Vec<String>,
 }
 
@@ -75,6 +87,7 @@ impl LauncherApp {
             (Some(0), models[0].default_variant())
         };
         let output_dir = default_output_dir(&root).to_string_lossy().into_owned();
+        let profile_list = list_profiles(&root);
         Self {
             root,
             models,
@@ -82,7 +95,11 @@ impl LauncherApp {
             filter: String::new(),
             selected_model,
             selected_variant,
+            batch: BTreeSet::new(),
             profile: RenderProfile::default(),
+            profile_name: "default".to_owned(),
+            profile_list,
+            profile_pick: String::new(),
             output_dir,
             jobs: JobManager::new(),
             status: TaskStatus::Idle,
@@ -91,16 +108,10 @@ impl LauncherApp {
             preview_path: None,
             preview_texture: None,
             preview_error: None,
+            gif: None,
+            show_gif: false,
             log_lines: Vec::new(),
         }
-    }
-
-    fn selected_variant_name(&self) -> Option<String> {
-        let model = self.models.get(self.selected_model?)?;
-        model
-            .variants
-            .get(self.selected_variant)
-            .map(|variant| variant.name.clone())
     }
 
     fn select_model(&mut self, index: usize) {
@@ -120,54 +131,117 @@ impl LauncherApp {
             self.notice = Some("请先选择一个模型".to_owned());
             return;
         };
-        let Some(variant) = self.selected_variant_name() else {
-            self.notice = Some("当前模型没有可用变体".to_owned());
-            return;
+        let request = match self.build_request(model_index, action) {
+            Ok(request) => request,
+            Err(error) => {
+                self.notice = Some(error);
+                return;
+            }
         };
+        match self.jobs.start(request, context) {
+            Ok(()) => self.reset_for_job(action.label()),
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
+    /// 批量：对勾选的模型（没勾选时对当前筛选结果）串行跑同一种动作。
+    fn start_batch(&mut self, action: JobAction, context: &Context) {
+        if self.jobs.is_running() {
+            self.notice = Some("已有抓图任务运行中，请等待完成或先取消".to_owned());
+            return;
+        }
+        let indices: Vec<usize> = if self.batch.is_empty() {
+            self.filtered_indices()
+        } else {
+            self.batch.iter().copied().collect()
+        };
+        if indices.is_empty() {
+            self.notice = Some("没有可批量的模型：先勾选左侧模型，或让筛选框有结果".to_owned());
+            return;
+        }
+        let mut requests = Vec::with_capacity(indices.len());
+        for index in indices {
+            match self.build_request(index, action) {
+                Ok(request) => requests.push(request),
+                Err(error) => {
+                    self.notice = Some(error);
+                    return;
+                }
+            }
+        }
+        let label = format!("批量{}（{} 个模型）", action.label(), requests.len());
+        match self.jobs.start_batch(requests, context) {
+            Ok(()) => self.reset_for_job(&label),
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
+    fn build_request(&self, model_index: usize, action: JobAction) -> Result<JobRequest, String> {
+        let model = self
+            .models
+            .get(model_index)
+            .ok_or_else(|| "模型下标失效".to_owned())?;
+        let variant = model
+            .variants
+            .get(
+                if model_index == self.selected_model.unwrap_or(usize::MAX) {
+                    self.selected_variant
+                } else {
+                    model.default_variant()
+                },
+            )
+            .ok_or_else(|| format!("模型 {} 没有可用变体", model.name))?;
         let views = match action {
             JobAction::Gif => vec!["iso".to_owned()],
             JobAction::Engine => vec!["front".to_owned()],
             JobAction::Capture | JobAction::Both => self.profile.selected_views(),
         };
         if views.is_empty() {
-            self.notice = Some("请至少选择一个视图".to_owned());
-            return;
+            return Err("请至少选择一个视图".to_owned());
         }
         if self.output_dir.trim().is_empty() {
-            self.notice = Some("输出目录不能为空".to_owned());
-            return;
+            return Err("输出目录不能为空".to_owned());
         }
         if self.profile.width == 0 || self.profile.height == 0 {
-            self.notice = Some("分辨率宽和高必须大于零".to_owned());
-            return;
+            return Err("分辨率宽和高必须大于零".to_owned());
         }
-        let request = JobRequest {
+        Ok(JobRequest {
             action,
             root: self.root.clone(),
-            model: self.models[model_index].name.clone(),
-            variant,
+            model: model.name.clone(),
+            variant: variant.name.clone(),
             out_dir: resolve_output_dir(&self.root, &self.output_dir),
             width: self.profile.width,
             height: self.profile.height,
             views,
             postfx: self.profile.postfx(),
-        };
-        match self.jobs.start(request, context) {
-            Ok(()) => {
-                self.notice = None;
-                self.status = TaskStatus::Running(format!("正在{}", action.label()));
-                self.artifacts = None;
-                self.preview_path = None;
-                self.preview_texture = None;
-                self.preview_error = None;
-                self.log_lines.clear();
-            }
-            Err(error) => self.notice = Some(error),
-        }
+        })
+    }
+
+    fn reset_for_job(&mut self, label: &str) {
+        self.notice = None;
+        self.status = TaskStatus::Running(label.to_owned());
+        self.artifacts = None;
+        self.preview_path = None;
+        self.preview_texture = None;
+        self.preview_error = None;
+        self.gif = None;
+        self.show_gif = false;
+        self.log_lines.clear();
+    }
+
+    fn filtered_indices(&self) -> Vec<usize> {
+        let filter = self.filter.to_lowercase();
+        self.models
+            .iter()
+            .enumerate()
+            .filter(|(_, model)| model.name.to_lowercase().contains(&filter))
+            .map(|(index, _)| index)
+            .collect()
     }
 
     fn receive_jobs(&mut self, context: &Context) {
-        for message in self.jobs.drain_messages() {
+        for message in self.jobs.drain_messages(context) {
             match message {
                 JobMessage::Progress(message) => self.status = TaskStatus::Running(message),
                 JobMessage::Log(log) => {
@@ -254,14 +328,17 @@ impl LauncherApp {
                     ui.colored_label(Color32::LIGHT_RED, error);
                 }
                 ui.separator();
-                let filter = self.filter.to_lowercase();
-                let visible: Vec<usize> = self
-                    .models
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, model)| model.name.to_lowercase().contains(&filter))
-                    .map(|(index, _)| index)
-                    .collect();
+                ui.horizontal(|ui| {
+                    if ui.button("全选筛选结果").clicked() {
+                        let indices = self.filtered_indices();
+                        self.batch.extend(indices);
+                    }
+                    if ui.button("清空勾选").clicked() {
+                        self.batch.clear();
+                    }
+                    ui.label(format!("已选 {}", self.batch.len()));
+                });
+                let visible = self.filtered_indices();
                 egui::ScrollArea::vertical()
                     .id_salt("model_list")
                     .auto_shrink([false, false])
@@ -270,13 +347,22 @@ impl LauncherApp {
                             ui.label("没有匹配的模型");
                         }
                         for index in visible {
-                            let selected = self.selected_model == Some(index);
-                            if ui
-                                .selectable_label(selected, &self.models[index].name)
-                                .clicked()
-                            {
-                                self.select_model(index);
-                            }
+                            let name = self.models[index].name.clone();
+                            ui.horizontal(|ui| {
+                                // 勾选框是批量任务的选择集，点名字是「看这个模型」，两者独立。
+                                let mut checked = self.batch.contains(&index);
+                                if ui.checkbox(&mut checked, "").changed() {
+                                    if checked {
+                                        self.batch.insert(index);
+                                    } else {
+                                        self.batch.remove(&index);
+                                    }
+                                }
+                                let selected = self.selected_model == Some(index);
+                                if ui.selectable_label(selected, &name).clicked() {
+                                    self.select_model(index);
+                                }
+                            });
                         }
                     });
             });
@@ -311,6 +397,52 @@ impl LauncherApp {
                     }
                     if ui.button("打开产物目录").clicked() {
                         self.open_output_dir();
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    let count = self.batch.len();
+                    let capture = if count > 0 {
+                        format!("批量截屏（{count}）")
+                    } else {
+                        "批量截屏（筛选结果）".to_owned()
+                    };
+                    if ui.button(capture).clicked() {
+                        self.start_batch(JobAction::Capture, context);
+                    }
+                    let gif = if count > 0 {
+                        format!("批量 GIF（{count}）")
+                    } else {
+                        "批量 GIF（筛选结果）".to_owned()
+                    };
+                    if ui.button(gif).clicked() {
+                        self.start_batch(JobAction::Gif, context);
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("参数档");
+                    ui.add(egui::TextEdit::singleline(&mut self.profile_name).desired_width(110.0));
+                    if ui.button("保存").clicked() {
+                        self.save_current_profile();
+                    }
+                });
+                ui.horizontal(|ui| {
+                    let mut picked = self.profile_pick.clone();
+                    egui::ComboBox::from_id_salt("profile_pick")
+                        .selected_text(if picked.is_empty() {
+                            "（无存档）".to_owned()
+                        } else {
+                            picked.clone()
+                        })
+                        .width(140.0)
+                        .show_ui(ui, |ui| {
+                            for name in self.profile_list.clone() {
+                                ui.selectable_value(&mut picked, name.clone(), name);
+                            }
+                        });
+                    self.profile_pick = picked;
+                    if ui.button("加载").clicked() {
+                        self.load_selected_profile();
                     }
                 });
                 ui.separator();
@@ -413,6 +545,33 @@ impl LauncherApp {
         }
     }
 
+    fn save_current_profile(&mut self) {
+        match save_profile(&self.root, &self.profile_name, &self.profile) {
+            Ok(path) => {
+                self.profile_list = list_profiles(&self.root);
+                self.profile_pick = self.profile_name.clone();
+                self.notice = Some(format!("已保存参数档：{}", path.display()));
+            }
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
+    fn load_selected_profile(&mut self) {
+        if self.profile_pick.is_empty() {
+            self.notice = Some("没有可加载的参数档".to_owned());
+            return;
+        }
+        let path = profiles_dir(&self.root).join(format!("{}.json", self.profile_pick));
+        match load_profile(&path) {
+            Ok(profile) => {
+                self.profile = profile;
+                self.profile_name = self.profile_pick.clone();
+                self.notice = Some(format!("已加载参数档：{}", self.profile_pick));
+            }
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
     fn show_center(&mut self, context: &Context) {
         egui::CentralPanel::default().show(context, |ui| {
             let model_name = self
@@ -440,7 +599,16 @@ impl LauncherApp {
             self.show_artifact_buttons(context, ui);
             ui.add_space(6.0);
             let preview_height = (ui.available_height() - 220.0).max(90.0);
-            self.show_preview(ui, preview_height);
+            let mut drawn_gif = false;
+            if self.show_gif {
+                if let Some(player) = self.gif.as_mut() {
+                    player.show(ui, preview_height);
+                    drawn_gif = true;
+                }
+            }
+            if !drawn_gif {
+                self.show_preview(ui, preview_height);
+            }
             ui.separator();
             ui.label("进程日志（末尾 60 行）");
             egui::ScrollArea::vertical()
@@ -476,13 +644,23 @@ impl LauncherApp {
                 ui.label("没有可用 PNG");
             }
             for png in artifacts.pngs {
-                let selected = self.preview_path.as_ref() == Some(&png.path);
+                let selected = self.preview_path.as_ref() == Some(&png.path) && !self.show_gif;
                 if ui.selectable_label(selected, &png.view).clicked() {
+                    self.show_gif = false;
                     self.load_preview(context, png.path);
                 }
             }
             if let Some(gif) = artifacts.gif {
-                if ui.button("打开 GIF").clicked() {
+                if ui.button("界面播放").clicked() {
+                    match GifPlayer::load(context, &gif) {
+                        Ok(player) => {
+                            self.gif = Some(player);
+                            self.show_gif = true;
+                        }
+                        Err(error) => self.notice = Some(error),
+                    }
+                }
+                if ui.button("用系统打开").clicked() {
                     if let Err(error) = open_with_system(&gif) {
                         self.notice = Some(error);
                     }

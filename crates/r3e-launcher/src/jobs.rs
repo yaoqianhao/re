@@ -74,6 +74,12 @@ pub struct JobManager {
     child: Arc<Mutex<Option<Child>>>,
     cancel_requested: Arc<AtomicBool>,
     running: bool,
+    /// 批量队列里还没开始的任务（单任务时为空）。
+    queue: std::collections::VecDeque<JobRequest>,
+    /// 批量任务总数（0 = 当前不是批量任务）。
+    total: usize,
+    /// 批量任务已完成数。
+    completed: usize,
 }
 
 impl JobManager {
@@ -85,6 +91,9 @@ impl JobManager {
             child: Arc::new(Mutex::new(None)),
             cancel_requested: Arc::new(AtomicBool::new(false)),
             running: false,
+            queue: std::collections::VecDeque::new(),
+            total: 0,
+            completed: 0,
         }
     }
 
@@ -96,8 +105,50 @@ impl JobManager {
         if self.running {
             return Err("已有抓图任务运行中，请等待完成或先取消".to_owned());
         }
+        self.queue.clear();
+        self.total = 0;
+        self.completed = 0;
+        self.spawn(request, context);
+        Ok(())
+    }
+
+    /// 批量任务：串行跑完整队列。抓图进程本身并行会抢 GPU，串行反而更稳。
+    pub fn start_batch(
+        &mut self,
+        mut requests: Vec<JobRequest>,
+        context: &Context,
+    ) -> Result<(), String> {
+        if self.running {
+            return Err("已有抓图任务运行中，请等待完成或先取消".to_owned());
+        }
+        if requests.is_empty() {
+            return Err("批量任务为空".to_owned());
+        }
+        self.total = requests.len();
+        self.completed = 0;
+        self.queue.clear();
+        let first = requests.remove(0);
+        self.queue.extend(requests);
+        self.spawn(first, context);
+        Ok(())
+    }
+
+    fn spawn(&mut self, request: JobRequest, context: &Context) {
         self.running = true;
         self.cancel_requested.store(false, Ordering::Release);
+        if self.total > 0 {
+            send_message(
+                &self.sender,
+                context,
+                JobMessage::Progress(format!(
+                    "批量 {}/{}：{}（{}）",
+                    self.completed + 1,
+                    self.total,
+                    request.model,
+                    request.variant
+                )),
+            );
+        }
         let sender = self.sender.clone();
         let child = Arc::clone(&self.child);
         let cancel_requested = Arc::clone(&self.cancel_requested);
@@ -106,7 +157,6 @@ impl JobManager {
             let report = run_request(request, &sender, &context, child, cancel_requested);
             send_message(&sender, &context, JobMessage::Finished(report));
         });
-        Ok(())
     }
 
     pub fn cancel(&self) -> Result<(), String> {
@@ -126,11 +176,20 @@ impl JobManager {
         Ok(())
     }
 
-    pub fn drain_messages(&mut self) -> Vec<JobMessage> {
+    /// 收消息。批量模式下，一个任务结束后立刻拉起队列里的下一个（`running` 保持真）。
+    pub fn drain_messages(&mut self, context: &Context) -> Vec<JobMessage> {
         let mut messages = Vec::new();
         while let Ok(message) = self.receiver.try_recv() {
             if matches!(&message, JobMessage::Finished(_)) {
-                self.running = false;
+                self.completed += 1;
+                match self.queue.pop_front() {
+                    Some(next) => self.spawn(next, context),
+                    None => {
+                        self.running = false;
+                        self.total = 0;
+                        self.completed = 0;
+                    }
+                }
             }
             messages.push(message);
         }
