@@ -17,6 +17,9 @@ pub enum JobAction {
     Gif,
     Both,
     Engine,
+    /// 只生成场景 JSON（`_scene_*_front.json`），不启动引擎窗口。
+    /// 内嵌实时预览要用它：引擎进程由预览面板自己拉，场景必须先落地。
+    Scene,
     /// 把输出目录已有的抓图拼成一张联系表（跑 `scripts/r1_contact_sheet.py`）。
     ContactSheet,
     /// 把参数面板的后处理参数推给正在运行的引擎（`--rpc-port` + `scene.set_postfx`）。
@@ -30,6 +33,7 @@ impl JobAction {
             Self::Gif => "抓 GIF",
             Self::Both => "截屏 + GIF",
             Self::Engine => "启动引擎",
+            Self::Scene => "生成场景",
             Self::ContactSheet => "生成联系表",
             Self::RpcPostfx => "实时调参",
         }
@@ -235,7 +239,7 @@ fn run_request(
         };
     }
 
-    let views = if request.action == JobAction::Engine {
+    let views = if request.action == JobAction::Engine || request.action == JobAction::Scene {
         vec!["front".to_owned()]
     } else {
         request.views.clone()
@@ -321,7 +325,7 @@ fn run_capture(
         .arg("--postfx")
         .arg(postfx_path);
     match request.action {
-        JobAction::Capture | JobAction::Engine => {
+        JobAction::Capture | JobAction::Engine | JobAction::Scene => {
             command.arg("--no-gif").arg("--keep-frames");
         }
         JobAction::Gif => {
@@ -540,6 +544,7 @@ fn evaluate_record(request: &JobRequest, record: &ManifestRecord) -> Result<Stri
         JobAction::Both if record.gif.is_some() => "截屏 + GIF 完成".to_owned(),
         JobAction::Both => "截屏完成（该资产无动画，未生成 GIF）".to_owned(),
         JobAction::Engine => "front 场景已生成".to_owned(),
+        JobAction::Scene => "front 场景已生成（可内嵌预览）".to_owned(),
         // 联系表与实时调参不走抓图清单，这里只为匹配穷尽。
         JobAction::ContactSheet => "联系表已生成".to_owned(),
         JobAction::RpcPostfx => "调参已下发".to_owned(),

@@ -4,24 +4,24 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, Context};
-use eframe::egui::{Pos2, Rect, Sense, TextureHandle, TextureOptions};
+use eframe::egui::{TextureHandle, TextureOptions};
 
 use crate::gifplayer::GifPlayer;
 use crate::jobs::{open_with_system, JobAction, JobManager, JobMessage, JobRequest};
+use crate::liveview::LivePanel;
 use crate::profile::{
     default_output_dir, list_profiles, load_profile, profiles_dir, resolve_output_dir,
-    save_profile, scan_models, ModelAsset, RenderProfile, SizePreset, VIEW_NAMES,
+    save_profile, scan_models, ModelAsset, RenderProfile, VIEW_NAMES,
 };
-use crate::widgets::{drag_value, install_chinese_font, load_color_image};
+use crate::widgets::{
+    drag_value, install_chinese_font, load_color_image, show_png_preview, show_size_controls,
+};
 
 const TONEMAPS: [&str; 5] = ["none", "reinhard", "aces", "neutral", "agx"];
-const SIZE_PRESETS: [SizePreset; 4] = [
-    SizePreset::Hd,
-    SizePreset::Small,
-    SizePreset::FullHd,
-    SizePreset::Custom,
-];
 const VIEW_LABELS: [&str; 5] = ["正面", "等轴", "顶部", "侧面", "背面"];
+
+#[path = "ui_left.rs"]
+mod ui_left;
 
 enum TaskStatus {
     Idle,
@@ -75,6 +75,8 @@ pub struct LauncherApp {
     rpc_port: u16,
     rpc_token: String,
     log_lines: Vec<String>,
+    /// 内嵌实时预览（P4-B）：拉起 `r3e.exe --preview-stream`，画面贴在中间栏。
+    live: LivePanel,
 }
 
 impl LauncherApp {
@@ -117,6 +119,7 @@ impl LauncherApp {
             rpc_port: crate::jobs::DEFAULT_RPC_PORT,
             rpc_token: "dev".to_owned(),
             log_lines: Vec::new(),
+            live: LivePanel::default(),
         }
     }
 
@@ -231,6 +234,66 @@ impl LauncherApp {
         }
     }
 
+    /// 当前选中模型 / 变体对应的预览场景 JSON（`截屏` 与 `生成场景` 都落在 `_frames/`）。
+    fn live_scene_path(&self, model_index: usize) -> Option<PathBuf> {
+        let model = self.models.get(model_index)?;
+        let variant_index = if self.selected_model == Some(model_index) {
+            self.selected_variant
+        } else {
+            model.default_variant()
+        };
+        let variant = model.variants.get(variant_index)?;
+        Some(
+            resolve_output_dir(&self.root, &self.output_dir)
+                .join("R1")
+                .join("_frames")
+                .join(format!("_scene_{}_{}_front.json", model.name, variant.name)),
+        )
+    }
+
+    /// 内嵌预览：场景已在就直接起；不在就先跑一次「生成场景」，
+    /// 成功后由 `receive_jobs` 接着起预览（不要求用户点两次）。
+    fn begin_live(&mut self, context: &Context) {
+        if self.live.is_active() {
+            return;
+        }
+        let Some(index) = self.selected_model else {
+            self.notice = Some("请先选择一个模型".to_owned());
+            return;
+        };
+        let Some(scene) = self.live_scene_path(index) else {
+            self.notice = Some("当前模型没有可用变体".to_owned());
+            return;
+        };
+        if scene.is_file() {
+            self.start_live_with(&scene);
+        } else if self.jobs.is_running() {
+            self.notice = Some("已有任务运行中，等它结束后再点「内嵌预览」".to_owned());
+        } else {
+            self.live.set_pending();
+            self.start_job(JobAction::Scene, context);
+        }
+    }
+
+    /// 真正拉起引擎预览进程（场景文件由调用方保证存在）。
+    fn start_live_with(&mut self, scene: &std::path::Path) {
+        let out_dir = resolve_output_dir(&self.root, &self.output_dir);
+        let size = (self.profile.width, self.profile.height);
+        // 顺带挂上 RPC：面板的「应用后处理」从此打到预览进程，改完立刻看到。
+        self.rpc_port = crate::jobs::pick_free_port();
+        match self.live.start(
+            &self.root,
+            scene,
+            size,
+            &out_dir,
+            self.rpc_port,
+            &self.rpc_token,
+        ) {
+            Ok(()) => self.notice = None,
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
     fn build_request(&self, model_index: usize, action: JobAction) -> Result<JobRequest, String> {
         let model = self
             .models
@@ -248,7 +311,7 @@ impl LauncherApp {
             .ok_or_else(|| format!("模型 {} 没有可用变体", model.name))?;
         let views = match action {
             JobAction::Gif => vec!["iso".to_owned()],
-            JobAction::Engine | JobAction::RpcPostfx => vec!["front".to_owned()],
+            JobAction::Engine | JobAction::RpcPostfx | JobAction::Scene => vec!["front".to_owned()],
             JobAction::Capture | JobAction::Both => self.profile.selected_views(),
             // 联系表由 start_contact_sheet 单独构造请求，不走这里。
             JobAction::ContactSheet => self.profile.selected_views(),
@@ -312,10 +375,23 @@ impl LauncherApp {
                     };
                 }
                 JobMessage::Finished(report) => {
+                    let succeeded = report.result.is_ok();
                     self.status = match report.result {
                         Ok(message) => TaskStatus::Success(message),
                         Err(message) => TaskStatus::Failed(message),
                     };
+                    // 「内嵌预览」先补场景：任务成功后紧接着把预览拉起来。
+                    if succeeded && self.live.pending() {
+                        self.live.clear_pending();
+                        if let Some(scene) = self
+                            .selected_model
+                            .and_then(|index| self.live_scene_path(index))
+                        {
+                            if scene.is_file() {
+                                self.start_live_with(&scene);
+                            }
+                        }
+                    }
                     if let Some(artifacts) = report.artifacts {
                         let first_png = artifacts.pngs.first().map(|png| png.path.clone());
                         self.artifacts = Some(artifacts);
@@ -344,88 +420,6 @@ impl LauncherApp {
                 self.preview_error = Some(error);
             }
         }
-    }
-
-    fn show_left(&mut self, context: &Context) {
-        egui::SidePanel::left("assets_panel")
-            .resizable(true)
-            .default_width(235.0)
-            .min_width(180.0)
-            .show(context, |ui| {
-                ui.heading("资产");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.filter)
-                        .hint_text("输入模型名过滤")
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(8.0);
-                if let Some(model_index) = self.selected_model {
-                    let model = &self.models[model_index];
-                    ui.label(format!("当前：{}", model.name));
-                    let mut variant_index = self.selected_variant;
-                    egui::ComboBox::from_label("变体")
-                        .selected_text(
-                            model
-                                .variants
-                                .get(variant_index)
-                                .map(|variant| variant.name.as_str())
-                                .unwrap_or("无可用变体"),
-                        )
-                        .width(170.0)
-                        .show_ui(ui, |ui| {
-                            for (index, variant) in model.variants.iter().enumerate() {
-                                let format_label = if variant.has_glb { "GLB" } else { "glTF" };
-                                ui.selectable_value(
-                                    &mut variant_index,
-                                    index,
-                                    format!("{}（{format_label}）", variant.name),
-                                );
-                            }
-                        });
-                    self.selected_variant = variant_index;
-                }
-                if let Some(error) = &self.scan_error {
-                    ui.colored_label(Color32::LIGHT_RED, error);
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("全选筛选结果").clicked() {
-                        let indices = self.filtered_indices();
-                        self.batch.extend(indices);
-                    }
-                    if ui.button("清空勾选").clicked() {
-                        self.batch.clear();
-                    }
-                    ui.label(format!("已选 {}", self.batch.len()));
-                });
-                let visible = self.filtered_indices();
-                egui::ScrollArea::vertical()
-                    .id_salt("model_list")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if visible.is_empty() {
-                            ui.label("没有匹配的模型");
-                        }
-                        for index in visible {
-                            let name = self.models[index].name.clone();
-                            ui.horizontal(|ui| {
-                                // 勾选框是批量任务的选择集，点名字是「看这个模型」，两者独立。
-                                let mut checked = self.batch.contains(&index);
-                                if ui.checkbox(&mut checked, "").changed() {
-                                    if checked {
-                                        self.batch.insert(index);
-                                    } else {
-                                        self.batch.remove(&index);
-                                    }
-                                }
-                                let selected = self.selected_model == Some(index);
-                                if ui.selectable_label(selected, &name).clicked() {
-                                    self.select_model(index);
-                                }
-                            });
-                        }
-                    });
-            });
     }
 
     fn show_parameters(&mut self, context: &Context) {
@@ -462,6 +456,10 @@ impl LauncherApp {
                         self.open_output_dir();
                     }
                 });
+                // 内嵌实时预览：引擎以子进程跑，画面收回本窗口（P4-B）。
+                if self.live.controls(ui) {
+                    self.begin_live(context);
+                }
                 ui.horizontal(|ui| {
                     ui.label("RPC 端口");
                     ui.add(egui::DragValue::new(&mut self.rpc_port).range(1..=65535));
@@ -525,7 +523,12 @@ impl LauncherApp {
                     .id_salt("parameter_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        self.show_size_controls(ui);
+                        show_size_controls(
+                            ui,
+                            &mut self.profile.size_preset,
+                            &mut self.profile.width,
+                            &mut self.profile.height,
+                        );
                         ui.add_space(8.0);
                         ui.label("视图");
                         for (index, name) in VIEW_NAMES.iter().enumerate() {
@@ -578,36 +581,6 @@ impl LauncherApp {
                         });
                     });
             });
-    }
-
-    fn show_size_controls(&mut self, ui: &mut egui::Ui) {
-        egui::ComboBox::from_label("分辨率")
-            .selected_text(self.profile.size_preset.label())
-            .show_ui(ui, |ui| {
-                for preset in SIZE_PRESETS {
-                    ui.selectable_value(&mut self.profile.size_preset, preset, preset.label());
-                }
-            });
-        if let Some((width, height)) = self.profile.size_preset.resolution() {
-            self.profile.width = width;
-            self.profile.height = height;
-        }
-        ui.horizontal(|ui| {
-            ui.label("宽");
-            if ui
-                .add(egui::DragValue::new(&mut self.profile.width).range(1..=7680))
-                .changed()
-            {
-                self.profile.size_preset = SizePreset::Custom;
-            }
-            ui.label("高");
-            if ui
-                .add(egui::DragValue::new(&mut self.profile.height).range(1..=4320))
-                .changed()
-            {
-                self.profile.size_preset = SizePreset::Custom;
-            }
-        });
     }
 
     fn open_output_dir(&mut self) {
@@ -670,19 +643,33 @@ impl LauncherApp {
             if let Some(notice) = &self.notice {
                 ui.colored_label(Color32::YELLOW, notice);
             }
+            if let Some(status) = self.live.status_line() {
+                ui.colored_label(Color32::YELLOW, status);
+            }
             ui.separator();
             self.show_artifact_buttons(context, ui);
             ui.add_space(6.0);
             let preview_height = (ui.available_height() - 220.0).max(90.0);
-            let mut drawn_gif = false;
-            if self.show_gif {
-                if let Some(player) = self.gif.as_mut() {
-                    player.show(ui, preview_height);
-                    drawn_gif = true;
+            if self.live.is_active() {
+                self.live.show_viewport(ui, preview_height, context);
+            } else {
+                let mut drawn_gif = false;
+                if self.show_gif {
+                    if let Some(player) = self.gif.as_mut() {
+                        player.show(ui, preview_height);
+                        drawn_gif = true;
+                    }
                 }
-            }
-            if !drawn_gif {
-                self.show_preview(ui, preview_height);
+                if !drawn_gif {
+                    show_png_preview(
+                        ui,
+                        preview_height,
+                        self.preview_texture.as_ref(),
+                        self.preview_error
+                            .as_deref()
+                            .unwrap_or("点击上方视图，在此预览 PNG；或点「内嵌预览」实时渲染"),
+                    );
+                }
             }
             ui.separator();
             ui.label("进程日志（末尾 60 行）");
@@ -742,37 +729,6 @@ impl LauncherApp {
                 }
             }
         });
-    }
-
-    fn show_preview(&mut self, ui: &mut egui::Ui, height: f32) {
-        let size = egui::vec2(ui.available_width(), height);
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        ui.painter().rect_filled(rect, 4.0, Color32::from_gray(20));
-        if let Some(texture) = &self.preview_texture {
-            let texture_size = texture.size_vec2();
-            let scale = (rect.width() / texture_size.x)
-                .min(rect.height() / texture_size.y)
-                .max(0.0001);
-            let image_rect = Rect::from_center_size(rect.center(), texture_size * scale);
-            ui.painter().image(
-                texture.id(),
-                image_rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
-            return;
-        }
-        let message = self
-            .preview_error
-            .as_deref()
-            .unwrap_or("点击上方视图，在此预览 PNG");
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            message,
-            egui::FontId::proportional(16.0),
-            Color32::GRAY,
-        );
     }
 }
 

@@ -6,7 +6,10 @@
 use std::fs;
 use std::path::Path;
 
-use eframe::egui::{self, ColorImage, Context, FontData, FontDefinitions, FontFamily};
+use eframe::egui::{
+    self, Color32, ColorImage, Context, FontData, FontDefinitions, FontFamily, Pos2, Rect, Sense,
+    TextureHandle,
+};
 
 /// 微软雅黑优先；失败时按需求退回 Segoe UI，再交给 egui 默认字体。
 pub fn install_chinese_font(context: &Context) {
@@ -50,4 +53,84 @@ pub fn load_color_image(path: &Path) -> Result<ColorImage, String> {
         .to_rgba8();
     let size = [image.width() as usize, image.height() as usize];
     Ok(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
+}
+
+/// 分辨率预设下拉 + 宽高数值框（改宽高即视为自定义）。
+///
+/// 从 `ui.rs` 搬到这里：`ui.rs` 一度贴到 800 行门禁，而这段与启动器状态无关。
+pub fn show_size_controls(
+    ui: &mut egui::Ui,
+    preset: &mut crate::profile::SizePreset,
+    width: &mut u32,
+    height: &mut u32,
+) {
+    use crate::profile::SizePreset;
+    const SIZE_PRESETS: [SizePreset; 4] = [
+        SizePreset::Hd,
+        SizePreset::Small,
+        SizePreset::FullHd,
+        SizePreset::Custom,
+    ];
+    egui::ComboBox::from_label("分辨率")
+        .selected_text(preset.label())
+        .show_ui(ui, |ui| {
+            for preset_option in SIZE_PRESETS {
+                ui.selectable_value(preset, preset_option, preset_option.label());
+            }
+        });
+    if let Some((preset_width, preset_height)) = preset.resolution() {
+        *width = preset_width;
+        *height = preset_height;
+    }
+    ui.horizontal(|ui| {
+        ui.label("宽");
+        if ui
+            .add(egui::DragValue::new(width).range(1..=7680))
+            .changed()
+        {
+            *preset = SizePreset::Custom;
+        }
+        ui.label("高");
+        if ui
+            .add(egui::DragValue::new(height).range(1..=4320))
+            .changed()
+        {
+            *preset = SizePreset::Custom;
+        }
+    });
+}
+
+/// 在中间栏按可用宽度等比画一张纹理（没有纹理时给一句灰字提示）。
+///
+/// 从 `ui.rs` 搬到这里的理由同样是行数：它是纯绘制，不带任何启动器状态。
+pub fn show_png_preview(
+    ui: &mut egui::Ui,
+    height: f32,
+    texture: Option<&TextureHandle>,
+    message: &str,
+) {
+    let size = egui::vec2(ui.available_width(), height);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, 4.0, Color32::from_gray(20));
+    if let Some(texture) = texture {
+        let texture_size = texture.size_vec2();
+        let scale = (rect.width() / texture_size.x)
+            .min(rect.height() / texture_size.y)
+            .max(0.0001);
+        let image_rect = Rect::from_center_size(rect.center(), texture_size * scale);
+        ui.painter().image(
+            texture.id(),
+            image_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        return;
+    }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        message,
+        egui::FontId::proportional(16.0),
+        Color32::GRAY,
+    );
 }

@@ -1,5 +1,6 @@
 mod gifplayer;
 mod jobs;
+mod liveview;
 mod profile;
 mod tools;
 mod ui;
@@ -9,6 +10,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui;
+use liveview::LivePanel;
 use profile::{discover_repo_root, resolve_output_dir, RenderProfile};
 use ui::LauncherApp;
 
@@ -20,6 +22,15 @@ fn main() -> eframe::Result<()> {
     // `--batch-smoke Model1,Model2`：不开窗口，用真实抓图管线跑一遍批量截屏。
     // 用途是「没有显示环境也能验证启动器的任务队列」，顺带当命令行批量工具。
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    // `--live-smoke Model`：不开窗口，验证「生成场景 → 拉起预览流 → 收到帧」这条链。
+    // 与 `--batch-smoke` 同理：没有显示环境也能证明内嵌预览真的出画。
+    if let Some(index) = arguments.iter().position(|arg| arg == "--live-smoke") {
+        let model = arguments
+            .get(index + 1)
+            .map(String::as_str)
+            .unwrap_or("Box");
+        std::process::exit(run_live_smoke(root, model));
+    }
     if let Some(index) = arguments.iter().position(|arg| arg == "--batch-smoke") {
         let models = arguments
             .get(index + 1)
@@ -45,6 +56,62 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |context| Ok(Box::new(LauncherApp::new(context, app_root.clone())))),
     )
+}
+
+/// 内嵌预览自检：生成场景（front 视图，保留场景 JSON）→ 拉起预览流 → 数 3 秒的帧。
+///
+/// 判据与界面上看到的一致：引擎进程真的在出帧（收到 >0 帧、尺寸等于请求值）。
+/// 拖拽 / 滚轮的相机下发由 `r3e.exe` 侧的 `@cam` 通道保证，另有命令行探针覆盖。
+fn run_live_smoke(root: PathBuf, model: &str) -> i32 {
+    let out_dir = resolve_output_dir(&root, "_ref/launcher_runs/live-smoke");
+    let _ = std::fs::create_dir_all(&out_dir);
+    let (width, height) = (480u32, 270u32);
+    let size = format!("{width}x{height}");
+    let capture = root.join("target/debug/examples/r1_capture.exe");
+    let args: Vec<String> = vec![
+        "--model".into(),
+        model.into(),
+        "--variant".into(),
+        "glTF-Binary".into(),
+        "--out".into(),
+        out_dir.to_string_lossy().into_owned(),
+        "--views".into(),
+        "front".into(),
+        "--size".into(),
+        size,
+        "--no-gif".into(),
+        "--keep-frames".into(),
+    ];
+    let status = std::process::Command::new(&capture)
+        .current_dir(&root)
+        .args(&args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
+        .status();
+    if !matches!(status, Ok(status) if status.success()) {
+        eprintln!("生成场景失败（{capture:?}）：{status:?}");
+        return 2;
+    }
+    let scene = out_dir
+        .join("R1")
+        .join("_frames")
+        .join(format!("_scene_{model}_glTF-Binary_front.json"));
+    let mut panel = LivePanel::default();
+    if let Err(error) = panel.start(&root, &scene, (width, height), &out_dir, 0, "") {
+        eprintln!("内嵌预览启动失败：{error}");
+        return 2;
+    }
+    let mut frames = 0;
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(100));
+        frames = panel.received_frames();
+        if frames >= 10 {
+            break;
+        }
+    }
+    panel.stop();
+    println!("内嵌预览自检：{model} 收到 {frames} 帧（{width}x{height}）");
+    i32::from(frames == 0)
 }
 
 /// 无窗口批量自检：逐个模型跑「截屏（front 视图）」，返回进程退出码。
