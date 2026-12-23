@@ -46,6 +46,7 @@ mod physics_bind;
 mod physics_sync;
 pub mod port;
 pub mod prefab_ops;
+pub mod preview_host;
 pub mod probe;
 mod quality_capture;
 mod scene_material_import;
@@ -60,6 +61,7 @@ pub use app::{CliOptions, EngineApp, HeadlessReport, HEADLESS_FIXED_DT};
 pub use capture::{absolute_path, capture_to_file, default_capture_name, CaptureInfo};
 pub use cli::{find_project_root, parse, print_usage, run_offscreen_tools, Parsed};
 pub use port::{EditorService, EngineAccess};
+pub use preview_host::PreviewHost;
 pub use terrain_host::TerrainFacade;
 // 脚本宿主与它的装配入口（M2-A03b）：`r3e-script` 已不认识 physics/audio，
 // 需要「拿真实门面构造宿主」的调用方从这里拿，不要直接写 `ScriptHost::new`。

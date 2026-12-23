@@ -492,7 +492,7 @@ fn load_env_probe(
 ///
 /// 命令行排在最前，便于临时替换 / 追加；场景内相对路径按 `assets_root` 解析，
 /// 未指定 `--assets-root` 时退回场景文件所在目录（保持旧行为）。
-fn collect_asset_specs(
+pub(crate) fn collect_asset_specs(
     scene: &Scene,
     scene_path: &Path,
     assets_root: Option<&Path>,

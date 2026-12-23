@@ -48,15 +48,17 @@ impl Renderer {
     /// 取一帧 swapchain 纹理。`None` = 本帧应跳过（surface 失效 / 非致命错误）。
     /// 供 [`Self::render`] 与 [`Self::capture_frame`] 共用同一段错误处理。
     pub(crate) fn acquire_surface_frame(&mut self) -> Option<wgpu::SurfaceTexture> {
-        match self.surface.get_current_texture() {
+        // 离屏构造（启动器内嵌预览）没有 swapchain，直接走上屏跳过路径。
+        let surface = self.surface.as_ref()?;
+        match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) => Some(f),
             wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
-                self.surface.configure(&self.device, &self.config);
+                surface.configure(&self.device, &self.config);
                 Some(f)
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 log::warn!("surface 已失效，重新配置");
-                self.surface.configure(&self.device, &self.config);
+                surface.configure(&self.device, &self.config);
                 None
             }
             other => {

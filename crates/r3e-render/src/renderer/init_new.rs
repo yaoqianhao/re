@@ -1,25 +1,18 @@
-//! Renderer::new：设备/资源/管线的一次性构造。
+//! Renderer 的资源/管线一次性装配（`build`）。构造入口见 `init_entry.rs`。
 
 use super::*;
 
 impl Renderer {
-    pub fn new(window: Arc<Window>) -> Result<Self, String> {
-        let size = window.inner_size();
-        let width = size.width.max(1);
-        let height = size.height.max(1);
-
-        // 扩展四十四：设备获取下沉到 `gfx` 抽象层。这里只表达「按选择打开上下文」，
-        let selection = gfx::selection()?;
-        log::info!("图形 API 选择: {}", selection.describe());
-        let context = gfx::create_context(&selection, Arc::clone(&window))?;
-        let gfx::GfxContext {
-            info: gfx_info,
-            device,
-            queue,
-            surface,
-            config,
-            ..
-        } = context;
+    /// 窗口 / 离屏两种构造共用的资源与管线装配。
+    pub(crate) fn build(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        gfx_info: gfx::GfxInfo,
+        surface: Option<wgpu::Surface<'static>>,
+        config: wgpu::SurfaceConfiguration,
+        size: (u32, u32),
+    ) -> Self {
+        let (width, height) = (size.0.max(1), size.1.max(1));
 
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-camera-ubo"),
@@ -754,7 +747,7 @@ impl Renderer {
         // 扩展三十五：暂存环要在 `device` 被 move 进结构体之前建好
         let staging = UploadStaging::new(&device, staging_enabled_from_env());
 
-        Ok(Self {
+        Self {
             particle_sprites: Vec::new(),
             particle_additive_sprites: Vec::new(),
             textured_particle_sprites: Vec::new(),
@@ -910,7 +903,7 @@ impl Renderer {
             terrain_dirty: None,
             terrain_layers: crate::terrain::TerrainLayersUniform::default(),
             stats: RenderStats::default(),
-        })
+        }
     }
 }
 

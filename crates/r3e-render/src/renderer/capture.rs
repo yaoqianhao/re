@@ -9,6 +9,14 @@ use r3e_core::Scene;
 use super::*;
 
 impl Renderer {
+    /// 离屏渲染入口：把场景画进**调用方给的纹理视图**（内嵌实时预览用）。
+    ///
+    /// 与窗口上屏共用 [`Self::render_to_view`]，阴影 / 后处理 / 文本逐像素同源，
+    /// 唯一差别是结尾不做 `queue.present`——画面的所有权在调用方手里。
+    pub fn render_to_texture(&mut self, scene: &Scene, view: &wgpu::TextureView) {
+        self.render_to_view(scene, view);
+    }
+
     /// 离屏渲染一帧并把像素读回 CPU（P0-4 截图）。
     /// 走 [`Self::render_to_view`]，画面与窗口同源；区别是目标为普通纹理、读回 alpha 置 255。
     /// 本方法会推进一帧（frame_index / 阴影 / 后处理历史各前进一格）。

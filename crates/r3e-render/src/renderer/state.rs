@@ -44,7 +44,8 @@ pub struct Renderer {
     /// 原来散在这里的 `AdapterInfo` / `Features` / `Backends` 三个 wgpu 类型
     /// 已随设备获取逻辑一起下沉到 `gfx::backend`。
     pub(crate) gfx_info: crate::gfx::GfxInfo,
-    pub(crate) surface: wgpu::Surface<'static>,
+    /// 窗口 swapchain。离屏构造（`new_offscreen`，启动器内嵌预览）为 `None`。
+    pub(crate) surface: Option<wgpu::Surface<'static>>,
     pub(crate) config: wgpu::SurfaceConfiguration,
     pub(crate) size: (u32, u32),
     pub(crate) pipeline: wgpu::RenderPipeline,

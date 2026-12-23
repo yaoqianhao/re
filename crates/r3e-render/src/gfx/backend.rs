@@ -246,6 +246,28 @@ pub(crate) fn open(selection: &GfxSelection, window: Arc<Window>) -> Result<GfxC
     })
 }
 
+/// 从**宿主已有的适配器**生成中性能力摘要。
+///
+/// 内嵌预览场景：设备由 eframe / egui-wgpu 建好，引擎不再自己开设备，
+/// 但日志与 `Renderer` 仍需要一份 `GfxInfo`。与 `open` 一样，只有这一层
+/// 接触 `wgpu::Adapter`，上层拿到的仍是纯数据。
+pub fn info_from_adapter(adapter: &wgpu::Adapter) -> GfxInfo {
+    let info = adapter.get_info();
+    GfxInfo::new(
+        GfxApi::Wgpu,
+        gpu_caps::backend_name(info.backend),
+        info.name,
+        device_type_name(info.device_type),
+    )
+    .with_features(
+        gpu_caps::describe_features(adapter.features())
+            .split('|')
+            .filter(|name| *name != "none" && *name != "...")
+            .map(str::to_string),
+        Vec::<String>::new(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

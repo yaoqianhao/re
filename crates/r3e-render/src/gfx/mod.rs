@@ -49,6 +49,7 @@ use std::sync::Arc;
 use winit::window::Window;
 
 pub use api::{default_api, preference, GfxApi, GfxPlatform, PLATFORM_PREFERENCE};
+pub use backend::info_from_adapter;
 pub(crate) use backend::GfxContext;
 pub use info::GfxInfo;
 pub use selection::{GfxSelection, SelectionSource, API_ENV, AUTO};

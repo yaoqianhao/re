@@ -13,7 +13,10 @@ impl Renderer {
         self.size = (width, height);
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+        // 离屏构造没有 swapchain：只重建尺寸相关附件，不配置 surface。
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.device, &self.config);
+        }
         let (depth_texture, depth_view) = create_depth_target(&self.device, width, height);
         self.depth_texture = depth_texture;
         self.depth_view = depth_view;

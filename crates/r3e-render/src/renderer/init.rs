@@ -22,3 +22,6 @@ mod probe_state;
 
 #[path = "init_new.rs"]
 mod init_new;
+
+#[path = "init_entry.rs"]
+mod init_entry;
