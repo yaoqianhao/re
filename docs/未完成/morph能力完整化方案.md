@@ -1041,6 +1041,115 @@ bash scripts/r1_regression.sh -m SimpleMorph          # 12 项
 
 复现方式与上面四条命令逐字相同；单次约 1~2 分钟（含 `cargo build` 与 1802 项比对）。
 
+## 15.12 B3 / B4 实施记录（2026-12-23）
+
+按「B3 先、B4 后」一次做完，四次提交按语义拆开：
+
+| 提交 | 内容 |
+| --- | --- |
+| `B3-1` | 形变表按形状部分登记；`RenderStats::morph_table_dropped_shapes` |
+| `B3-2` | 实例表溢出计数；每帧只写本帧前缀（`morph_alloc` 纯函数 + 文本契约） |
+| `B4` ① | `state_hash` 哈希域收窄（先单独提交，红/绿边界清楚） |
+| `B4` ② | 槽数 32 → 64（单一常量贯穿），掩码门面 `u32` → `u64` |
+
+### 15.12.1 B3-1：表满时按形状部分登记
+
+`MeshCache::register_morph` 拆成薄壳 + `register_morph_with(data, limit)`。容量做成参数
+不是 API 洁癖，而是让判据可写：真实资产要 7000+ 形状才触发表满，只有「容量设小值、
+纯算术推数」的用例才分得清「部分登记做对了」和「只是没报错」。
+
+口径：
+
+* `room = (limit - 表长) / stride`，`count = min(请求数, room)`；**不足一个形状 = 装不下任何形状**（`room == 0` → 无形变）。
+* `MeshMorph.count` 写 **count**（装入数）。写成请求数会让着色器 `head + stride * shape` 越过表尾读 —— 画面乱而不崩，正是最难查的一类。
+* 丢弃数累计到 `morph_table_dropped_shapes`（运行期，**不按资产去重**），与导入期的 `morph_dropped` 是两个量，不得相加。
+* 丢弃时一条告警，含「请求 / 装入 / 丢弃」三个数字。
+* `max_displacements` 只算装进表的形状（没装进去的形状着色器读不到，给它算余量等于虚报 AABB）。
+
+判据（`crates/r3e-render/src/renderer/tests.rs`）：
+
+| 用例 | 数字从哪来 | 能区分什么 |
+| --- | --- | --- |
+| `table_capacity_registers_as_many_shapes_as_fit` | 容量 100、stride = 4×9 = 36、3 形状 → **count 2 / 表长 72 / 丢弃 1** | 写成 3 或整份拒绝都会红 |
+| `table_without_room_for_one_shape_drops_the_whole_mesh` | 容量 107、已占 72、stride 36 → room 0 | 表不扩容、版本号不动、丢弃数照记 |
+| `partial_registration_keeps_earlier_meshes_intact` | 首个网格 18 floats + 第二份只装 1 段 | 首段增量没被覆盖、`base` 接在后面 |
+
+### 15.12.2 B3-2：实例表溢出计数 + 每帧写前缀
+
+新增 `renderer/morph_alloc.rs`（纯函数 + 单测），因为 `instancing.rs` 与 `frame.rs`
+都贴着行数债务上限，判据放在里面会挤掉实现的可读性。
+
+* `reserve(used, capacity, has_nonzero)`：**零权重不占名额、不算溢出**；非零且 `used == capacity` 才 `overflow`。旧实现在表满时静默把 `morph_count` 归 0，现在进 `RenderStats::morph_instance_overflow` 并有一条 `log::warn!`（每帧最多一条）。
+* `upload_words(instances)`：每帧写入量 = 实例数 × 槽数，不按缓冲容量。
+
+**与方案不符的一处，如实记录**：P4-3 假设 `frame.rs` 的两处 `write_buffer` 写的是「整缓冲」。
+实测并非如此 —— `morph_instance_weights` / `morph_instance_slots` 是每帧 `clear()` 后按实例
+`extend` 的 `Vec`，`write_buffer(cast_slice(&vec))` 本来就只有前缀。所以这里没有「改成按 len 写」
+可以改，改成按 `[..words]` 切片只是把口径写死。真正的价值在那条判据上：
+
+* `third_nonzero_instance_overflows_and_gets_no_offset`（容量 2、3 个非零）；
+* `zero_weight_instances_never_take_a_slot`（4096 个零权重 + 1 个非零 → 溢出 0）；
+* `residual_tail_from_previous_frame_is_never_referenced`（上帧 3 实例、本帧 1 实例：写入量 = 1 段，本帧所有 offset < 本帧实例数，第 2 段旧值不可能被引用）；
+* `frame_writes_only_the_used_prefix`：GPU 写入范围不可直接观测，用**文本契约**钉接线（`frame.rs` 必须出现 `upload_words(` 与 `[..weight_words]`，且不得出现整段 `cast_slice(&self.morph_instance_weights)`）。
+
+行数：`instancing.rs` 875 → **870**，`frame.rs` 903 → **902**（白名单同步收紧），`core/morph.rs` 1669 → **1665**。
+
+### 15.12.3 B4 ①：state_hash 哈希域收窄
+
+`mix_morph` 从「遍历定长 32 权重 + 32 互斥组」收窄成
+`mesh_node → target_count → weights[..tc] → exclusive[..tc] → slots.indices()`。
+
+* 这是一次性口径变更：**所有带 morph 的场景哈希变一次**；之后槽容量再涨（只要 `target_count` 不变）哈希不再变。
+* 6 个金标场景（`docs/未完成/state_hash_*` 那套）**实测不含 morph**，冻结值仍是 61 项逐字节一致；`cargo xtask replay` 600 帧两次运行 `final=385482eb033d2964` 完全一致（replay 不加载资产，也不受容量影响）。
+* **比指令多混了 `exclusive[..tc]`**，理由：互斥组直接决定「同一组里谁压过谁」，是渲染可见状态；把它从哈希域里删掉会让「只改互斥组」的场景世界哈希不变，属于**假绿**。§15.8-D 的原意也是「收窄到前 N 个」而不是「删掉」。
+* 顺带补上一个旧缺口：掩码（槽列表）以前**完全不进哈希**，改掩码不改哈希。
+* `crates/r3e-core/tests/morph_capacity.rs` 把 `size_of::<MorphInstance>()` 与槽容量都钉成**字面量**（216 → 408、32 → 64），容量一改先红。
+
+### 15.12.4 B4 ②：槽数 32 → 64，单一常量贯穿
+
+单一真源是 `r3e_core::MORPH_WEIGHT_GROUPS = 16` → `MAX_MORPH_TARGETS = 64` →
+`MORPH_SLOT_CAPACITY = 64`。下游全部由它推出来，不再有手抄数字：
+
+| 位置 | 改法 |
+| --- | --- |
+| `shader.wgsl` `MORPH_SLOTS` | `32u` → `64u`（`morph_shader_parity` 逐字比对 Rust 常量，漏改直接红） |
+| `mesh.rs` `MORPH_SLOT_ATTR_WORDS` | 由 `= 8` 改成 `= MORPH_SLOT_WORDS`（= 16）；B4 起它只是 storage 步长，不再是「vec4 属性占位」 |
+| `MorphUpload.slots` | `[u32; MORPH_SLOT_ATTR_WORDS]` 自动跟到 16 字；`[f32; 64]` 超出数组 `Default` 的 32 上限，`Default` 改为手写 |
+| `init_new.rs` | 权重缓冲 `4096 × MORPH_SLOT_CAPACITY × 4` = 1 MiB，序号缓冲 `4096 × MORPH_SLOT_ATTR_WORDS × 4` = 256 KiB |
+| `instancing.rs` | `/ 32` → `/ r3e_core::MORPH_SLOT_CAPACITY`（已在 B3-2 一并落地） |
+| `pack_morph_slots` | 未改逻辑，按新字数填满 16 字；单测的期望数组改成 `[0u32; 15]` / `const` 构造，不再手抄 8 个 0 |
+
+**掩码门面的选择：扩到 `u64`，并让脚本侧「明确表达不了」而不是静默丢位。**
+理由：`ShapeSlots` / `shape_mask` / `to_mask` 是公开门面，槽容量 64 时若仍用 `u32`，
+第 33+ 槽经掩码永远关不掉 —— API 说谎。选 `u64` 是因为它与 64 槽**等宽**，`to_mask`
+不再需要「超过 32 就丢」的分支。脚本层是 `i64`，所以：
+
+* `morph_mask_set(name, mask)` 接受 `0..=i64::MAX`（覆盖槽 0..62），返回裁剪后的生效值；
+* `morph_mask(name)` 在第 63 槽启用时返回 **-2**（明确的「超出脚本可表达范围」），
+  不再与「没有绑定 = -1」混淆，也不再静默截断；
+* 槽 63 的一等入口是 `morph_show` / `morph_visible`（逐形状开关，与位宽无关）。
+* 语义随之放宽一处：`morph_mask_set("face", 4294967296)`（第 32 位）过去按「超出 u32」被拒（-1），
+  现在是**合法位**、对 2 形状网格被裁成 0。`r3e-script/tests/morph_mask_api.rs` 的期望值同步改了。
+
+判据（`crates/r3e-core/tests/morph_capacity.rs`）：
+
+* `slot_capacity_is_derived_from_one_constant`：16 组 / 64 形状 / 64 槽（三个字面量）；
+* `morph_instance_size_is_frozen_by_literal`：**408 B**；
+* `mask_facade_addresses_slots_beyond_32`：默认掩码 = `u64::MAX`（不是 `u32::MAX`）；`1<<33 | 1<<40 | 1<<63` 写进去能原样折回、`active_shapes == [33, 40, 63]`；`ShapeSlots` 删/加第 45 槽后 `to_mask` 对应位跟着变 —— 这三条在旧 `u32` 门面下**必然红**，所以能区分「扩了」和「只是没报错」。
+
+### 15.12.5 没做的与遗留
+
+* §15.6 的 C-10 / C-11（40 目标截断夹具、`inst_4097.glb`）**本批没做**：仓库里没有这两个夹具，
+  造它们属于「先造资产再验」，与本批「改容量与降级路径」不是一件事。B3-1 / B3-2 的判据已用
+  参数化入口覆盖了同样的降级分支。
+* 像素判据：B3/B4 都不改「权重 → 顶点」的算术（只改容量与降级路径），R1 四个官方 morph 资产
+  本批改动后重跑仍是 **61 项逐字节一致**（`_ref/r1_runs/` 下 `20261223-131215` MorphStressTest 16 /
+  `20261223-131417` AnimatedMorphCube 18 / `20261223-131500` MorphPrimitivesTest 15 /
+  `20261223-131113` SimpleMorph 12；超差 0、新增 0、错误 0，与 §15.11 的表逐行相同）。
+* `MORPH_SLOT_CAPACITY > 64` 会把门面重新变成「部分可表达」，`mask_facade_round_trips_through_slots`
+  的 `const {}` 断言会先炸 —— 届时该改用 `active_shapes()` 或位集门面，别直接把数字改大。
+
+
 
 
 
