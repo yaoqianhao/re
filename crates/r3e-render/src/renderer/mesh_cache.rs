@@ -45,7 +45,10 @@ pub struct MeshMorph {
     pub base: u32,
     /// 每个形状占多少浮点（= 顶点数 × [`MORPH_VERTEX_FLOATS`]）。
     pub stride: u32,
-    /// 可用形状数（≤ `MAX_MORPH_TARGETS`）。
+    /// **实际装入**表的形状数（≤ `MAX_MORPH_TARGETS`）。
+    ///
+    /// 表容量不足时按形状部分登记，这个数就是装入数而不是请求数 —— 着色器按它决定
+    /// 循环上界，写成请求数会让 `head + stride * shape` 越界读（画面乱而不报错）。
     pub count: u32,
     /// 权重推到 1.0 时任意顶点的**最大位移长度**（详见 [`MeshMorph::cull_inflate`]）。
     ///
@@ -65,8 +68,8 @@ pub struct MeshMorph {
 ///
 /// 每顶点占 [`MORPH_VERTEX_FLOATS`] = 9 个 f32，所以这张表够容纳
 /// **四个形状全部用满的 7,281 个顶点**（`1 << 18 / (4 × 9)`）。真实表情 / 口型资产
-/// 的形变顶点通常只有几百到几千个，够用；超了按「无形变」降级并告警（见
-/// [`MeshCache::register_morph`]）。
+/// 的形变顶点通常只有几百到几千个，够用；超了按形状部分登记（能装几个装几个，
+/// 见 [`MeshCache::register_morph_with`]）。
 /// 固定容量（不随内容增长重建）换取「绑定组只需建一次」。
 pub const MAX_MORPH_TABLE_FLOATS: usize = 1 << 18;
 
@@ -226,6 +229,11 @@ pub struct MeshCache {
     /// 资产 → 导入期 morph 丢弃数（方案 §4.6）。按 `AssetId` 去重：
     /// 同资产被多少网格命中都只记一份，探针行的 `dropped=` 才有可比性。
     pub(crate) morph_dropped: HashMap<AssetId, u32>,
+    /// B3-1：运行期因形变表容量不足被丢弃的**形状**数（累计，不按资产去重）。
+    ///
+    /// 与 `morph_dropped`（导入期）是两个量，不得相加；进
+    /// `RenderStats::morph_table_dropped_shapes`。
+    pub(crate) morph_table_dropped: u32,
 }
 
 impl Default for MeshCache {
@@ -363,6 +371,7 @@ impl MeshCache {
             morph_table: Vec::new(),
             morph_version: 0,
             morph_dropped: HashMap::new(),
+            morph_table_dropped: 0,
         }
     }
 
@@ -395,6 +404,7 @@ impl MeshCache {
         self.morph_version = self.morph_version.wrapping_add(1);
         // 导入期读数同批作废：旧资产的 dropped 不属于新注入的资产库。
         self.morph_dropped.clear();
+        self.morph_table_dropped = 0;
     }
 
     /// 全局形变增量表（扁平 `f32`，布局见 [`MeshMorph`]）。
@@ -418,15 +428,33 @@ impl MeshCache {
         self.morph_dropped.values().copied().sum()
     }
 
-    /// 把网格的形状追加进全局表，返回登记信息。
+    /// B3-1：运行期因表容量不足被丢弃的形状数（累计）。
+    pub fn morph_table_dropped(&self) -> u32 {
+        self.morph_table_dropped
+    }
+
+    /// 把网格的形状追加进全局表（生产入口，容量取 [`MAX_MORPH_TABLE_FLOATS`]）。
+    pub(crate) fn register_morph(&mut self, data: &MeshData) -> Option<MeshMorph> {
+        self.register_morph_with(data, MAX_MORPH_TABLE_FLOATS)
+    }
+
+    /// 把网格的形状追加进全局表，容量由 `limit` 指定。
     ///
     /// 三道闸门，任何一道不过都按「没有形变」处理（绝不让错长度 / 非有限的增量
     /// 进缓冲 —— GPU 上越界读是未定义行为，不是 panic）：
     ///
     /// 1. `validate_against(网格顶点数)` —— 长度不等或含 NaN；
     /// 2. 只取前 `MAX_MORPH_TARGETS` 个形状（每实例权重是 `MORPH_WEIGHT_GROUPS` 组 `vec4`）；
-    /// 3. 表容量上限（[`MAX_MORPH_TABLE_FLOATS`]）。
-    pub(crate) fn register_morph(&mut self, data: &MeshData) -> Option<MeshMorph> {
+    /// 3. 表容量（`limit`）—— **按形状部分登记**：装得下 k 个就装 k 个，`count` 写 k。
+    ///
+    /// 容量做成参数是为了让判据可写：真实资产要 7000+ 形状才触发表满，纯算术推出的
+    /// 小容量用例才能区分「部分登记做对了」与「只是没报错」。丢弃数累计到
+    /// [`Self::morph_table_dropped`]，并在丢弃时打一条含三个数字的告警。
+    pub(crate) fn register_morph_with(
+        &mut self,
+        data: &MeshData,
+        limit: usize,
+    ) -> Option<MeshMorph> {
         if data.morph.is_empty() {
             return None;
         }
@@ -434,25 +462,33 @@ impl MeshCache {
             log::warn!("网格形变数据不可用（{issue}），按无形变处理");
             return None;
         }
-        let count = data.morph.len().min(r3e_core::MAX_MORPH_TARGETS);
-        let (flat, stride) = data.morph.flatten_limited(count);
+        let wanted = data.morph.len().min(r3e_core::MAX_MORPH_TARGETS);
+        let (flat, stride) = data.morph.flatten_limited(wanted);
         if stride == 0 || flat.is_empty() {
             return None;
         }
-        if self.morph_table.len() + flat.len() > MAX_MORPH_TABLE_FLOATS {
+        // 每个形状定长 `stride`，所以「还能装几个」是整数除法；不足一个就装不下。
+        let room = limit.saturating_sub(self.morph_table.len()) / stride;
+        let count = wanted.min(room);
+        if count < wanted {
+            let dropped = (wanted - count) as u32;
+            self.morph_table_dropped = self.morph_table_dropped.saturating_add(dropped);
             log::warn!(
-                "形变表已满（{} + {} > {MAX_MORPH_TABLE_FLOATS}），该网格按无形变处理",
+                "形变表容量不足：请求 {wanted} 个形状 / 装入 {count} 个 / 丢弃 {dropped} 个（表 {} + {} > {limit}）",
                 self.morph_table.len(),
-                flat.len()
+                count * stride
             );
+        }
+        if count == 0 {
             return None;
         }
         let base = self.morph_table.len() as u32;
-        self.morph_table.extend_from_slice(&flat);
+        self.morph_table.extend_from_slice(&flat[..count * stride]);
         self.morph_version = self.morph_version.wrapping_add(1);
         // 剔除余量要在登记期一次算定：每帧遍历全部顶点不划算，而增量是静态的。
         // 位置增量的模长最大值 × 权重峰值 × 世界缩放 = 顶点可能跑出静止 AABB 的距离。
         // 扩展三十八：**逐形状**各算一份 —— 权重按形状给，余量也该按形状给。
+        // B3-1：只算**真正装进表**的形状，没装进去的形状着色器读不到，不算余量。
         let mut max_displacements = [0.0f32; r3e_core::MAX_MORPH_TARGETS];
         for (slot, target) in data.morph.targets.iter().take(count).enumerate() {
             max_displacements[slot] = target.positions.iter().fold(0.0f32, |acc, delta| {

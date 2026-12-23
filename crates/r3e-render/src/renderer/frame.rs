@@ -100,10 +100,9 @@ impl Renderer {
         let (culled, cull_unknown) = (plan.culled, plan.cull_unknown);
         // 扩展三十六：形变计数在上传前定型，这里先取出来（plan 后面会按字段消费）
         let morph_instances = plan.morph_instances;
-        // 扩展三十八：互斥归一化的实例数与逐形状剔除余量合计
+        // 扩展三十八 / 四十：互斥归一化计数 + 逐形状余量合计 + 掩码读数
         let (morph_normalized, morph_cull_inflate) =
             (plan.morph_normalized, plan.morph_cull_inflate);
-        // 扩展四十：掩码摘掉形变的实例数，与因此省下的非零权重槽数
         let (morph_masked, morph_masked_shapes) = (plan.morph_masked, plan.morph_masked_shapes);
         self.prepare_materials(&groups);
         // M2-C03b：地形通道的上传与 uniform。没有地形时这一步零动作。
@@ -712,6 +711,7 @@ impl Renderer {
                 morph_floats: self.morph_floats,
                 morph_uploads: self.morph_uploads,
                 morph_dropped: self.mesh_cache.morph_dropped(),
+                morph_table_dropped_shapes: self.mesh_cache.morph_table_dropped(),
                 // 扩展三十六：真正参与形变的实例数（权重非零且网格带形状）
                 morph_instances,
                 // 扩展三十八：其中权重被互斥组归一化过的数量，以及本帧余量合计

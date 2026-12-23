@@ -206,6 +206,10 @@ pub struct RenderStats {
     /// （`morph_table_dropped_shapes`）与实例表溢出（`morph_instance_overflow`）
     /// 是另外两个量，三者**不得相加**。
     pub morph_dropped: u32,
+    /// B3-1：**运行期**因形变表容量不足被丢弃的**形状**数（累计，不按资产去重）。
+    /// 与 `morph_dropped`（导入期）是两个量，不得相加；非零说明有网格只登记了部分
+    /// 形状 —— 该网格仍会形变，只是尾部形状不生效（`MeshMorph.count` 是装入数）。
+    pub morph_table_dropped_shapes: u32,
     /// 扩展三十六：累计整表重传次数。稳态下应停止增长 —— 逐帧增长说明
     /// `MeshCache` 在每帧重传网格（版本号被无意义地推进）。
     pub morph_uploads: u64,

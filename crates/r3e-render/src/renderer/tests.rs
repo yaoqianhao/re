@@ -98,22 +98,80 @@ mod morph_table_tests {
         );
     }
 
-    /// 表容量满了之后，新网格降级为「无形变」，已经在表里的网格不受影响。
+    /// B3-1：表容量不足时**按形状部分登记**，不再整网格丢。
+    ///
+    /// 判据走参数化入口（真实资产要 7000+ 形状才触发表满），数字全部由算术推出：
+    /// 容量 100 floats、stride = 4 顶点 × 9 = 36、请求 3 形状 → 只装 2 个（72 floats），
+    /// `count` 必须是 **2**（写成 3 会让着色器 `head + stride * shape` 越界读）。
     #[test]
-    pub(crate) fn table_capacity_falls_back_to_no_morph() {
-        let mut small = MeshCache::new();
-        // 差 2 顶点 × 每顶点浮点数 正好塞满最后一个双顶点网格
-        small.morph_table = vec![0.0; MAX_MORPH_TABLE_FLOATS - 2 * MORPH_VERTEX_FLOATS];
-        assert!(small.register_morph(&mesh_with(2, 1)).is_some());
-        assert_eq!(small.morph_table().len(), MAX_MORPH_TABLE_FLOATS);
+    pub(crate) fn table_capacity_registers_as_many_shapes_as_fit() {
+        let mut cache = MeshCache::new();
+        let morph = cache
+            .register_morph_with(&mesh_with(4, 3), 100)
+            .expect("装得下 2 个形状，应当部分登记而不是整份拒绝");
+        let stride = 4 * MORPH_VERTEX_FLOATS;
+        assert_eq!(morph.count, 2, "count 必须是**实际装入数**");
+        assert_eq!(morph.stride as usize, stride);
+        assert_eq!(
+            cache.morph_table().len(),
+            2 * stride,
+            "表里只有装进去的 2 段"
+        );
+        assert_eq!(cache.morph_table_dropped(), 1, "被丢弃的形状数必须可数");
+        // 自洽性：count × stride 不越过表长，且每个 slot < count 的读偏移都在表内
+        let end = morph.base as usize + morph.count as usize * stride;
+        assert!(end <= cache.morph_table().len(), "读偏移越界");
+        assert_eq!(
+            morph.max_displacements[2], 0.0,
+            "没装进表的形状不算剔除余量"
+        );
+    }
+
+    /// B3-1：一个形状都装不下时仍按「无形变」处理，但丢弃数照记、表不动。
+    #[test]
+    pub(crate) fn table_without_room_for_one_shape_drops_the_whole_mesh() {
+        let mut cache = MeshCache::new();
+        let before = cache.morph_version();
+        assert!(cache.register_morph_with(&mesh_with(4, 2), 72).is_some());
+        // 只剩 35 floats：第二份 36 连一个形状都放不下
         assert!(
-            small.register_morph(&mesh_with(2, 1)).is_none(),
-            "再塞就超容量，必须按无形变处理"
+            cache.register_morph_with(&mesh_with(4, 2), 107).is_none(),
+            "装不下任何完整形状 → 无形变"
+        );
+        assert_eq!(cache.morph_table().len(), 72, "表不许扩容");
+        assert_eq!(cache.morph_version(), before + 1, "被拒的网格不动版本号");
+        assert_eq!(cache.morph_table_dropped(), 2, "两个形状都丢了，也要可数");
+    }
+
+    /// B3-1：部分登记不影响已经进表的网格；丢弃计数按次累加。
+    #[test]
+    pub(crate) fn partial_registration_keeps_earlier_meshes_intact() {
+        let mut cache = MeshCache::new();
+        let first = cache.register_morph(&mesh_with(2, 1)).expect("首个网格");
+        assert_eq!(first.count, 1);
+        // 容量只够再装 1 段（18 floats）：3 个形状只装下 1 个
+        let second = cache
+            .register_morph_with(&mesh_with(2, 3), 4 * MORPH_VERTEX_FLOATS)
+            .expect("装得下 1 个形状");
+        assert_eq!(second.count, 1);
+        assert_eq!(
+            second.base as usize, first.stride as usize,
+            "接在首个网格之后"
         );
         assert_eq!(
-            small.morph_table().len(),
-            MAX_MORPH_TABLE_FLOATS,
-            "不许扩容"
+            cache.morph_table()[first.base as usize],
+            1.0,
+            "首段的增量没被覆盖"
+        );
+        assert_eq!(
+            cache.morph_table_dropped(),
+            2,
+            "3 个请求 - 1 个装入 = 丢弃 2"
+        );
+        assert_eq!(
+            cache.morph_table().len(),
+            4 * MORPH_VERTEX_FLOATS,
+            "首个网格 2 段 + 部分登记的 1 段（每段 2 顶点 × 9）"
         );
     }
 
