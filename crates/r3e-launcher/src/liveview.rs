@@ -1,106 +1,87 @@
-//! 内嵌实时预览：拉起 `r3e.exe --preview-stream`，收回环 TCP 的帧，贴成 egui 纹理。
+//! 内嵌实时预览（wgpu 30 统一版）：引擎与启动器共用**同一个 wgpu 设备**，
+//! 画面渲进一张原生纹理，再由 egui-wgpu 注册成 `TextureId` 直接贴到界面上。
 //!
-//! 分工：引擎负责渲染（离屏 → 读回 → 发帧），启动器只负责显示与相机交互。
-//! 相机指令通过子进程的 stdin 下发（`@cam px py pz tx ty tz`），引擎侧只在
-//! 预览流模式下认这个前缀，普通控制台输入不受影响。
-//!
-//! 这里不链接任何引擎 crate（`xtask/dep_rules.json` 的 `r3e-launcher: allow []`），
-//! 帧协议自己按字节解析：`"R3EP" | width u32 | height u32 | RGBA8`（小端）。
+//! 与旧方案（子进程渲染 → CPU 读回 → 回环 TCP）的差别是本质性的：
+//! * 帧不离开 GPU——没有每帧几 MB 的读回与管道拷贝，也没有同步等待；
+//! * 没有第二个进程，场景在启动器里装配（`r3e_runtime::PreviewHost`），
+//!   相机改动就是一次普通的场景写入；
+//! * 启动器与引擎的 wgpu 版本必须同源，这正是 eframe 0.38（egui-wgpu 0.38 →
+//!   wgpu 30）与 workspace `wgpu = "30.0"` 对齐后才能走的路。
 
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Instant;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, Context, Pos2, Rect, Sense, TextureHandle, TextureOptions};
+use eframe::egui::{self, Color32, Context, Pos2, Rect, Sense};
+use eframe::egui_wgpu::RenderState;
+use eframe::wgpu;
+use r3e_render::Renderer;
+use r3e_runtime::PreviewHost;
 
-/// 帧头魔数，与 `r3e-runtime::preview_stream` 保持一致。
-const MAGIC: [u8; 4] = *b"R3EP";
-/// 帧头字节数：魔数 + 宽 + 高。
-const HEADER_BYTES: usize = 12;
-
-struct Frame {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
-}
-
-struct Session {
-    child: Child,
-    stdin: ChildStdin,
-    latest: Arc<Mutex<Option<Frame>>>,
-    /// 子进程侧连接已断（引擎退出或崩溃）。
-    closed: Arc<AtomicBool>,
-    /// 累计收到的帧数（算实际帧率用）。
-    received: Arc<AtomicU64>,
-    log_path: PathBuf,
+/// 一次预览会话：场景 + 渲染器 + 目标纹理。
+struct Preview {
+    host: PreviewHost,
+    renderer: Renderer,
+    /// 纹理本体必须留住：egui 那边只握着 `TextureView` 注册来的 `TextureId`。
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    texture_id: egui::TextureId,
     size: (u32, u32),
 }
 
 /// 内嵌实时预览面板的全部状态。
 pub struct LivePanel {
-    session: Option<Session>,
-    /// 「先补一次场景再预览」的挂起标记：场景 JSON 不存在时置位，
-    /// 等生成场景的任务成功后由界面回调接着起预览。
+    /// eframe 的 wgpu 设备（`CreationContext::wgpu_render_state`）。
+    /// 预览不自己开设备——开了就不是同一张卡上的同一条队列，纹理没法共享。
+    gpu: Option<RenderState>,
+    preview: Option<Preview>,
+    /// 「先补一次场景再预览」的挂起标记。
     pending: bool,
-    /// 轨道相机：绕 `target` 的球坐标（方位角 / 仰角用度，距离用场景单位）。
+    error: Option<String>,
+    /// 目标帧率（只决定重绘节奏，不改变渲染内容）。
+    pub fps: u32,
+    /// 轨道相机：绕 `target` 的球坐标（度 / 场景单位）。
     azimuth: f32,
     elevation: f32,
     distance: f32,
     target: [f32; 3],
-    /// 目标帧率（只影响引擎侧节拍，改完下次启动生效）。
-    pub fps: u32,
-    texture: Option<TextureHandle>,
-    texture_size: (u32, u32),
-    error: Option<String>,
-    /// 上次收到的帧数与该时刻，用于显示实测帧率。
+    /// 相机上一次下发的值，没变就不重复写场景。
+    last_sent: Option<[f32; 6]>,
+    frames: u64,
     fps_mark: (u64, Instant),
     measured_fps: f32,
-    /// 相机上一次下发的值，相同就不重复写 stdin。
-    last_sent: Option<[f32; 6]>,
+    /// 验收用：渲满 N 帧后写一张 PNG 并退出（`--live-capture`）。
+    capture: Option<(u64, std::path::PathBuf)>,
 }
 
 impl Default for LivePanel {
     fn default() -> Self {
         Self {
-            session: None,
+            gpu: None,
+            preview: None,
             pending: false,
+            error: None,
+            fps: 60,
             azimuth: 35.0,
             elevation: 18.0,
             distance: 2.5,
             target: [0.0, 0.0, 0.0],
-            fps: 30,
-            texture: None,
-            texture_size: (0, 0),
-            error: None,
+            last_sent: None,
+            frames: 0,
             fps_mark: (0, Instant::now()),
             measured_fps: 0.0,
-            last_sent: None,
+            capture: None,
         }
     }
 }
 
-impl Drop for LivePanel {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
 impl LivePanel {
-    pub fn is_active(&self) -> bool {
-        self.session.is_some()
+    /// 由 `LauncherApp::new` 注入 eframe 的 wgpu 设备。
+    pub fn set_gpu(&mut self, gpu: Option<RenderState>) {
+        self.gpu = gpu;
     }
 
-    /// 累计收到的帧数（自检与状态显示用）。
-    pub fn received_frames(&self) -> u64 {
-        self.session
-            .as_ref()
-            .map(|session| session.received.load(Ordering::Relaxed))
-            .unwrap_or(0)
+    pub fn is_active(&self) -> bool {
+        self.preview.is_some()
     }
 
     pub fn pending(&self) -> bool {
@@ -111,7 +92,6 @@ impl LivePanel {
         self.pending = false;
     }
 
-    /// 登记「等场景生成好之后接着起预览」。
     pub fn set_pending(&mut self) {
         self.pending = true;
     }
@@ -120,178 +100,95 @@ impl LivePanel {
     pub fn controls(&mut self, ui: &mut egui::Ui) -> bool {
         let mut start = false;
         ui.horizontal(|ui| {
-            if self.session.is_some() {
+            if let Some(preview) = &self.preview {
                 if ui.button("停止内嵌预览").clicked() {
                     self.stop();
+                    return;
                 }
-                let size = self
-                    .session
-                    .as_ref()
-                    .map(|session| session.size)
-                    .unwrap_or((0, 0));
                 ui.label(format!(
                     "实时 {}x{} / {:.0} fps",
-                    size.0, size.1, self.measured_fps
+                    preview.size.0, preview.size.1, self.measured_fps
                 ));
             } else if ui.button("内嵌预览").clicked() {
                 start = true;
             }
             ui.label("帧率");
-            ui.add(egui::DragValue::new(&mut self.fps).range(1..=120));
+            ui.add(egui::DragValue::new(&mut self.fps).range(1..=240));
         });
         start
     }
 
     /// 起内嵌预览。`scene` 必须是已存在的场景 JSON（`_scene_*_front.json`）。
-    ///
-    /// `rpc_port` 非 0 时顺带挂上编辑器桥：这样面板的「应用后处理」能直接打到
-    /// 预览进程上，看到的就是改完参数的实时画面（不必再起一个引擎窗口）。
-    pub fn start(
-        &mut self,
-        root: &Path,
-        scene: &Path,
-        size: (u32, u32),
-        out_dir: &Path,
-        rpc_port: u16,
-        rpc_token: &str,
-    ) -> Result<(), String> {
+    pub fn start(&mut self, scene: &Path, size: (u32, u32)) -> Result<(), String> {
         self.stop();
         self.error = None;
-        let exe = root.join("target").join("debug").join("r3e.exe");
-        if !exe.is_file() {
-            return Err(format!("找不到引擎可执行文件：{}", exe.display()));
-        }
-        if !scene.is_file() {
-            return Err(format!("场景文件不存在：{}", scene.display()));
-        }
         if size.0 == 0 || size.1 == 0 {
             return Err("预览分辨率不能为 0".to_owned());
         }
-        let _ = std::fs::create_dir_all(out_dir);
-        // 端口由启动器占：引擎是「连过来」的一方，它不知道自己该连哪儿。
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .map_err(|error| format!("预览流端口绑定失败：{error}"))?;
-        let port = listener
-            .local_addr()
-            .map_err(|error| format!("读取预览流端口失败：{error}"))?
-            .port();
-        // 引擎日志落文件：预览流占的是 TCP，stderr 仍是排查问题的唯一线索。
-        let log_path = out_dir.join(format!("_launcher_liveview_{}.log", std::process::id()));
-        let log = std::fs::File::create(&log_path)
-            .map_err(|error| format!("创建预览日志 {} 失败：{error}", log_path.display()))?;
-        let log_err = log
-            .try_clone()
-            .map_err(|error| format!("克隆预览日志句柄失败：{error}"))?;
+        let gpu = self
+            .gpu
+            .clone()
+            .ok_or_else(|| "启动器没有 wgpu 设备（需要 eframe 的 Wgpu 后端）".to_owned())?;
+        let host = PreviewHost::load(scene, None)?;
 
-        let mut command = Command::new(&exe);
-        command
-            .current_dir(root)
-            .arg(scene)
-            .arg("--window-size")
-            .arg(format!("{}x{}", size.0, size.1))
-            .arg("--preview-stream")
-            .arg("--preview-port")
-            .arg(port.to_string())
-            .arg("--preview-fps")
-            .arg(self.fps.to_string())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(log))
-            .stderr(Stdio::from(log_err));
-        if rpc_port != 0 {
-            command
-                .arg("--rpc-port")
-                .arg(rpc_port.to_string())
-                .arg("--rpc-token")
-                .arg(rpc_token);
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("启动引擎 {} 失败：{error}", exe.display()))?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "无法取得引擎 stdin".to_owned())?;
+        // 与引擎同一 device / queue：这是「纹理能直接给 egui 用」的前提。
+        let info = r3e_render::gfx::info_from_adapter(&gpu.adapter);
+        let mut renderer = Renderer::new_offscreen(
+            gpu.device.clone(),
+            gpu.queue.clone(),
+            info,
+            gpu.target_format,
+            size,
+        );
+        renderer.set_asset_library(host.asset_library());
 
-        // 相机初值取场景里声明的相机：这样内嵌预览的第一帧和「启动引擎」一致。
-        if let Some((position, target)) = camera_from_scene(scene) {
-            self.set_orbit(position, target);
-        }
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r3e-launcher-preview"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: gpu.target_format,
+            // RENDER_ATTACHMENT 给引擎画，TEXTURE_BINDING 给 egui 采样。
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let texture_id = gpu.renderer.write().register_native_texture(
+            &gpu.device,
+            &view,
+            wgpu::FilterMode::Linear,
+        );
 
-        let latest: Arc<Mutex<Option<Frame>>> = Arc::new(Mutex::new(None));
-        let closed = Arc::new(AtomicBool::new(false));
-        let received = Arc::new(AtomicU64::new(0));
-        {
-            let latest = Arc::clone(&latest);
-            let closed = Arc::clone(&closed);
-            let received = Arc::clone(&received);
-            thread::spawn(move || {
-                // 引擎起来后会主动连过来；连不上就让面板显示「已断开」。
-                let mut connection = match listener.accept() {
-                    Ok((connection, _)) => connection,
-                    Err(_) => {
-                        closed.store(true, Ordering::Release);
-                        return;
-                    }
-                };
-                drop(listener);
-                let mut header = [0u8; HEADER_BYTES];
-                loop {
-                    if read_exact(&mut connection, &mut header).is_err() {
-                        break;
-                    }
-                    if header[..4] != MAGIC {
-                        break;
-                    }
-                    let width = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
-                    let height = u32::from_le_bytes([header[8], header[9], header[10], header[11]]);
-                    let len = width as usize * height as usize * 4;
-                    if width == 0 || height == 0 || len / 4 != width as usize * height as usize {
-                        break;
-                    }
-                    let mut rgba = vec![0u8; len];
-                    if read_exact(&mut connection, &mut rgba).is_err() {
-                        break;
-                    }
-                    if let Ok(mut slot) = latest.lock() {
-                        // 只留最新一帧：界面永远画「现在」，积压的旧帧直接丢掉。
-                        *slot = Some(Frame {
-                            width,
-                            height,
-                            rgba,
-                        });
-                    }
-                    received.fetch_add(1, Ordering::Relaxed);
-                }
-                closed.store(true, Ordering::Release);
-            });
-        }
+        // 相机初值取场景里声明的相机：第一帧与「启动引擎」看到的画面一致。
+        let (position, target) = host.with_scene(|scene| {
+            (
+                scene.camera.position.to_array(),
+                scene.camera.target.to_array(),
+            )
+        });
+        self.set_orbit(position, target);
 
-        self.session = Some(Session {
-            child,
-            stdin,
-            latest,
-            closed,
-            received,
-            log_path,
+        self.preview = Some(Preview {
+            host,
+            renderer,
+            _texture: texture,
+            view,
+            texture_id,
             size,
         });
-        self.texture = None;
-        self.texture_size = (0, 0);
+        self.frames = 0;
         self.last_sent = None;
         self.fps_mark = (0, Instant::now());
-        self.send_camera();
         Ok(())
     }
 
     pub fn stop(&mut self) {
-        let Some(mut session) = self.session.take() else {
-            return;
-        };
-        let _ = session.child.kill();
-        let _ = session.child.wait();
-        let _ = std::fs::remove_file(&session.log_path);
-        self.texture = None;
-        self.texture_size = (0, 0);
+        self.preview = None;
         self.last_sent = None;
         self.measured_fps = 0.0;
     }
@@ -312,22 +209,17 @@ impl LivePanel {
         self.elevation = (offset[1] / distance).clamp(-1.0, 1.0).asin().to_degrees();
     }
 
-    /// 轨道参数 → 相机绝对位姿，写进子进程 stdin。值没变就不发。
-    fn send_camera(&mut self) {
-        let Some(session) = self.session.as_mut() else {
+    /// 轨道参数 → 相机绝对位姿，写进场景。值没变就不写。
+    fn apply_camera(&mut self) {
+        let Some(preview) = self.preview.as_mut() else {
             return;
         };
         let (sin_a, cos_a) = self.azimuth.to_radians().sin_cos();
         let (sin_e, cos_e) = self.elevation.to_radians().sin_cos();
-        let position = [
+        let command = [
             self.target[0] + self.distance * cos_e * sin_a,
             self.target[1] + self.distance * sin_e,
             self.target[2] + self.distance * cos_e * cos_a,
-        ];
-        let command = [
-            position[0],
-            position[1],
-            position[2],
             self.target[0],
             self.target[1],
             self.target[2],
@@ -335,59 +227,49 @@ impl LivePanel {
         if self.last_sent == Some(command) {
             return;
         }
-        let line = format!(
-            "@cam {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
-            command[0], command[1], command[2], command[3], command[4], command[5]
+        preview.host.set_camera(
+            [command[0], command[1], command[2]],
+            [command[3], command[4], command[5]],
         );
-        if session.stdin.write_all(line.as_bytes()).is_ok() {
-            let _ = session.stdin.flush();
-            self.last_sent = Some(command);
-        }
+        self.last_sent = Some(command);
     }
 
-    /// 中间栏的实时画面：贴最新一帧 + 拖拽转视角 + 滚轮推拉。
+    /// 中间栏的实时画面：渲一帧 → 贴原生纹理 → 处理相机交互。
     pub fn show_viewport(&mut self, ui: &mut egui::Ui, height: f32, context: &Context) {
+        self.apply_camera();
+        // 渲染放在画 UI 之前：egui 这一帧采样的就是刚渲完的纹理。
+        if let Some(preview) = self.preview.as_mut() {
+            let Preview {
+                host,
+                renderer,
+                view,
+                ..
+            } = preview;
+            host.with_scene(|scene| renderer.render_to_texture(scene, view));
+            self.frames += 1;
+        }
+        // 验收模式：渲满约定帧数就把真实 GPU 画面写盘，进程随即退出。
+        if let Some((target, path)) = self.capture.clone() {
+            if self.frames >= target {
+                let code = self.write_capture(&path);
+                std::process::exit(code);
+            }
+        }
+
         let size = egui::vec2(ui.available_width(), height.max(90.0));
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         ui.painter().rect_filled(rect, 4.0, Color32::from_gray(18));
 
-        if self.session.is_none() {
-            return;
-        }
-        // 取走最新帧 + 两个读数：借用只在这一小段里，后面还要改相机 / 收摊。
-        let (frame, received, closed) = {
-            let session = self.session.as_mut().expect("上面已判空");
-            let frame = session.latest.lock().ok().and_then(|mut slot| slot.take());
-            (
-                frame,
-                session.received.load(Ordering::Relaxed),
-                session.closed.load(Ordering::Acquire),
-            )
-        };
-        if let Some(frame) = frame {
-            let image = egui::ColorImage::from_rgba_unmultiplied(
-                [frame.width as usize, frame.height as usize],
-                &frame.rgba,
-            );
-            match self.texture.as_mut() {
-                // 尺寸变了 `set` 会自行重建 GPU 纹理，不需要手动换句柄。
-                Some(texture) => texture.set(image, TextureOptions::LINEAR),
-                None => {
-                    self.texture =
-                        Some(context.load_texture("live-preview", image, TextureOptions::LINEAR));
-                }
-            }
-            self.texture_size = (frame.width, frame.height);
-        }
-
-        if let Some(texture) = &self.texture {
-            let texture_size = texture.size_vec2();
-            let scale = (rect.width() / texture_size.x)
-                .min(rect.height() / texture_size.y)
+        if let Some(preview) = &self.preview {
+            let scale = (rect.width() / preview.size.0 as f32)
+                .min(rect.height() / preview.size.1 as f32)
                 .max(0.0001);
-            let image_rect = Rect::from_center_size(rect.center(), texture_size * scale);
+            let image_rect = Rect::from_center_size(
+                rect.center(),
+                egui::vec2(preview.size.0 as f32, preview.size.1 as f32) * scale,
+            );
             ui.painter().image(
-                texture.id(),
+                preview.texture_id,
                 image_rect,
                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                 Color32::WHITE,
@@ -396,13 +278,13 @@ impl LivePanel {
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "等待引擎出帧…",
+                "内嵌预览未启动",
                 egui::FontId::proportional(16.0),
                 Color32::GRAY,
             );
         }
 
-        // 相机交互：左键拖拽转视角，滚轮推拉。改了就立刻下发。
+        // 相机交互：左键拖拽转视角，滚轮推拉。
         let mut changed = false;
         if response.dragged() {
             let delta = response.drag_delta();
@@ -410,73 +292,75 @@ impl LivePanel {
             self.elevation = (self.elevation + delta.y * 0.3).clamp(-88.0, 88.0);
             changed = true;
         }
-        let scroll = ui.input(|input| input.raw_scroll_delta.y);
+        let scroll = ui.input(|input| input.smooth_scroll_delta.y);
         if scroll.abs() > 0.01 && response.hovered() {
             self.distance = (self.distance * (1.0 - scroll * 0.0015)).clamp(0.2, 200.0);
             changed = true;
         }
         if changed {
-            self.send_camera();
+            self.apply_camera();
         }
 
-        // 实测帧率：按收到帧数的增量算，引擎慢就如实显示慢。
         let (mark_count, mark_time) = self.fps_mark;
         let elapsed = mark_time.elapsed().as_secs_f32();
         if elapsed >= 0.5 {
-            self.measured_fps = (received.saturating_sub(mark_count)) as f32 / elapsed;
-            self.fps_mark = (received, Instant::now());
+            self.measured_fps = self.frames.saturating_sub(mark_count) as f32 / elapsed;
+            self.fps_mark = (self.frames, Instant::now());
         }
-        if closed {
-            self.error =
-                Some("引擎预览流已断开（可在输出目录查看 _launcher_liveview_*.log）".into());
-            self.stop();
-        }
-        // 引擎出帧是异步的，不主动重绘界面就永远停在旧帧上。
-        context.request_repaint_after(std::time::Duration::from_millis(33));
+        // 按目标帧率要下一帧；没有输入时画面也持续刷新。
+        context.request_repaint_after(Duration::from_secs_f32(1.0 / self.fps.max(1) as f32));
     }
 
-    /// 给界面用的一句话状态（失败原因 / 断开提示）。
+    /// 给界面用的一句话状态（失败原因）。
     pub fn status_line(&self) -> Option<&str> {
         self.error.as_deref()
     }
-}
 
-/// 从场景 JSON 里读出相机位姿；读不出来时返回 `None`（用默认轨道参数）。
-fn camera_from_scene(scene: &Path) -> Option<([f32; 3], [f32; 3])> {
-    let text = std::fs::read_to_string(scene).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let camera = value.get("camera")?;
-    let position = read_vec3(camera.get("position")?)?;
-    let target = read_vec3(camera.get("target")?)?;
-    Some((position, target))
-}
-
-fn read_vec3(value: &serde_json::Value) -> Option<[f32; 3]> {
-    let items = value.as_array()?;
-    if items.len() != 3 {
-        return None;
+    /// 验收模式：渲满 `frames` 帧后把当前画面写成 PNG 并退出进程。
+    pub fn set_capture(&mut self, path: std::path::PathBuf, frames: u32) {
+        self.capture = Some((frames as u64, path));
     }
-    Some([
-        items[0].as_f64()? as f32,
-        items[1].as_f64()? as f32,
-        items[2].as_f64()? as f32,
-    ])
-}
 
-fn read_exact(stream: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<()> {
-    let mut filled = 0;
-    while filled < buffer.len() {
-        match stream.read(&mut buffer[filled..])? {
-            0 => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "预览流提前结束",
-                ))
+    /// 用渲染器自带的离屏抓帧写 PNG（与 `r3e.exe --capture-frame` 同一条读回路径）。
+    fn write_capture(&mut self, path: &Path) -> i32 {
+        let Some(preview) = self.preview.as_mut() else {
+            eprintln!("内嵌预览未启动，无法抓帧");
+            return 3;
+        };
+        let Preview { host, renderer, .. } = preview;
+        match host.with_scene(|scene| renderer.capture_frame(scene)) {
+            Ok(frame) => {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                match image::save_buffer(
+                    path,
+                    &frame.rgba8,
+                    frame.width,
+                    frame.height,
+                    image::ColorType::Rgba8,
+                ) {
+                    Ok(()) => {
+                        println!("内嵌预览帧已写出：{}", path.display());
+                        0
+                    }
+                    Err(error) => {
+                        eprintln!("写出 {} 失败：{error}", path.display());
+                        3
+                    }
+                }
             }
-            read => filled += read,
+            Err(error) => {
+                eprintln!("内嵌预览抓帧失败：{error}");
+                3
+            }
         }
     }
-    Ok(())
+
+    /// 记一条错误（启动失败时由调用方填）。
+    pub fn set_error(&mut self, message: String) {
+        self.error = Some(message);
+    }
 }
 
 #[cfg(test)]
@@ -497,22 +381,5 @@ mod tests {
         for (actual, expected) in position.iter().zip([1.0f32, 2.0, 3.0]) {
             assert!((actual - expected).abs() < 1e-3, "{position:?}");
         }
-    }
-
-    #[test]
-    fn camera_from_scene_reads_position_and_target() {
-        let path = std::env::temp_dir().join(format!("r3e_live_scene_{}.json", std::process::id()));
-        std::fs::write(&path, r#"{"camera":{"position":[1,2,3],"target":[0,1,0]}}"#).unwrap();
-        let (position, target) = camera_from_scene(&path).expect("必须能读出相机");
-        assert_eq!(position, [1.0, 2.0, 3.0]);
-        assert_eq!(target, [0.0, 1.0, 0.0]);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn read_exact_reports_eof() {
-        let mut data: &[u8] = b"ab";
-        let mut buffer = [0u8; 4];
-        assert!(read_exact(&mut data, &mut buffer).is_err());
     }
 }

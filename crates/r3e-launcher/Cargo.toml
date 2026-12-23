@@ -12,9 +12,14 @@ name = "r3e-launcher"
 path = "src/main.rs"
 
 [dependencies]
-# 默认特性使用 glow 后端，egui 由 eframe 统一导出，避免版本漂移。
-eframe = "0.31"
+# 0.38 起 egui-wgpu 依赖 wgpu 30，与引擎的 workspace `wgpu = "30.0"` 同源：
+# 启动器与引擎因此可以共享同一个 wgpu::Device，画面按 GPU 纹理直接内嵌，
+# 不再需要「子进程渲染 → CPU 读回 → 回环 TCP」那条折中路。
+eframe = "0.38"
 # 只解码启动器需要展示的 PNG 与 GIF。
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 serde.workspace = true
 serde_json.workspace = true
+# 内嵌实时预览：场景装配与渲染直接复用引擎（同一 wgpu 30 设备）。
+r3e-runtime = { path = "../r3e-runtime" }
+r3e-render = { path = "../r3e-render" }

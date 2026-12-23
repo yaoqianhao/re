@@ -6,12 +6,12 @@
 use super::*;
 
 impl LauncherApp {
-    pub(crate) fn show_left(&mut self, context: &Context) {
-        egui::SidePanel::left("assets_panel")
+    pub(crate) fn show_left(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("assets_panel")
             .resizable(true)
-            .default_width(235.0)
-            .min_width(180.0)
-            .show(context, |ui| {
+            .default_size(235.0)
+            .min_size(180.0)
+            .show(ui, |ui| {
                 ui.heading("资产");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.filter)

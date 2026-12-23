@@ -150,7 +150,7 @@ impl GifPlayer {
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         ui.painter().rect_filled(rect, 4.0, Color32::from_gray(20));
         let texture = &self.frames[self.index].texture;
-        let texture_size = texture.size_vec2();
+        let texture_size = texture.resolution_vec2();
         let scale = (rect.width() / texture_size.x)
             .min(rect.height() / texture_size.y)
             .max(0.0001);

@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui;
-use liveview::LivePanel;
 use profile::{discover_repo_root, resolve_output_dir, RenderProfile};
 use ui::LauncherApp;
 
@@ -43,8 +42,34 @@ fn main() -> eframe::Result<()> {
             .unwrap_or_else(|| vec!["Box", "DamagedHelmet"]);
         std::process::exit(run_batch_smoke(root, models));
     }
+    // `--live-autostart Model`：开好窗口就自动进入内嵌预览（真机验收用，
+    // 免得每次都要手点；wgpu 校验失败会直接落在 stderr / 退出码上）。
+    let autostart_scene = arguments
+        .iter()
+        .position(|arg| arg == "--live-autostart")
+        .map(|index| {
+            let model = arguments
+                .get(index + 1)
+                .map(String::as_str)
+                .unwrap_or("Box");
+            match ensure_preview_scene(&root, model) {
+                Ok(scene) => scene,
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(2);
+                }
+            }
+        });
+    // `--live-capture PATH`（搭配 --live-autostart）：渲 30 帧后写 PNG 并退出，
+    // 让「同进程 GPU 出图」有一条可自动判定的验收口径。
+    let live_capture = arguments
+        .iter()
+        .position(|arg| arg == "--live-capture")
+        .and_then(|index| arguments.get(index + 1))
+        .map(PathBuf::from);
     let options = eframe::NativeOptions {
-        renderer: eframe::Renderer::Glow,
+        // 与引擎统一走 wgpu 30（egui-wgpu 0.38 的 wgpu 版本与 workspace 一致）。
+        renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1500.0, 900.0])
             .with_min_inner_size([1100.0, 700.0]),
@@ -54,19 +79,23 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "r3e 启动器",
         options,
-        Box::new(move |context| Ok(Box::new(LauncherApp::new(context, app_root.clone())))),
+        Box::new(move |context| {
+            let mut app = LauncherApp::new(context, app_root.clone());
+            if let Some(scene) = autostart_scene.clone() {
+                app.autostart_live(scene);
+            }
+            if let Some(path) = live_capture.clone() {
+                app.set_live_capture(path);
+            }
+            Ok(Box::new(app))
+        }),
     )
 }
 
-/// 内嵌预览自检：生成场景（front 视图，保留场景 JSON）→ 拉起预览流 → 数 3 秒的帧。
-///
-/// 判据与界面上看到的一致：引擎进程真的在出帧（收到 >0 帧、尺寸等于请求值）。
-/// 拖拽 / 滚轮的相机下发由 `r3e.exe` 侧的 `@cam` 通道保证，另有命令行探针覆盖。
-fn run_live_smoke(root: PathBuf, model: &str) -> i32 {
-    let out_dir = resolve_output_dir(&root, "_ref/launcher_runs/live-smoke");
+/// 生成预览场景（front 视图，保留场景 JSON），返回场景路径。
+fn ensure_preview_scene(root: &PathBuf, model: &str) -> Result<PathBuf, String> {
+    let out_dir = resolve_output_dir(root, "_ref/launcher_runs/live-smoke");
     let _ = std::fs::create_dir_all(&out_dir);
-    let (width, height) = (480u32, 270u32);
-    let size = format!("{width}x{height}");
     let capture = root.join("target/debug/examples/r1_capture.exe");
     let args: Vec<String> = vec![
         "--model".into(),
@@ -78,40 +107,49 @@ fn run_live_smoke(root: PathBuf, model: &str) -> i32 {
         "--views".into(),
         "front".into(),
         "--size".into(),
-        size,
+        "480x270".into(),
         "--no-gif".into(),
         "--keep-frames".into(),
     ];
     let status = std::process::Command::new(&capture)
-        .current_dir(&root)
+        .current_dir(root)
         .args(&args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .status();
     if !matches!(status, Ok(status) if status.success()) {
-        eprintln!("生成场景失败（{capture:?}）：{status:?}");
-        return 2;
+        return Err(format!("生成场景失败（{capture:?}）：{status:?}"));
     }
-    let scene = out_dir
+    Ok(out_dir
         .join("R1")
         .join("_frames")
-        .join(format!("_scene_{model}_glTF-Binary_front.json"));
-    let mut panel = LivePanel::default();
-    if let Err(error) = panel.start(&root, &scene, (width, height), &out_dir, 0, "") {
-        eprintln!("内嵌预览启动失败：{error}");
-        return 2;
-    }
-    let mut frames = 0;
-    for _ in 0..30 {
-        std::thread::sleep(Duration::from_millis(100));
-        frames = panel.received_frames();
-        if frames >= 10 {
-            break;
+        .join(format!("_scene_{model}_glTF-Binary_front.json")))
+}
+
+/// 内嵌预览自检：生成场景（front 视图，保留场景 JSON）→ 用 `PreviewHost` 装配。
+///
+/// 同进程 GPU 预览的「装配方」可以脱离显示环境验证：资产导入与节点 spawn
+/// 都是 CPU 侧工作。GPU 出帧那一半由窗口内的内嵌视口负责（见 `liveview.rs`），
+/// 另有 `--live-autostart` 做真机验收。
+fn run_live_smoke(root: PathBuf, model: &str) -> i32 {
+    let scene = match ensure_preview_scene(&root, model) {
+        Ok(scene) => scene,
+        Err(error) => {
+            eprintln!("{error}");
+            return 2;
+        }
+    };
+    match r3e_runtime::PreviewHost::load(&scene, None) {
+        Ok(host) => {
+            let spawned = host.spawned_nodes();
+            println!("内嵌预览装配自检：{model} spawn {spawned} 个节点");
+            i32::from(spawned == 0)
+        }
+        Err(error) => {
+            eprintln!("预览场景装配失败：{error}");
+            2
         }
     }
-    panel.stop();
-    println!("内嵌预览自检：{model} 收到 {frames} 帧（{width}x{height}）");
-    i32::from(frames == 0)
 }
 
 /// 无窗口批量自检：逐个模型跑「截屏（front 视图）」，返回进程退出码。

@@ -75,8 +75,10 @@ pub struct LauncherApp {
     rpc_port: u16,
     rpc_token: String,
     log_lines: Vec<String>,
-    /// 内嵌实时预览（P4-B）：拉起 `r3e.exe --preview-stream`，画面贴在中间栏。
+    /// 内嵌实时预览（wgpu 30 同进程）：引擎渲进原生纹理，画面贴在中间栏。
     live: LivePanel,
+    /// `--live-autostart`：第一帧自动进入内嵌预览（真机验收入口）。
+    autostart_live: Option<PathBuf>,
 }
 
 impl LauncherApp {
@@ -94,6 +96,9 @@ impl LauncherApp {
         };
         let output_dir = default_output_dir(&root).to_string_lossy().into_owned();
         let profile_list = list_profiles(&root);
+        // 内嵌预览用 eframe 的 wgpu 设备（wgpu 30，与引擎同源），不是另开一份。
+        let mut live = LivePanel::default();
+        live.set_gpu(context.wgpu_render_state.clone());
         Self {
             root,
             models,
@@ -119,8 +124,19 @@ impl LauncherApp {
             rpc_port: crate::jobs::DEFAULT_RPC_PORT,
             rpc_token: "dev".to_owned(),
             log_lines: Vec::new(),
-            live: LivePanel::default(),
+            live,
+            autostart_live: None,
         }
+    }
+
+    /// 让下一帧直接开始内嵌预览（`--live-autostart` 用）。
+    pub fn autostart_live(&mut self, scene: PathBuf) {
+        self.autostart_live = Some(scene);
+    }
+
+    /// 验收模式：内嵌预览渲 30 帧后写 PNG 并退出（`--live-capture` 用）。
+    pub fn set_live_capture(&mut self, path: PathBuf) {
+        self.live.set_capture(path, 30);
     }
 
     fn select_model(&mut self, index: usize) {
@@ -277,20 +293,15 @@ impl LauncherApp {
 
     /// 真正拉起引擎预览进程（场景文件由调用方保证存在）。
     fn start_live_with(&mut self, scene: &std::path::Path) {
-        let out_dir = resolve_output_dir(&self.root, &self.output_dir);
         let size = (self.profile.width, self.profile.height);
-        // 顺带挂上 RPC：面板的「应用后处理」从此打到预览进程，改完立刻看到。
-        self.rpc_port = crate::jobs::pick_free_port();
-        match self.live.start(
-            &self.root,
-            scene,
-            size,
-            &out_dir,
-            self.rpc_port,
-            &self.rpc_token,
-        ) {
+        // 同进程 GPU 路径：场景由 PreviewHost 装配，渲染器用 eframe 的 wgpu 设备，
+        // 画面是一张原生纹理——不再起子进程，也不再需要 RPC 端口。
+        match self.live.start(scene, size) {
             Ok(()) => self.notice = None,
-            Err(error) => self.notice = Some(error),
+            Err(error) => {
+                self.live.set_error(error.clone());
+                self.notice = Some(error);
+            }
         }
     }
 
@@ -422,12 +433,12 @@ impl LauncherApp {
         }
     }
 
-    fn show_parameters(&mut self, context: &Context) {
-        egui::SidePanel::right("parameters_panel")
+    fn show_parameters(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::right("parameters_panel")
             .resizable(true)
-            .default_width(310.0)
-            .min_width(275.0)
-            .show(context, |ui| {
+            .default_size(310.0)
+            .min_size(275.0)
+            .show(ui, |ui| {
                 ui.heading("参数");
                 ui.label("输出目录");
                 ui.add(
@@ -441,16 +452,16 @@ impl LauncherApp {
                         ("截屏 + GIF", JobAction::Both),
                     ] {
                         if ui.button(label).clicked() {
-                            self.start_job(action, context);
+                            self.start_job(action, ui.ctx());
                         }
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("启动引擎").clicked() {
-                        self.start_job(JobAction::Engine, context);
+                        self.start_job(JobAction::Engine, ui.ctx());
                     }
                     if ui.button("启动引擎（可调参）").clicked() {
-                        self.start_engine_with_rpc(context);
+                        self.start_engine_with_rpc(ui.ctx());
                     }
                     if ui.button("打开产物目录").clicked() {
                         self.open_output_dir();
@@ -458,7 +469,7 @@ impl LauncherApp {
                 });
                 // 内嵌实时预览：引擎以子进程跑，画面收回本窗口（P4-B）。
                 if self.live.controls(ui) {
-                    self.begin_live(context);
+                    self.begin_live(ui.ctx());
                 }
                 ui.horizontal(|ui| {
                     ui.label("RPC 端口");
@@ -466,7 +477,7 @@ impl LauncherApp {
                     ui.label("令牌");
                     ui.add(egui::TextEdit::singleline(&mut self.rpc_token).desired_width(60.0));
                     if ui.button("应用后处理").clicked() {
-                        self.start_job(JobAction::RpcPostfx, context);
+                        self.start_job(JobAction::RpcPostfx, ui.ctx());
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
@@ -477,7 +488,7 @@ impl LauncherApp {
                         "批量截屏（筛选结果）".to_owned()
                     };
                     if ui.button(capture).clicked() {
-                        self.start_batch(JobAction::Capture, context);
+                        self.start_batch(JobAction::Capture, ui.ctx());
                     }
                     let gif = if count > 0 {
                         format!("批量 GIF（{count}）")
@@ -485,10 +496,10 @@ impl LauncherApp {
                         "批量 GIF（筛选结果）".to_owned()
                     };
                     if ui.button(gif).clicked() {
-                        self.start_batch(JobAction::Gif, context);
+                        self.start_batch(JobAction::Gif, ui.ctx());
                     }
                     if ui.button("生成联系表").clicked() {
-                        self.start_contact_sheet(context);
+                        self.start_contact_sheet(ui.ctx());
                     }
                 });
                 ui.separator();
@@ -620,8 +631,10 @@ impl LauncherApp {
         }
     }
 
-    fn show_center(&mut self, context: &Context) {
-        egui::CentralPanel::default().show(context, |ui| {
+    fn show_center(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().show(ui, |ui| {
+            // 面板 API 收 &mut Ui，但贴图 / 重绘仍走 Context：在闭包入口取一次。
+            let context = ui.ctx().clone();
             let model_name = self
                 .selected_model
                 .and_then(|index| self.models.get(index))
@@ -647,11 +660,11 @@ impl LauncherApp {
                 ui.colored_label(Color32::YELLOW, status);
             }
             ui.separator();
-            self.show_artifact_buttons(context, ui);
+            self.show_artifact_buttons(&context, ui);
             ui.add_space(6.0);
             let preview_height = (ui.available_height() - 220.0).max(90.0);
             if self.live.is_active() {
-                self.live.show_viewport(ui, preview_height, context);
+                self.live.show_viewport(ui, preview_height, &context);
             } else {
                 let mut drawn_gif = false;
                 if self.show_gif {
@@ -688,7 +701,7 @@ impl LauncherApp {
                 });
         });
         if self.jobs.is_running() {
-            context.request_repaint_after(Duration::from_millis(120));
+            ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
     }
 
@@ -733,10 +746,17 @@ impl LauncherApp {
 }
 
 impl eframe::App for LauncherApp {
-    fn update(&mut self, context: &Context, _frame: &mut eframe::Frame) {
+    /// 0.38 起把「后台消息 / 逻辑」与「画 UI」拆开：这里只收抓图与预览进程的消息。
+    fn logic(&mut self, context: &Context, _frame: &mut eframe::Frame) {
         self.receive_jobs(context);
-        self.show_left(context);
-        self.show_parameters(context);
-        self.show_center(context);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if let Some(scene) = self.autostart_live.take() {
+            self.start_live_with(&scene);
+        }
+        self.show_left(ui);
+        self.show_parameters(ui);
+        self.show_center(ui);
     }
 }
