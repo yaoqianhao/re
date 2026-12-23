@@ -4,6 +4,7 @@
 > 修订：2026-12-22 第二轮审查 —— 新增 §4.6 计数出口约定、§6.5 判据缺口与建议用例、§7 外部验证资源调研；勘误 §2.1（`SimpleMorph` 有 weights 动画）与 §3 G-05（0 目标返回空集而非 `None`）
 > 修订：2026-12-22 第三轮 —— **P0 落地**，实施数字与偏差见 §11（含 3 处方案前提与代码不符的勘误）
 > 修订：2026-12-22 第四轮 —— **P1 落地**（core 数据模型 + P1 夹具 + G-11 及其连带），见 §12
+> 修订：2026-12-23 第五轮 —— 新增 **§15「P3~P5 推荐方案与验收设计」**（判据优先：逐项改动面 / 风险 / 像素影响、分批顺序、无 GPU 与无官方资产下的验收路径、容量与 `state_hash` 量化口径）
 > 取证环境：`HEAD = fef9d38b`（2026-12-22），工作树除 `.trae/` 等未跟踪文件外干净
 > 门禁基线：`xtask/tests_baseline.json` total = **2644**，`capabilities.json` commands = 443 / rpc = 92 / invariants = 48，`size_debt` 上限 800 行
 > 关联文档：`docs/未完成/glTF剩余未接入项.md`（C-7 / C-10）、`docs/已完成/glTF接入能力清单_归档_20261214.md`（§A-10、§3.2 morph 行）、`docs/ARCHITECTURE.md` §4.20 / §4.21 / §5.28、`docs/未完成/R1全资产截图抓取方案.md`
@@ -700,6 +701,320 @@ R1 复跑命令：`bash scripts/r1_regression.sh -m <Model> 20261222-morph-p1`�
 | 联系表 | 1722×28806；`_ref/verify_contact_sheet.py` + `_ref/models_153.txt`：首列 **153/153 逐像素一致**、黑格 0、缺视图 0 → **PASS**（与并入前逐格平均差 0.0000） |
 | 全量复跑 | run `20261223-morph-p2-refreeze`（HEAD `fddf70fb`，全量 153 模型）：**1807 项 = 逐字节一致 1760 / 容差内 18 / 超差 4 / 基线不可复现 20 / 新增 5 / 缺失 0 / 错误 0**；**本批 23 张全部逐字节一致**；20 项不可复现仍是 `AnimationPointerUVs` / `PotOfCoalsAnimationPointer` 的静态图（并行调度影响相位，最大差 0） |
 | 未纳入的 27 项 | 4 GIF 超差（`IridescentDishWithOlives` / `ScatterPlant`）+ 18 容差内（最大差 1）= 基线仍是 12-22 14:45 两处渲染修正（`fef9d38b` / `a54b0c04`）**之前**的代次，14:35 的局部并入只补了 PNG、漏了 GIF；5 新增 = `SuzanneMorphSparse`（§14.3-1 为本机验证放进 `Models/` 的资产）。按「只换 23 项、其余不变」本次未动，处置口径待下一批决定 |
+
+---
+
+## 15. P3~P5 推荐方案与验收设计（2026-12-23）
+
+> 本节回答的不是「还要做什么」，而是**「每项怎么证明做对了」**。§8 的分期只给了改动面与一句验收，落到可执行差三件事：哪些前提已被 P0~P2 改掉、哪些判据现在连入口都没有、无 GPU / 无官方资产时还能验什么。本节按这三件事重排 P3~P5。
+>
+> 放在本文件而不是单独成文：P3~P5 与 §3 的差距表、§6 的判据、§14 的基线逐条互引，拆出去会立刻产生两份「现状」。append 章节不新增文件，`docs/README.md` 的篇数与索引不用动，`cargo xtask doc-gate` 只管代码写点、不受影响。
+
+### 15.0 一页结论
+
+**判断一：P3 的真正入口不是「多片段叠加播放」，而是「weights-only 资产根本没有 `AnimInstance`」。**
+`MorphStressTest` 一类的 `animations` 在 G-11 修完后是**空的**（§12.2），而 `set_anim_clip` / `play_anim` / `stop_anim` / `set_anim_speed` 全部只查 `Scene::animations`（`scene/anim.rs:471-520`、`:576-601`）。所以这三个片段今天既切不动、也停不下 —— 这才是 P3 必须先补的东西，而不是 §3 G-09 写的「多条片段同时写、后写者胜」。
+
+**判断二：32→64 槽不是优先项，而且它有 §8 没写的结构性代价。**
+`ShapeSlots.shape` 已是 `u8` 列表（`core/morph.rs:125-258`），所以「加槽」本身是常量事；但位图门面 `shape_mask` / `to_mask` 仍是 `u32`（`morph.rs:169-177`、`:73-99`），第 32 个以上的形状**无法经掩码 API 寻址**，脚本 `morph_mask` 的返回口径也要一起改。再加 `MorphInstance` 尺寸翻倍、`state_hash` 遍历定长数组，这一项的收益（容纳 >32 同时启用的形状）在本机没有任何合法资产能验证。**建议：默认不做；要做则必须单列、且先做「哈希域收窄」。**
+
+**判断三：GIF 判据现在没有任何门禁入口，这比补功能更该先修。**
+`scripts/gif_diff.py` 已存在且退出码语义正确（0 通过 / 1 判据不过 / 2 没跑成），但 `scripts/r1_regression.sh` 里 grep `gif_diff` **0 命中**，`cargo xtask` 也没有 `r1-gif` 子命令（`xtask/src/main.rs:48-67`），`verify` 的 11 步全是不需要 GPU 的代码门禁。也就是说 §6.2 / §6.3 定的 GIF 判据**目前只能靠人记得去跑**。
+
+| 批次 | 内容 | 像素预期 | 能否独立验收 | 依赖 |
+|---|---|---|---|---|
+| **B1** | P3-1 片段选择 + 播放控制同步（含 weights-only 入口） | 零变化 | 是（core / runtime 用例全无 GPU） | 无 |
+| **B2** | P3-3 `node_instances` → P3-2 按 `channel.node` 直连 + 反查表 + 去每帧分配 | 对单节点网格逐位不变；实例化资产是修复 | 是（差分 + 分配计数） | B1（同一段写回代码） |
+| **B3-1** | P4-1 形变表按形状部分登记 + `morph_table_dropped_shapes` | 零变化 | 是（参数化入口，纯单测） | 无 |
+| **B3-2** | P4-2 实例表溢出计数 + P4-3 每帧写裁剪 | 零变化 | 是（纯函数单测）+ 可选探针 | 无 |
+| **B4**（可选） | P4-4 32→64 槽 + 哈希域收窄 | 对 ≤32 目标资产零变化 | 是（常量/哈希/72 目标夹具） | 建议先单独做哈希域收窄 |
+| **B5** | P5 GIF 门禁 + 文档口径 + 归档 + 基线重冻 | — | 是（人工 + 脚本输出） | 前面全部 |
+
+---
+
+### 15.1 现状校准（与 §3 / §8 的说法不一致处，均为 2026-12-23 实测）
+
+| # | §3 / §8 的说法 | 实测（含位置） | 对方案的影响 |
+|---|---|---|---|
+| 1 | G-09「未选中的片段仍写权重」 | 已部分修：`asset_scene_morph::pick`（`asset_scene_morph.rs:76-97`）已按 `decl.clip` 选一条、否则取**第一条**；`set_anim_time` 已同步 morph（`scene/anim.rs:526-548`） | 「叠加播放」不再是主要风险；剩下的是**切换与暂停**没接 |
+| 2 | §4.3.1「`set_anim_clip` 等同步作用于 morph」 | `play_anim` / `stop_anim` / `set_anim_speed` / `set_anim_looping` / `set_anim_clip` / `set_anim_clip_fade` **只查 `Scene::animations`**（`scene/anim.rs:489-520`、`:576-601`） | B1 的主要改动面 |
+| 3 | （§8 未提） | weights-only 资产的 `entry.animations` 为空（G-11 之后），`anim_instance(name)` 恒 `None` → `set_anim_clip(...)` 返回 `false`，morph 片段**无法切换**；`find_anim_clip`（`:618-639`）也依赖 `anim_instance` 存在 | 必须为 morph 单独开切换入口，不能复用 `set_anim_clip` |
+| 4 | G-18「`mesh_nodes[mesh]` 只指向第一个实例」 | 准确：`mesh_nodes` 是**拍平的 spawn 序**（`asset_scene.rs:84-146` 每个实例都 push），`mesh_nodes_by_index` 取 `mesh_nodes.get(i)`（`:666-677`）把「mesh 下标」当「拍平序下标」用 | 实例化资产 3 个实例只驱动第 1 个；**每 mesh 恰好 1 节点时恰好正确** → 只拿 `MorphStressTest` 验会假绿 |
+| 5 | §11.4「每帧分配留给 P3」 | `MorphClip::sample_all` 每次 `Vec::with_capacity` + 内部 `scratch`（`morph_anim.rs:213-225`）；`scene/anim.rs:201` 每帧再建 `writes`；写回对每条 write 线性扫 `self.morphs`（`:210-217`） | 每帧 ≥3 次分配 + O(片段×目标×实例) |
+| 6 | §4.4「槽容量 32→64 只改常量」 | 常量之外还有：`shape_mask_bits` / `to_mask` 是 `u32`（`morph.rs:73-99`、`:169-177`）；`pack_morph_slots` 只装 32 槽（`mesh.rs:84-90`）；`init_new.rs:126/132` 硬编码 `32` / `8`；`instancing.rs:591` 硬编码 `/32` | 64 的改动面比 §4.4 写的大，且掩码是硬约束 |
+| 7 | §5「表满整网格丢、实例表满静默」 | 确认：`mesh_cache.rs:442-449` 整网格丢并 warn；`instancing.rs:590-599` 无名额时 `morph_count = 0`，**无计数无日志** | B3 的判据依赖「可数」 |
+| 8 | R-3「32→64 会换掉所有 morph 场景的哈希」 | `mix_morph`（`state_hash.rs:576-585`）确实遍历 `weights[32]` + `exclusive[32]`；但 6 个金标场景（`r3e-doc/tests/state_hash.rs:326-339`）里 `morph` 关键字 **0 命中** | 金标不会红；但哈希口径可以从根上收窄，见 §15.8-D |
+| 9 | §6.3「新增 `cargo xtask r1-gif` 或登记人工门禁」 | 两者都没做：`gif_diff.py` 无人调用，`xtask` 无子命令 | B5 第一件事 |
+| 10 | §6.4「`lint-size` 800 不得突破」 | `asset_scene.rs` 恰好 800（债务登记 813）、`instancing.rs` 875（债务 875）、`frame.rs` 903（债务 903）、`core/morph.rs` 1669（债务 1669） | 这四个文件**净增行数必须为 0**，新逻辑另起文件或等量删行 |
+
+> 结论：**§8 里 P3/P4 的「改动面」仍成立，但优先级要换**——先补入口（B1），再收写回（B2），再让降级可数（B3），容量放最后（B4）。
+
+---
+
+### 15.2 P3 逐项
+
+#### P3-1　片段选择与播放控制同步（B1）
+
+* **目标**：同一资产前缀只保留**一个** morph 实例；该资产的其余权重片段登记为可切换；`play_anim` / `stop_anim` / `set_anim_speed` / `set_anim_looping` / `set_anim_clip` / `set_anim_clip_fade` 与节点动画**同口径**作用于它。
+* **改动面**
+  * `r3e-runtime/src/asset_scene_morph.rs:26-97`：`register` 改为「登记 1 条实例 + 携带该资产的片段表」；`pick` 保留（只决定默认片段）。
+  * `r3e-core/src/anim.rs:442-472`：`MorphAnimInstance` 增 `clip_name: String`（运行期字段，该结构已注明不进序列化 / 不进 `state_hash`）。
+  * `r3e-core/src/scene/anim.rs:489-520 / 576-601`：六个控制入口加「同前缀 morph 实例」同步；新增 `Scene::morph_clip_names(prefix)` 与 `Scene::set_morph_clip(instance, name)`。
+  * `r3e-script/src/api/anim_morph.rs`：新增 `morph_clips(prefix)` / `set_morph_clip(inst, clip)`（**不要**复用 `set_anim_clip`：它经 `find_anim_clip` → `anim_instance` 解析，weights-only 资产恒 `false`，见 §15.1-3）。
+  * 根 `README.md:378-388` 的脚本命令表：P5 统一登记，B1 只在代码注释里写「已实现待登记」。
+* **风险**
+  * 行为变化（§9 R-1）：显式依赖「多片段叠加」的脚本会只看到一条在写。缓解：`register` 保留 `all_play` 兼容位（默认关），并在文档写明「要叠加请直接 `morph_set`」。
+  * 切换语义：**切换时时间归零**（与节点动画换片段同口径），必须写进方法注释，否则「切片段后第一帧跳到相位 0」会被当成回归。
+  * 命名冲突：实例名保持 `{prefix}/{clip}` 不变，`set_anim_time` 的前缀同步（`:526-548`）依赖它；不要为了区分 morph 而改前缀。
+* **像素影响**：**零**。默认片段仍是 `decl.clip` 或第一条，`MorphStressTest` 的三份 `__morph_*.gif` 与静态五视图应逐字节一致；新行为只在脚本显式调用 `set_morph_clip` 时发生。
+* **能否独立验收**：能。全部判据在 core / runtime 层（无 GPU）。
+
+#### P3-2　写回按 `channel.node` 直连 + 反查表 + 去每帧分配（B2 后半）
+
+* **目标**：权重写回不再经「mesh 下标 → 节点」的二手映射；`NodeId → morph 下标` 用反查表；采样与写回复用缓冲，稳态**零分配**。
+* **改动面**
+  * `r3e-core/src/morph_anim.rs:213-225`：新增 `sample_nodes_into(&self, time, out: &mut Vec<(u32, u32, f32)>)`，返回 `(node, target, weight)`；`mesh` 只留给 AIR 兜底。
+  * `r3e-core/src/scene/anim.rs:198-218`：改用复用缓冲 + 反查表；去掉「每条 write 线性扫 `self.morphs`」。
+  * `r3e-core/src/scene.rs:305-372`：新增运行期字段（`morph_write_scratch` / `morph_index`），注释写明「不进序列化、不进 `state_hash`」；`Scene` 是 `Debug + Clone`（事务影子快照会克隆），代价可接受但要说明。
+* **风险**
+  * AIR 资产的 `channel.node` 是 `NO_NODE`（`air_morph.rs` 聚合时置位）→ **必须保留 mesh 兜底分支**，否则 AIR 的 morph 动画会静默停写。用仓内 AIR 夹具回归。
+  * 反查表失效时机：`add_morph` / 重绑 / 热重载。最省事的做法是「每帧重建一张小表」（绑定数通常 ≪ 100），不要做增量失效——那是新的 bug 面。
+* **像素影响**：对「每 mesh 恰好一个节点」的资产**逐位不变**（用差分测试锁 60 帧 `to_bits`）；实例化资产的差异属于 P3-3 的修复。
+* **能否独立验收**：能（差分等价 + 分配计数 + AIR 回归）。
+
+#### P3-3　`node_instances` 收敛（G-18 / C-8，B2 前半）
+
+* **目标**：`EXT_mesh_gpu_instancing` 派生出的**每个**场景节点都被同一条权重动画驱动。
+* **改动面**
+  * `r3e-runtime/src/asset_scene.rs:84-146`：在保留 `mesh_nodes`（蒙皮 / 行为图 / pointer 的既有口径）之外，另建 `node_instances: Vec<Vec<NodeId>>`（**资产节点下标 → 全部场景节点**）。
+  * `asset_scene.rs:666-677`：`mesh_nodes_by_index` 换成 `node_instances`（按 glTF 节点下标，而不是 mesh 下标）。
+  * `bind_asset_skins`（`:205-208`）继续用「首个」口径，**不改**——那是蒙皮侧的既有约束（§4.3.3 已定）。
+* **风险**：`mesh_nodes` 有 4 处消费者（`asset_graphs` / `asset_pointer_anims` / `bind_asset_skins` / `attach_morph_bindings`）。**不要改它的语义**，只新增一份索引，否则会连带改动 KHR_interactivity 映射与蒙皮绑定的测试。
+* **像素影响**：现有 4 个官方 morph 资产无实例化 → **零变化**；`instancing_morph.gltf` 三个方块同步变宽是预期修复。
+* **能否独立验收**：能（C-8 的逐节点断言全在 runtime 层，无 GPU）。
+
+---
+
+### 15.3 P4 逐项
+
+#### P4-1　形变表按形状部分登记（B3-1）
+
+* **目标**：表装不下时**丢尾部形状**，不再整网格丢；`morph_table_dropped_shapes` 可数；warn 恰好一条。
+* **改动面**：`r3e-render/src/renderer/mesh_cache.rs:429-471`。
+  * 拆成「逐形状 append，装不下即停」；`MeshMorph.count` = 实际装入形状数，`base/stride` 保持自洽。
+  * **把容量做成参数**：`register_morph_with(data, limit)`，生产入口传 `MAX_MORPH_TABLE_FLOATS`。理由见下 §15.6：不参数化就只能造 7000+ 形状才触发，判据会变成「造不出来的用例」。
+  * `RenderStats` 增 `morph_table_dropped_shapes`（`stats.rs:199-232` 段落），`frame.rs` 取 `plan` / `mesh_cache` 的合计。
+* **可选**：`MAX_MORPH_TABLE_FLOATS` `1 << 18`（1 MB）→ `1 << 22`（16 MB，§4.3.4）。提容量会让「表满」在生产里几乎不再触发，**因此判据必须走参数化入口**，真实资产只当锚点。
+* **风险**：部分登记最容易被写成「按前缀登记 k 个形状，但 `count` 仍写原形状数」→ 着色器 `head + stride * shape` 越界读。判据必须同时钉 `count`、`stride`、表实际长度三者关系。
+* **像素影响**：零。`MorphStressTest` 占 110,016 / 262,144 = 42%，本机没有任何资产触发。
+* **能否独立验收**：能（纯 CPU 单测）。
+
+#### P4-2　实例表溢出计数与优先级（B3-2）
+
+* **目标**：4096 满时「**权重非零**但没拿到名额」的实例可数、warn 一次；零权重实例不占名额。
+* **改动面**
+  * `r3e-render/src/renderer/instancing.rs:583-599`（该文件 875 行 = 债务上限，**净增必须 0**）：把「取 offset」抽成纯函数放新文件 `renderer/morph_alloc.rs`。
+  * 纯函数签名建议：`reserve(used_slots: usize, capacity: usize, has_nonzero: bool) -> Reserved`（`Reserved { offset: Option<u32>, overflow: u32 }`）。
+  * 零权重实例直接 `morph_count = 0`（今天也会因为权重全 0 不产生位移，像素中性）。
+* **口径必须写死进注释**：`morph_instance_overflow` = 「权重非零但没拿到名额的实例数」。C-11 的 A=1 / D=0 依赖这一条；另一种口径（凡 `morph_count>0` 就占名额）会让 D 也溢出，两种只能选一。
+* **风险**：零权重实例不再占 offset → 后续实例的 `morph_offset` 前移。着色器按本帧写出的 offset 索引，安全；但**跨帧的旧数据残留**要与 P4-3 一起考虑（见下）。
+* **像素影响**：零。
+* **能否独立验收**：能（纯函数单测）；`inst_4097.glb` 的探针是 GPU 侧复核。
+
+#### P4-3　每帧只写有效前缀（B3-2）
+
+* **目标**：`frame.rs:84-96` 的两次 `write_buffer` 改为按 `len` 写，而不是整缓冲。
+* **改动面**：`frame.rs`（903 行 = 债务上限，**净增 0**）；建议抽一句 `morph_upload_bytes(weights_len, slots_len) -> (u64, u64)` 便于断言。
+* **风险**：缓冲区尾部残留上一帧数据。安全性来自「本帧用到的 offset 全部 < 本帧列表长度」，必须写进注释，并用「上帧 3 实例、本帧 1 实例」的用例把「不读旧尾」钉住（读回第 2 个槽仍是旧值但不被引用）。
+* **像素影响**：零。
+* **门禁**：GPU 像素回归 + 结构契约测试（见 §15.6 的说明：GPU 内部写入范围不可直接观测，诚实的做法是「纯函数 + 文本契约」）。
+
+#### P4-4　32→64 槽扩容（B4，**建议默认不做**）
+
+不做或延后的三条理由（§15.1-6 已逐条给位置）：
+
+1. **掩码门面卡在 32 位**：`shape_mask` / `set_shape_mask` / `to_mask` 是 `u32`，第 33~64 个形状无法经掩码 API 开关；`ShapeSlots::insert` 能绕开，但脚本 `morph_mask` 会说谎。要么同批把门面改 `u64`（连带脚本 `int` 口径与 `state_hash`），要么在文档明写「掩码只覆盖前 32 槽」。
+2. **收益在本机不可验证**：公开资产最大 8 目标，三方最大 52（`facecap.glb`，许可未确认）。64 槽今天只能靠自建夹具验「不越界」，验不了「真实资产好用」。
+3. **连带面比 §4.4 大**：`pack_morph_slots`（`mesh.rs:84-90`）只装 32 槽；`init_new.rs:126/132` 硬编码 `32` / `8`；`instancing.rs:591` 硬编码 `/32`。任一处漏改都会让着色器读到错位的槽（画面会「形变乱掉」而不是报错）。
+
+若拍板要做，**顺序必须是**：
+
+1. 先单独提交「哈希域收窄」（§15.8-D），让后续容量变更不再动哈希；
+2. 再提交容量：`core/morph.rs:45-52`、`mesh.rs:24-31`、`shader.wgsl:356`、`init_new.rs`（硬编码换常量）、`instancing.rs`（`/MORPH_SLOT_CAPACITY`）；
+3. 同批改判据：C-10 的 `forty_targets.gltf` 从「截断 8」变「截断 0」→ **新增** `seventy_two_targets.gltf`（72 目标、截断 8）并把 40 目标夹具的断言改成「全保留」；两条都写死数字，**禁止**「跟随常量」（那会让判据与实现一起错）。
+
+* **像素影响**：对 `target_count ≤ 32` 的资产**零**（`InstanceRaw` stride 仍是 96 B —— 权重早已在 storage，不在实例属性里，`mesh.rs:99-112`）；只有 >32 目标的资产会用到新槽。
+
+---
+
+### 15.4 P5 逐项
+
+#### P5-1　GIF 判据入口（B5 第一件事）
+
+* **现状**：`scripts/gif_diff.py` 可用（`distinct_frames` / `--phase-align` / 逐帧差 / 缺文件退出 2），但**无调用方**；`xtask` 无 `r1-gif`。
+* **推荐**：新增 `cargo xtask gif-diff`，内部 exec `python scripts/gif_diff.py`；参数 `--ours <file|dir>`、`--official <file>`、`--min-distinct 8`；**不进 `verify`**（`verify` 的 11 步必须无 GPU、无 Python 三方依赖，`xtask/src/main.rs:146-208`）；写进 `docs/CI_GPU_RUNNER.md` 的 GPU 作业步骤，缺产物返回 2 → 作业红。
+* **备选**：不加子命令，则按 §6.3 的口径登记为**人工门禁**，归档里贴 `gif_diff` 原始输出，无输出视为未验收。
+* **判据**：`xtask gif-diff` 自身要有反向自检——给一个不存在的路径必须返回 2（不是 0），给两个相同的 GIF 必须 `distinct_frames == 1` 且判据不过（返回 1）。这两条不需要 GPU。
+
+#### P5-2　文档口径与归档
+
+* 根 `README.md:378-388` 补脚本入口；`docs/README.md` 索引不用改（本节未新增文件）。
+* **既存文档债**：`docs/ARCHITECTURE.md` §4.20/§4.21/§5.28 与根 `README` 正文仍写「12 个形状 / 三组 vec4」，代码已是 `MORPH_WEIGHT_GROUPS = 8` → 32（`core/morph.rs:45-52`）；`shader.wgsl:345` 注释也写「一致（12）」而常量是 32。**这与是否做 64 无关，P5 必须一并改。**
+* `docs/未完成/glTF剩余未接入项.md`：销 C-7（导入面已落，剩画面判据）。
+* `docs/ASSETS.md`：登记 `AnimatedMorphSphere` / `SuzanneMorphSparse` / `facecap` 的来源与许可状态；后两者**当前不可分发**（§7.3 / §14.3-2 已实测）。
+
+#### P5-3　基线重冻与归档
+
+* 新归档写 §15.6 的实测数字；`_ref/r1_runs/<stamp>` 留档。
+* 重冻只换「该变的图」，逐项说明为什么变（§14.4 的 23 项就是这么裁定的）。
+* `xtask/tests_baseline.json` 统一回写一批（会一次改 18 个 crate 的数字，**单独提交**；当前表远低于实测，只拦「下降」，所以每批只跑 `check-tests` 即可，回写本身不是每批必需）。
+
+---
+
+### 15.5 推荐顺序与分批理由
+
+| 顺序 | 批 | 为什么这个顺序 | 能否独立合入 |
+|---|---|---|---|
+| 1 | **B1**（P3-1） | 无依赖、像素中性、立刻让 weights-only 资产可切片段；也是 P3 唯一用户可见产出 | 是 |
+| 2 | **B2**（P3-3 → P3-2） | **必须先新增索引再改写回**。反过来会先破坏蒙皮那条 `mesh_nodes` 口径；两项可同一提交，但两个测试各自要能红 | 是 |
+| 3 | **B3-1**（P4-1） | 单独一批：它改 `MeshMorph.count` 语义，最容易把「无形变」与「部分形变」混起来 | 是 |
+| 4 | **B3-2**（P4-2 + P4-3） | 两项共享「溢出/裁剪」这一件事，可以并批：都不改正常路径的行为 | 是 |
+| 5 | **B4**（P4-4，可选） | 必须单独：常量 + 着色器 + 缓冲区 + 哈希四处同改，混批会让「像素变了是谁的责任」说不清 | 是 |
+| 6 | **B5**（P5） | 必须最后：归档要引用前面全部数字 | 是 |
+
+**必须单独一批的**：P4-4（若做）、`tests_baseline.json` 回写、R1 基线重冻。
+**不能合并的**：P4-1 与 P4-4（前者动 `count` 语义，后者动容量常量，两个判据共用一个「截断」概念，合并后失败信息会互相掩盖）。
+
+---
+
+### 15.6 验证矩阵（逐项：断言 / 期望值来源 / 夹具 / 门禁 / 无 GPU / 无官方资产）
+
+> **总原则**：官方资产的数值断言只写**结构量**（片段数、轨数、关键帧数、时长）；**逐值断言一律用自建夹具**——官方资产的数值没有「第二份独立来源」可核对，自建夹具才有「生成器 `EXPECTED` + 测试各写一份」（夹具清单 §1.2 的既有约定）。
+
+| 项 | 数值断言（期望值来源） | 夹具 | 门禁位置 | 无 GPU | 无官方资产 |
+|---|---|---|---|---|---|
+| P3-1a | `entry.morph_animations.len() == 3`，名字 `Individuals` / `TheWave` / `Pulse`（来源：§2.1 逐 JSON 解析） | `MorphStressTest`（A 类） | `r3e-asset` 测试 | 是 | 否（改用自建 2 片段夹具验同一断言） |
+| P3-1b | spawn 后 `scene.morph_anims.len() == 1`；切换片段后**仍是 1**（来源：方案 §4.3.1「每前缀一条」） | 同上 | `r3e-runtime` | 是 | 同上 |
+| P3-1c | 切片段后采样值 = 夹具语义表的端点：`t=0 → 0.0`、`t=1 → 1.0`；未切时同一时刻取另一条的值 | 新增 `two_clips.gltf`（2 片段 × 2 键，各写死端点） | `r3e-core` | 是 | 是 |
+| P3-1d | 未选中片段**不写权重**：推进 1 s 后 `morph_weight(name, i)` 与推进前相等（来源：语义「只播一条」） | `two_clips.gltf` | `r3e-runtime` | 是 | 是 |
+| P3-1e | `distinct_frames ≥ 8`（来源：§6.2 门槛）；相位对齐逐帧差只记录不设阈（§11.4 实测 25.7%~37.7%） | `MorphStressTest` | `xtask gif-diff` / 人工 | 否 | 否 |
+| P3-2a | 连续 60 帧、全部目标权重 `to_bits` 全等（旧 mesh 映射 vs 新 node 直连，**差分测试**） | `SimpleMorph` / `MorphPrimitivesTest` | `r3e-core` | 是 | 否（可用自建 `skin_morph` 替） |
+| P3-2b | AIR 资产（`node = NO_NODE`）权重仍随时间变化，端点值与 AIR 轨道表一致 | 仓内 AIR 夹具 | `r3e-asset` / `r3e-runtime` | 是 | 是 |
+| P3-2c | 稳态 300 帧分配次数 `== 0`（来源：`sample_into` 已声明「逐帧不应反复分配」，`morph_anim.rs:101-103`） | 1 mesh × 8 目标 × 3 通道 | `r3e-core`（计数分配器，见 §15.8-A） | 是 | 是 |
+| P3-3a | 3 个网格节点名 `IM` / `IM#1` / `IM#2`；各 1 条 morph 绑定、`target_count == 1` | `instancing_morph.gltf`（C-8） | `r3e-runtime` | 是 | 是 |
+| P3-3b | `t=0.5` 三者权重都 `== 0.5`（1e-5）；`t=1.0` 都 `== 1.0` | 同上 | 同上 | 是 | 是 |
+| P3-3c | （可选）`t=1` 与 `t=0` 的物件像素数比值 `> 1.15` | 同上 + `scene.json` | `r3e-app`（视觉门控） | 否 | 是 |
+| P4-1a | 容量 100 floats、stride 36（4 顶点 × 9）、3 形状 → `count == 2`、表长 `72`、`dropped_shapes == 1`（**算术**：`36×2`） | 单测合成 `MeshData` | `r3e-render` | 是 | 是 |
+| P4-1b | 部分登记后 `count × stride ≤` 表长，且所有 `slot < count` 的读偏移都在表内 | 同上 | 同上 | 是 | 是 |
+| P4-1c | 告警恰好 1 条，含「请求形状数 / 装入数 / 丢弃数」三个数字 | 同上（日志捕获） | 同上 | 是 | 是 |
+| P4-1d | 四个官方 morph 资产 `morph_table_dropped_shapes == 0`；`MorphStressTest` 的 `morph_floats == 110016`（来源：§2.1 的 1528 × 8 × 9） | A 类 | `--dump-asset` / 探针 | dump 是；探针否 | 否 |
+| P4-2a | `capacity=2`、3 个非零 → 2 个 offset、`overflow == 1`；第 3 个 `offset == None` | 纯函数单测 | `r3e-render` | 是 | 是 |
+| P4-2b | 4096 个零权重 + 1 个非零 → `overflow == 0`（零权重不占名额） | 同上 | 同上 | 是 | 是 |
+| P4-2c | 探针 `morph=` / `overflow=`：A=4096/1、B=4096/0、C=1/0、D=0/0（C-11 的表） | `inst_4097.glb` | `r3e-app` | 否 | 是（自建） |
+| P4-3a | 写入字节数 == `weights.len() × 4` / `slots.len() × 4`（结构契约） | — | `r3e-render` 契约测试 | 是 | 是 |
+| P4-3b | 上帧 3 实例、本帧 1 实例：本帧只写 1 段；第 2 段旧值不被任何 `morph_offset` 引用 | 单测 | `r3e-render` | 是 | 是 |
+| P4-3c | 四个 morph 资产 R1 像素逐字节一致 | A 类 | R1 | 否 | 否 |
+| P4-4a | `MAX_MORPH_TARGETS == 64`、`MORPH_SLOTS == MORPH_SLOT_CAPACITY`（着色器文本 vs Rust 常量） | — | `morph_shader_parity` | 是 | 是 |
+| P4-4b | 32 目标夹具：`morph.len() == 32`、`targets_truncated == 0` | `thirtytwo_targets.gltf` | `r3e-asset` | 是 | 是 |
+| P4-4c | 72 目标夹具：`morph.len() == 64`、`targets_truncated == 8`、`dropped() == 8`；40 目标夹具改为「全保留、truncated 0」 | 新增 `seventy_two_targets.gltf` + `forty_targets.gltf` | `r3e-asset` | 是 | 是 |
+| P4-4d | 6 个金标场景哈希逐位不变（来源：`state_hash.rs:326-339` 的冻结值）；morph 场景哈希与冻结字面值相等（容量变更时**有意**变红） | — | `r3e-doc` | 是 | 是 |
+| P4-4e | 4 个 morph 资产 R1 全等（1802 项基线） | A 类 | R1 | 否 | 否 |
+| P5-1a | `gif-diff` 缺文件 → 退出 2；两个相同 GIF → `distinct_frames == 1` 且退出 1 | 任意现存 GIF | `xtask` 自测 | 是 | 是 |
+| P5-1b | 三个片段各自 `distinct_frames ≥ 8` 且输出原文贴归档 | `MorphStressTest` | 人工 / GPU 作业 | 否 | 否 |
+| P5-2 | 文档与常量一致（`README` / `ARCHITECTURE` / `shader.wgsl` 注释三处均为 32 或均为 64） | — | 人工核对 + 归档贴 diff | 是 | 是 |
+| P5-3 | 归档数字 == 实测（`morph_floats` / `distinct_frames` / R1 项数） | — | 人工 | — | — |
+
+> **「无 GPU」一列的边界**：`cargo test` 能跑的都在这一列；`r3e-app` 的四个 morph 像素文件（`morph_deform` 2 / `morph_eight_shapes` 2 / `morph_mask` 3 / `morph_twelve_shapes` 2，共 9 条里 8 条以 `R3E_VISUAL_REGRESSION=1` 为闸门）与 R1 必须 GPU，按 §6.3 登记为「本作业不覆盖」，**不允许默认通过**。
+
+---
+
+### 15.7 不可自动化 / 需要人工判断的部分
+
+| # | 事项 | 为什么不能自动化 | 人工步骤 |
+|---|---|---|---|
+| 1 | 形变**方向与形状**是否正确 | 官方 GIF 与本仓相机 / 背景不同源，逐帧差不可达（§11.4 实测 25.7%~37.7%）；CPU 只有 `MorphSet::apply` 的单权重参考，没有完整着色路径的参考 | ① `bash scripts/r1_regression.sh -m MorphStressTest <stamp>`；② `python scripts/gif_diff.py --ours <gif> --official <官方.gif> --phase-align` 记录数字；③ 人眼核对 t=0 / 中点 / 末帧的形变方向，结论与截图贴归档 |
+| 2 | `facecap.glb` / `SuzanneMorphSparse` 的**许可** | 仓内无 SPDX 声明，属法务判断 | 确认前只在本机用、不写进测试、不入库；P5 在 `docs/ASSETS.md` 记「未入库 / 待确认」 |
+| 3 | 64 槽的真实资产验证（>32 形状） | 唯一候选 `facecap.glb` 许可未确认 | 同 #2；许可解决前 C-10 只用自建 40/72 目标夹具 |
+| 4 | 帧时间 / 显存验收 | 仓内无每帧计时字段（`stats.rs` 只有计数），数字依赖机器 | 按 §15.8-C 跑 `#[ignore]` 性能用例，600 帧中位数 + 显存占用贴归档；**不作门禁** |
+| 5 | 变体切换在编辑器 UI 里的可见性 | 需真窗口与人工点选 | 若有 UI 入口：切 Red/Blue 观察几何不动、材质变（C-9 判据 3 的人工版） |
+| 6 | R1 重冻时「哪些图该变」 | 需要判断变化是修复还是回归 | 逐项看 diff，按 §14.4 的方式记录「为什么这 23 项变、其余不变」 |
+
+---
+
+### 15.8 容量与性能类改动的量化口径
+
+#### A. 每帧分配次数
+
+* **现状**每帧至少 3 次分配：`MorphClip::sample_all` 的 `Vec::with_capacity`（`morph_anim.rs:214`）、其内部 `scratch`（`:215`）、`scene/anim.rs:201` 的 `writes`。
+* **量化方法**：`r3e-core/tests/morph_alloc.rs` 用 `#[global_allocator]` 计数（只影响该测试二进制），场景为 1 mesh × 8 目标 × 3 通道；跑 300 帧，**热身后 `alloc_count` 必须为 0**。
+* **期望值来源**：不是「实现说 0」，而是 `sample_into` 自己的注释口径（`morph_anim.rs:101-103`「逐帧调用不应反复分配」）。所以这条判据在 B2 之前应当是红的（≥3/帧），B2 之后绿。
+* **坑**：同函数内 `material_uv_overrides.entry()`（`scene/anim.rs:250-259`）也会分配，测试场景必须不带 UV 动画，否则计数不为 0 属误报。
+
+#### B. 容量与字节（32 vs 64 槽）
+
+| 项 | 32 槽 | 64 槽 | 位置 / 依据 |
+|---|---|---|---|
+| `morph_weights` 缓冲 | 4096 × 32 × 4 = **524,288 B** | **1,048,576 B** | `init_new.rs:126`（硬编码 32） |
+| `morph_slots` 缓冲 | 4096 × 8 × 4 = **131,072 B** | **262,144 B** | `init_new.rs:132`（硬编码 8） |
+| `InstanceRaw` | **96 B** | **96 B** | `mesh.rs:99-112`；权重已在 storage，不进实例属性 |
+| `ShapeSlots` | **33 B** | **65 B** | `morph.rs:126-130`（`[u8; cap]` + `len: u8`） |
+| `MorphInstance` | **≈216 B** | **≈432 B** | `weights[cap]` 4 B + `exclusive[cap]` 1 B + `slots` |
+| 形变表 | 262,144 floats = **1 MB** | 同（若提 16 MB 见 P4-1） | `mesh_cache.rs:71` |
+
+**判据写法**：上表每个数字都落成断言（`size_of::<MorphInstance>()`、缓冲常量、`MORPH_SLOT_WORDS × 4`）。容量一改它们就红，逼着同批更新本节与归档——这是「悄悄换容量」唯一可靠的 tripwire。
+
+#### C. 帧时间
+
+* 仓内没有帧计时字段，**不建议**为判据新增每帧计时（会变成「统计字段自己也要验收」）。
+* 方法：`#[ignore]` 的 `morph_perf` 用例，600 帧取中位数，同机同场景对比改前 / 改后。压力资产用本机未跟踪的 `assets/vertexcolor_-_morphing_floor.glb`（144 mesh × 每 mesh 2 目标 × 144 条 `weights` 通道，§7.2 已登记；来源与许可**待补**，只在本机跑）。
+* 期待结论（定性，写进归档）：采样仍是 O(通道 × 目标)，但**每帧分配归零**、写回从 O(片段 × 目标 × 实例) 降到 O(节点 × 目标)；60 个实例以上时后者开始主导。
+* **不入 CI**：机器依赖，只能作为归档证据。
+
+#### D. `state_hash` 的连带影响与消解
+
+1. **现状**：`mix_morph`（`state_hash.rs:576-585`）混入 `mesh_node`、`target_count`、`weights[32]` 全量、`exclusive[32]` 全量。
+2. **先确认金标**：6 个金标场景（`r3e-doc/tests/state_hash.rs:326-339`）grep `morph` **0 命中** → 无论容量怎么改，它们**都不该变**。这是门禁级断言，B4 之前先跑一遍留底。
+3. **推荐做法（一次性消掉连带）**：先单独提交「哈希域收窄」——只混 `target_count`、`weights[..target_count]`、`exclusive[..target_count]`、`slots.indices()`。效果：
+   * 现有 morph 场景哈希**一次性**变化（无金标覆盖 → 代价为零）；
+   * 之后 32→64 对 `target_count ≤ 32` 的场景**哈希不变**；
+   * 只有 `>32` 目标的场景才会变，而那类资产本机不存在。
+4. **若不做收窄**：32→64 会换掉所有带 morph 场景的哈希 → 必须按 §9 R-3 单独提交、重冻、归档写「哈希变更口径」。
+5. **反向自检**：一条测试把 `size_of::<MorphInstance>()` 与槽容量写成**字面量**；容量变了它先红，避免「换了哈希却没人知道」。
+
+---
+
+### 15.9 本节明确不做
+
+1. 不做「每实例变体 × morph」的 UI / 脚本入口（C-9 只做场景层防回归）。
+2. 不为 GIF 判据引入软渲染替代 GPU（与真机不同源，只会造出新的假绿通道）。
+3. 不用真实资产触发「形变表满」（7000+ 形状造不出来），只用参数化入口。
+4. 不把 `morph_anims` 并进 `animations`：两者语义、混合规则、事件轨道都不同，合并会重演 G-09。
+5. 不把 `MAX_MORPH_TARGETS` 与 `MORPH_SLOT_CAPACITY` 解耦（现在两者相等，`shader.wgsl` 与 `types.rs` 都依赖这一等式；解耦是另一次结构改造）。
+
+---
+
+### 15.10 实施记录：B1 / B2（2026-12-23 落地）
+
+**已落地，两批各自一次提交**（合入前 `cargo xtask verify` 通过；判据全部在 core / runtime 层，不需要 GPU、不需要官方资产）。
+
+| 批 | 改动面（实测行数，2026-12-23） | 判据（测试名） |
+|---|---|---|
+| **B1** | `scene/anim_play.rs`（新，283 行）/ `scene/anim.rs` 725 / `anim.rs` 681 / `asset_scene_morph.rs` 140 / `api/anim_morph.rs` 337 / `cmd_spec/anim.rs` +2 条 / `capabilities.json`（`commands` 443 → 445、`script_only` 351 → 353、`rpc` 92 不变） | `asset_scene_morph_tests::{weights_only_asset_exposes_switchable_clips, stop_anim_freezes_morph_weights, empty_name_never_resolves_to_morph, register_keeps_one_instance_with_all_clips}` |
+| **B2** | `morph_anim.rs` 262（`MorphSample` + `sample_nodes_into`）/ `asset_mesh_nodes.rs`（`record_instances`）/ `asset_scene.rs` 810 / `scene/anim.rs` 写回段 | `morph_writeback::{air_channel_writes_through_mesh_branch, node_channel_takes_precedence_over_mesh_branch, all_instances_of_one_node_are_written}`、`asset_scene_morph_tests::{every_instanced_node_is_driven, node_writeback_is_bit_identical_to_mesh_mapping}`、`morph_alloc::steady_state_writeback_never_allocates`、`scene::anim::morph_writeback_scale_tests::writeback_cost_is_linear_in_writes_not_in_morphs` |
+
+**与本节设计的偏差（3 条，都是「少存一份真源 / 少顶一次行数门禁」）**
+
+1. `MorphAnimInstance` **没有**新增 `clip_name: String`：片段名就是 `clip.name`（另存一份必然漂移），读侧统一走 `MorphAnimInstance::clip_name()`。
+2. 六个控制入口没有就地改在 `scene/anim.rs`（改前 692 行，离 800 只差 108；再叠 B2 的写回会顶线），整体搬到新文件 `scene/anim_play.rs`；`anim.rs` 反而降到 725 行。
+3. 索引比设计多一份：除 `node_instances`（资产节点 → 场景节点）外另建 `mesh_instances`（mesh → 场景节点）。原因：AIR 的 `NO_NODE` 兜底需要一份**正确**的 mesh 映射，而原来的 `mesh_nodes.get(i)`（拍平序当下标）本身是错的 —— 实例化资产从第 2 个实例起全错位。`mesh_nodes` 的拍平序语义原样保留，4 个既有消费者（行为图 / pointer 动画 / 蒙皮 / morph 兜底）零改动。
+
+**验收口径的两处修正**
+
+* **B1 不用 `distinct_frames ≥ 8`**：P0 的逐片段 GIF 现在就是绿的，它对 B1 零判别力；B1 的判据全部落在行为层（上表：切片段后 `morph_weight` 按片段变化、`stop_anim` 后冻结、`set_morph_clip` 返回 true）。`MorphStressTest` 的三份 GIF 仍属「本作业不覆盖」（§15.6 注），不默认通过。
+* **B2 的「写回比较次数下降」不新增统计字段**：改由两条结构量钉住 —— 反查表每帧只重建 `morphs.len()` 项、写回条数 = 采样条数（与 morph 数无关）。144 mesh 压力口径（§7.2 的 `vertexcolor_-_morphing_floor.glb`，本机未入库）实测量化为 `288 写回 × 144 morph = 41,472` 次比较/帧 → `288` 次查表/帧 + `144` 项建表；配套 60 帧 `to_bits` 逐位等价与稳态 0 分配（判定同一条写回路径）。不数 HashMap 内部探测次数：那是实现细节，换哈希器就变。
+
+**未做（按 §15.5 顺序留给后续）**：B3-1 / B3-2 / B4 / B5。根 `README.md` 的脚本命令表与 `docs/ASSETS.md` 的命令表按 §15.2 的口径留到 P5 统一登记 —— `morph_clips` / `set_morph_clip` 目前只在 `cmd_spec/anim.rs` 与 `docs/capabilities.json` 里有登记。
+
 
 
 

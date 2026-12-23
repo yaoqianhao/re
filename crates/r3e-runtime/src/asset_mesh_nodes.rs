@@ -88,3 +88,37 @@ pub(crate) fn unique_name(scene: &Scene, base: &str) -> String {
     }
     name
 }
+
+/// 把「本次 mesh spawn 出来的节点」同时记进两份索引（方案 §15.2 P3-3，B2 的前提）。
+///
+/// * `mesh_instances[mesh]` —— mesh 下标 → 场景节点。**只给 AIR 兜底用**：AIR 的权重
+///   通道没有节点下标（`NO_NODE`），只能退回网格口径。
+/// * `node_instances[asset_node]` —— 资产节点下标 → 场景节点。glTF 的
+///   `channel.target.node` 直连这一份，实例化资产因此**每个实例都被驱动**。
+///
+/// 为什么不复用拍平的 `mesh_nodes`：它是「spawn 序」的列表，实例化资产的第 2、3 个
+/// 实例会把后面的网格整体挤后一位，`mesh_nodes[i]` 拿到的根本不是第 i 个网格。
+/// 那份列表另有 4 个消费者（行为图 / pointer 动画 / 蒙皮 / morph 兜底），语义不能动，
+/// 所以这里**只新增**索引。
+///
+/// 多个资产节点引用同一份 mesh 时都会指向同一批场景节点：权重通道挂在节点上，
+/// 两个节点共享一份形状时本来就该一起驱动。
+pub(crate) fn record_instances(
+    entry: &r3e_asset::AssetEntry,
+    mesh_index: usize,
+    spawned: &[r3e_core::NodeId],
+    mesh_instances: &mut Vec<Vec<r3e_core::NodeId>>,
+    node_instances: &mut [Vec<r3e_core::NodeId>],
+) {
+    debug_assert_eq!(
+        mesh_instances.len(),
+        mesh_index,
+        "mesh 按下标顺序 spawn，索引必须同步追加"
+    );
+    mesh_instances.push(spawned.to_vec());
+    for (index, node) in entry.nodes.iter().enumerate() {
+        if node.mesh == Some(mesh_index as u32) {
+            node_instances[index].extend_from_slice(spawned);
+        }
+    }
+}

@@ -21,7 +21,8 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
 
     let c = ctx.clone();
     engine.register_fn("anim_count", move || -> i64 {
-        c.doc.borrow().animations.len() as i64
+        // 节点动画 + morph 权重实例：weights-only 资产只有后者，只数前者会报 0。
+        c.doc.borrow().anim_count() as i64
     });
 
     let c = ctx.clone();
@@ -70,24 +71,12 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     let c = ctx.clone();
     engine.register_fn(
         "set_anim_looping",
-        move |name: &str, looping: bool| -> bool {
-            c.write(|s| match s.anim_instance_mut(name) {
-                Some(inst) => {
-                    inst.looping = looping;
-                    true
-                }
-                None => false,
-            })
-        },
+        move |name: &str, looping: bool| -> bool { c.write(|s| s.set_anim_looping(name, looping)) },
     );
 
     let c = ctx.clone();
     engine.register_fn("anim_playing", move |name: &str| -> bool {
-        c.doc
-            .borrow()
-            .anim_instance(name)
-            .map(|a| a.playing)
-            .unwrap_or(false)
+        c.doc.borrow().anim_playing(name)
     });
 
     // ---------------- 顶点形变（扩展三十六） ----------------
@@ -249,8 +238,8 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     let c = ctx.clone();
     engine.register_fn("anim_info", move |name: &str| -> String {
         let s = c.doc.borrow();
-        match s.anim_instance(name) {
-            Some(a) => format!(
+        if let Some(a) = s.anim_instance(name) {
+            return format!(
                 "{} / 片段 {} / {} 轨道 / 时长 {:.2}s / 当前 {:.2}s / 速度 {} / {} / {}",
                 a.name,
                 a.clip.name,
@@ -260,18 +249,28 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
                 a.speed,
                 if a.looping { "循环" } else { "单次" },
                 if a.playing { "播放中" } else { "已暂停" }
-            ),
-            None => format!("没有名为 `{name}` 的动画实例"),
+            );
         }
+        // morph 权重实例：没有绑定/轨道混合，读数只有「几目标 / 时长 / 当前时间」。
+        if let Some(m) = s.morph_anim(name) {
+            return format!(
+                "{} / 权重片段 {} / {} 轨 / 时长 {:.2}s / 当前 {:.2}s / 速度 {} / {} / {}",
+                m.name,
+                m.clip.name,
+                m.clip.track_count(),
+                m.clip.duration,
+                m.time,
+                m.speed,
+                if m.looping { "循环" } else { "单次" },
+                if m.playing { "播放中" } else { "已暂停" }
+            );
+        }
+        format!("没有名为 `{name}` 的动画实例")
     });
 
     let c = ctx.clone();
     engine.register_fn("anim_clip", move |name: &str| -> String {
-        c.doc
-            .borrow()
-            .anim_instance(name)
-            .map(|a| a.clip.name.clone())
-            .unwrap_or_default()
+        c.doc.borrow().anim_clip_name(name)
     });
 
     // 切片段：同一骨架的不同动作共用一个实例，避免重复 spawn 节点树。
@@ -313,5 +312,26 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
             .into_iter()
             .map(Into::into)
             .collect()
+    });
+
+    // ---------------- morph 权重片段（B1，方案 §15.2 P3-1） ----------------
+    //
+    // weights-only 资产（`MorphStressTest` 一类的 `weights` 通道）的 `animations` 是空的，
+    // `set_anim_clip` 经 `anim_instance` 解析永远返回 false。片段表挂在 morph 实例自己
+    // 身上，所以切换要走这两条：`morph_clips(prefix)` 看有哪些、`set_morph_clip` 换。
+    let c = ctx.clone();
+    engine.register_fn("morph_clips", move |prefix: &str| -> Array {
+        c.doc
+            .borrow()
+            .morph_clip_names(prefix)
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    });
+
+    // 切到同一资产的另一条权重片段：时间归零并恢复播放（与节点动画换片段同口径）。
+    let c = ctx.clone();
+    engine.register_fn("set_morph_clip", move |inst: &str, clip: &str| -> bool {
+        c.write(|s| s.set_morph_clip(inst, clip))
     });
 }

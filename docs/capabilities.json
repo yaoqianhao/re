@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 443,
+    "commands": 445,
     "rpc": 92,
-    "script_only": 351,
+    "script_only": 353,
     "domains": 18,
     "invariants": 48
   },
@@ -2215,6 +2215,18 @@
       "since": "M0-backfill"
     },
     {
+      "name": "morph_clips",
+      "domain": "anim",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "Array",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "Morph-B1"
+    },
+    {
       "name": "morph_count",
       "domain": "anim",
       "rpc": null,
@@ -4149,6 +4161,19 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "set_morph_clip",
+      "domain": "anim",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Morph-B1"
     },
     {
       "name": "set_occlusion_bias",

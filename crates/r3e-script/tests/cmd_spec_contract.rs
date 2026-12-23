@@ -109,22 +109,24 @@ fn 统计与测绘口径一致() {
     // `anim_ik_sole` 并入 `anim` 域（+1 唯一名 / +1 次注册）。B8-D3 起 `pick_hover_at` /
     // `pick_select_at` 两条并入 `pick` 域（+2 唯一名 / +2 次注册）。B8-D2 起 `graph_select` /
     // `graph_hover` 两条自成 `graph` 域文件（+2 唯一名 / +2 次注册，域挂 `Domain::Scene`）。
+    // Morph-B1 起 `morph_clips` / `set_morph_clip` 两条并入 `anim` 域（+2 唯一名 /
+    // +2 次注册，均为纯脚本无 rpc）。
     // 数字变了说明有人加了命令却没更新
     // `docs/已完成/M0S2_API_SPLIT.md` 的口径表。
     assert_eq!(
         counts.len(),
-        394,
-        "唯一命令数应为 394（…此前累计 391 + D-1b 物理关节脚本三条 \
-         create_joint / destroy_joint / joint_count）"
+        396,
+        "唯一命令数应为 396（…此前累计 394 + Morph-B1 的 morph_clips / set_morph_clip）"
     );
     assert_eq!(
-        total, 407,
-        "注册次数应为 407（含 12 处重载 + PBR-G6 五条 + B8-D3 两条 + B8-D2 两条 \
-         + D-1b 物理关节脚本四条注册：create_joint 两条重载 / destroy_joint / joint_count）"
+        total, 409,
+        "注册次数应为 409（含 12 处重载 + PBR-G6 五条 + B8-D3 两条 + B8-D2 两条 \
+         + D-1b 物理关节脚本四条注册：create_joint 两条重载 / destroy_joint / joint_count \
+         + Morph-B1 两条：morph_clips / set_morph_clip）"
     );
     assert_eq!(
         cmd_spec::script_names().count(),
-        394,
+        396,
         "命令表脚本条目数应与注册唯一名一致"
     );
 }

@@ -370,6 +370,17 @@ pub struct Scene {
     pub morphs: Vec<MorphInstance>,
     /// morph 权重动画实例（glTF path="weights"）。运行期播放状态，不进场景文件 / state_hash。
     pub morph_anims: Vec<crate::anim::MorphAnimInstance>,
+    /// 形变写回的采样缓冲（B2）：逐帧清空复用，稳态不分配。
+    /// 运行期字段，不进场景文件 / state_hash（`Scene::clone` 会把它一起克隆，
+    /// 事务影子快照多一份容量而已，没有语义）。
+    pub(crate) morph_write_scratch: Vec<crate::MorphSample>,
+    /// 形变采样时「一条通道的逐目标权重」缓冲，同上。
+    pub(crate) morph_weight_scratch: Vec<f32>,
+    /// `NodeId → morphs 下标` 反查表（B2）：每帧重建，只做查表。
+    ///
+    /// 写回顺序由 `morph_write_scratch` 的采样序决定，**与这张表的迭代顺序无关**；
+    /// 同一节点重复绑定时保留第一条（与旧的线性扫描 `break` 同口径）。
+    pub(crate) morph_index: HashMap<NodeId, usize>,
     /// 材质颜色动画实例（KHR_animation_pointer）。逐帧采样写回 node.color。
     pub color_anims: Vec<crate::anim::ColorAnimInstance>,
     /// 逐贴图 UV 动画实例（KHR_animation_pointer → KHR_texture_transform）。
@@ -749,6 +760,7 @@ mod anim;
 mod anim_blendspace;
 mod anim_ik;
 mod anim_layer;
+mod anim_play;
 mod camera_assets;
 mod graph;
 mod material_variants;

@@ -65,7 +65,10 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// D-1b：440 → 443（`create_joint`（两个重载合并一条）/ `destroy_joint` /
 /// `joint_count` 三条**全归 `Domain::Physics`**，纯脚本无 RPC，
 /// `script_only` 348 → 351，域数不变）。
-const EXPECTED_COMMANDS: usize = 443;
+/// Morph-B1：443 → 445（`morph_clips` / `set_morph_clip` 两条**全归 `Domain::Anim`**，
+/// 纯脚本无 RPC：morph 片段选择只走脚本，不进编辑器面板；`script_only` 351 → 353，
+/// 域数不变。理由见 `cmd_spec/anim.rs` 的注释与方案 §15.2 P3-1）。
+const EXPECTED_COMMANDS: usize = 445;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[

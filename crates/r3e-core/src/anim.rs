@@ -443,12 +443,27 @@ pub fn clip_duration(tracks: &[AnimTrack]) -> f32 {
 ///
 /// 与 `AnimInstance`（节点 TRS）分开：morph 写回的是 `Scene::morphs` 的权重，
 /// 不参与骨架姿态混合，也不需要根平移治理。运行期产物，**不进序列化 / state_hash**。
+///
+/// 一个资产前缀**只有一条**实例（方案 §15.2 P3-1）：该资产的全部权重片段装在
+/// [`Self::clips`] 里当可切换表，[`Self::clip`] 是当前播放的那一条。这样
+/// `play_anim` / `stop_anim` / `set_anim_speed` 一类控制只作用一次，不会「多条片段
+/// 同时写同一组权重、后写者胜」。
 #[derive(Debug, Clone)]
 pub struct MorphAnimInstance {
     pub name: String,
+    /// 当前播放的权重片段（必定也是 [`Self::clips`] 中的一条）。
     pub clip: std::sync::Arc<MorphClip>,
-    /// mesh 下标 → 场景节点（与 `Scene::morphs` 的 mesh_node 对齐）。
-    pub mesh_nodes: Vec<Option<crate::NodeId>>,
+    /// 该资产的全部可切换权重片段（含 [`Self::clip`]），顺序即资产内声明顺序。
+    pub clips: Vec<std::sync::Arc<MorphClip>>,
+    /// 资产节点下标 → 场景节点。glTF `channel.target.node` 直连这一份（B2）。
+    ///
+    /// 实例化资产（`EXT_mesh_gpu_instancing`）在这里是「一个节点 → 多个场景节点」，
+    /// 权重必须同时写到每一个实例上；早期的「按 mesh 下标取第 N 个场景节点」会把
+    /// 第 2、3 个实例漏掉。
+    pub node_instances: Vec<Vec<crate::NodeId>>,
+    /// mesh 下标 → 场景节点，**只给 AIR 兜底用**（AIR 通道的 `node` 是
+    /// [`crate::NO_NODE`]，没有节点下标可查）。
+    pub mesh_instances: Vec<Vec<crate::NodeId>>,
     pub time: f32,
     pub speed: f32,
     pub looping: bool,
@@ -468,6 +483,30 @@ impl MorphAnimInstance {
             self.time = duration;
             self.playing = false;
         }
+    }
+
+    /// 当前片段名（脚本 `anim_clip` 的 morph 分支）。
+    pub fn clip_name(&self) -> &str {
+        &self.clip.name
+    }
+
+    /// 按名字（大小写不敏感）在可切换表里找片段。
+    pub fn find_clip(&self, name: &str) -> Option<std::sync::Arc<MorphClip>> {
+        self.clips
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(name))
+            .cloned()
+    }
+
+    /// 换片段：**时间归零并恢复播放**（与 [`AnimInstance::set_clip`] 同口径）。
+    ///
+    /// 归零是刻意的：同一时刻的旧片段相位与新片段相位没有可比性，硬接着播会让
+    /// 「切到 Pulse 的第一帧」落在中段，看起来像跳变。要保相位请显式
+    /// `set_anim_time` 之后再用。
+    pub fn set_clip(&mut self, clip: std::sync::Arc<MorphClip>) {
+        self.clip = clip;
+        self.time = 0.0;
+        self.playing = true;
     }
 }
 

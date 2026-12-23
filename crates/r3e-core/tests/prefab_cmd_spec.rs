@@ -41,13 +41,13 @@ fn prefab_specs() -> Vec<&'static CommandSpec> {
 
 /// 判据 ①：总量配平 + 六条齐全 + 归属里程碑正确。
 #[test]
-fn commands_are_443_and_prefab_has_six_entries() {
+fn commands_are_445_and_prefab_has_six_entries() {
     assert_eq!(
         cmd_spec::all().count(),
-        443,
-        "commands 应为 443（…此前累计 440 + D-1b 物理关节脚本三条 \
-         create_joint / destroy_joint / joint_count）；改本数等于 \
-         改门禁口径，须同步 M2_E_PLAN §11.2 / M2_F_PLAN 与 xtask 的 EXPECTED_COMMANDS"
+        445,
+        "commands 应为 445（…此前累计 443 + Morph-B1 的 morph_clips / set_morph_clip）；\
+         改本数等于改门禁口径，须同步 xtask 的 EXPECTED_COMMANDS 与 \
+         docs/未完成/morph能力完整化方案.md §15.10"
     );
 
     let specs = prefab_specs();

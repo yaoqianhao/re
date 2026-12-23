@@ -82,6 +82,10 @@ pub(crate) fn spawn_asset_nodes(
         };
         // 网格节点按资产内 mesh 下标对齐（P4 蒙皮要拿它当被驱动对象）
         let mut mesh_nodes: Vec<NodeId> = Vec::new();
+        // B2：两份额外索引（`mesh_nodes` 的 4 个既有消费者口径不变，这里只新增）。
+        // `mesh_instances` 给 AIR 兜底、`node_instances` 给 glTF `channel.node` 直连。
+        let mut mesh_instances: Vec<Vec<NodeId>> = Vec::with_capacity(entry.meshes.len());
+        let mut node_instances: Vec<Vec<NodeId>> = vec![Vec::new(); entry.nodes.len()];
         // `KHR_node_hoverability` / `KHR_node_selectability`：每个网格的有效标志算一次，
         // 多个实例共用（同一声明不该随实例数重复解析父链）。
         let interaction = crate::asset_interaction::InteractionLookup::new(entry);
@@ -105,6 +109,7 @@ pub(crate) fn spawn_asset_nodes(
             // 阶段 C3：EXT_mesh_gpu_instancing —— 每个实例 TRS 生成一个节点。
             // 实例与资产摆放（`spec`）的复合、角度制换算的缘由见
             // `asset_mesh_nodes::instance_transforms`。
+            let mut spawned_here: Vec<NodeId> = Vec::new();
             for inst in crate::asset_mesh_nodes::instance_transforms(mesh, spec) {
                 let name = crate::asset_mesh_nodes::unique_name(scene, &base);
                 let desc = ObjectDesc {
@@ -138,11 +143,19 @@ pub(crate) fn spawn_asset_nodes(
                     Ok(node_id) => {
                         out.push(node_id);
                         mesh_nodes.push(node_id);
+                        spawned_here.push(node_id);
                         spawned += 1;
                     }
                     Err(e) => log::warn!("资产节点 `{name}` spawn 失败: {e}"),
                 }
             }
+            crate::asset_mesh_nodes::record_instances(
+                entry,
+                index,
+                &spawned_here,
+                &mut mesh_instances,
+                &mut node_instances,
+            );
         }
 
         // 物理记账只打一行：跳过与近似都要看得见，否则「资产说有碰撞体、场景里没有」
@@ -202,9 +215,19 @@ pub(crate) fn spawn_asset_nodes(
 
             // P4：骨架就位后立刻以「静止姿态」绑定蒙皮 —— 逆绑定矩阵必须取这一刻的
             // 世界矩阵，任何动画推进之后再绑都会把当前姿态误当绑定姿态。
-            if let Some(skel) = skel {
+            if let Some(skel) = &skel {
                 scene.update_world_transforms();
-                bind_asset_skins(scene, entry, &path_str, &skel, &mesh_nodes);
+                bind_asset_skins(scene, entry, &path_str, skel, &mesh_nodes);
+                // morph 权重动画：一个资产前缀登记**一条**实例，携带该资产的可切换片段表
+                // （B1）。节点下标直连由 `node_instances` 提供，AIR 兜底用 `mesh_instances`。
+                crate::asset_scene_morph::register(
+                    &mut scene.morph_anims,
+                    &skel.prefix,
+                    entry,
+                    &node_instances,
+                    &mesh_instances,
+                    spec.anim.as_ref().unwrap_or(&decl),
+                );
             }
         }
         crate::asset_material_anims::register_material_anims(
@@ -660,19 +683,6 @@ pub(crate) fn spawn_asset_anim(
     // 动画声明（起始时间/速度/循环/播放）对节点、morph、颜色三类轨道统一生效。
     // 之前只用在节点实例上，morph/color 硬编码 0.0 —— 跳相位时会与节点动画错位。
     let decl = spec.anim.clone().unwrap_or_default();
-
-    // glTF morph 权重动画：按声明的 `clip` 选片段后登记运行期实例
-    // （选择口径与逐帧写回见 `asset_scene_morph::register`）。
-    let mesh_nodes_by_index: Vec<Option<r3e_core::NodeId>> = (0..entry.meshes.len())
-        .map(|i| mesh_nodes.get(i).copied())
-        .collect();
-    crate::asset_scene_morph::register(
-        &mut scene.morph_anims,
-        &prefix,
-        entry,
-        &mesh_nodes_by_index,
-        &decl,
-    );
 
     // 把该资产的全部片段登记到场景，供脚本 `set_anim_clip` 切换（idle → run → atk）
     for anim in &entry.animations {

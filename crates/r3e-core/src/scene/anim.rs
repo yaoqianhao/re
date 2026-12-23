@@ -195,23 +195,49 @@ impl Scene {
             }
         }
 
-        // glTF morph 权重动画：每个实例推进时间后采样，写回对应节点的 MorphInstance。
+        // glTF morph 权重动画：每个实例推进时间后采样，按 `channel.node` 直连写回。
         // 与节点 TRS 通道并行、互不干扰；无 morph 实例时零开销。
+        //
+        // B2 的三处口径（方案 §15.2 P3-2）：
+        // * 采样只产出 `(node, mesh, target, weight)`，写回靠 `node_instances[node]`
+        //   直连，不再经「mesh 下标 → 拍平序第 N 个节点」的二手映射（实例化资产会漏写）；
+        // * AIR 通道的 `node` 是 `NO_NODE`，仍走 `mesh_instances[mesh]` 兜底；
+        // * 两块缓冲与反查表都是 `Scene` 的运行期字段，逐帧清空复用，稳态零分配。
         if !self.morph_anims.is_empty() {
-            let mut writes: Vec<(crate::NodeId, usize, f32)> = Vec::new();
-            for inst in &mut self.morph_anims {
-                inst.advance(dt);
-                for (mesh, target, weight) in inst.clip.sample_all(inst.time) {
-                    if let Some(Some(node)) = inst.mesh_nodes.get(mesh as usize) {
-                        writes.push((*node, target as usize, weight));
-                    }
-                }
+            let Scene {
+                morph_anims,
+                morphs,
+                morph_index,
+                morph_write_scratch,
+                morph_weight_scratch,
+                ..
+            } = self;
+            // 反查表**每帧重建**（绑定数通常 ≪ 100）：不做增量失效，少一类 bug 面。
+            // `clear` 保留容量，稳态不分配。
+            morph_index.clear();
+            for (i, morph) in morphs.iter().enumerate() {
+                morph_index.entry(morph.mesh_node).or_insert(i);
             }
-            for (node, target, weight) in writes {
-                for morph in &mut self.morphs {
-                    if morph.mesh_node == node {
-                        let _ = morph.set_weight(target, weight);
-                        break;
+            for inst in morph_anims.iter_mut() {
+                inst.advance(dt);
+                inst.clip
+                    .sample_nodes_into(inst.time, morph_weight_scratch, morph_write_scratch);
+                for sample in morph_write_scratch.iter() {
+                    let targets: &[crate::NodeId] = if sample.node == crate::NO_NODE {
+                        inst.mesh_instances
+                            .get(sample.mesh as usize)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[])
+                    } else {
+                        inst.node_instances
+                            .get(sample.node as usize)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[])
+                    };
+                    for node in targets {
+                        if let Some(&index) = morph_index.get(node) {
+                            let _ = morphs[index].set_weight(sample.target as usize, sample.weight);
+                        }
                     }
                 }
             }
@@ -463,8 +489,21 @@ impl Scene {
         self.animations.len() - 1
     }
 
+    /// 全部动画实例名：先节点动画实例，再 morph 权重实例。
+    ///
+    /// weights-only 资产（`MorphStressTest` 一类）的节点动画是空的，只列 `animations`
+    /// 会让脚本看到「一个实例都没有」，而它明明在播权重动画（方案 §15.1-3）。
     pub fn anim_names(&self) -> Vec<String> {
-        self.animations.iter().map(|a| a.name.clone()).collect()
+        self.animations
+            .iter()
+            .map(|a| a.name.clone())
+            .chain(self.morph_anims.iter().map(|m| m.name.clone()))
+            .collect()
+    }
+
+    /// 实例总数（节点动画 + morph 权重），与 [`Self::anim_names`] 等长。
+    pub fn anim_count(&self) -> usize {
+        self.animations.len() + self.morph_anims.len()
     }
 
     /// 按名字找实例；`name` 为空时取第一个（脚本里 `play_anim()` 的默认行为）。
@@ -486,71 +525,9 @@ impl Scene {
             .find(|a| a.name == name || a.clip.name.eq_ignore_ascii_case(name))
     }
 
-    /// 播放（从当前时间继续）。返回是否命中实例。
-    pub fn play_anim(&mut self, name: &str) -> bool {
-        match self.anim_instance_mut(name) {
-            Some(inst) => {
-                inst.playing = true;
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// 暂停并保留当前时间。
-    pub fn stop_anim(&mut self, name: &str) -> bool {
-        match self.anim_instance_mut(name) {
-            Some(inst) => {
-                inst.playing = false;
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// 设置播放速度（负值为倒放）。
-    pub fn set_anim_speed(&mut self, name: &str, speed: f32) -> bool {
-        match self.anim_instance_mut(name) {
-            Some(inst) => {
-                inst.speed = speed;
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// 跳转到指定时间（秒）。超出片段范围时按循环/钳制规则处理。
-    ///
-    /// 同时同步同资产（同前缀）的 morph / 颜色轨道实例——三类轨道在
-    /// `asset_scene` 里共用 `AnimDecl`，跳相位必须一起跳，否则颜色与姿态错位。
-    pub fn set_anim_time(&mut self, name: &str, time: f32) -> bool {
-        let prefix = {
-            let Some(inst) = self.anim_instance(name) else {
-                return false;
-            };
-            inst.name.rsplit_once('/').map(|(p, _)| p.to_string())
-        };
-        if let Some(inst) = self.anim_instance_mut(name) {
-            inst.time = time;
-        }
-        let Some(prefix) = prefix else { return true };
-        for inst in &mut self.morph_anims {
-            if inst.name.starts_with(&format!("{prefix}/")) {
-                inst.time = time;
-            }
-        }
-        for inst in &mut self.color_anims {
-            if inst.name.starts_with(&format!("{prefix}/")) {
-                inst.time = time;
-            }
-        }
-        true
-    }
-
-    /// 查询播放时间（秒），未命中返回 `None`。
-    pub fn anim_time(&self, name: &str) -> Option<f32> {
-        self.anim_instance(name).map(|a| a.sample_time())
-    }
+    // 播放控制（`play_anim` / `stop_anim` / `set_anim_speed` / `set_anim_looping` /
+    // `set_anim_time` / `set_anim_clip` / `set_anim_clip_fade`）在 `scene/anim_play.rs`：
+    // 它们都要同时作用于同前缀的 morph 实例，拆出去与权重写回分开读。
 
     /// 登记一份可切换的片段，键为 `"<资产名>/<片段名>"`。
     pub fn register_anim_clip(&mut self, key: impl Into<String>, clip: std::sync::Arc<AnimClip>) {
@@ -567,37 +544,6 @@ impl Scene {
             .collect();
         out.sort();
         out
-    }
-
-    /// 把实例切换到同一资产的另一个片段（如 idle → run → atk）。
-    ///
-    /// 实例名形如 `<资产名>/<片段名>`，片段名从该资产已登记的片段里按名字（大小写不敏感）查找，
-    /// 因此脚本可以写 `set_anim_clip("tirger/idle_loop", "run_loop")`。
-    pub fn set_anim_clip(&mut self, instance: &str, clip_name: &str) -> bool {
-        let Some(clip) = self.find_anim_clip(instance, clip_name) else {
-            return false;
-        };
-        match self.anim_instance_mut(instance) {
-            Some(inst) => {
-                inst.set_clip(clip);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// 带交叉淡入地切换片段，`duration` 为过渡秒数（`<= 0` 等价 [`Self::set_anim_clip`]）。
-    pub fn set_anim_clip_fade(&mut self, instance: &str, clip_name: &str, duration: f32) -> bool {
-        let Some(clip) = self.find_anim_clip(instance, clip_name) else {
-            return false;
-        };
-        match self.anim_instance_mut(instance) {
-            Some(inst) => {
-                inst.cross_fade(clip, duration);
-                true
-            }
-            None => false,
-        }
     }
 
     /// 交叉淡入剩余进度：新片段当前权重（`1.0` 表示没有过渡正在进行）。
@@ -661,7 +607,9 @@ mod anim_seek_tests {
         scene.morph_anims.push(crate::anim::MorphAnimInstance {
             name: "Hero/Walk".into(),
             clip: std::sync::Arc::new(MorphClip::default()),
-            mesh_nodes: vec![Some(1)],
+            clips: Vec::new(),
+            node_instances: Vec::new(),
+            mesh_instances: vec![vec![1]],
             time: 0.0,
             speed: 1.0,
             looping: true,
@@ -688,5 +636,90 @@ mod anim_seek_tests {
         assert_eq!(scene.anim_instance("Hero/Walk").unwrap().time, 1.25);
         assert_eq!(scene.morph_anims[0].time, 1.25);
         assert_eq!(scene.color_anims[0].time, 1.25);
+    }
+}
+
+#[cfg(test)]
+mod morph_writeback_scale_tests {
+    use super::*;
+    use crate::anim::MorphAnimInstance;
+    use crate::{MorphChannel, MorphClip, MorphInstance, MorphInterp};
+
+    /// 144 mesh 压力口径：写回**不再线性扫 `morphs`**。
+    ///
+    /// 旧算法对每条写回都线性扫全表（`morph.mesh_node == node` 直到命中），每帧比较
+    /// 次数 `= 写回条数 × morphs.len()`。本机那个 144 mesh × 2 目标的压力资产
+    /// （`assets/vertexcolor_-_morphing_floor.glb`，§7.2 登记、未入库）就是这个形状：
+    /// `288 × 144 = 41,472` 次比较 / 帧。
+    ///
+    /// 新算法把「节点 → `morphs` 下标」做成反查表：每帧只重建 144 项，写回是 288 次
+    /// `get`。判据因此写成两条**结构量**：表长等于 morph 数、写回条数等于采样条数 ——
+    /// 那个「乘 `morphs.len()`」的因子消失了。（不去数 HashMap 内部探测次数：那是实现
+    /// 细节，换哈希器就变；要钉的是「每帧与 morph 数相乘」这一项。）
+    #[test]
+    fn writeback_cost_is_linear_in_writes_not_in_morphs() {
+        const MESHES: u32 = 144;
+        const TARGETS: u32 = 2;
+        let mut scene = Scene::new();
+        let mut nodes = Vec::new();
+        for i in 0..MESHES {
+            let id = scene
+                .spawn(ObjectDesc {
+                    name: format!("floor{i}"),
+                    ..Default::default()
+                })
+                .expect("spawn 应成功");
+            scene.add_morph(MorphInstance::new(id, TARGETS as usize));
+            nodes.push(id);
+        }
+        let channels: Vec<MorphChannel> = (0..MESHES)
+            .map(|i| MorphChannel {
+                node: i,
+                mesh: i,
+                times: vec![0.0, 1.0],
+                values: vec![vec![0.0, 1.0], vec![1.0, 0.0]],
+                in_tangents: Vec::new(),
+                out_tangents: Vec::new(),
+                interp: MorphInterp::Linear,
+            })
+            .collect();
+        let clip = std::sync::Arc::new(MorphClip {
+            name: "Floor".to_string(),
+            duration: 1.0,
+            channels,
+        });
+        scene.morph_anims.push(MorphAnimInstance {
+            name: "floor/Floor".to_string(),
+            clip: clip.clone(),
+            clips: vec![clip],
+            node_instances: nodes.iter().map(|id| vec![*id]).collect(),
+            mesh_instances: nodes.iter().map(|id| vec![*id]).collect(),
+            time: 0.0,
+            speed: 1.0,
+            looping: true,
+            playing: true,
+        });
+
+        scene.update_animations(0.5);
+        let writes = scene.morph_write_scratch.len();
+        assert_eq!(writes as u32, MESHES * TARGETS, "写回条数 = 采样条数");
+        assert_eq!(
+            scene.morph_index.len() as u32,
+            MESHES,
+            "反查表每帧只重建 morph 数那么多项"
+        );
+        let old_cost = writes * scene.morphs.len();
+        assert_eq!(old_cost, 41_472, "旧的线性扫描口径（§7.2 的资产形状）");
+        assert!(
+            writes < old_cost,
+            "新口径 {writes} 次查表必须严格小于旧口径 {old_cost} 次比较"
+        );
+        // 顺带确认真的写到了每个节点（不是「跳过全部采样」的假绿）。
+        for id in &nodes {
+            assert!(
+                (scene.morph_of(*id).unwrap().weight_of(0).unwrap() - 0.5).abs() < 1e-6,
+                "每个 mesh 的 target0 都应被写 0.5"
+            );
+        }
     }
 }

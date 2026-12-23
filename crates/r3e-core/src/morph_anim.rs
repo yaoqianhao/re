@@ -208,19 +208,55 @@ impl MorphClip {
 
     /// 采样整段：返回 `(mesh, target, weight)`。
     ///
-    /// 薄包装（方案 §4.1「兼容面」）：运行期 `scene/anim.rs` 的写回按 `mesh → 节点`
-    /// 映射，P3 改成按 `channel.node` 直连时再换。形状不自洽的通道整条跳过。
+    /// 兼容面（方案 §4.1）：运行期写回已改按 [`MorphSample::node`] 直连，这里只剩
+    /// 测试与 `--dump` 一类离线调用。形状不自洽的通道整条跳过。
     pub fn sample_all(&self, time: f32) -> Vec<(u32, u32, f32)> {
+        let mut weights = Vec::new();
         let mut out = Vec::with_capacity(self.track_count());
-        let mut scratch = Vec::new();
+        self.sample_nodes_into(time, &mut weights, &mut out);
+        out.into_iter()
+            .map(|s| (s.mesh, s.target, s.weight))
+            .collect()
+    }
+
+    /// 采样整段并写入 `out`（两块缓冲都先清空、**复用**）。
+    ///
+    /// 与 [`Self::sample_all`] 的差别就是「不分配」：`weights` 装一条通道的逐目标
+    /// 权重、`out` 装全部待写回项，都由调用方（`Scene`）持有并逐帧清空复用。
+    ///
+    /// `node` 是 glTF 的权威口径（`channel.target.node`）；AIR 侧没有节点下标，
+    /// 通道里是 [`NO_NODE`]，调用方按 `mesh` 走兜底分支。
+    pub fn sample_nodes_into(&self, time: f32, weights: &mut Vec<f32>, out: &mut Vec<MorphSample>) {
+        out.clear();
         for channel in &self.channels {
-            if !channel.sample_into(time, &mut scratch) {
+            if !channel.sample_into(time, weights) {
                 continue;
             }
-            for (t, weight) in scratch.iter().enumerate() {
-                out.push((channel.mesh, t as u32, *weight));
+            for (target, weight) in weights.iter().enumerate() {
+                out.push(MorphSample {
+                    node: channel.node,
+                    mesh: channel.mesh,
+                    target: target as u32,
+                    weight: *weight,
+                });
             }
         }
-        out
     }
+}
+
+/// 一条待写回的形变采样：`(node, mesh, target, weight)`。
+///
+/// 为什么把 `mesh` 也带上：AIR 通道没有节点下标（`node == `[`NO_NODE`]），写回只能
+/// 退回「mesh → 场景节点」；glTF 通道则直接走 `node`。两种来源共用同一条采样流，
+/// 写回端只看一个分支，不需要两套 API。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MorphSample {
+    /// 资产内节点下标（glTF `channel.target.node`）；AIR 为 [`NO_NODE`]。
+    pub node: u32,
+    /// 网格下标（只用于 AIR 兜底与诊断）。
+    pub mesh: u32,
+    /// 形状下标。
+    pub target: u32,
+    /// 该形状本帧的权重。
+    pub weight: f32,
 }

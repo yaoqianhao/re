@@ -308,6 +308,27 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Cheap,
         since: SINCE_V0,
     },
+    // B1（morph 片段选择）：weights-only 资产的片段表挂在 morph 实例上，切片段另有入口。
+    CommandSpec {
+        name: "morph_clips",
+        rpc: None,
+        domain: Domain::Anim,
+        params: &["&str"],
+        returns: "Array",
+        reversible: true,
+        cost: Cost::Cheap,
+        since: "Morph-B1",
+    },
+    CommandSpec {
+        name: "set_morph_clip",
+        rpc: None,
+        domain: Domain::Anim,
+        params: &["&str", "&str"],
+        returns: "bool",
+        reversible: false,
+        cost: Cost::Cheap,
+        since: "Morph-B1",
+    },
     CommandSpec {
         name: "set_anim_layer_sync",
         rpc: None,

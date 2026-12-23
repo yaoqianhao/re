@@ -10,49 +10,55 @@ use r3e_core::{AnimDecl, MorphClip, NodeId};
 
 use r3e_asset::AssetEntry;
 
-/// 把资产的权重片段登记成运行期实例（由 `Scene::update_animations` 逐帧采样写回）。
+/// 把资产的权重片段登记成**一条**运行期实例（由 `Scene::update_animations` 逐帧采样写回）。
 ///
 /// 只收 `Vec<MorphAnimInstance>` 而不是 `&mut Scene`：登记动作只往这个列表里追加，
 /// 收窄借用面既让「这里会改场景的哪些部分」一目了然，也满足 doc-gate 规则 2
 /// （公开 API 不得泄漏可变场景借用）。
 ///
-/// 片段选择口径（方案 §4.3.1 的前半段，P0 只做「选中哪一条」）：`clip` 与某个权重
-/// 片段同名（大小写不敏感）时**只登记那一条**；没有同名片段（例如 `clip` 指的是节点
-/// 动画）时维持旧行为 —— 全部登记，多条同时写同一组权重时由写回顺序决定。
-/// R1 的逐片段 GIF 正是靠这一条选片段。
+/// 一个资产前缀只登记一条实例（方案 §15.2 P3-1）：该资产的**全部**权重片段装进
+/// 实例的 `clips` 当可切换表，[`pick`] 只决定默认播哪一条。这样
+/// `play_anim` / `stop_anim` / `set_anim_speed` 一类控制只作用于一条时间轴，
+/// 不会出现「多条片段同时写同一组权重、按书写顺序撞运气」（G-09 的残余）。
+/// 要叠加权重请直接 `morph_set`，不要指望片段叠加。
 ///
-/// `mesh_nodes_by_index` 与 `entry.meshes` 同序：`None` 表示该网格没有可写的节点，
-/// 采样时直接跳过（不是错误 —— 合并后的网格可能只挂在部分节点上）。
+/// `node_instances` 与 `entry.nodes` 同序、`mesh_instances` 与 `entry.meshes` 同序，
+/// 元素是该对象 spawn 出来的全部场景节点（实例化资产一个节点对应多个场景节点）。
 pub(crate) fn register(
     morph_anims: &mut Vec<MorphAnimInstance>,
     prefix: &str,
     entry: &AssetEntry,
-    mesh_nodes_by_index: &[Option<NodeId>],
+    node_instances: &[Vec<NodeId>],
+    mesh_instances: &[Vec<NodeId>],
     decl: &AnimDecl,
 ) {
-    if entry.morph_animations.is_empty() {
+    let clips: Vec<Arc<MorphClip>> = entry
+        .morph_animations
+        .iter()
+        .filter(|clip| !clip.is_empty())
+        .map(|clip| Arc::new(clip.clone()))
+        .collect();
+    let Some(clip) = pick(entry, decl) else {
         return;
-    }
-    for clip in pick(entry, decl) {
-        if clip.is_empty() {
-            continue;
-        }
-        let name = format!("{prefix}/{}", clip.name);
-        morph_anims.push(MorphAnimInstance {
-            name: name.clone(),
-            clip: Arc::new(clip.clone()),
-            mesh_nodes: mesh_nodes_by_index.to_vec(),
-            time: decl.time.unwrap_or(0.0),
-            speed: decl.speed.unwrap_or(1.0),
-            looping: decl.looping.unwrap_or(true),
-            playing: decl.play.unwrap_or(true),
-        });
-        log::info!(
-            "morph 动画实例 `{name}`：{} 条权重轨 / {:.2}s",
-            clip.track_count(),
-            clip.duration
-        );
-    }
+    };
+    let name = format!("{prefix}/{}", clip.name);
+    let switchable = clips.len();
+    morph_anims.push(MorphAnimInstance {
+        name: name.clone(),
+        clip: Arc::new(clip.clone()),
+        clips,
+        node_instances: node_instances.to_vec(),
+        mesh_instances: mesh_instances.to_vec(),
+        time: decl.time.unwrap_or(0.0),
+        speed: decl.speed.unwrap_or(1.0),
+        looping: decl.looping.unwrap_or(true),
+        playing: decl.play.unwrap_or(true),
+    });
+    log::info!(
+        "morph 动画实例 `{name}`：{} 条权重轨 / {:.2}s / {switchable} 个可切换片段",
+        clip.track_count(),
+        clip.duration
+    );
 }
 
 /// 该资产是否需要「骨架节点树 + 播放器」这一套（`asset_scene::spawn_asset_nodes` 的
@@ -67,33 +73,29 @@ pub(crate) fn needs_skeleton(entry: &AssetEntry) -> bool {
     !entry.animations.is_empty() || !entry.skins.is_empty() || !entry.morph_animations.is_empty()
 }
 
-/// 本次该登记哪几条片段：`clip` 命中同名片段就只留那几条，否则取**第一条**。
+/// 默认播哪一条片段：`clip` 命中同名片段（大小写不敏感）就用它，否则取**第一条**
+/// 非空片段。
 ///
 /// 「否则取第一条」与节点动画的 `default_animation()` 同口径。旧行为是「全部登记」，
 /// 但多条片段写同一组权重时只有最后一条生效 —— 那既不是「全部播放」也不是「第一条」，
 /// 而是按资产里片段的书写顺序撞运气。`MorphStressTest` 的静态图就是这么撞出来的，
 /// 选片段后才有确定画面。
-fn pick<'a>(entry: &'a AssetEntry, decl: &AnimDecl) -> Vec<&'a MorphClip> {
+fn pick<'a>(entry: &'a AssetEntry, decl: &AnimDecl) -> Option<&'a MorphClip> {
     let wanted = decl
         .clip
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    match wanted {
-        Some(w)
-            if entry
-                .morph_animations
-                .iter()
-                .any(|c| c.name.eq_ignore_ascii_case(w)) =>
-        {
-            entry
-                .morph_animations
-                .iter()
-                .filter(|c| c.name.eq_ignore_ascii_case(w))
-                .collect()
+    let mut first = None;
+    for clip in entry.morph_animations.iter().filter(|c| !c.is_empty()) {
+        if let Some(want) = wanted {
+            if clip.name.eq_ignore_ascii_case(want) {
+                return Some(clip);
+            }
         }
-        _ => entry.morph_animations.iter().take(1).collect(),
+        first.get_or_insert(clip);
     }
+    first
 }
 
 #[cfg(test)]
