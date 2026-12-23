@@ -6,20 +6,57 @@ use serde::{Deserialize, Serialize};
 
 pub const VIEW_NAMES: [&str; 5] = ["front", "iso", "top", "side", "back"];
 
+/// 单边像素上限：GPU 的 `max_texture_dimension_2d` 普遍是 16384，
+/// 这也正好容得下 8K 竖屏（4320×7680）。超出这个数没有意义——显存先炸。
+pub const MAX_PIXEL_SIDE: u32 = 16384;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum SizePreset {
     Small,
     Hd,
     FullHd,
+    Qhd,
+    Uhd4K,
+    Uhd8K,
+    /// 手机竖屏（16:9）。
+    PhonePortrait,
+    /// 手机横屏（19.5:9，现代机型的主流比例）。
+    PhoneLandscape,
+    /// 平板横屏（4:3，iPad / Surface 一类）。
+    TabletLandscape,
+    /// 平板竖屏（3:4）。
+    TabletPortrait,
     Custom,
 }
 
 impl SizePreset {
+    /// 下拉框的展示顺序：桌面从小到大 → 移动端 → 自定义。
+    pub const ALL: [SizePreset; 11] = [
+        Self::Small,
+        Self::Hd,
+        Self::FullHd,
+        Self::Qhd,
+        Self::Uhd4K,
+        Self::Uhd8K,
+        Self::PhonePortrait,
+        Self::PhoneLandscape,
+        Self::TabletLandscape,
+        Self::TabletPortrait,
+        Self::Custom,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::Small => "960x540",
-            Self::Hd => "1280x720",
-            Self::FullHd => "1920x1080",
+            Self::Small => "960x540（540p）",
+            Self::Hd => "1280x720（720p）",
+            Self::FullHd => "1920x1080（1080p）",
+            Self::Qhd => "2560x1440（1440p）",
+            Self::Uhd4K => "3840x2160（4K）",
+            Self::Uhd8K => "7680x4320（8K）",
+            Self::PhonePortrait => "手机竖屏 1080x1920",
+            Self::PhoneLandscape => "手机横屏 2340x1080",
+            Self::TabletLandscape => "平板横屏 2048x1536",
+            Self::TabletPortrait => "平板竖屏 1536x2048",
             Self::Custom => "自定义",
         }
     }
@@ -29,8 +66,20 @@ impl SizePreset {
             Self::Small => Some((960, 540)),
             Self::Hd => Some((1280, 720)),
             Self::FullHd => Some((1920, 1080)),
+            Self::Qhd => Some((2560, 1440)),
+            Self::Uhd4K => Some((3840, 2160)),
+            Self::Uhd8K => Some((7680, 4320)),
+            Self::PhonePortrait => Some((1080, 1920)),
+            Self::PhoneLandscape => Some((2340, 1080)),
+            Self::TabletLandscape => Some((2048, 1536)),
+            Self::TabletPortrait => Some((1536, 2048)),
             Self::Custom => None,
         }
+    }
+
+    /// 竖屏比例（高 > 宽）。界面据此提示「这是竖屏出图」。
+    pub fn is_portrait(self) -> bool {
+        matches!(self, Self::PhonePortrait | Self::TabletPortrait)
     }
 }
 
@@ -376,5 +425,36 @@ mod tests {
             "存档必须落在参数档目录里"
         );
         let _ = fs::remove_file(&path);
+    }
+
+    /// 预设表要能覆盖 4K / 8K 与移动端，且没有两档撞同一个分辨率。
+    #[test]
+    fn size_presets_are_unique_and_cover_4k_mobile() {
+        use std::collections::HashSet;
+        let mut seen = HashSet::new();
+        for preset in SizePreset::ALL {
+            match preset.resolution() {
+                Some((width, height)) => {
+                    assert!(
+                        seen.insert((width, height)),
+                        "{} 分辨率撞车",
+                        preset.label()
+                    );
+                    assert!(width <= MAX_PIXEL_SIDE && height <= MAX_PIXEL_SIDE);
+                    assert!(width >= 16 && height >= 16);
+                }
+                None => assert_eq!(preset, SizePreset::Custom),
+            }
+        }
+        assert_eq!(SizePreset::Uhd4K.resolution(), Some((3840, 2160)));
+        assert_eq!(SizePreset::Uhd8K.resolution(), Some((7680, 4320)));
+        // 8K 竖屏（4320×7680）也要在单边上限之内，否则自由输入够不着。
+        assert!(SizePreset::Uhd8K.resolution().unwrap().1 <= MAX_PIXEL_SIDE);
+        // 移动端：竖屏两档 + 平板横屏，比例判断与分辨率一致。
+        assert!(SizePreset::PhonePortrait.is_portrait());
+        assert!(SizePreset::TabletPortrait.is_portrait());
+        assert!(!SizePreset::PhoneLandscape.is_portrait());
+        assert!(!SizePreset::TabletLandscape.is_portrait());
+        assert!(!SizePreset::Uhd8K.is_portrait());
     }
 }

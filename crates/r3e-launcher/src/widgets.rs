@@ -64,17 +64,11 @@ pub fn show_size_controls(
     width: &mut u32,
     height: &mut u32,
 ) {
-    use crate::profile::SizePreset;
-    const SIZE_PRESETS: [SizePreset; 4] = [
-        SizePreset::Hd,
-        SizePreset::Small,
-        SizePreset::FullHd,
-        SizePreset::Custom,
-    ];
+    use crate::profile::{SizePreset, MAX_PIXEL_SIDE};
     egui::ComboBox::from_label("分辨率")
         .selected_text(preset.label())
         .show_ui(ui, |ui| {
-            for preset_option in SIZE_PRESETS {
+            for preset_option in SizePreset::ALL {
                 ui.selectable_value(preset, preset_option, preset_option.label());
             }
         });
@@ -85,19 +79,32 @@ pub fn show_size_controls(
     ui.horizontal(|ui| {
         ui.label("宽");
         if ui
-            .add(egui::DragValue::new(width).range(1..=7680))
+            .add(egui::DragValue::new(width).range(1..=MAX_PIXEL_SIDE))
             .changed()
         {
             *preset = SizePreset::Custom;
         }
         ui.label("高");
         if ui
-            .add(egui::DragValue::new(height).range(1..=4320))
+            .add(egui::DragValue::new(height).range(1..=MAX_PIXEL_SIDE))
             .changed()
         {
             *preset = SizePreset::Custom;
         }
     });
+    // 竖屏预设直接说清楚用途，免得被当成「横屏填错了」。
+    if preset.is_portrait() {
+        ui.colored_label(Color32::LIGHT_BLUE, "竖屏比例：适合手机 / 平板竖持出图");
+    }
+    // 4K 起显存与单帧耗时陡增（8K 一帧 3300 万像素、约 130 MB RGBA），
+    // 提前说清楚比让用户等一次超时好。
+    if u64::from(*width) * u64::from(*height) >= 3840 * 2160 {
+        let megapixels = u64::from(*width) * u64::from(*height) / 1_000_000;
+        ui.colored_label(
+            Color32::LIGHT_YELLOW,
+            format!("{megapixels} MP：显存与单帧耗时显著上升，预览帧率会明显下降"),
+        );
+    }
 }
 
 /// 在中间栏按可用宽度等比画一张纹理（没有纹理时给一句灰字提示）。

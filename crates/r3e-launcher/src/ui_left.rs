@@ -10,7 +10,7 @@ impl LauncherApp {
         egui::Panel::left("assets_panel")
             .resizable(true)
             .default_size(235.0)
-            .min_size(180.0)
+            .min_size(160.0)
             .show(ui, |ui| {
                 ui.heading("资产");
                 ui.add(

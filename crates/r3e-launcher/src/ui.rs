@@ -79,6 +79,8 @@ pub struct LauncherApp {
     live: LivePanel,
     /// `--live-autostart`：第一帧自动进入内嵌预览（真机验收入口）。
     autostart_live: Option<PathBuf>,
+    /// `--live-size WxH`：覆盖预览渲染尺寸（4K/8K、竖屏的验收入口）。
+    live_size_override: Option<(u32, u32)>,
 }
 
 impl LauncherApp {
@@ -126,7 +128,13 @@ impl LauncherApp {
             log_lines: Vec::new(),
             live,
             autostart_live: None,
+            live_size_override: None,
         }
+    }
+
+    /// 覆盖预览渲染尺寸（`--live-size` 用；不传则用参数面板里的宽高）。
+    pub fn set_live_size(&mut self, size: (u32, u32)) {
+        self.live_size_override = Some(size);
     }
 
     /// 让下一帧直接开始内嵌预览（`--live-autostart` 用）。
@@ -293,7 +301,9 @@ impl LauncherApp {
 
     /// 真正拉起引擎预览进程（场景文件由调用方保证存在）。
     fn start_live_with(&mut self, scene: &std::path::Path) {
-        let size = (self.profile.width, self.profile.height);
+        let size = self
+            .live_size_override
+            .unwrap_or((self.profile.width, self.profile.height));
         // 同进程 GPU 路径：场景由 PreviewHost 装配，渲染器用 eframe 的 wgpu 设备，
         // 画面是一张原生纹理——不再起子进程，也不再需要 RPC 端口。
         match self.live.start(scene, size) {
@@ -437,7 +447,7 @@ impl LauncherApp {
         egui::Panel::right("parameters_panel")
             .resizable(true)
             .default_size(310.0)
-            .min_size(275.0)
+            .min_size(250.0)
             .show(ui, |ui| {
                 ui.heading("参数");
                 ui.label("输出目录");

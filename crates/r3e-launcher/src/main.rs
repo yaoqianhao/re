@@ -67,12 +67,19 @@ fn main() -> eframe::Result<()> {
         .position(|arg| arg == "--live-capture")
         .and_then(|index| arguments.get(index + 1))
         .map(PathBuf::from);
+    // `--live-size WxH`：覆盖内嵌预览的渲染尺寸（4K/8K 与移动端比例的验收入口）。
+    let live_size = arguments
+        .iter()
+        .position(|arg| arg == "--live-size")
+        .and_then(|index| arguments.get(index + 1))
+        .and_then(|raw| parse_live_size(raw));
     let options = eframe::NativeOptions {
         // 与引擎统一走 wgpu 30（egui-wgpu 0.38 的 wgpu 版本与 workspace 一致）。
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1500.0, 900.0])
-            .with_min_inner_size([1100.0, 700.0]),
+            // 小屏平板（1024×768 一类）也要放得下三栏：980 宽是最低可行值。
+            .with_min_inner_size([980.0, 620.0]),
         ..Default::default()
     };
     let app_root: PathBuf = root;
@@ -87,9 +94,22 @@ fn main() -> eframe::Result<()> {
             if let Some(path) = live_capture.clone() {
                 app.set_live_capture(path);
             }
+            if let Some(size) = live_size {
+                app.set_live_size(size);
+            }
             Ok(Box::new(app))
         }),
     )
+}
+
+/// 解析 `--live-size WxH`（分隔符接受 `x` / `X` / `*`），与引擎的 `--window-size` 同口径。
+fn parse_live_size(raw: &str) -> Option<(u32, u32)> {
+    let (width, height) = raw
+        .split_once(['x', 'X', '*'])
+        .map(|(width, height)| (width.trim(), height.trim()))?;
+    let width = width.parse::<u32>().ok()?;
+    let height = height.parse::<u32>().ok()?;
+    (width > 0 && height > 0).then_some((width, height))
 }
 
 /// 生成预览场景（front 视图，保留场景 JSON），返回场景路径。
