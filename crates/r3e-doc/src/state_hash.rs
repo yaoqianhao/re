@@ -573,14 +573,26 @@ fn mix_scene_material(h: &mut u64, m: &SceneMaterialDecl) {
     mix_f32s(h, &m.uv_scale);
 }
 
+/// B4：形变绑定只混**实际用到**的部分，不再遍历定长数组。
+///
+/// 口径（一次性变更）：`mesh_node` → `target_count` → `weights[..target_count]`
+/// → `exclusive[..target_count]` → 槽列表序号。效果：
+///
+/// * 所有带 morph 的场景哈希**变一次**（无金标覆盖，代价为零）；
+/// * 之后槽容量 32→64 对 `target_count ≤ 32` 的场景**哈希不再变**；
+/// * 掩码（槽列表）从此也进哈希 —— 旧口径只看权重，改掩码不改哈希是个缺口。
 fn mix_morph(h: &mut u64, m: &MorphInstance) {
+    let count = m.target_count.min(r3e_core::MAX_MORPH_TARGETS);
     mix_u64(h, m.mesh_node);
-    mix_u64(h, m.target_count as u64);
-    for w in &m.weights {
+    mix_u64(h, count as u64);
+    for w in m.weights.iter().take(count) {
         mix_f32(h, *w);
     }
-    for g in &m.exclusive {
-        mix_u64(h, u64::from(*g));
+    for group in m.exclusive.iter().take(count) {
+        mix_u64(h, u64::from(*group));
+    }
+    for &shape in m.slots.indices() {
+        mix_u64(h, u64::from(shape));
     }
 }
 
