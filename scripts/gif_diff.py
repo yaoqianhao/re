@@ -11,6 +11,11 @@
 2. 与官方 GIF 对拍（相位对齐）：
    `python scripts/gif_diff.py --ours X.gif --official OfficialX.gif --phase-align`
 
+门禁入口是 `cargo xtask gif-diff`（本脚本不直接在 CI 里跑）：它负责 `--ours <目录>`
+展开、缺产物 skip（退出 2，**不算通过**）与退出码汇总。`--selftest` 是那条门的反向
+自检（合成 GIF，不需要 GPU / 官方资产）：缺文件必须 2、冻住的 GIF 必须 1、正常 GIF
+必须 0 —— 证明「怎么跑都能绿」不成立。
+
 判据口径（与 `_ref/parity/compare.py` 同源）：
 
 * **distinct_frames**：相邻两帧里，「任一分量差 > `--pix-delta`」的像素占比超过
@@ -102,7 +107,100 @@ def diff_frames(ours: np.ndarray, official: np.ndarray, bg_tol: float) -> tuple[
     return float(d.sum() / mask.sum()), float(mask.mean())
 
 
+def selftest() -> int:
+    """反向自检：证明这条门不是「怎么跑都绿」。
+
+    全部用 PIL 现场合成，不需要 GPU、不需要官方资产。四类输入各钉一件事：
+    缺产物 → 2（不是 0）；冻住的 GIF → 判据红；只动一帧 → 判据红；正常动 → 绿。
+    """
+    import contextlib
+    import io
+    import tempfile
+
+    def frame(x: int, y: int) -> np.ndarray:
+        a = np.zeros((24, 24, 3), dtype=np.float32)
+        a[y:y + 6, x:x + 6] = 255.0
+        return a
+
+    def write_gif(path: Path, frames: list[np.ndarray]) -> None:
+        imgs = [Image.fromarray(f.astype(np.uint8)) for f in frames]
+        imgs[0].save(path, save_all=True, append_images=imgs[1:], duration=40, loop=0)
+
+    def run_json(argv: list[str]) -> tuple[int, dict]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = main(argv)
+        try:
+            return code, json.loads(out.getvalue())
+        except json.JSONDecodeError:
+            return code, {}
+
+    checks: list[tuple[str, bool, str]] = []
+    # `ignore_cleanup_errors`：Windows 上 PIL 刚写完的 GIF 偶尔还被索引/杀软短暂占着，
+    # 退出清理会抛 WinError 145 把一条「自检通过」变成 traceback（假红）。临时目录清不掉
+    # 不影响判据，这里只忽略清理失败。
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        tmp = Path(td)
+        frozen = tmp / "frozen.gif"
+        write_gif(frozen, [frame(4, 4)] * 3)
+        barely = tmp / "barely.gif"
+        write_gif(barely, [frame(4, 4), frame(10, 10), frame(10, 10)])
+        moving = tmp / "moving.gif"
+        write_gif(moving, [frame(4, 4), frame(10, 4), frame(16, 4), frame(4, 16)])
+        same = tmp / "same.gif"
+        write_gif(same, [frame(4, 4), frame(10, 4), frame(16, 4), frame(4, 16)])
+
+        code, _ = run_json(["--ours", str(tmp / "nope.gif"), "--json"])
+        checks.append(("缺产物 → 退出 2（不是 0）", code == 2, f"实际 {code}"))
+
+        code, rep = run_json(["--ours", str(frozen), "--json", "--min-distinct", "8"])
+        checks.append(
+            (
+                "冻住的 GIF（3 帧全同）→ distinct_frames=0 且退出 1",
+                code == 1 and rep.get("distinct_frames") == 0,
+                f"退出 {code} / distinct={rep.get('distinct_frames')}",
+            )
+        )
+
+        code, rep = run_json(["--ours", str(barely), "--json", "--min-distinct", "8"])
+        checks.append(
+            (
+                "只有一对相邻帧不同 → distinct_frames=1 且退出 1",
+                code == 1 and rep.get("distinct_frames") == 1,
+                f"退出 {code} / distinct={rep.get('distinct_frames')}",
+            )
+        )
+
+        code, rep = run_json(["--ours", str(moving), "--json", "--min-distinct", "3"])
+        checks.append(
+            (
+                "正常在动的 GIF → distinct_frames=3 且退出 0",
+                code == 0 and rep.get("distinct_frames") == 3,
+                f"退出 {code} / distinct={rep.get('distinct_frames')}",
+            )
+        )
+
+        code, rep = run_json(
+            ["--ours", str(moving), "--official", str(same), "--json", "--phase-align"]
+        )
+        checks.append(
+            (
+                "两份相同 GIF 对拍 → 平均差 0 且退出 0",
+                code == 0 and rep.get("mean_diff_avg") == 0.0,
+                f"退出 {code} / 平均差 {rep.get('mean_diff_avg')}",
+            )
+        )
+
+    ok = all(c[1] for c in checks)
+    for name, passed, detail in checks:
+        print(f"  {'PASS' if passed else 'FAIL'}  {name}（{detail}）")
+    print(f"[gif_diff --selftest] {'PASS' if ok else 'FAIL'}：{len(checks)} 项")
+    return 0 if ok else 1
+
+
 def main(argv: list[str]) -> int:
+    if "--selftest" in argv:
+        return selftest()
     ap = argparse.ArgumentParser(description="GIF 帧差判据（morph 方案 §4.5）")
     ap.add_argument("--ours", required=True, help="本仓产出的 GIF")
     ap.add_argument("--official", help="官方 GIF（给了才做对拍）")

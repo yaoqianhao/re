@@ -135,3 +135,31 @@ Value: true
   那是后端能力缺失，不是"两个后端画出不同像素"，硬加进来只会得到一条永远红、没人看的 job。
 - **不是安全边界**：PR 来自 fork 时，代码会在你的机器上跑。仓库是私有的前提下才可接受；
   公开仓库请改用 `pull_request_target` 之外的隔离方案，别把带 GPU 的机器暴露给任意 PR。
+
+## 8. R1 之后的 GIF 判据（morph 片段）
+
+R1 抓图会给含动画的模型产出 GIF；morph 资产还按片段分文件（`*__morph_<片段>.gif`）。
+「看起来在动」不是证据，判据是 `distinct_frames` 与逐帧差分的数字 —— 由 `cargo xtask gif-diff`
+调 `scripts/gif_diff.py` 给出（本机需要 python + numpy + Pillow）：
+
+```powershell
+# 目录递归：该模型的片段 GIF × 各格式变体全查，默认 --min-distinct 8（方案 §6.2 门槛）
+cargo xtask gif-diff --ours _ref/r1_runs/<stamp>/R1/MorphStressTest
+
+# 与官方 GIF 对拍：只记录相位对齐后的逐帧差，不设阈值
+cargo xtask gif-diff --ours X.gif --official OfficialX.gif --phase-align
+```
+
+退出码：`0` 通过 / `1` 判据不通过（例如 GIF 冻住，`distinct_frames` 从实测的 11 掉到 0）/
+`2` 没跑成（产物缺失、python 或 Pillow 缺失、GIF 读不出）。**`1` 与 `2` 都是红**，「没产物」不允许当通过。
+
+本机没 GPU 时先跑反向自检，证明这道门本身会红：
+
+```powershell
+cargo xtask gif-diff --self-test   # 缺文件=2、冻住的 GIF=1、正常 GIF=0
+```
+
+为什么不在 `cargo xtask verify` 里：verify 的 11 步必须无 GPU、无 Python 三方依赖，而这条判据的输入
+是 GPU 抓出来的 GIF。GPU 作业在 R1 之后追加这一步即可，缺产物会拿到 2 → 作业红；
+归档时贴 `gif-diff` 的原始输出（帧数 / `distinct_frames` / 逐帧差），没有输出视为未验收。
+

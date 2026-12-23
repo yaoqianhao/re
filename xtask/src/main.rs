@@ -10,11 +10,13 @@
 //! - `cargo xtask gen-capabilities --check`：能力清单不许与代码漂移
 //! - `cargo xtask invariants`：不变量三源（登记表 / 反例测试 / 能力清单）必须集合相等
 //! - `cargo xtask scene-verify`：`assets/verify` 夹具体检（反例报得出坐标，正向对照干净）
+//! - `cargo xtask gif-diff`：GIF 帧差判据（morph 片段逐帧是否真的在动）；不进 `verify`
 //!
 //! 设计约束：不引第三方 CLI 框架、不做花哨输出。门禁本身越简单越不容易坏。
 
 mod doc_gate;
 mod gen_capabilities;
+mod gif_diff;
 mod invariants;
 mod scene_verify;
 
@@ -37,6 +39,7 @@ const USAGE: &str = "\
   gen-capabilities   生成 docs/capabilities.json（三源交叉；--check 只校验不写盘）
   invariants         不变量三源比对（登记表 / 反例测试 / 能力清单必须集合相等）
   scene-verify       assets/verify 夹具体检：反例须报出带坐标的码，正向对照须干净
+  gif-diff           GIF 帧差判据（morph 片段逐帧是否真的在动）；不进 verify，缺产物返回 2
 ";
 
 fn main() {
@@ -55,6 +58,7 @@ fn main() {
         "gen-capabilities" => gen_capabilities::run(&root(), check),
         "invariants" => invariants::run(&root()),
         "scene-verify" => scene_verify::run(&root()),
+        "gif-diff" => gif_diff::run(&root(), &args[1..]),
         "help" | "-h" | "--help" => {
             print!("{USAGE}");
             0
