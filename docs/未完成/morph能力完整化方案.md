@@ -1015,6 +1015,32 @@ R1 复跑命令：`bash scripts/r1_regression.sh -m <Model> 20261222-morph-p1`�
 
 **未做（按 §15.5 顺序留给后续）**：B3-1 / B3-2 / B4 / B5。根 `README.md` 的脚本命令表与 `docs/ASSETS.md` 的命令表按 §15.2 的口径留到 P5 统一登记 —— `morph_clips` / `set_morph_clip` 目前只在 `cmd_spec/anim.rs` 与 `docs/capabilities.json` 里有登记。
 
+### 15.11 R1 子集回图（2026-12-23，B1/B2 之后像素零变化）
+
+§15.10 只说「判据不需要 GPU」，并**没有**验过渲染面。按 AI_WORKFLOW 的「渲染修正必须回图」，B1/B2 落库后对四个官方 morph 资产各跑一次 R1 抓图 + 与冻结基线比对（本机 GPU 可用，`bash` + `python` 齐备）：
+
+```
+bash scripts/r1_regression.sh -m MorphStressTest      # 16 项
+bash scripts/r1_regression.sh -m AnimatedMorphCube    # 18 项
+bash scripts/r1_regression.sh -m MorphPrimitivesTest  # 15 项
+bash scripts/r1_regression.sh -m SimpleMorph          # 12 项
+```
+
+| 资产 | 基线项 | 逐字节一致 | 容差内 | **超差** | 错误 | 运行目录（`_ref/r1_runs/`） |
+|---|---|---|---|---|---|---|
+| MorphStressTest | 16 | 16 | 0 | **0** | 0 | `20261223-121015` |
+| AnimatedMorphCube | 18 | 18 | 0 | **0** | 0 | `20261223-121223` |
+| MorphPrimitivesTest | 15 | 15 | 0 | **0** | 0 | `20261223-121257` |
+| SimpleMorph | 12 | 12 | 0 | **0** | 0 | `20261223-121312` |
+| **合计** | **61** | **61** | 0 | **0** | 0 | — |
+
+* 61 项**全部逐字节相等**（不止「容差内」），`基线不可复现` 0 项、`新增` 0 项、`错误` 0 项。
+* 61 项里 **11 份是逐片段 GIF**（MorphStressTest 2 变体 × `morph_Individuals`/`morph_Pulse`/`morph_TheWave` = 6，AnimatedMorphCube 3 变体 × 1 = 3，SimpleMorph 2 变体 × 1 = 2；MorphPrimitivesTest 无动画，0）。GIF 逐字节相等才是 B1/B2 的真判据 —— 它走的就是「按片段采样权重 → 每帧写回」这条被改掉的路径；静态 PNG 只覆盖 `pick` 出的那一帧。
+* 每次单模型运行的报告里 `缺失 1784~1790` 是**子集运行的固有噪声**（基线其余 153 个模型本轮没抓，§11.4 同一现象），对应本模型的基线项数是 `1802 - 缺失 = 16/18/15/12`，与本模型基线文件数逐一相等，即**没有漏项**。
+* 结论：B1（实例字段 + 片段选择）与 B2（写回改 `channel.node` 直连 + 反查表）在四个官方 morph 资产上**像素零变化**，与 §15.10 的 60 帧 `to_bits` 逐位等价互为印证。基线**未重冻**（无需，`snapshot/` 仍是 `20261223-morph-p2` 那份）。
+
+复现方式与上面四条命令逐字相同；单次约 1~2 分钟（含 `cargo build` 与 1802 项比对）。
+
 
 
 
