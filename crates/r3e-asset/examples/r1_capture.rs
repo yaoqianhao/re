@@ -256,10 +256,15 @@ fn capture_variant(
     no_gif: bool,
     views: &[ViewDef],
     progress: (usize, usize),
+    // 启动器预览：静态图分辨率 / postfx 段 JSON / 是否保留临时场景。
+    // 缺省值与旧常量一致，回归产物逐字节不变。
+    size: (u32, u32),
+    postfx: Option<&str>,
+    keep_frames: bool,
 ) -> ModelRecord {
     eprintln!("[{}/{}] {}/{}", progress.0, progress.1, model, variant);
     // 画幅宽高比：距离拟合与 xfov 都必须用它，不能当常数。
-    let aspect = WIDTH as f32 / HEIGHT as f32;
+    let aspect = size.0 as f32 / size.1 as f32;
     let dir = models_dir.join(model);
     // 1. 找资产：在指定格式变体目录里找 glb/gltf
     let vdir = dir.join(variant);
@@ -339,7 +344,7 @@ fn capture_variant(
     //    视图集合里，那套 fallback 分支整体删掉。
     let model_out = r1.join(model);
     let _ = fs::create_dir_all(&model_out);
-    let size = format!("{}x{}", WIDTH, HEIGHT);
+    let size = format!("{}x{}", size.0, size.1);
     let mut captured: Vec<String> = Vec::new();
     let mut note: Option<String> = None;
     for v in views {
@@ -359,6 +364,7 @@ fn capture_variant(
                 static_anim,
                 has_punctual_lights(&asset),
                 None,
+                postfx,
             ),
         )
         .is_err()
@@ -385,7 +391,9 @@ fn capture_variant(
             ],
             120,
         );
-        let _ = fs::remove_file(&scene);
+        if !keep_frames {
+            let _ = fs::remove_file(&scene);
+        }
         if cap.is_ok() && png.is_file() && frame_has_content(&png) {
             captured.push(v.name.to_string());
         } else {
@@ -452,6 +460,7 @@ fn capture_variant(
                     Some(name.as_str()),
                     &run,
                     FIXED_DT,
+                    postfx,
                 ) {
                     Ok(()) => made.push(format!("{frame_label}.gif")),
                     Err(e) => {
@@ -484,6 +493,7 @@ fn capture_variant(
                 single_clip,
                 &run,
                 FIXED_DT,
+                postfx,
             ) {
                 Ok(()) => gif_name = Some(format!("{label}.gif")),
                 Err(e) => note = Some(format!("动画序列帧抓取失败: {e}")),
@@ -530,6 +540,23 @@ fn main() {
         .windows(2)
         .find(|w| w[0] == "--variant")
         .map(|w| w[1].clone());
+    // 启动器预览扩展（缺省与旧行为逐字节一致）：
+    // `--size WxH`：静态图分辨率（GIF 帧仍 640x360，与基线同口径）。
+    let size: (u32, u32) = args
+        .windows(2)
+        .find(|w| w[0] == "--size")
+        .and_then(|w| {
+            let (w, h) = w[1].split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        })
+        .unwrap_or((WIDTH, HEIGHT));
+    // `--postfx PATH`：JSON 对象文本，作为场景 `postfx` 段注入（曝光/色调映射/bloom 等）。
+    let postfx: Option<String> = args
+        .windows(2)
+        .find(|w| w[0] == "--postfx")
+        .map(|w| fs::read_to_string(&w[1]).expect("读 --postfx 文件失败"));
+    // `--keep-frames`：保留临时场景 JSON（启动器拿它去启动交互式引擎窗口）。
+    let keep_frames = args.iter().any(|a| a == "--keep-frames");
     // `--views front,iso,top,side,back`：缺省全跑。回归靠「每个样本同一组视图」，
     // 所以这里只允许从固定集合里取子集，不接受任意角度——否则基线会随参数漂。
     let views: Vec<ViewDef> = {
@@ -584,6 +611,7 @@ fn main() {
         .map(|n| n.get())
         .unwrap_or(4)
         .min(4);
+    let postfx_ref = postfx.as_deref();
     let mut records = r1_parallel::run_parallel(jobs, parallel, |model, variant, progress| {
         capture_variant(
             &root,
@@ -596,12 +624,18 @@ fn main() {
             no_gif,
             &views,
             progress,
+            size,
+            postfx_ref,
+            keep_frames,
         )
     });
     // 临时序列帧目录到这儿就没用了：GIF 已合成，逐帧 PNG 与逐帧场景都已删。
     // 留着的话，比对会把它下面的残留 PNG 当成「新增项」——目录名虽然被 r1_compare
     // 的 walk 跳过，但基线与实测两侧都扫，靠排除不如干脆不落盘。
-    let _ = fs::remove_dir_all(&frames_dir);
+    // `--keep-frames` 时保留：启动器要用其中的 `_scene_*_front.json` 启动引擎。
+    if !keep_frames {
+        let _ = fs::remove_dir_all(&frames_dir);
+    }
     // 无变体模型补 skipped 记录
     for model in &models {
         if discover_variants(&models_dir.join(model)).is_empty() {

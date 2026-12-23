@@ -35,6 +35,9 @@ pub(crate) fn scene_json(
     // **按片段选择播放**（官方截图也是每条片段一个 GIF）。不选的话三条同时写同一组
     // 权重、后写者胜，画面对不上任何一条官方 GIF。
     clip: Option<&str>,
+    // 启动器预览用：`postfx` 段的 JSON 对象文本（`{"tonemap":"aces",...}`）。
+    // `None` 时模板逐字节不变，回归口径不受影响。
+    postfx: Option<&str>,
 ) -> String {
     let f = |v: f32| format!("{v:.6}");
     // 阶段 A4：用场景 assets 段整体归一化 + spawn 全部网格。
@@ -93,6 +96,9 @@ pub(crate) fn scene_json(
             "[0.08, 0.1, 0.15, 1.0]",
         )
     };
+    let postfx_line = postfx
+        .map(|p| format!(r#", "postfx": {p}"#))
+        .unwrap_or_default();
     format!(
         r#"{{
  "name": "R1 {model}",
@@ -101,7 +107,7 @@ pub(crate) fn scene_json(
  "environment": {env_line},
  "background": {bg_line},
  "assets": [{assets}],
- "objects": []
+ "objects": []{postfx_line}
 }}"#,
         f(cam[0]),
         f(cam[1]),
@@ -135,6 +141,8 @@ pub(crate) fn capture_one_gif(
     clip: Option<&str>,
     run: &Runner<'_>,
     fixed_dt: f32,
+    // 同 `scene_json` 的 `postfx`：启动器预览的开关要同时作用于 GIF 帧。
+    postfx: Option<&str>,
 ) -> Result<(), String> {
     // 每帧用 anim.time 直接跳到目标相位并冻结（play=false），固定抓第 3 帧。
     // 不再逐帧推进到越来越大的 after —— 那是全量 17→41 分钟的根源。
@@ -160,6 +168,7 @@ pub(crate) fn capture_one_gif(
                 Some(t),
                 lit,
                 clip,
+                postfx,
             ),
         ) {
             outcome = Err(format!("写场景失败: {e}"));

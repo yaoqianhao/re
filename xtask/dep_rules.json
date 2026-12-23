@@ -18,7 +18,8 @@
   "r3e-nav",
   "r3e-character",
   "r3e-terrain",
-  "r3e-cli"
+  "r3e-cli",
+  "r3e-launcher"
  ],
  "crates": {
   "r3e-core": {
@@ -153,6 +154,10 @@
     "r3e-protocol"
    ],
    "note": "进程外命令行客户端：只许依赖协议，不得链接任何引擎 crate（回放走子进程复用 r3e-replay，而不是把回放器当库拉进来）。M1-S5 起与本表同提交登记"
+  },
+  "r3e-launcher": {
+   "allow": [],
+   "note": "GUI 启动器（eframe/egui）：不链接任何引擎 crate，抓图与启动都走子进程（r1_capture.exe / r3e.exe），postfx JSON 由面板本地生成。2026-12-23 与本表同提交登记"
   }
  }
 }

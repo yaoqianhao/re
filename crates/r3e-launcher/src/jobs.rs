@@ -1,0 +1,474 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use eframe::egui::Context;
+use serde::Deserialize;
+
+use crate::profile::{write_postfx, PostFxSettings};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum JobAction {
+    Capture,
+    Gif,
+    Both,
+    Engine,
+}
+
+impl JobAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Capture => "截屏",
+            Self::Gif => "抓 GIF",
+            Self::Both => "截屏 + GIF",
+            Self::Engine => "启动引擎",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct JobRequest {
+    pub action: JobAction,
+    pub root: PathBuf,
+    pub model: String,
+    pub variant: String,
+    pub out_dir: PathBuf,
+    pub width: u32,
+    pub height: u32,
+    pub views: Vec<String>,
+    pub postfx: PostFxSettings,
+}
+
+#[derive(Clone)]
+pub struct PngArtifact {
+    pub view: String,
+    pub path: PathBuf,
+}
+
+#[derive(Clone)]
+pub struct JobArtifacts {
+    pub model: String,
+    pub variant: String,
+    pub pngs: Vec<PngArtifact>,
+    pub gif: Option<PathBuf>,
+}
+
+pub struct JobReport {
+    pub result: Result<String, String>,
+    pub artifacts: Option<JobArtifacts>,
+}
+
+pub enum JobMessage {
+    Progress(String),
+    Log(String),
+    Finished(JobReport),
+}
+
+pub struct JobManager {
+    sender: mpsc::Sender<JobMessage>,
+    receiver: mpsc::Receiver<JobMessage>,
+    child: Arc<Mutex<Option<Child>>>,
+    cancel_requested: Arc<AtomicBool>,
+    running: bool,
+}
+
+impl JobManager {
+    pub fn new() -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self {
+            sender,
+            receiver,
+            child: Arc::new(Mutex::new(None)),
+            cancel_requested: Arc::new(AtomicBool::new(false)),
+            running: false,
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
+    pub fn start(&mut self, request: JobRequest, context: &Context) -> Result<(), String> {
+        if self.running {
+            return Err("已有抓图任务运行中，请等待完成或先取消".to_owned());
+        }
+        self.running = true;
+        self.cancel_requested.store(false, Ordering::Release);
+        let sender = self.sender.clone();
+        let child = Arc::clone(&self.child);
+        let cancel_requested = Arc::clone(&self.cancel_requested);
+        let context = context.clone();
+        thread::spawn(move || {
+            let report = run_request(request, &sender, &context, child, cancel_requested);
+            send_message(&sender, &context, JobMessage::Finished(report));
+        });
+        Ok(())
+    }
+
+    pub fn cancel(&self) -> Result<(), String> {
+        if !self.running {
+            return Err("当前没有可取消的任务".to_owned());
+        }
+        self.cancel_requested.store(true, Ordering::Release);
+        let mut guard = self
+            .child
+            .lock()
+            .map_err(|_| "子进程状态锁已失效".to_owned())?;
+        if let Some(child) = guard.as_mut() {
+            child
+                .kill()
+                .map_err(|error| format!("终止抓图进程失败：{error}"))?;
+        }
+        Ok(())
+    }
+
+    pub fn drain_messages(&mut self) -> Vec<JobMessage> {
+        let mut messages = Vec::new();
+        while let Ok(message) = self.receiver.try_recv() {
+            if matches!(&message, JobMessage::Finished(_)) {
+                self.running = false;
+            }
+            messages.push(message);
+        }
+        messages
+    }
+}
+
+fn send_message(sender: &mpsc::Sender<JobMessage>, context: &Context, message: JobMessage) {
+    if sender.send(message).is_ok() {
+        context.request_repaint();
+    }
+}
+
+fn run_request(
+    request: JobRequest,
+    sender: &mpsc::Sender<JobMessage>,
+    context: &Context,
+    child: Arc<Mutex<Option<Child>>>,
+    cancel_requested: Arc<AtomicBool>,
+) -> JobReport {
+    let scene = scene_path(&request);
+    if request.action == JobAction::Engine && scene.is_file() {
+        return JobReport {
+            result: spawn_engine(&request, &scene).map(|_| "引擎已启动".to_owned()),
+            artifacts: None,
+        };
+    }
+
+    let views = if request.action == JobAction::Engine {
+        vec!["front".to_owned()]
+    } else {
+        request.views.clone()
+    };
+    let postfx_path = match write_postfx(&request.out_dir, &request.postfx) {
+        Ok(path) => path,
+        Err(error) => {
+            return JobReport {
+                result: Err(error),
+                artifacts: None,
+            };
+        }
+    };
+    let process_result = run_capture(
+        &request,
+        &views,
+        &postfx_path,
+        sender,
+        context,
+        child,
+        cancel_requested,
+    );
+    if let Err(error) = process_result {
+        return JobReport {
+            result: Err(error),
+            artifacts: None,
+        };
+    }
+
+    match read_manifest_record(&request) {
+        Ok(record) => {
+            let artifacts = collect_artifacts(&request, &record);
+            let mut result = evaluate_record(&request, &record);
+            if result.is_ok() && request.action == JobAction::Engine {
+                result = spawn_engine(&request, &scene)
+                    .map(|_| "front 场景已生成，引擎已启动".to_owned());
+            }
+            JobReport {
+                result,
+                artifacts: Some(artifacts),
+            }
+        }
+        Err(error) => JobReport {
+            result: Err(error),
+            artifacts: None,
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_capture(
+    request: &JobRequest,
+    views: &[String],
+    postfx_path: &Path,
+    sender: &mpsc::Sender<JobMessage>,
+    context: &Context,
+    child_slot: Arc<Mutex<Option<Child>>>,
+    cancel_requested: Arc<AtomicBool>,
+) -> Result<(), String> {
+    if cancel_requested.load(Ordering::Acquire) {
+        return Err("任务已取消".to_owned());
+    }
+    let executable = request
+        .root
+        .join("target")
+        .join("debug")
+        .join("examples")
+        .join("r1_capture.exe");
+    let size = format!("{}x{}", request.width, request.height);
+    let mut command = Command::new(&executable);
+    command
+        .current_dir(&request.root)
+        .arg("--model")
+        .arg(&request.model)
+        .arg("--variant")
+        .arg(&request.variant)
+        .arg("--out")
+        .arg(&request.out_dir)
+        .arg("--views")
+        .arg(views.join(","))
+        .arg("--size")
+        .arg(size)
+        .arg("--postfx")
+        .arg(postfx_path);
+    match request.action {
+        JobAction::Capture | JobAction::Engine => {
+            command.arg("--no-gif").arg("--keep-frames");
+        }
+        JobAction::Gif => {
+            command.arg("--gif-all");
+        }
+        JobAction::Both => {
+            command.arg("--gif-all").arg("--keep-frames");
+        }
+    }
+
+    // stdout/stderr 共用临时日志文件，避免 Windows 管道缓冲区写满后互等。
+    static LOG_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = LOG_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let log_path = request.out_dir.join(format!(
+        "_launcher_process_{}_{sequence}.log",
+        std::process::id()
+    ));
+    let log_file = fs::File::create(&log_path)
+        .map_err(|error| format!("创建进程日志 {} 失败：{error}", log_path.display()))?;
+    let error_file = log_file
+        .try_clone()
+        .map_err(|error| format!("克隆进程日志句柄失败：{error}"))?;
+    command
+        .stdout(Stdio::from(log_file))
+        .stderr(Stdio::from(error_file));
+
+    send_message(
+        sender,
+        context,
+        JobMessage::Progress(format!("正在{}…", request.action.label())),
+    );
+    let child = command
+        .spawn()
+        .map_err(|error| format!("启动抓图工具 {} 失败：{error}", executable.display()))?;
+    {
+        let mut guard = child_slot.lock().map_err(|_| "子进程状态锁已失效")?;
+        *guard = Some(child);
+    }
+
+    let mut last_log = String::new();
+    let status = loop {
+        if cancel_requested.load(Ordering::Acquire) {
+            let mut guard = child_slot.lock().map_err(|_| "子进程状态锁已失效")?;
+            if let Some(child) = guard.as_mut() {
+                let _ = child.kill();
+            }
+        }
+        let status = {
+            let mut guard = child_slot.lock().map_err(|_| "子进程状态锁已失效")?;
+            let child = guard.as_mut().ok_or("抓图子进程句柄丢失")?;
+            child
+                .try_wait()
+                .map_err(|error| format!("查询抓图进程失败：{error}"))?
+        };
+        if let Some(status) = status {
+            break status;
+        }
+        let tail = read_log_tail(&log_path);
+        if tail != last_log {
+            send_message(sender, context, JobMessage::Log(tail.clone()));
+            last_log = tail;
+        }
+        thread::sleep(Duration::from_millis(120));
+    };
+    if let Ok(mut guard) = child_slot.lock() {
+        guard.take();
+    }
+    let final_log = read_log_tail(&log_path);
+    if final_log != last_log {
+        send_message(sender, context, JobMessage::Log(final_log));
+    }
+    let _ = fs::remove_file(&log_path);
+
+    if cancel_requested.load(Ordering::Acquire) {
+        Err("任务已取消".to_owned())
+    } else if status.success() {
+        Ok(())
+    } else {
+        Err(format!("抓图进程异常退出：{status}"))
+    }
+}
+
+fn read_log_tail(path: &Path) -> String {
+    let Ok(bytes) = fs::read(path) else {
+        return String::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = text.lines().rev().take(60).collect();
+    lines.reverse();
+    lines.join("\n")
+}
+
+#[derive(Deserialize)]
+struct ManifestRecord {
+    model: String,
+    variant: Option<String>,
+    status: String,
+    note: Option<String>,
+    views: Option<Vec<String>>,
+    gif: Option<String>,
+}
+
+fn read_manifest_record(request: &JobRequest) -> Result<ManifestRecord, String> {
+    let path = request.out_dir.join("R1").join("_manifest.json");
+    let text = fs::read_to_string(&path)
+        .map_err(|error| format!("读取抓图清单 {} 失败：{error}", path.display()))?;
+    let records: Vec<ManifestRecord> = serde_json::from_str(&text)
+        .map_err(|error| format!("解析抓图清单 {} 失败：{error}", path.display()))?;
+    records
+        .into_iter()
+        .find(|record| {
+            record.model == request.model && record.variant.as_deref() == Some(&request.variant)
+        })
+        .ok_or_else(|| "抓图清单中找不到本次模型与变体的记录".to_owned())
+}
+
+fn collect_artifacts(request: &JobRequest, record: &ManifestRecord) -> JobArtifacts {
+    let model_dir = request.out_dir.join("R1").join(&request.model);
+    let prefix = format!("{}_{}", request.model, request.variant);
+    let pngs = record
+        .views
+        .iter()
+        .flatten()
+        .filter_map(|view| {
+            let path = model_dir.join(format!("{prefix}__{view}.png"));
+            path.is_file().then(|| PngArtifact {
+                view: view.clone(),
+                path,
+            })
+        })
+        .collect();
+    let gif = record
+        .gif
+        .as_ref()
+        .map(|name| model_dir.join(name))
+        .filter(|path| path.is_file());
+    JobArtifacts {
+        model: request.model.clone(),
+        variant: request.variant.clone(),
+        pngs,
+        gif,
+    }
+}
+
+fn evaluate_record(request: &JobRequest, record: &ManifestRecord) -> Result<String, String> {
+    let note = record.note.as_deref().unwrap_or("");
+    if record.status != "success" {
+        let detail = if note.is_empty() {
+            record.status.clone()
+        } else {
+            format!("{}：{note}", record.status)
+        };
+        return Err(detail);
+    }
+    if matches!(request.action, JobAction::Gif | JobAction::Both)
+        && note.contains("GIF")
+        && note.contains("失败")
+    {
+        return Err(note.to_owned());
+    }
+    let mut summary = match request.action {
+        JobAction::Capture => "截屏完成".to_owned(),
+        JobAction::Gif if record.gif.is_some() => "GIF 抓取完成".to_owned(),
+        JobAction::Gif => "抓图完成（该资产无动画，未生成 GIF）".to_owned(),
+        JobAction::Both if record.gif.is_some() => "截屏 + GIF 完成".to_owned(),
+        JobAction::Both => "截屏完成（该资产无动画，未生成 GIF）".to_owned(),
+        JobAction::Engine => "front 场景已生成".to_owned(),
+    };
+    if !note.is_empty() {
+        summary.push_str(&format!("（{note}）"));
+    }
+    Ok(summary)
+}
+
+fn scene_path(request: &JobRequest) -> PathBuf {
+    request.out_dir.join("R1").join("_frames").join(format!(
+        "_scene_{}_{}_front.json",
+        request.model, request.variant
+    ))
+}
+
+fn spawn_engine(request: &JobRequest, scene: &Path) -> Result<(), String> {
+    let executable = request.root.join("target").join("debug").join("r3e.exe");
+    let size = format!("{}x{}", request.width, request.height);
+    let mut command = Command::new(&executable);
+    command
+        .current_dir(&request.root)
+        .arg(scene)
+        .arg("--window-size")
+        .arg(size)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // 脱离启动器控制台，启动器退出后交互引擎仍继续运行。
+        command.creation_flags(0x0000_0008 | 0x0000_0200);
+    }
+    command
+        .spawn()
+        .map_err(|error| format!("启动引擎 {} 失败：{error}", executable.display()))?;
+    Ok(())
+}
+
+pub fn open_with_system(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        Command::new("cmd")
+            .arg("/c")
+            .arg("start")
+            .arg("")
+            .arg(path)
+            .spawn()
+            .map_err(|error| format!("调用系统打开 {} 失败：{error}", path.display()))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map_err(|error| format!("调用系统打开 {} 失败：{error}", path.display()))?;
+        Ok(())
+    }
+}

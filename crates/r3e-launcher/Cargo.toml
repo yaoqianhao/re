@@ -1,0 +1,20 @@
+[package]
+name = "r3e-launcher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "r3e 资产抓图与交互引擎启动器"
+
+[[bin]]
+name = "r3e-launcher"
+path = "src/main.rs"
+
+[dependencies]
+# 默认特性使用 glow 后端，egui 由 eframe 统一导出，避免版本漂移。
+eframe = "0.31"
+# 只解码启动器需要展示的 PNG 与 GIF。
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+serde.workspace = true
+serde_json.workspace = true
