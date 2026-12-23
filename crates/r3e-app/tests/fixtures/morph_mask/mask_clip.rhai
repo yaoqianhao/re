@@ -4,9 +4,13 @@
 //! 掩码与「权重置 0」的区别在这里显形：被掩码挡住的形状**权重还在**，
 //! 只是不参与形变。
 
-//! 越界掩码（`0xFFFF`）按网格形状数裁剪：读回来必须是 255，不是 65535。
+//! 掩码在范围内写整块：8 个形状全开（255），读回来必须原样 255。
+//!
+//! 越界位（旧的 `0xFFFF` 写法）现在会被 `morph_mask_set` 整次拒绝并报错，
+//! 脚本错误在截图流程里拿不到日志行，所以那条语义由 `r3e-script/tests/morph_mask_api.rs`
+//! 与 `r3e-core` 的掩码单测钉住；这里只验「范围内的写一路到设备侧不变形」。
 fn on_start() {
-    let effective = morph_mask_set("Octa", 65535);
+    let effective = morph_mask_set("Octa", 255);
     log("mask = " + morph_mask("Octa") + " effective = " + effective
         + " count = " + morph_count("Octa"));
 }

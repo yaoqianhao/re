@@ -131,11 +131,16 @@ impl Scene {
         Some(self.morph_of(node)?.shape_mask())
     }
 
-    /// 扩展四十：整块替换形状掩码，返回裁剪后的生效值；没有绑定返回 `None`。
-    pub fn set_morph_mask_by_name(&mut self, name: &str, mask: u64) -> Option<u64> {
-        let node = self.find_id(name)?;
-        let morph = self.morphs.iter_mut().find(|m| m.mesh_node == node)?;
-        Some(morph.set_shape_mask(mask))
+    /// 扩展四十：整块替换形状掩码，返回生效值；没有绑定返回
+    /// [`MaskSetError::NoBinding`]，越界位整次拒绝（[`MaskSetError::OutOfRange`]，不静默裁剪）。
+    pub fn set_morph_mask_by_name(&mut self, name: &str, mask: u64) -> Result<u64, MaskSetError> {
+        let node = self.find_id(name).ok_or(MaskSetError::NoBinding)?;
+        let morph = self
+            .morphs
+            .iter_mut()
+            .find(|m| m.mesh_node == node)
+            .ok_or(MaskSetError::NoBinding)?;
+        morph.set_shape_mask(mask)
     }
 
     /// 扩展四十：开 / 关单个形状；没有绑定或下标越界返回 `false`。

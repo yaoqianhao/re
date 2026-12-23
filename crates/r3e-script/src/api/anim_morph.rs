@@ -192,22 +192,32 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     // 同一个网格可以有十几个实例，各用一套形状子集：掩码第 i 位 = 形状 i 启用。
     // 掩码关空的实例整段摘掉形变（`morph_count` 写 0），半掩的实例权重按掩码归零。
 
-    // 整块写掩码，返回裁剪到「网格形状数」之后的生效值；没有绑定返回 -1。
+    // 整块写掩码，返回生效值；没有绑定返回 -1。
     //
     // B4：掩码门面已扩到 64 位（与 `MORPH_SLOT_CAPACITY` 等宽），但脚本侧是 i64 ——
     // 第 63 位会让值变负、与「没有绑定 = -1」撞车。因此：
     // * 写入只接受 `0..=i64::MAX`（覆盖槽 0..62；槽 63 用 `morph_show` 单形状入口）；
     // * 读取遇到第 63 位启用时返回 **-2**（明确的「超出脚本可表达范围」），不再静默截断。
+    //
+    // B4 修订：出现 ≥ 网格形状数的位是**运行期错误**，不是裁剪 —— 静默裁掉高位
+    // 会让调用方以为掩码写上了，渲染层只看到低几位。整次拒绝、掩码不动、错误里带原因。
     let c = ctx.clone();
-    engine.register_fn("morph_mask_set", move |name: &str, mask: i64| -> i64 {
-        if !(0..=i64::MAX).contains(&mask) {
-            return -1;
-        }
-        match c.write(|s| s.set_morph_mask_by_name(name, mask as u64)) {
-            Some(effective) => effective as i64,
-            None => -1,
-        }
-    });
+    engine.register_fn(
+        "morph_mask_set",
+        move |name: &str, mask: i64| -> Result<i64, Box<rhai::EvalAltResult>> {
+            if mask < 0 {
+                return Ok(-1);
+            }
+            match c.write(|s| s.set_morph_mask_by_name(name, mask as u64)) {
+                Ok(effective) => Ok(effective as i64),
+                Err(r3e_core::MaskSetError::NoBinding) => Ok(-1),
+                Err(err) => Err(Box::new(rhai::EvalAltResult::ErrorRuntime(
+                    format!("morph_mask_set(`{name}`)：{err}").into(),
+                    rhai::Position::NONE,
+                ))),
+            }
+        },
+    );
 
     let c = ctx.clone();
     engine.register_fn("morph_mask", move |name: &str| -> i64 {

@@ -1124,18 +1124,45 @@ bash scripts/r1_regression.sh -m SimpleMorph          # 12 项
 第 33+ 槽经掩码永远关不掉 —— API 说谎。选 `u64` 是因为它与 64 槽**等宽**，`to_mask`
 不再需要「超过 32 就丢」的分支。脚本层是 `i64`，所以：
 
-* `morph_mask_set(name, mask)` 接受 `0..=i64::MAX`（覆盖槽 0..62），返回裁剪后的生效值；
+* `morph_mask_set(name, mask)` 接受 `0..=i64::MAX`（覆盖槽 0..62）；**越界位整次拒绝**：
+  出现 ≥ 实例形状数的位就报带原因的脚本错误、掩码保持原样（见 §15.12.6）；
 * `morph_mask(name)` 在第 63 槽启用时返回 **-2**（明确的「超出脚本可表达范围」），
   不再与「没有绑定 = -1」混淆，也不再静默截断；
 * 槽 63 的一等入口是 `morph_show` / `morph_visible`（逐形状开关，与位宽无关）。
-* 语义随之放宽一处：`morph_mask_set("face", 4294967296)`（第 32 位）过去按「超出 u32」被拒（-1），
-  现在是**合法位**、对 2 形状网格被裁成 0。`r3e-script/tests/morph_mask_api.rs` 的期望值同步改了。
 
 判据（`crates/r3e-core/tests/morph_capacity.rs`）：
 
 * `slot_capacity_is_derived_from_one_constant`：16 组 / 64 形状 / 64 槽（三个字面量）；
 * `morph_instance_size_is_frozen_by_literal`：**408 B**；
 * `mask_facade_addresses_slots_beyond_32`：默认掩码 = `u64::MAX`（不是 `u32::MAX`）；`1<<33 | 1<<40 | 1<<63` 写进去能原样折回、`active_shapes == [33, 40, 63]`；`ShapeSlots` 删/加第 45 槽后 `to_mask` 对应位跟着变 —— 这三条在旧 `u32` 门面下**必然红**，所以能区分「扩了」和「只是没报错」。
+
+### 15.12.6 掩码越界：从「静默裁剪」改成「整次拒绝」（B4 修订）
+
+初版把 `morph_mask_set("face", 2^32)` 的语义放宽成「合法位、对 2 形状网格被裁成 0」。
+**这是错的**：静默裁掉高位与「门面只覆盖前 32 槽」是同一类 API 说谎 —— 调用方拿到一个
+看起来成功的返回值，以为掩码写上了。改成：
+
+* `MorphInstance::set_shape_mask(mask) -> Result<u64, MaskSetError>`：`mask & !shape_mask_bits(target_count)` 非 0 就返回
+  `Err(OutOfRange { excess, shapes })`，**状态不动**；`Display` 给出「越界的是哪些位、这个实例几个形状」。
+  实现与判据单独放在 `crates/r3e-core/src/morph_mask.rs`（`morph.rs` 贴着行数债务上限，`1665 → 1663`）；
+* `Scene::set_morph_mask_by_name` → `Result<u64, MaskSetError>`（`NoBinding` / `OutOfRange`）；
+* 脚本 `morph_mask_set` → `Result<i64, Box<EvalAltResult>>`：成功返回生效值、没有绑定返回 `-1`（旧口径），
+  越界抛运行期错误 `morph_mask_set(\`face\`)：掩码越界：位 0xfffc 超出形状数 2（可用位 0..2）`；
+* 其余不变：负数掩码仍返回 `-1`；第 63 槽仍走 `morph_show`；`morph_mask` 仍返回 `-2`。
+
+判据（能区分「修对了」与「只是没报错」）：
+
+| 层 | 用例 | 钉住什么 |
+| --- | --- | --- |
+| core | `mask_bits_are_clipped_to_target_count` | `u64::MAX` 写 3 形状实例 → `Err(OutOfRange{excess: !0b111, shapes: 3})`，且读回掩码等于写前 |
+| core | `scene_mask_write_rejects_out_of_range_bits` | 场景层同样整次拒绝，范围内写（`0b101`）正常回显 |
+| script | `script_mask_write_rejects_out_of_range_bits` | 错误文本含「掩码越界」+「形状数 2」；两次越界写后 `morph_mask` 仍是旧值 |
+| script | `script_mask_rejects_bad_arguments_without_touching_scene` | `2^32` 在 2 形状实例上是**错误**（不是返回 0），场景不被污染 |
+| app | `mask_write_in_range_reaches_the_device_unchanged` | 范围内的 255 一路到设备侧不变形（错误路径产生不了截图日志，越界语义由上面三条钉住） |
+
+连带改动：`r3e-app/tests/fixtures/morph_mask/mask_clip.rhai` 由写 `65535` 改成写 `255`
+（旧的写法现在会抛错、拿不到截图日志）；`README` / `ARCHITECTURE` 里「返回裁剪后生效值」的表述同步改掉。
+
 
 ### 15.12.5 没做的与遗留
 

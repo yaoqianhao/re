@@ -426,7 +426,7 @@ mod morph_upload_tests {
         let mut instance = r3e_core::MorphInstance::new(0, 4);
         instance.set_weight(1, 0.5);
         instance.set_weight(3, 0.25);
-        instance.set_shape_mask(0b1010);
+        instance.set_shape_mask(0b1010).expect("4 个形状内");
 
         let upload = morph_upload(&instance, 4);
         assert_eq!(upload.count, 2, "网格 4 个形状、实例只用 2 个 → 槽数 2");
@@ -442,16 +442,17 @@ mod morph_upload_tests {
 
     /// 契约二：网格没有的形状序号必须丢掉并**左移压缩**。
     ///
-    /// 脚本能给实例启用网格并不存在的形状（`morph_mask_set(node, 0xFFFF)` 而网格
-    /// 只有 3 个形状是常见写法）。这些槽在着色器里算出的表偏移会落到形变表之外，
-    /// 而且会让后面的槽位跟着错位 —— 表现是「形变张冠李戴」，不是越界报错。
+    /// 实例的 `target_count` 可以比网格形状数大（`morph_bind(name, 8)` 绑到只有 3 个
+    /// 形状的网格上）。这些槽在着色器里算出的表偏移会落到形变表之外，而且会让后面的
+    /// 槽位跟着错位 —— 表现是「形变张冠李戴」，不是越界报错。掩码门面只保证「写进来的
+    /// 位都在实例形状数之内」，网格侧的支持范围要由上传这一步收。
     #[test]
     pub(crate) fn slots_beyond_mesh_shape_count_are_dropped_and_compacted() {
         let mut instance = r3e_core::MorphInstance::new(0, 8);
         instance.set_weight(1, 0.5);
         instance.set_weight(5, 0.75);
         // 只启用形状 1 / 5：掩码全开时形状 0..3 都会进槽，测不出「压缩」这件事
-        instance.set_shape_mask(0b100010);
+        instance.set_shape_mask(0b100010).expect("8 个形状内");
 
         // 网格只有 3 个形状 → 形状 5 没有表可读，只留形状 1
         let upload = morph_upload(&instance, 3);
@@ -472,14 +473,14 @@ mod morph_upload_tests {
         let mut instance = r3e_core::MorphInstance::new(0, 8);
         instance.set_weight(6, 1.0);
         // 只启用形状 6 —— 网格只有 2 个形状，这个槽一个都留不下
-        instance.set_shape_mask(1 << 6);
+        instance.set_shape_mask(1 << 6).expect("8 个形状内");
         let upload = morph_upload(&instance, 2);
         assert_eq!(upload.count, 0, "形状 6 超出网格 2 个形状的范围");
         assert_eq!(upload.slots, [0; mesh::MORPH_SLOT_ATTR_WORDS]);
         assert!(upload.weights.iter().all(|w| *w == 0.0));
 
         // 掩码全关（位图 0）也归 0，且与「形状在网格外」走同一出口
-        instance.set_shape_mask(0);
+        instance.set_shape_mask(0).expect("0 永远在范围内");
         assert_eq!(morph_upload(&instance, 8).count, 0);
     }
 

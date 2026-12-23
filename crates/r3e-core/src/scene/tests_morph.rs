@@ -99,15 +99,29 @@ fn scene_mask_defaults_to_all_enabled() {
     );
 }
 
-/// 契约二：整块写掩码时越界位被裁掉，回显的是**生效值**。
+/// 契约二：整块写掩码时越界位**整次拒绝**，状态不动（扩展四十 / B4 修订）。
 ///
-/// 脚本写 `0xFFFF` 是常见手滑（把 u32 当全 1 用），既不能报错也不能
-/// 原样回显 —— 否则脚本读回来的数与渲染层吃的数不是一回事。
+/// 旧口径是「裁掉越界位、回显生效值」。问题是调用方拿到的是一个看起来成功的值，
+/// 以为 `0xFFFF` 全开写上了 —— 静默裁剪和「门面只覆盖前 32 槽」是同一种说谎。
 #[test]
-fn scene_mask_write_returns_clipped_value() {
+fn scene_mask_write_rejects_out_of_range_bits() {
     let mut scene = face_scene(3);
-    assert_eq!(scene.set_morph_mask_by_name("face", u64::MAX), Some(0b111));
-    assert_eq!(scene.morph_mask_by_name("face"), Some(0b111));
+    assert_eq!(
+        scene.set_morph_mask_by_name("face", u64::MAX),
+        Err(MaskSetError::OutOfRange {
+            excess: !0b111,
+            shapes: 3
+        })
+    );
+    assert_eq!(
+        scene.morph_mask_by_name("face"),
+        Some(0b111),
+        "被拒后掩码不动"
+    );
+
+    // 范围内的写正常回显生效值
+    assert_eq!(scene.set_morph_mask_by_name("face", 0b101), Ok(0b101));
+    assert_eq!(scene.morph_mask_by_name("face"), Some(0b101));
 }
 
 /// 契约三：单形状开关落到实例上，且直接影响归一化结果。
@@ -160,8 +174,8 @@ fn mask_is_per_instance_not_per_mesh() {
         assert!(scene.bind_morph_by_name(name, 3));
     }
 
-    assert_eq!(scene.set_morph_mask_by_name("left", 0b011), Some(0b011));
-    assert_eq!(scene.set_morph_mask_by_name("right", 0b110), Some(0b110));
+    assert_eq!(scene.set_morph_mask_by_name("left", 0b011), Ok(0b011));
+    assert_eq!(scene.set_morph_mask_by_name("right", 0b110), Ok(0b110));
 
     assert_eq!(scene.morph_mask_by_name("left"), Some(0b011));
     assert_eq!(scene.morph_mask_by_name("right"), Some(0b110));
@@ -189,11 +203,17 @@ fn scene_mask_rejects_unknown_targets() {
         })
         .expect("spawn 应成功");
     assert_eq!(scene.morph_mask_by_name("block"), None, "没绑定就没有掩码");
-    assert_eq!(scene.set_morph_mask_by_name("block", 0), None);
+    assert_eq!(
+        scene.set_morph_mask_by_name("block", 0),
+        Err(MaskSetError::NoBinding)
+    );
     assert!(!scene.set_morph_shape_enabled_by_name("block", 0, false));
     assert_eq!(scene.morph_shape_enabled_by_name("block", 0), None);
 
-    assert_eq!(scene.set_morph_mask_by_name("nobody", 0b1), None);
+    assert_eq!(
+        scene.set_morph_mask_by_name("nobody", 0b1),
+        Err(MaskSetError::NoBinding)
+    );
     assert!(scene.bind_morph_by_name("block", 2));
     assert!(
         !scene.set_morph_shape_enabled_by_name("block", 5, false),

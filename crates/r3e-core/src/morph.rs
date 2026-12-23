@@ -255,6 +255,9 @@ impl ShapeSlots {
     }
 }
 
+/// 掩码整块写入被拒的原因（实现与判据见 [`crate::morph_mask`]）。
+pub use crate::morph_mask::MaskSetError;
+
 /// 形变表里**每顶点**占用的 `f32` 个数（扩展三十七把 6 抬到 9）。
 ///
 /// 布局：`[0..3) = Δ位置 xyz`、`[3..6) = Δ法线 xyz`、`[6..9) = Δ切线 xyz`。
@@ -696,16 +699,11 @@ impl MorphInstance {
     /// 让脚本侧 `morph_mask(...)` 的读写口径与扩展四十一致。B4 把门面抬到 `u64`
     /// 之后槽容量 64 与位宽相等，折回**不丢位**（旧 `u32` 门面在第 33+ 槽就会说谎）。
     ///
-    /// 越界序号不会报错，只是不生效 —— 场景侧先绑 `target_count`、脚本后写掩码，
-    /// 顺序反过来时也不该让整个实例静默失效。
+    /// 越界位不影响**读**：`target_count` 被改小时，掩码读数跟着裁到位（对外看到的
+    /// 永远是「真的生效的那几位」）。写入侧则相反 —— 越界位整次拒绝，见
+    /// [`Self::set_shape_mask`]。
     pub fn shape_mask(&self) -> u64 {
         self.slots.to_mask() & shape_mask_bits(self.target_count.min(MAX_MORPH_TARGETS))
-    }
-
-    /// 整块替换掩码（位图门面），返回裁剪后的生效值。越界位被静默丢掉。
-    pub fn set_shape_mask(&mut self, mask: u64) -> u64 {
-        self.slots = ShapeSlots::from_mask(mask, self.target_count.min(MAX_MORPH_TARGETS));
-        self.shape_mask()
     }
 
     /// 开 / 关单个形状。越界下标、或「槽已满装不下新形状」时返回 `false`（不改动状态）。
@@ -1471,7 +1469,7 @@ mod tests {
         );
 
         let mut instance = MorphInstance::new(0, 3);
-        assert_eq!(instance.set_shape_mask(u64::MAX), 0b111);
+        assert_eq!(instance.set_shape_mask(0b111), Ok(0b111));
         assert_eq!(instance.enabled_shape_count(), 3);
         assert!(!instance.set_shape_enabled(5, true), "越界下标直接拒");
     }
@@ -1591,7 +1589,7 @@ mod tests {
 
         // 只留形状 0 / 4 / 11
         let mask = 0b1000_0001_0001;
-        assert_eq!(instance.set_shape_mask(mask), mask);
+        assert_eq!(instance.set_shape_mask(mask), Ok(mask));
         assert_eq!(instance.active_shapes(), &[0, 4, 11]);
         assert_eq!(instance.shape_mask(), mask, "折回位图逐位相同");
         assert_eq!(instance.enabled_shape_count(), 3);
@@ -1624,7 +1622,7 @@ mod tests {
         assert_eq!(&weights[..4], &[0.25, 0.5, 0.75, 1.0], "全启用时原样");
 
         // 关掉形状 0 与 2：权重左移压缩，槽数降到 2
-        instance.set_shape_mask(0b1010);
+        instance.set_shape_mask(0b1010).expect("4 个形状内");
         let (weights, count) = instance.slot_weights();
         assert_eq!(count, 2);
         assert_eq!(&weights[..3], &[0.5, 1.0, 0.0], "{weights:?}");

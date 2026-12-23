@@ -35,6 +35,7 @@ pub mod material_anim;
 pub mod mesh;
 pub mod morph;
 pub mod morph_anim;
+pub mod morph_mask;
 pub mod node;
 pub mod occlusion;
 mod parallel;
@@ -156,9 +157,9 @@ pub use mesh::{
     TextureImage, Vertex, DEFAULT_TANGENT,
 };
 pub use morph::{
-    shape_mask_bits, MorphInstance, MorphIssue, MorphSet, MorphTarget, ShapeSlots, ALL_SHAPE_MASK,
-    MAX_EXCLUSIVE_GROUP_MEMBERS, MAX_MORPH_TARGETS, MORPH_SLOT_CAPACITY, MORPH_WEIGHT_GROUPS,
-    NO_EXCLUSIVE_GROUP,
+    shape_mask_bits, MaskSetError, MorphInstance, MorphIssue, MorphSet, MorphTarget, ShapeSlots,
+    ALL_SHAPE_MASK, MAX_EXCLUSIVE_GROUP_MEMBERS, MAX_MORPH_TARGETS, MORPH_SLOT_CAPACITY,
+    MORPH_WEIGHT_GROUPS, NO_EXCLUSIVE_GROUP,
 };
 pub use node::{
     normalize_interact_radius, normalize_tags, AssetId, BuiltinMesh, MeshRef, Node, NodeId,

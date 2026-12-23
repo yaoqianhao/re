@@ -303,11 +303,13 @@ fn fully_closed_mask_drops_the_morph_path() {
     assert_eq!(ratio, 0.0, "形变被整段摘掉后画面仍差 {:.4}%", ratio * 100.0);
 }
 
-/// 越界掩码按网格形状数裁剪：脚本写 65535，读回来必须是 255。
+/// 范围内的整块掩码写一路到设备侧：脚本写 255，读回与上传都是 255 / 8 个形状。
 ///
-/// 不裁的话「第 12 个形状启用中」会被记进统计，形变表那一段却根本不存在。
+/// 越界掩码（`0xFFFF`）在 B4 修订之后是**脚本错误**而不是裁剪，错误路径产生不了
+/// 截图日志，对应语义由 `r3e-script/tests/morph_mask_api.rs` 与 `r3e-core` 的单测钉住。
+/// 这里保证的是另一半：合法写不会被设备侧再裁一刀。
 #[test]
-fn mask_is_clipped_to_mesh_shape_count_on_device() {
+fn mask_write_in_range_reaches_the_device_unchanged() {
     if !env_flag("R3E_VISUAL_REGRESSION") {
         eprintln!("跳过：需要 R3E_VISUAL_REGRESSION=1");
         return;
@@ -319,11 +321,11 @@ fn mask_is_clipped_to_mesh_shape_count_on_device() {
     let line = script_line(&clipped.log);
     assert!(
         line.contains("mask = 255"),
-        "8 个形状的网格上，65535 必须被裁成 255，实际：{line}"
+        "8 个形状的网格上，写 255 读回必须是 255，实际：{line}"
     );
     assert!(
         line.contains("effective = 255"),
-        "`morph_mask_set` 的返回值也应是裁剪后的生效值，实际：{line}"
+        "`morph_mask_set` 的返回值应是生效值，实际：{line}"
     );
     assert!(
         line.contains("count = 8"),

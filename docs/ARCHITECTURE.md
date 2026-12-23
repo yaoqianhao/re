@@ -1497,8 +1497,8 @@ core 侧新增 `morph.rs`（纯 CPU、零 wgpu，`architecture_guard` 守着这�
 | `MorphInstance.mask: u32` | 同上 | 第 `i` 位 = 形状 `i` 启用。`shape_mask()` 夹到 `min(target_count, MAX_MORPH_TARGETS)`：越界位一律当「未启用」，不让脏位把不存在的形状点亮 |
 | `shape_enabled` / `set_shape_enabled` / `disable_all_shapes` / `enabled_shape_count` / `masked_nonzero_count` | 同上 | 单形状读 / 写、全关、数启用几个（`popcount`）、数「权重非零却被挡掉」几个（= 本实例省下的乘加组数，供探针） |
 | `normalized_weights()` 里的**先归零** | 同上 | 掩码在归一化**之前**生效：掩码外的槽位先归零，互斥求和自然无视它们 —— 于是「同组两个形状各 1.0、关掉其中一个」得到 1.0 而不是 0.5 被压到 0.5 |
-| `Scene::set_morph_mask_by_name` / `morph_mask_by_name` / `set_morph_shape_enabled_by_name` / `morph_shape_enabled_by_name` | `core/scene.rs` | 按物件名转发；未绑定 / 下标越界一律 `false` / `None`，不静默改状态 |
-| `ScriptHost` 的 `morph_mask` / `morph_mask_set` / `morph_show` / `morph_visible` | `script/api.rs` | 脚本入口：整块写掩码（返回**裁剪后**的生效值）、单形状开关、读回 |
+| `Scene::set_morph_mask_by_name` / `morph_mask_by_name` / `set_morph_shape_enabled_by_name` / `morph_shape_enabled_by_name` | `core/scene.rs` | 按物件名转发；未绑定 / 下标越界一律 `Err(NoBinding)` / `false` / `None`；掩码越界位整次拒绝，不静默改状态 |
+| `ScriptHost` 的 `morph_mask` / `morph_mask_set` / `morph_show` / `morph_visible` | `script/api.rs` | 脚本入口：整块写掩码（返回生效值；越界位整次拒绝并报带原因的脚本错误）、单形状开关、读回 |
 
 关键取舍三条：
 

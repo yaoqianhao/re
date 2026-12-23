@@ -38,7 +38,7 @@ fn mask_facade_addresses_slots_beyond_32() {
         "默认全启用 = 64 位全亮（不是 32 位）"
     );
     let high = (1u64 << 33) | (1u64 << 40) | (1u64 << 63);
-    assert_eq!(instance.set_shape_mask(high), high);
+    assert_eq!(instance.set_shape_mask(high), Ok(high));
     assert_eq!(instance.active_shapes(), &[33, 40, 63]);
     assert_eq!(instance.shape_mask(), high, "折回位图不丢第 33+ 槽");
 

@@ -17,7 +17,7 @@ use crate::envmap::{
     MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES,
 };
 use crate::light::{self, LocalLight};
-use crate::morph::{MorphInstance, NO_EXCLUSIVE_GROUP};
+use crate::morph::{MaskSetError, MorphInstance, NO_EXCLUSIVE_GROUP};
 use crate::prefab::{PrefabInstance, PrefabTable, PrefabTemplate};
 use crate::text::ScreenText;
 use crate::ui::UiElement;

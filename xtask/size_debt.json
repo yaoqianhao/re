@@ -11,7 +11,7 @@
     "crates/r3e-core/src/envmap.rs": 1369,
     "crates/r3e-core/src/input.rs": 974,
     "crates/r3e-core/src/light.rs": 1686,
-    "crates/r3e-core/src/morph.rs": 1665,
+    "crates/r3e-core/src/morph.rs": 1663,
     "crates/r3e-core/src/occlusion.rs": 1147,
     "crates/r3e-core/src/text.rs": 1111,
     "crates/r3e-core/src/ui.rs": 1652,

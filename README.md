@@ -384,7 +384,7 @@ $w.WriteLine('{"jsonrpc":"2.0","id":1,"method":"engine.info","params":{"token":"
 | `morph_group(name, index) -> int` | 读回该形状所在的互斥组，`-1` 表示没挂组 |
 | `morph_norm(name, index) -> float` | 读回**归一化之后**实际参与计算的权重（不挂组时与 `morph_weight` 相同） |
 | `morph_mask(name) -> int` | 读回该实例的形状掩码（扩展四十，第 `i` 位 = 形状 `i` 启用；已按网格形状数裁剪，未登记形状时为 0） |
-| `morph_mask_set(name, mask) -> int` | 写形状掩码，返回**裁剪后实际生效**的值（超过形状数的位被丢掉）。**只做取舍、不改权重**：写 `0` 等于整段摘掉形变分支 |
+| `morph_mask_set(name, mask) -> int` | 写形状掩码，返回实际生效的值；`mask` 里出现超过形状数的位时**整次拒绝并报脚本错误**（掩码保持原样，不再静默裁剪）。**只做取舍、不改权重**：写 `0` 等于整段摘掉形变分支 |
 | `morph_show(name, index, bool) -> bool` / `morph_visible(name, index) -> bool` | 单形状开关 / 读回（等价于 `morph_mask_set` 里翻第 `index` 位，越界拒绝） |
 
 ### 相机 / 光照 / 环境
