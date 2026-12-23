@@ -4,7 +4,7 @@
 //! 而是放 `@group(2) @binding(2/3)` 的只读 storage。这里守住四处最易漂移的约定：
 //!
 //! * `MORPH_VERTEX_FLOATS` 与 `r3e_core::morph::MORPH_VERTEX_FLOATS` 一致；
-//! * `MORPH_SLOTS` 等于 `MORPH_SLOT_CAPACITY`（= 32）；
+//! * `MORPH_SLOTS` 等于 `MORPH_SLOT_CAPACITY`（B4 起 64）；
 //! * storage binding 2/3 存在，且实例属性不再声明 `@location(12..15)`；
 //! * 循环按槽动态读 `morph_weights[...] / morph_slots[...]`，不再静态展开权重组。
 

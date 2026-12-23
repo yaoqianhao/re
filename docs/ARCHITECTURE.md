@@ -1418,11 +1418,11 @@ core 侧新增 `morph.rs`（纯 CPU、零 wgpu，`architecture_guard` 守着这�
 | --- | --- |
 | `MorphTarget` | 单个形状：`name` + 逐顶点位置增量 + 可选逐顶点法线增量 + 可选逐顶点切线增量（切线扩展三十七）；`new` 定顶点数，`with_normals` / `with_tangents` 补通道（长度不符即拒），`scale` 统一缩放（导入层做 cm→m 换算用） |
 | `MorphSet` | 一个网格上的**全部**形状，顺序即脚本的权重下标；`validate` / `validate_against(vertices)` 校验长度与非有限值，`flatten_limited(limit)` 把前 `limit` 个形状压成 `[pos3, nrm3, tan3] × 顶点 × N`（= 每顶点 9 个 `f32`）的连续 `Vec<f32>` 供上传 |
-| `MORPH_WEIGHT_GROUPS = 3` | 扩展三十九建的机制、扩展四十一把组数抬到 **3 组 `vec4`**（= 12 个形状）：形状数随组数线性扩 —— 表侧是常量，成本只在顶点多几次乘加 |
-| `MAX_MORPH_TARGETS = MORPH_WEIGHT_GROUPS × 4 = 12` | 每实例形状数的硬上限：超出的形状**既不扁平化也不参与求解**（不是截断数据，是不入表）。写成「组数 × 4」而不是写死 12，改组数时上限自动跟着走（有 `const _: () = assert!` 钉住两者关系） |
-| `MorphInstance` | 每实例元数据：`mesh_node` / `target_count` / `weights: [f32; MAX_MORPH_TARGETS]`（扩展三十九起随组数走，扩展四十一后 12 格）；`set_weight` 拒越界下标与非有限权重，`is_active` 供渲染层判断是否值得带形变 |
-| `ALL_SHAPE_MASK = u32::MAX` | 扩展四十：掩码的「全开」初值。取 `MAX` 而不是 `(1 << count) - 1`，是为了让掩码只表达**取舍**、不表达**数量** —— 网格换形状集时旧实例的掩码不会因为「原来关掉的位」而误伤新形状 |
-| `MorphInstance.mask: u32` | 同上 | 逐实例形状掩码，第 `i` 位 = 形状 `i` 启用。**扩展四十二起它只是脚本侧语义**：渲染侧把它压成紧凑序号列表（§5.29），着色器里再没有掩码乘子。`shape_mask()` 把它夹到 `min(target_count, MAX_MORPH_TARGETS)`（多出来的位是脏数据，不能当「启用」）；`shape_enabled(i)` / `set_shape_enabled(i, bool)` / `disable_all_shapes()` / `enabled_shape_count()` / `masked_nonzero_count()` 都读写这一格 |
+| `MORPH_WEIGHT_GROUPS = 16` | 扩展三十九建的机制、扩展四十一把组数抬到 **3 组 `vec4`**（= 12 个形状），**B4 再抬到 16 组 = 64 槽**；组数只决定槽容量，权重与序号已自 B4 起搬进 storage |
+| `MAX_MORPH_TARGETS = MORPH_WEIGHT_GROUPS × 4 = 64` | 每实例形状数的硬上限：超出的形状**既不扁平化也不参与求解**（不是截断数据，是不入表）。写成「组数 × 4」而不是写死 64，改组数时上限自动跟着走（有 `const _: () = assert!` 钉住两者关系） |
+| `MorphInstance` | 每实例元数据：`mesh_node` / `target_count` / `weights: [f32; MAX_MORPH_TARGETS]`（B4 起 64 格，扩展四十一后是 12 格）；`set_weight` 拒越界下标与非有限权重，`is_active` 供渲染层判断是否值得带形变 |
+| `ALL_SHAPE_MASK = u64::MAX` | 扩展四十：掩码的「全开」初值；B4 随槽容量 32 → 64 从 `u32::MAX` 升到 `u64::MAX`（否则第 33+ 槽经掩码永远关不掉，那是 API 说谎）。取 `MAX` 而不是 `(1 << count) - 1`，是为了让掩码只表达**取舍**、不表达**数量** —— 网格换形状集时旧实例的掩码不会因为「原来关掉的位」而误伤新形状 |
+| `MorphInstance.mask: u64` | 同上 | 逐实例形状掩码，第 `i` 位 = 形状 `i` 启用。**扩展四十二起它只是脚本侧语义**：渲染侧把它压成紧凑序号列表（§5.29），着色器里再没有掩码乘子。`shape_mask()` 把它夹到 `min(target_count, MAX_MORPH_TARGETS)`（多出来的位是脏数据，不能当「启用」）；`shape_enabled(i)` / `set_shape_enabled(i, bool)` / `disable_all_shapes()` / `enabled_shape_count()` / `masked_nonzero_count()` 都读写这一格 |
 | `apply` / `vertex_at` | **CPU 参考实现**：与 `shader.wgsl` 的 `morph_offset` 逐式对应（权重×增量线性累加、法线累加后**不**归一化、切线同样线性累加且不归一化、手性 `w` 原样保留），用于对拍与离线烘焙 |
 
 `MeshData` 加 `morph: MorphSet` 字段；`bake_transform` 把形变增量与顶点一起烘焙时，位置只乘 3×3 线性部分、
@@ -1437,8 +1437,8 @@ core 侧新增 `morph.rs`（纯 CPU、零 wgpu，`architecture_guard` 守着这�
 
 **边界**：
 
-- 上限 **12 个形状 / 实例**（扩展四十一起三组 `vec4`；扩展三十九时两组 8 个，扩展三十六到三十八是一组 4 个），**多于 12 个的形状静默不入表**——
-  `MorphSet` 里仍然保留着，CPU 的 `apply` 也只算前 8 个，两侧口径一致，不会出现"CPU 说变了、GPU 没变"；
+- 上限 **64 个形状 / 实例**（B4 起 16 组 × 4；扩展四十一时 12 个、扩展三十九时 8 个、扩展三十六到三十八是 4 个），**超出的形状静默不入表**——
+  `MorphSet` 里仍然保留着，CPU 的 `apply` 也只算前 `MAX_MORPH_TARGETS` 个，两侧口径一致，不会出现"CPU 说变了、GPU 没变"；
 - 权重**不夹 0..1**：允许负权重做反向形状，也允许 >1 的夸张表情；非有限值直接拒。
   **默认也不归一化**——线性叠加是基线行为；只有显式配了互斥组（扩展三十八，见下）的形状才在组内按和归一，
   且归一化**不改写**已设的权重（`weights` 永远是脚本写进去的原值，归一化是按需算出来的派生结果）；
@@ -1476,20 +1476,20 @@ core 侧新增 `morph.rs`（纯 CPU、零 wgpu，`architecture_guard` 守着这�
 
 - **不动绑定点**：storage / uniform 版本都得为权重再开一个 binding 或改现有数组形状，bind group 与管线跟着变；
   顶点属性只在 `InstanceRaw` 尾部追加 16 字节、`VertexAttribute` 多一条、着色器多一个 `@location`。
-- **形状数随组数线性扩**：`MORPH_WEIGHT_GROUPS = 3` 就是 12 个形状（扩展三十九时是 2 组 = 8 个）。`MAX_MORPH_TARGETS`
-  直接由 `MORPH_WEIGHT_GROUPS * 4` 推导（`const _: () = assert!` 钉住两者关系），着色器里的 `MORPH_SHAPES`
+- **形状数随组数线性扩**：`MORPH_WEIGHT_GROUPS` 就是槽容量的四分之一（扩展三十九时 2 组 = 8 个，扩展四十一时 3 组 = 12 个，B4 起 16 组 = 64 个）。`MAX_MORPH_TARGETS`
+  直接由 `MORPH_WEIGHT_GROUPS * 4` 推导（`const _: () = assert!` 钉住两者关系），着色器里的 `MORPH_SLOTS`
   由 `morph_shader_parity` 与 core 常量对齐 —— 三处数字只允许一个真值来源。
-- **代价只在顶点多几次乘加**：形状 `g * 4 + i` 取第 g 组第 i 个分量；没开的形状权重是 0，累加本身按 `morph_count`
-  早退，所以「只有 2 个形状的角色」不会因为上限涨到 12 而多算。
+- **代价只在顶点多几次乘加**：槽 `g * 4 + i` 的形状序号从 storage 读；没开的形状权重是 0，累加本身按 `morph_count`
+  早退，所以「只有 2 个形状的角色」不会因为上限涨到 64 而多算。
 
-实例记录从 112 B 抬到 **128 B**（扩展四十的掩码再补到 132 B，扩展四十一的第三组权重到 **148 B**），脏段上传 / 暂存环 / 扩容策略全部按 `size_of::<InstanceRaw>()` 自动跟着走，一行没改。
+实例记录从 112 B 抬到 **128 B**（扩展四十的掩码再补到 132 B，扩展四十一的第三组权重到 **148 B**；B4 把权重与序号搬进 storage 后回到 **96 B**），脏段上传 / 暂存环 / 扩容策略全部按 `size_of::<InstanceRaw>()` 自动跟着走，一行没改。
 组数与互斥组（扩展三十八）**正交**：组数管「能同时开几个」，互斥组管「哪几个互相抢」；归一化仍然只改副本、
 不改写场景权重。`MorphInstance.exclusive` 也跟着从 `[u8; 4]` 变成 `[u8; MAX_MORPH_TARGETS]` —— 互斥组本来就可以跨组配，
 扩展三十八只允许前 4 个形状进组是当时的权重宽度限制，不是语义限制。
 
 **扩展四十：逐实例形状掩码**。上面三节把「形状数据逐网格、权重逐实例」这个切分做满了，但还剩一个网格级的
 遗留物：`morph_count`（形状数）是**网格属性**。于是「这个 NPC 只开前两个表情」只能靠把其余权重写 0 假装 ——
-顶点仍然过一遍 `权重 × 增量` 的乘法，12 个形状就是 12 次乘加 + 12 次表读，白跑。掩码把**取舍**从权重里拆出来：
+顶点仍然过一遍 `权重 × 增量` 的乘法，`morph_count` 个形状就是 `morph_count` 次乘加 + 表读，白跑。掩码把**取舍**从权重里拆出来：
 
 | 契约 | 位置 | 语义 |
 | --- | --- | --- |
@@ -2074,15 +2074,15 @@ reference 只影响「零增量落在哪」，而层权重已经把整体幅度�
 （`vertex_layout_carries_skinning` 查 stride 72 与 location 序列 `[0,1,2,3,4,11]`，
 `vertex_layout_carries_tangent` 查偏移 56 且 `offset + 16 == stride`），改布局时先看它们。
 
-**实例格式 `InstanceRaw`（stride 160 字节，`step_mode = Instance`）**
+**实例格式 `InstanceRaw`（stride 96 字节，`step_mode = Instance`）**
 
 | 字段 | 类型 | location | 说明 |
 | --- | --- | --- | --- |
 | `model` | `[[f32; 4]; 4]` | 5,6,7,8 | 世界矩阵，按 4 个 vec4 列传入 |
 | `color` | `[f32; 4]` | 9 | 线性空间 RGBA |
 | `instance_meta` | `[u32; 4]` | 10 | `(joint_base, morph_base, morph_stride, morph_count)`：蒙皮关节矩阵表在本帧 storage buffer 中的起点（非蒙皮填 0）+ 形变增量在全局形变表里的起点 / 每形状步长 / 形状数（无形变时后三项全 0）。前身是单值的 `joint_base`，扩展三十六扩成 `u32x4` |
-| `morph_weights` | `[[f32; 4]; 3]` | 12,13,14 | 各形状权重，一组 `vec4` 管 4 个形状（扩展三十六一组、扩展三十九两组、扩展四十一三组，location 按组号递增）；第 g 组第 i 个分量对应形状 `g × 4 + i`；`morph_count` 之外的分量无意义 |
-| `morph_slots` | `vec4<u32>` | 15 | 扩展四十二：**紧凑形状索引列表**。3 个字按 `u8` 小端各装 4 个形状序号（共 12 槽），第 4 字恒 0 只为把 `vec4` 填满。`instance_meta.w` 是**槽数**而不是网格形状数，`0` = 整段摘掉形变。位序：第 g 字 = 槽 `4g..4g+3`。步长因整个属性 = 128 → 132（扩展四十掩码）→ 148（扩展四十一第三组权重）→ **160**（序号换成 16 B 对齐属性） |
+
+形变权重与形状序号自 **B4** 起不再进实例属性：它们是两块 storage buffer（`morph_weights: array<f32>`、`morph_slots: array<u32>`，`group(2)` binding 2 / 3），按实例槽位索引，槽容量 64 对应每实例 64 个 f32 权重 + 16 个序号字。所以实例记录只有上面三个字段，槽数 32 → 64 时一个字节都没变；扩展三十六 ~ 四十二期间的 112 / 128 / 132 / 148 / 160 B 是「权重还在顶点属性里」的旧口径。
 
 之所以把模型矩阵放进实例缓冲而不是 uniform：这样**整个场景一次上传、按网格分组一次绘制**，不随物件数量增加 draw call。`step_mode = Instance` 让每个实例读同一份顶点但不同矩阵。
 
@@ -2090,7 +2090,8 @@ reference 只影响「零增量落在哪」，而层权重已经把整体幅度�
 `instance_shadow: Vec<InstanceRaw>` 保存**上一帧真正写进 GPU 的那批字节**；每帧只把与影子不同的记录按连续
 区间 `write_buffer` 上去（§5.23）。所以「实例格式」与上传策略是**正交**的两件事：扩展三十一把记录定在 96 B，
 扩展三十六加到 112 B（多一个元数据 `vec4` + 一组权重 `vec4`），扩展三十九再抬到 128 B（第二组权重 `vec4`，§5.28），
-扩展四十补到 132 B（形状掩码 4 B）、扩展四十一加到 148 B（第三组权重 `vec4`）、扩展四十二把掩码换成序号 `vec4` 后到 **160 B**，`plan_upload` / `upload_staging`
+扩展四十补到 132 B（形状掩码 4 B）、扩展四十一加到 148 B（第三组权重 `vec4`）、扩展四十二把掩码换成序号 `vec4` 后到 160 B；
+**B4 把权重与序号整体搬进 storage，记录回到 96 B**（`model` 64 + `color` 16 + `instance_meta` 16）。`plan_upload` / `upload_staging`
 只按 `size_of::<InstanceRaw>()` 取步长、代码一行没改；变的只是「什么时候写、写多少」：稳态静态场景一帧写 0 字节。
 
 ### 5.2 程序化网格
@@ -3963,7 +3964,7 @@ pub struct OcclusionCullPlan {
 `one_moving_instance_uploads_one_range` / `static_frame_uploads_zero_bytes` /
 `instance_count_change_forces_full_upload` / `renderer_uploads_through_dirty_runs` /
 `buffer_rebuild_clears_shadow` / `stats_are_self_consistent`；内联侧另钉住空洞合并边界、段数超限退化、
-位级差异算脏、记录对齐（内联用例用 96 B 记录验证通用性——`plan_upload` 不看具体步长，扩到 148 B 也不用改它）。
+位级差异算脏、记录对齐（内联用例用 96 B 记录验证通用性——`plan_upload` 不看具体步长，步长再变也不用改它）。
 
 ### 5.24 关节矩阵也走脏段（扩展三十二）
 
@@ -4184,7 +4185,7 @@ render_to_view
 三槽回绕、零槽钳制），探针与实测见 §8.30。
 
 **扩展三十六的形式增广**：形变权重复用的是**同一条实例记录**，所以不需要第三路上传路径——`pack_runs` 只是
-每条记录从 96 B 变 112 B、扩展三十九再变 128 B、扩展四十补到 132 B、扩展四十一到 148 B，一帧一次写 + 逐段飞行原样生效；权重与掩码都不变的角色连这多出来的 16 / 32 / 36 B 都不会进暂存环
+每条记录从 96 B 变 112 B、扩展三十九再变 128 B、扩展四十补到 132 B、扩展四十一到 148 B（B4 把权重与序号搬进 storage 后回到 96 B），一帧一次写 + 逐段飞行原样生效；权重与掩码都不变的角色连多出来的字节都不会进暂存环
 （memcmp 判等即跳）。形状增量本身是**网格级**数据，在网格上传时一次性进全局表（§5.28），不参与每帧上传。
 
 ### 5.28 全局形变表与每实例元数据指针（扩展三十六；切线通道扩展三十七；多组权重扩展三十九；逐实例掩码扩展四十；槽序号扩展四十二）
@@ -4196,7 +4197,8 @@ render_to_view
 **做法**：`MeshCache` 维护**一块跨网格共享**的 `morph_table: Vec<f32>`（容量上限
 `MAX_MORPH_TABLE_FLOATS = 1 << 18` 个 `f32`，即 1 MiB），网格上传时把它校验过的前 `MAX_MORPH_TARGETS`
 个形状扁平化后**追加**进表，并把 `base / stride / count` 回写进该网格的 `MeshMorph`。渲染时每个实例只携带
-这 3 个整数 + `MORPH_WEIGHT_GROUPS` 组 `vec4` 权重，着色器自己用 `base + (形状对应区段) + 顶点 × MORPH_VERTEX_FLOATS` 算出偏移。
+这 3 个整数（`instance_meta`）；权重与槽序号自 B4 起在 `morph_weights` / `morph_slots` 两块 storage 里按实例槽位索引，
+着色器自己用 `base + (形状对应区段) + 顶点 × MORPH_VERTEX_FLOATS` 算出偏移。
 
 **表内布局**：每个顶点占 `MORPH_VERTEX_FLOATS = 9` 个 `f32` —— `[pos3, nrm3, tan3]`。扩展三十六时是 6 个
 （只位置 + 法线），扩展三十七把切线增量接在同一段后面：多一层 storage buffer 或第二块表都要动绑定组，
@@ -4204,45 +4206,44 @@ render_to_view
 
 | 组件 | 位置 | 职责 |
 | --- | --- | --- |
-| `MeshMorph` | `render/renderer/mesh_cache.rs` | 每网格元数据：`base`（本网格增量在表里的起始下标）/ `stride`（= 顶点数 × `MORPH_VERTEX_FLOATS` = 顶点数 × 9）/ `count`（有效形状数，≤ 12）/ `peak`（各形状位置增量里最长的那条，供剔除外扩） |
-| `MeshCache::register_morph` | 同上 | `ensure` 上传网格时调用：校验 → 取前 `MAX_MORPH_TARGETS`（12）个形状 → `flatten_limited` → 追加进 `morph_table` → 回写 `base/stride/count`；表余量不足则**该网格按无形变处理**并 warn（绝不写半截数据） |
+| `MeshMorph` | `render/renderer/mesh_cache.rs` | 每网格元数据：`base`（本网格增量在表里的起始下标）/ `stride`（= 顶点数 × `MORPH_VERTEX_FLOATS` = 顶点数 × 9）/ `count`（实际装入的形状数，≤ `MAX_MORPH_TARGETS`，B4 起 64）/ `peak`（各形状位置增量里最长的那条，供剔除外扩） |
+| `MeshCache::register_morph` | 同上 | `ensure` 上传网格时调用：校验 → 取前 `MAX_MORPH_TARGETS` 个形状 → `flatten_limited` → 追加进 `morph_table` → 回写 `base/stride/count`；表余量不足时**按形状部分登记**（B3-1：装得下 k 个就装 k 个，丢弃数进 `RenderStats::morph_table_dropped_shapes` 并 warn，绝不给着色器留越界读） |
 | `MeshCache::morph_version` | 同上 | 表内容的版本号，追加 / 换代即 +1；`upload_morph_table` 只在它变化时重写，静止场景 0 次 |
 | `upload_morph_table` | 同上 | 表缓冲容量按上限固定分配，表变长时整表重写；网格换代（换场景 / 热重载）时清表 + 版本自增，让所有网格重新登记 |
 | `cull_inflate` | 同上 | 包围盒外扩量 = `peak × 最大权重 × 各轴缩放最大值`；权重 0 时严格为 0（不放表情不吃额外代价）——否则形变把顶点推出 AABB 后会被视锥 / 遮挡剔除误剔 |
 | `MeshMorph.max_displacements` | 同上 | 扩展三十八：**逐形状**的位置增量峰值（下标即形状下标，未用槽位 0）；`max_displacement` 退化成它的最大值（网格级粗界，口径与扩展三十七一致，不知道权重时仍用它） |
 | `MeshMorph::cull_inflate_weights(weights, scale)` | 同上 | 扩展三十八：按**逐实例权重**算外扩 `Σ \|w_t\| × displacement_t × scale`。一个脸只有「眨眼 0.02 / 张嘴 0.15」时，拿粗界乘眨眼权重会白白把盒子撑大七倍，遮挡剔除随之失效；非有限权重当 0、累计炸成无穷则返回 `f32::MAX`（fail-open，宁多画不少画） |
-| 权重的「本帧唯一定稿点」 | 同上 | 扩展三十八：`prepare_instances` 第一遍就对每个实例调 `normalized_weights()` 并把结果存进 `InstancePlan.morph_weights`，第二遍直接搬进 `InstanceRaw` —— **剔除用的权重与着色器吃到的权重必须是同一份**，否则归一化前后包围盒对不上 |
+| 权重的「本帧唯一定稿点」 | 同上 | 扩展三十八：`prepare_instances` 第一遍就对每个实例调 `normalized_weights()` 并把结果存进 `InstancePlan.morph_weights`，第二遍按槽下标写进 `morph_weights` storage 前缀（B4 前是搬进 `InstanceRaw`）—— **剔除用的权重与着色器吃到的权重必须是同一份**，否则归一化前后包围盒对不上 |
 | `instance_meta`（location 10） | `render/mesh.rs` | `[u32; 4]` = `(joint_base, morph_base, morph_stride, morph_count)`；原先单值的 `joint_base` 扩成这个 `u32x4` |
-| `morph_weights`（location 12 / 13 / 14） | 同上 | `[[f32; 4]; MORPH_WEIGHT_GROUPS]`，扩展四十一后是三组：第 g 组第 i 个分量管形状 `g × 4 + i`；`count` 之外的分量无意义（填 0）。布局由 `group_morph_weights` 从扁平 `[f32; 12]` 按 4 个一片切出来，`VertexAttribute` 的 `shader_location` 也按组号递增生写 |
-| `morph_slots`（location 15） | 同上 | 扩展四十二：`vec4<u32>` 形状序号列表，偏移 `MORPH_SLOT_OFFSET = MORPH_WEIGHT_OFFSET + 16 × MORPH_WEIGHT_GROUPS`（3 组时 = 144）；两个常量都由组数推出，改组数时不用手抄绝对值（`morph_shader_parity` 查 `mesh.rs` 里确实是这个表达式） |
+| `morph_weights`（`group(2) @binding(2)`） | `render/renderer/state.rs` | 扩展四十一时是三组实例属性（location 12..14）；**B4 起改为 storage**：每实例 `MORPH_SLOT_CAPACITY`（64）个 `f32`，第 `slot` 个分量与槽列表的第 `slot` 个形状序号对齐，`count` 之外填 0。实例记录不再随槽容量变化 |
+| `morph_slots`（`group(2) @binding(3)`） | 同上 | 扩展四十二的形状序号列表；B4 起也是 storage，每实例 `MORPH_SLOT_ATTR_WORDS`（= `MORPH_SLOT_WORDS`，64 槽时 16）个 `u32`，每字按 `u8` 小端装 4 个槽 |
 | `morph_upload(instance, shape_count)` | `render/renderer/types.rs` | 扩展四十二：**纯函数**，把实例掩码压成「只含在用形状」的槽列表（权重与序号按同一槽下标对齐，越界形状左移压缩），`count` 即槽数 `target_count`，脏位不能点亮不存在的形状） |
 | `mask_drops_all_shapes(mask, shape_count)` | 同上 | 裁剪后掩码为 0 即「整段摘掉」：该实例的 `morph_count` 按 0 上报，着色器提前返回 |
-| `pack_morph_slots(shapes)` | `render/mesh.rs` | 扩展四十二：把槽列表（`&[u8]`）按 `u8` 小端打包进 `[u32; 4]`，每字 4 槽、空槽留 0。第 4 字是 `vec4` 的占位字，恒 0 |
+| `pack_morph_slots(shapes)` | `render/mesh.rs` | 扩展四十二：把槽列表（`&[u8]`）按 `u8` 小端打包进 `[u32; MORPH_SLOT_ATTR_WORDS]`（64 槽时 16 个字），每字 4 槽、空槽留 0 |
 | `RenderStats.morph_masked_shapes` | 同上 | 扩展四十：本帧因掩码省下的形变槽位数（`masked_nonzero_count` 求和）。无形状网格恒 0，不会虚高。扩展四十二后它仍是「脚本关了但权重非零」的那部分，与槽列表长度互补 |
 | `group(2) binding(1)` | `shader.wgsl` | `var<storage, read> morph_table: array<f32>`，和关节表（`binding(0)`）**同一个 bind group**，只是多一个 binding |
 | `RenderStats.morph_instances` / `morph_floats` | 同上 | 本帧带形变的实例数 / 表当前 float 长度，探针见 §8.31 |
 | `RenderStats.morph_normalized` | 同上 | 扩展三十八：其中**互斥组超预算、权重被归一化过**的实例数。0 = 没配组或组内和 ≤ 1，此时进缓冲的权重与场景原值逐位相同；逐帧非零说明有表情在抢预算 |
 | `RenderStats.morph_cull_inflate` | 同上 | 扩展三十八：本帧逐形状剔除余量合计（世界单位）。与扩展三十六的「峰值 × 最长位移」口径相比只会更小，差额即逐形状余量省下的包围盒膨胀 |
 
-实例记录因此从 **96 B 变 160 B**（`model` 64 + `color` 16 + `instance_meta` 16 + `morph_weights` 16 × `MORPH_WEIGHT_GROUPS` + 序号 `vec4` 16）。
+实例记录因此**仍是 96 B**（`model` 64 + `color` 16 + `instance_meta` 16）：权重与序号在 B4 搬进 storage 之前
+曾把记录撑到 160 B（`morph_weights` 16 × `MORPH_WEIGHT_GROUPS` + 序号 `vec4` 16），搬走之后槽容量涨到 64 也不再变。
 `plan_upload` / `upload_staging` 的 `record` 参数自动跟着走，脏段语义、暂存环打包、扩容策略全部不变。
 顶点着色器侧只多一处分支：
 
 ```wgsl
-// instance_meta.w = morph_count，0 表示该实例没有形状（或被掩码整段摘掉）
+// instance_meta.w = morph_count（槽数），0 表示该实例没有形状（或被掩码整段摘掉）
 if in.instance_meta.w != 0u {
-    let shape = morph_offset(
-        in.instance_meta, in.morph_w0, in.morph_w1, in.morph_w2, in.morph_slots, in.vertex_index,
-    );
-    local_position += shape.position;
-    local_normal  += shape.normal;
-    local_tangent += shape.tangent;   // 扩展三十七：切线增量也要活到蒙皮之后
+    let delta = morph_offset_p5(in.instance_meta, morph_off, in.vertex_index);
+    local_position += delta.position;
+    local_normal  += delta.normal;
+    local_tangent += delta.tangent;   // 扩展三十七：切线增量也要活到蒙皮之后
 }
 // 之后才是蒙皮：形变在模型空间做，蒙皮把模型空间顶点搬到骨骼空间
 ```
 
-**阴影通道同样叠形变**：深度 pass 的 `ShadowVsIn` 也带 `location 10 / 12 / 13 / 14 / 15`（15 是序号 `vec4`），调同一个 `morph_offset`——否则角色
-做表情时，实体形变了而影子还停在绑定姿态。表数据是共用的，所以阴影侧零额外上传。
+**阴影通道同样叠形变**：深度 pass 的 `ShadowVsIn` 也带 `location 10`，并调同一个 `morph_offset_p5`——否则角色
+做表情时，实体形变了而影子还停在绑定姿态。权重与表数据都是共用的，所以阴影侧零额外上传。
 
 **三条必须遵守的不变量**：
 
@@ -4250,8 +4251,9 @@ if in.instance_meta.w != 0u {
    若先蒙皮再叠增量，增量会被骨骼矩阵二次旋转，表情会跟着骨骼朝向"跑偏"。
 2. **表只 append；网格换代必须重建整表**。`base` 是**绝对下标**，网格缓存换代后旧下标全部失效，
    所以换代时清表 + `morph_version` 自增、让所有网格重新登记；否则新网格的增量会写进旧网格的区段，画面直接错位。
-3. **权重走实例缓冲，不走 uniform**。权重是逐实例状态，放进 `InstanceRaw` 后天然享受扩展三十一的脏段上传——
-   表情不变的静止角色**每帧 0 B 差异**，只有真在做表情的实例才有 16 B 记录变化。
+3. **权重与序号走 storage，不走 uniform**。权重是逐实例状态，按实例槽位索引；B4 之前它挂在 `InstanceRaw` 上
+   靠扩展三十一的脏段省带宽，现在由 `morph_alloc::upload_words` 只写「本帧带形变的实例」前缀
+   （每实例 64 个 f32 权重 + 16 个 u32 序号字，共 320 B），没有形变实例时 `weight_words == 0`，一字节都不写。
 4. **掩码只做取舍、不改权重**（扩展四十；扩展四十二把它换成了「出不出现在槽列表里」）。`mask` 与 `weights`
    是两格独立状态：脚本写 1.0、掩码关掉，读回来仍是 1.0 而画面不动；把掩码开回来立刻又动。这条不成立的话
    「临时预览」类脚本会丢状态，而且存盘结果会依赖当时帧序。
@@ -4294,6 +4296,22 @@ if in.instance_meta.w != 0u {
 
 ### 5.29 形状槽序号：把「掩码」换成紧凑索引列表（扩展四十二）
 
+> **B4 已改写这一节的传输层：先读这段，再看下文。** 下文写的是扩展四十二**当年**的实现
+> （权重与序号都走实例顶点属性、槽容量 12）。B4 把两者整体搬进 storage 之后，现状是：
+>
+> | 项 | 扩展四十二（下文历史） | B4 现状 |
+> | --- | --- | --- |
+> | `MORPH_SLOT_CAPACITY` | 12 | **64**（`MORPH_WEIGHT_GROUPS × 4`，16 组） |
+> | `MORPH_SLOT_WORDS` | 3 | **16**（64 槽 ÷ 每字 4 个 `u8`） |
+> | `MORPH_SLOT_ATTR_WORDS` | 4（属性 `vec4<u32>` + 1 个占位字） | **16**（只是 storage 步长，没有 location 与占位字） |
+> | 权重 | 实例属性 `@location(12..14)` | `group(2) @binding(2)` 的 `morph_weights`（每实例 64 个 `f32`） |
+> | 序号 | 实例属性 `@location(15)` | `group(2) @binding(3)` 的 `morph_slots`（每实例 16 个 `u32`） |
+> | 实例记录 | 160 B | **96 B** |
+>
+> 下文的**动机**（掩码位宽把上限钉死、逐形状静态展开）与**算法**（`u8` 小端打包、
+> 按槽循环 + 间接寻址取形状增量）都没有变；变的只有「数据从哪来」。
+> `MORPH_SLOT_LOCATION_BASE` / `MORPH_SLOT_OFFSET` 两个常量已随属性一起删除。
+
 §5.28 的掩码（扩展四十）解决了「哪些形状要算」，但它有两个隔着一层看不出来的毛病：
 
 1. **上限被位宽偷偷钉死**。掩码是一格 `u32`，第 33 个形状**根本无处安放** —— 不是「不支持」，是「没法表达」。
@@ -4301,15 +4319,15 @@ if in.instance_meta.w != 0u {
 2. **按位比较是逐形状的短路，不是循环**。着色器里 `if (mask & bit) != 0u` 得为**每个**形状静态展开一份，
    形状数涨一批、WGSL 就得跟着长一段；它优化的是「开关」，不是「索引」。
 
-槽列表把这两个问题一起换掉：每实例带**最多 `MORPH_SLOT_CAPACITY`（= 12）个形状序号** + 一个数量，不再带位图。
+槽列表把这两个问题一起换掉：每实例带**最多 `MORPH_SLOT_CAPACITY` 个形状序号** + 一个数量，不再带位图（扩展四十二时容量 12，B4 起 64）。
 
 | 契约 | 位置 | 语义 |
 | --- | --- | --- |
 | `MORPH_SLOT_CAPACITY = MORPH_WEIGHT_GROUPS × 4` | `core/morph.rs` | 槽容量**恰好等于权重分量数**：一个槽配一个 `f32` 权重分量，多一个槽也没权重喂它 |
-| `MORPH_SLOT_WORDS = ceil(CAP / 4) = 3` | `render/mesh.rs` | 序号按 `u8` 打包，每字 4 槽；形状序号用 `u8`（上限 256）而不是 `u32`，这是「形状数与 32 位宽脱钩」的实质 |
-| `MORPH_SLOT_ATTR_WORDS = 4` | 同上 | 属性固定吃 4 字（`vec4<u32>`）：3 个真实字 + 1 个恒 0 占位字。多出的 4 B 是换 location 的票价（见下条） |
-| `MORPH_SLOT_LOCATION_BASE = 15` | 同上 | 由 `MORPH_WEIGHT_BASE_LOCATION + MORPH_WEIGHT_GROUPS` 推出，**只有一个** location（不是三个） |
-| `MORPH_SLOT_OFFSET = 144` | 同上 | `MORPH_WEIGHT_OFFSET + 16 × MORPH_WEIGHT_GROUPS`，紧跟在最后一组权重之后，中间不留空 |
+| `MORPH_SLOT_WORDS = ceil(CAP / 4)` | `render/mesh.rs` | 序号按 `u8` 打包，每字 4 槽（扩展四十二时 3，B4 起 16）；形状序号用 `u8`（上限 256）而不是 `u32`，这是「形状数与掩码位宽脱钩」的实质 |
+| `MORPH_SLOT_ATTR_WORDS = MORPH_SLOT_WORDS` | 同上 | B4 起只是 storage 步长（16 字）；扩展四十二时是属性 `vec4<u32>` 的 4 字（3 真实 + 1 占位） |
+| ~~`MORPH_SLOT_LOCATION_BASE = 15`~~ | 同上 | **B4 删除**：序号已不在顶点属性里，不再需要 location |
+| ~~`MORPH_SLOT_OFFSET = 144`~~ | 同上 | **B4 删除**：偏移改成 storage 下标 `offset * MORPH_SLOT_WORDS` |
 | `pack_morph_slots(shapes)` | 同上 | 槽列表 → `[u32; 4]`，`u8` 小端：第 `w` 字第 `i` 字节 = 槽 `4w + i`；空槽留 0（不能拿脏数据点亮不存在的形状） |
 | `morph_upload(instance, shape_count)` | `render/renderer/types.rs` | 掩码 → 槽列表的**唯一入口**：按形状下标升序收集在用形状、越界（≥ 网格形状数）的丢掉并**左移压缩**，返回的 `count` 就是槽数 |
 | `instance_meta.w` | `shader.wgsl` | 语义从「网格形状数」变成**槽数**：`0` = 该实例整段摘掉形变（与扩展四十的全关等价，探针口径不变） |
@@ -4327,7 +4345,9 @@ fn morph_slot_accumulate(d: ptr<function, MorphDelta>, head: u32, stride: u32, w
     ...
 }
 
-// morph_offset：权重仍静态展开（三组 vec4 是三个属性），序号是动态的
+// 扩展四十二当年的写法：权重仍静态展开（三组 vec4 是三个属性），序号是动态的
+// B4 起两者都从 storage 读：w 取 morph_weights[offset * 64 + slot]，
+//   word 取 morph_slots[offset * 16 + slot / 4]（详见本节开头的对照表）
 for (var slot = 0u; slot < 12u; slot = slot + 1u) {
     let g = slot / 4u;  let lane = slot % 4u;
     let w   = select(select(select(w0, w1, g == 1u), w2, g >= 2u), 0.0, slot >= cap);
@@ -4351,18 +4371,19 @@ Vertex attribute location 16 must be less than limit 16
 
 - **每顶点每槽一次间接寻址**。位图方案里 `i` 是编译期常量、表偏移 `head + stride * i` 也是常量；现在
   `head + stride * shape` 里的 `shape` 来自运行时读出的 `u8`，GPU 无法把它折进立即数，多一次整数乘与
-  一次「依赖寄存器」的地址计算。12 个槽全开时每个顶点多 12 次这样的计算。
-- **12 槽以内没有收益**。位图的 `mask & bit` 短路在形状数少时本来就不贵；槽列表的价值在**上限**与
+  一次「依赖寄存器」的地址计算。`morph_count` 个槽全开时每个顶点就多这么多次计算。
+- **槽数少时没有收益**。位图的 `mask & bit` 短路在形状数少时本来就不贵；槽列表的价值在**上限**与
   **可伸缩的循环结构**（加槽只改 `MORPH_SLOT_CAPACITY` 与着色器的 `MORPH_SLOTS`，不用再加一段静态展开）。
   换句话说：这次是**为几十形状铺路的结构改造**，不是当下的提速。
 - **形状序号上限 256**：`u8` 打包的副产品。真实 blend shape 集远小于此，超了要换 `u16` 打包（`MORPH_SLOT_WORDS` 翻倍）。
 - **像素不变**：槽列表按形状下标升序、权重分量按同一槽下标对齐，累加顺序与位图方案**逐项相同**，
   所以形变结果逐位一致 —— 视觉回归套件（`morph_mask` / `morph_twelve_shapes` / `morph_deform`）无需重建基线。
 
-**下一档怎么加容量**：槽容量本来就等于权重分量数，所以加槽的唯一方式是**再加一组权重**（`MORPH_WEIGHT_GROUPS`
-4 → 16 形状、5 → 20 形状）。此时 `MORPH_SLOT_WORDS` 自动变成 4 / 5，但 `MORPH_SLOT_ATTR_WORDS` 仍是 4 就装不下了 ——
-`const { assert!(MORPH_SLOT_WORDS <= MORPH_SLOT_ATTR_WORDS) }` 会在编译期先红，逼着把序号搬去第二个 location。
-这是有意的：**上限增长必须先撞到显式的栏杆**，而不是静默丢形状。
+**下一档怎么加容量（B4 之后）**：槽容量仍等于权重分量数，加槽的唯一方式是**再加一组权重**
+（`MORPH_WEIGHT_GROUPS` 16 → 20 就是 64 → 80 槽）。与扩展四十二不同，B4 之后没有「顶点 location 不够」
+这道栏杆了：权重与序号都在 storage，`MORPH_SLOT_WORDS = ceil(CAP / 4)` 自动跟着涨、两处缓冲尺寸
+（`init_new.rs`）也由常量推出。但**掩码门面是 `u64`**，容量一旦 > 64 就必须同步换位集门面，
+否则第 65+ 槽又变成「脚本关不掉」——`morph_capacity` 的 `const {}` 断言会先红，别直接把数字改大。
 
 ### 5.30 后端矩阵与特性按需协商（扩展四十三）
 
@@ -5645,7 +5666,7 @@ target\x86_64-pc-windows-gnu\release\r3e.exe assets\scene.json scripts\staging_d
 **③ CPU 侧**：
 
 ```powershell
-# 打包契约：逐段字节一致、源连续 / 目标绝对、空区间、超预算不截断、记录对齐（任一步长，现为 148 B）、槽位轮转
+# 打包契约：逐段字节一致、源连续 / 目标绝对、空区间、超预算不截断、记录对齐（任一步长，现为 96 B）、槽位轮转
 cargo test -p r3e-render upload_staging
 ```
 
@@ -5694,7 +5715,7 @@ cargo test -p r3e-render upload_staging
 - **`morph=0/Nf`（N 不为 0）**：形状数据已在显存，但没有实例走形变分支——这正是"不动表情的角色不吃额外顶点开销"的证据；
 - **`morph=0/0f`**：表是空的。要么网格本来没有形状、要么整网格因容量不足降级（这条 `app` 侧另有 warn）、
   要么形状被 `MAX_MORPH_TARGETS` 之外的处理丢掉；
-- **表长恒等于 `Σ(网格形状数 × 该网格顶点数 × 9)`**（只算前 `MAX_MORPH_TARGETS` = 12 个形状、只算已上传的网格）：
+- **表长恒等于 `Σ(网格形状数 × 该网格顶点数 × 9)`**（只算前 `MAX_MORPH_TARGETS` = 64 个形状、只算已上传的网格）：
   夹具是 1 形状 × 4 顶点 × 9 = **36**，与实测 `36f` 一致；扩展三十六时这个乘数是 6（表长 24），
   **`24f` 与 `36f` 的差别本身就是「切线段进表了」的判据**；数字对不上先查展开后的顶点数，不是三角形数 × 3 就完事。
 
@@ -6380,11 +6401,11 @@ target/x86_64-pc-windows-gnu/debug/r3e.exe assets/scene_anim.json scripts/blend_
 ### 11.2 性能特征
 
 - **Draw call**：≤ 4（实际使用的网格种类数），与物件数无关。
-- **每帧 CPU 成本**：O(物件数) 的视锥测试 + O(可见物件数) 的 `InstanceRaw`（160 B/物件）组装，
+- **每帧 CPU 成本**：O(物件数) 的视锥测试 + O(可见物件数) 的 `InstanceRaw`（96 B/物件）组装，
   外加一次 O(实例数) 的 memcmp（脏段比较）与若干次 `write_buffer`（只传脏段）；
   视锥测试前先查 `MeshCache::bounds`（哈希，`MeshRef` 为键），不重扫顶点、不走 `dyn`。
   蒙皮实例额外做一次关节矩阵求解（O(关节数)）、一次关节矩阵 memcmp 与第二路 `write_buffer`。
-- **上传带宽**（扩展三十一 / 三十二起两路都按脏段计）：实例侧最坏仍是 实例数 × 160 B/帧，稳态静态场景为 **0 B/帧**；
+- **上传带宽**（扩展三十一 / 三十二起两路都按脏段计）：实例侧最坏仍是 实例数 × 96 B/帧，稳态静态场景为 **0 B/帧**；
   1,537 实例场景实测稳态 `脏段 0 / 写 0 条 / 跳过 1,539 条`，只转两个物件时 `脏段 1 / 写 3 条`（省 50%）。
   关节侧（64 B/关节）同样只在变化时才传：完全静止的蒙皮 `脏段 0 / 写 0 条`（0 B/帧），
   正在播动画时 37 条连续全脏 → 合并成 **1 段 2.3 KiB**（字节数不变，`write_buffer` 调用从 37 次降到 1 次）。
@@ -6404,15 +6425,15 @@ target/x86_64-pc-windows-gnu/debug/r3e.exe assets/scene_anim.json scripts/blend_
   上传是一次性 `6 × mip_levels` 次 `write_texture`（缺省 36 次，约 1 MiB f16 数据）。
   **每帧开销为零**：探针配置不变时 `sync_env_probe` 在比较后直接返回，镜头 / 物件数都不影响它；
   唯一的偶发尖峰是「换探针」那一帧重建整批材质 bind group。
-- **形变开销**（扩展三十六，权重槽按扩展四十一 / 四十二口径）：形状增量在**网格上传时**一次性进全局表（上限 1 MiB），每帧零表上传；
-  每帧只多 48 B/实例的权重（三组 `vec4`）+ 12 B 的槽序号（`vec4<u32>` 打包 12 个 `u8` 槽，扩展四十二），
-  且这 60 B 落在实例记录里，权重与掩码不变就连这 60 B 也不进脏段；
+- **形变开销**（扩展三十六；权重与序号按 B4 的 storage 口径）：形状增量在**网格上传时**一次性进全局表（上限 1 MiB），每帧零表上传；
+  每帧只为带形变的实例写前缀 `320 B/实例`（64 个 f32 权重 + 16 个 u32 序号字，两块 storage；`morph_alloc::upload_words` 按实例数截断，
+  没有形变实例时一字节不写）。实例记录本身仍是 96 B，权重与槽序号不在其中；
   顶点侧多一次 `morph_count != 0` 判断（无形状的实例直接跳过，**像素与扩展三十五逐位相同**），
   带形状的实例多 4 次乘加 / 顶点 / 形状。阴影通道共用同一批顶点数据，不额外上传。
   容量换算与取舍见 §5.28；
 - **扩容策略**：实例缓冲按 2 倍增长（起始 512），避免每帧重建 buffer；只有跨越容量边界时才有一次分配，
-  且换代当帧强制全量上传（`instance_shadow` 清空，`resets` 累计 +1）。影子缓冲本身是 160 B/实例的
-  CPU 内存（1,537 实例 ≈ 168 KiB），随扩容同步增长。关节影子（`joint_shadow`）是定长
+  且换代当帧强制全量上传（`instance_shadow` 清空，`resets` 累计 +1）。影子缓冲本身是 96 B/实例的
+  CPU 内存（1,537 实例 ≈ 144 KiB），随扩容同步增长。关节影子（`joint_shadow`）是定长
   `MAX_JOINT_MATRICES × 64 B`，不存在扩容与换代，只在「无蒙皮帧」被清空。
 - **阴影通道成本**：单级时顶点开销 ≈ 主通道一遍（同批网格再画一次，片元只写深度、无着色）；
   开启 N 级级联则为 N 倍（每级一次全场景深度 pass）。主通道每片元多 9 次 `textureSampleCompare`
@@ -6439,17 +6460,18 @@ target/x86_64-pc-windows-gnu/debug/r3e.exe assets/scene_anim.json scripts/blend_
 5. **级联遮挡体的 GPU 代理预筛**：扩展二十四按 AABB 裁掉级外遮挡体、扩展二十五把判定改成
    按场景树的层级剔除（§4.18 / §5.18，扁平场景净收益为 0，组装场景实测约三成）。进一步可把判定
    搬到 GPU：级联层级包围盒做成实例化球/盒代理 + 硬件裁剪，或跨帧复用上一帧的掩码。
-6. **形变的延伸**（扩展三十六 ~ 四十二已落地，见 §4.20 / §5.29）：现在是「每实例 12 个形状（三组 `vec4` 权重）、
-   逐实例形状**槽序号列表**（掩码在渲染侧压成 ≤12 个 `u8` 升序槽号，着色器按槽循环 + 间接寻址取形状增量，
-   掩码全 0 的实例 `morph_count` 直接写 0 整段摘掉）、位置 + 法线 + 切线三条通道（每顶点 9 个 `f32`）、
+6. **形变的延伸**（扩展三十六 ~ 四十二 + B4 已落地，见 §4.20 / §5.29）：现在是「每实例 64 个形状槽（B4；16 组 × 4，
+   权重与序号都在 storage、不进实例属性）、逐实例形状**槽序号列表**（掩码在渲染侧压成 ≤64 个 `u8` 升序槽号，
+   着色器按槽循环 + 间接寻址取形状增量，掩码全 0 的实例 `morph_count` 直接写 0 整段摘掉）、位置 + 法线 + 切线三条通道（每顶点 9 个 `f32`）、
    同网格的实例共享同一段表、可选互斥组按和归一」。仍可加固处：
    ① ~~逐实例形状掩码~~：已由扩展四十落地（`MorphInstance.mask` + `mask` 探针），代价 4 B/实例；
-   ② ~~继续加组~~：已由扩展四十一落地（`MORPH_WEIGHT_GROUPS = 3` 即 12 个形状）——
-   机制本来就是「组数 × 4」，再往上加只是常量 + `ATTRIBUTES` 数组 + 着色器多一组累加；
+   ② ~~继续加组~~：已由扩展四十一（12 个形状）与 B4（64 个形状，组数 16）落地——
+   机制本来就是「组数 × 4」，再往上加只是常量 + storage 缓冲尺寸；
    ③ ~~掩码的二进制化~~：已由扩展四十二落地（`shape_slots()` 先算 `popcount` 再走紧凑列表，
    `render` 侧唯一的掩码入口是 `morph_upload`，shader 里逐形状静态展开与掩码乘子已整段删除，净减 9 行 WGSL）；
    **槽容量与权重分量数强绑定**（`MORPH_SLOT_CAPACITY = MORPH_WEIGHT_GROUPS × 4`）——
-   要继续涨形状数，必须先把权重从「定长 `vec4` 组」改成「显式槽位表」，否则多出的槽没有权重喂它。
+   要继续涨形状数，只需再加组数（权重与序号已是 storage 的显式槽位表），但 > 64 时必须同步把
+   掩码门面从 `u64` 换成位集（见 §4.20 的 `ALL_SHAPE_MASK`）。
    ~~表情互斥归一化~~：已由扩展三十八落地（`MorphInstance.exclusive` + `normalized_weights()` 纯函数，只在渲染层算副本）；
    ~~补切线 / UV 增量通道~~：切线段已由扩展三十七补齐（每顶点多 3 个 `f32`）；UV 仍不做——
    形变不改变参数化，UV 没有独立自由度。

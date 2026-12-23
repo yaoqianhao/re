@@ -263,7 +263,7 @@ var<storage, read> u_joints: array<mat4x4<f32>>;
 @group(2) @binding(1)
 var<storage, read> morph_table: array<f32>;
 
-// P5: per-instance 32 slot weights (flat f32) and 8 slot-index words.
+// B4：per-instance 64 slot weights（flat f32）与 16 个序号字（每字按 u8 小端装 4 个槽）。
 @group(2) @binding(2)
 var<storage, read> morph_weights: array<f32>;
 @group(2) @binding(3)
@@ -352,8 +352,8 @@ const MORPH_SLOTS: u32 = 64u;
 
 /// 累加单个形状的增量。`at` = 该形状在本顶点上的浮点起点，`w` = 权重。
 ///
-/// 抽成函数是因为扩展三十九之后要累加 8 个形状 —— 每形状三行内联会写成 24 行，
-/// 且「哪个分量配哪个形状」的对应关系会散进缩进里看不见。
+/// 抽成函数是因为槽循环要按 `morph_count` 重复调用 —— 每形状三行内联在 64 槽下
+/// 会写成一整屏，且「哪个分量配哪个形状」的对应关系会散进缩进里看不见。
 fn morph_accumulate(delta: ptr<function, MorphDelta>, at: u32, w: f32) {
     (*delta).position += w * vec3<f32>(morph_table[at], morph_table[at + 1u], morph_table[at + 2u]);
     (*delta).normal += w * vec3<f32>(morph_table[at + 3u], morph_table[at + 4u], morph_table[at + 5u]);
@@ -363,9 +363,9 @@ fn morph_accumulate(delta: ptr<function, MorphDelta>, at: u32, w: f32) {
 /// 扩展四十二：从序号字里取第 `lane` 个槽的形状序号（`u8` 小端打包）。
 ///
 /// 这是整次结构改造的关键一步：形状序号**是数据**，不再是「第几位亮着」。
-/// 位图方案下换哪个形状由静态展开的 12 段代码决定（`head + stride * 11u` 这种），
-/// 因此形状数被 32 位宽钉死；这里序号来自实例缓冲，`stride * shape` 是运行时算的，
-/// 形状总数涨到多少都不需要改着色器。
+/// 位图方案下换哪个形状由静态展开的槽代码决定（`head + stride * 11u` 这种），
+/// 因此形状数被 32 位宽钉死；这里序号来自 `morph_slots` storage，`stride * shape` 是运行时算的，
+/// 形状总数涨到多少（`u8` 序号上限 256）都不需要改着色器。
 fn morph_slot_shape(word: u32, lane: u32) -> u32 {
     return (word >> (lane * 8u)) & 0xFFu;
 }
@@ -434,13 +434,10 @@ struct VsIn {
     // 扩展二十一：切线 xyz + 手性 w（bitangent = cross(N, T) * w）。
     // 用 location 11 而不是 5：5..=10 属于实例属性，两者共用同一命名空间。
     @location(11) tangent: vec4<f32>,
-    // 扩展三十六 / 三十九：各形状权重，每组一个 `vec4`
-    // （形状 g*4+i 取第 g 组的第 i 个分量；morph_count 之外的分量无意义）
-    // 扩展四十一：第三组权重（形状 8..12）
-    // 扩展四十二：逐实例形状序号，每字 4 个 u8（小端），与权重同组对齐；
-    // 扩展四十二：形状序号列表，第 g 个分量装槽 g*4..g*4+4 的 u8 序号
-    //（有效长度 = morph_count 个槽，0 = 整段无形变）。3 个字压进一个 vec4，
-    //  因为 webgpu 的顶点 location 只有 16 个，摊成 3 格会把管线撑爆。
+    // 形变权重与形状序号**不在顶点属性里**（B4 起全走 `morph_weights` /
+    // `morph_slots` storage，按实例槽位索引）：实例只带上面 `instance_meta` 的
+    // 起点 / 每形状步长 / 形状数。历史上这里有 12..=15 的权重与序号属性，
+    // 现在空着（12 / 13 由变体着色器另作它用）。
 };
 
 struct VsOut {

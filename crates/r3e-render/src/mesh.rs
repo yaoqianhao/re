@@ -88,13 +88,14 @@ pub fn pack_morph_slots(shapes: &[u8]) -> [u32; MORPH_SLOT_ATTR_WORDS] {
     words
 }
 
-/// 单个实例的模型矩阵、颜色、蒙皮槽位与形变权重。作为第二个顶点缓冲
+/// 单个实例的模型矩阵、颜色、蒙皮槽位与形变入口参数。作为第二个顶点缓冲
 /// （step_mode = Instance）上传。
 ///
-/// 总长 = `96 + 16 × MORPH_WEIGHT_GROUPS + 4 × MORPH_SLOT_ATTR_WORDS` 字节：扩展三十六的
-/// 1 组权重是 112，扩展三十九的 2 组是 128，扩展四十的位图掩码再加 4 → 132，
-/// 扩展四十一的 3 组再加 16 → 148，扩展四十二把掩码换成序号 `vec4` → **160**。
-/// 加一组的代价是 16 字节权重（序号字不随组数涨：一个 `vec4` 装得下 16 个槽）。
+/// 总长 = 64（`model`）+ 16（`color`）+ 16（`meta_x` / `morph_base` / `morph_stride` /
+/// `morph_count` 四个 `u32`）= **96 B**。B4 起形变权重与形状序号全走
+/// `morph_weights` / `morph_slots` 两块 storage（按实例槽位索引），**不再进实例属性**
+/// —— 所以槽数 32 → 64 时这条记录一个字节都没变。历史值 112 / 128 / 132 / 148 / 160
+/// 都是「权重还在顶点属性里」时的旧口径，不要再按它们推算。
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct InstanceRaw {
@@ -111,11 +112,11 @@ pub struct InstanceRaw {
 }
 
 impl InstanceRaw {
-    /// 属性槽位：5..=8 = model 四行、9 = color、10 = 元数据、12 起每组权重一格
-    /// （12 / 13 / 14），15 = 形状序号 `vec4<u32>`（扩展四十二，3 个字 + 1 个占位字）。
+    /// 属性槽位：5..=8 = model 四行、9 = color、10 = 元数据（四个 `u32`）。
     ///
-    /// `vertex_attr_array!` 只吃字面量 location，所以组数无法在宏里循环展开 ——
-    /// 下面的 `assert!` 把「改组数必须同步改这里」钉住，避免静默少传一组权重。
+    /// 12..=15 是形变权重 / 序号还在顶点属性里时的历史占位，B4 之后不再声明；
+    /// 槽位总数与 `MORPH_WEIGHT_GROUPS` / `MORPH_SLOT_CAPACITY` 无关。
+    /// `instance_layout_adds_joint_base` 把「6 条属性 + 96 B 步长 + location 10」钉住。
     pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
         5 => Float32x4,
         6 => Float32x4,
@@ -233,7 +234,7 @@ mod tests {
         );
         assert_eq!(
             layout.array_stride, 96,
-            "model64 + color16 + meta16 + 每组权重 16 × 组数 + 序号 vec4（4 字 × 4 字节）"
+            "model64 + color16 + meta16；权重与序号在 storage，不占实例属性"
         );
         assert_eq!(layout.array_stride, 96, "model64 + color16 + meta16");
         assert_eq!(layout.attributes.len(), 6);

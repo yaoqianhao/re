@@ -444,7 +444,7 @@ impl MeshCache {
     /// 进缓冲 —— GPU 上越界读是未定义行为，不是 panic）：
     ///
     /// 1. `validate_against(网格顶点数)` —— 长度不等或含 NaN；
-    /// 2. 只取前 `MAX_MORPH_TARGETS` 个形状（每实例权重是 `MORPH_WEIGHT_GROUPS` 组 `vec4`）；
+    /// 2. 只取前 `MAX_MORPH_TARGETS`（= `MORPH_SLOT_CAPACITY`）个形状；
     /// 3. 表容量（`limit`）—— **按形状部分登记**：装得下 k 个就装 k 个，`count` 写 k。
     ///
     /// 容量做成参数是为了让判据可写：真实资产要 7000+ 形状才触发表满，纯算术推出的

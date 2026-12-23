@@ -92,7 +92,7 @@ impl Renderer {
 
     /// 扩展三十二：把本帧关节矩阵按脏段传上 GPU，并刷新影子副本。
     ///
-    /// 与实例路径共用同一套 `plan_upload`，只把「记录」从 `InstanceRaw`（112 B）
+    /// 与实例路径共用同一套 `plan_upload`，只把「记录」从 `InstanceRaw`（96 B）
     /// 换成 `mat4`（64 B）：空洞合并（`MERGE_GAP`）与段数上限（`MAX_RANGES`）
     /// 沿用同一个启发式，因为二者对 `write_buffer` 调用次数同样敏感。
     ///

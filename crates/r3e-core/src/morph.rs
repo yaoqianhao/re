@@ -32,13 +32,13 @@ use std::fmt;
 use crate::mesh::{MeshData, Vertex};
 use crate::NodeId;
 
-/// 每实例携带的 `vec4` 权重组数（扩展三十九）。
+/// 每实例可同时启用的 `vec4` 权重组数（扩展三十九；B4 抬到 16 组 = 64 槽）。
 ///
-/// 权重按 `vec4` 一组进顶点属性：加一组，实例记录涨 16 字节，**可同时生效的形状数
-/// 就多 4 个**。与「加宽单个 `vec4`」（WGSL 里不存在这种类型）或「同一帧内分批切
-/// 权重」（帧内做不到）相比，这是唯一既线性又不损帧内表达能力的扩展方式。
+/// 历史上权重按 `vec4` 一组进顶点属性，加一组实例记录涨 16 字节、形状数多 4 个；
+/// B4 起权重与序号都在 `morph_weights` / `morph_slots` storage 里按实例槽位索引，
+/// `InstanceRaw` 不再随组数变化（仍是 96 B）—— 这个常量现在只是**槽容量**的分组口径。
 ///
-/// B4 把它抬到 16 组 = **64 槽**：这是「槽容量」的唯一真源，`shader.wgsl` 的
+/// 这是「槽容量」的唯一真源，`shader.wgsl` 的
 /// `MORPH_SLOTS`、`MORPH_SLOT_ATTR_WORDS`、`MorphUpload.slots` 与两处缓冲尺寸都由
 /// 它推出来。改这一个数即可整体扩容，不要再出现手抄的 32 / 64。
 pub const MORPH_WEIGHT_GROUPS: usize = 16;
