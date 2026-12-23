@@ -233,4 +233,9 @@ pub struct RenderStats {
     /// 与 `morph_instances` 一起看：实例数不变而这里持续非零，说明掩码在
     /// 「同一份网格的实例之间」真的分化了形状集（而不是全场景一刀切）。
     pub morph_masked_shapes: u32,
+    /// B3-2：本帧「权重非零但没拿到实例表名额」的实例数。
+    ///
+    /// 口径写死在这里：**零权重实例不占名额**，所以它们永远不计入这个数；
+    /// 非零时这些实例的 `morph_count` 写 0（本帧不做形变），并有一条告警。
+    pub morph_instance_overflow: u32,
 }

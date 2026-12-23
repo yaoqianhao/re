@@ -1,6 +1,6 @@
 use r3e_core::Scene;
 
-use crate::mesh::InstanceRaw;
+use crate::mesh::{self, InstanceRaw};
 use crate::postfx::PostFxStats;
 use crate::ssao::SsaoStats;
 
@@ -81,25 +81,23 @@ impl Renderer {
         // 扩展三十六：形变表有变动（新网格带形状 / 换资产库）就整表重写一次
         self.upload_morph_table();
         let plan = self.prepare_instances(scene);
-        // P5：每帧上传 morph 实例表（权重 32 f32 + 槽序号 8 u32 / 实例）
-        if !self.morph_instance_weights.is_empty() {
-            self.queue.write_buffer(
-                &self.morph_weight_buffer,
-                0,
-                bytemuck::cast_slice(&self.morph_instance_weights),
-            );
-            self.queue.write_buffer(
-                &self.morph_slot_buffer,
-                0,
-                bytemuck::cast_slice(&self.morph_instance_slots),
-            );
+        // P5 + P4-3：只写本帧真实用到的前缀；尾部旧值不被任何 morph_offset 引用
+        let (weight_words, slot_words) = morph_alloc::upload_words(
+            self.morph_instance_slots.len() / mesh::MORPH_SLOT_ATTR_WORDS,
+        );
+        if weight_words > 0 {
+            let weights = bytemuck::cast_slice(&self.morph_instance_weights[..weight_words]);
+            let slots = bytemuck::cast_slice(&self.morph_instance_slots[..slot_words]);
+            self.queue
+                .write_buffer(&self.morph_weight_buffer, 0, weights);
+            self.queue.write_buffer(&self.morph_slot_buffer, 0, slots);
         }
         let groups = plan.groups;
         let blend_start = plan.blend_start;
         let transparent_start = plan.transparent_start;
         let (culled, cull_unknown) = (plan.culled, plan.cull_unknown);
-        // 扩展三十六：形变计数在上传前定型，这里先取出来（plan 后面会按字段消费）
         let morph_instances = plan.morph_instances;
+        let morph_overflow = plan.morph_instance_overflow;
         // 扩展三十八 / 四十：互斥归一化计数 + 逐形状余量合计 + 掩码读数
         let (morph_normalized, morph_cull_inflate) =
             (plan.morph_normalized, plan.morph_cull_inflate);
@@ -719,6 +717,7 @@ impl Renderer {
                 morph_cull_inflate,
                 morph_masked,
                 morph_masked_shapes,
+                morph_instance_overflow: morph_overflow,
             };
         }
 

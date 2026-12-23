@@ -16,6 +16,7 @@ mod material;
 /// 材质 group1 的 binding 集合单一真源：`shader_variants` 也要用它拼主 layout 形状。
 pub(crate) use material::material_layout;
 mod mesh_cache;
+mod morph_alloc;
 mod nontri_pipeline;
 mod pass;
 mod planar_reflection;

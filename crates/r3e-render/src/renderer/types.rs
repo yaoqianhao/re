@@ -111,6 +111,9 @@ pub(crate) struct InstancePlan {
     /// 扩展四十：被掩码挡在门外的**非零权重槽**合计
     /// （进 `RenderStats::morph_masked_shapes`）—— 本帧省下的形变乘加组数。
     pub(crate) morph_masked_shapes: u32,
+    /// B3-2：本帧「权重非零但没拿到实例表名额」的实例数
+    /// （进 `RenderStats::morph_instance_overflow`；口径见 `morph_alloc::reserve`）。
+    pub(crate) morph_instance_overflow: u32,
 }
 
 /// 一次阴影提交的实例区间：`(groups 下标, 实例缓冲区间)`。

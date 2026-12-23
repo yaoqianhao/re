@@ -17,11 +17,7 @@ type GroupKey = (
 );
 
 /// 实例所属的绘制段。顺序即摊平顺序，必须与 `InstancePlan` 的三个起点一致。
-///
-/// 三段的来历见 `InstancePlan` 的文档：`Blend` 是「普通混合、要在 snapshot
-/// 之前合成」的 `alphaMode = BLEND` 批次，`Transmission` 是「在 snapshot
-/// 之后画、采样 snapshot」的透射批次。旧实现只有 Opaque / Transmission，
-/// BLEND 被错放进后者。
+/// `Blend` 在 snapshot 之前合成、`Transmission` 在之后画并采样它（旧实现把 BLEND 错放进后者）。
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Segment {
     Opaque,
@@ -191,16 +187,13 @@ impl Renderer {
         // `opaqueFramebuffer`），否则透射采样看不到它们。
         let mut blend_keys: Vec<GroupKey> = Vec::new();
         let mut transparent_keys: Vec<GroupKey> = Vec::new();
-        // 桶键带「段」标志：同一个 (网格, 材质) 组合可能同时落在不透明段与半透明段
-        // （同一网格的不同物件 alpha 不同），两段各自成桶、各自摊平 —— 与旧实现的
-        // 「两段各自全场景过滤一遍」等价，但每个实例只被剔除/构造成一次。
+        // 桶键带「段」标志：同一 (网格, 材质) 可能同时落在不透明段与半透明段，两段各自成桶。
         let mut buckets: HashMap<BucketKey, Vec<u32>> = HashMap::new();
         // 全部待摊平实例，按场景迭代顺序；桶里只存下标，两段共享同一份实例数据
         let mut staged_all: Vec<StagedInstance> = Vec::new();
-        // 扩展三十六：本帧被形变的实例数（网格带形状 + 权重非零）
-        let mut morph_instances = 0u32;
-        // 扩展三十八：其中**互斥组超预算、权重被归一化过**的实例数。
-        // 0 = 场景没配互斥组（或配了但没超预算），进缓冲的权重与场景原值逐位相同。
+        // 扩展三十六 / B3-2：本帧被形变的实例数、权重非零但没拿到名额的实例数
+        let (mut morph_instances, mut morph_overflow) = (0u32, 0u32);
+        // 扩展三十八：其中互斥组超预算、权重被归一化过的实例数（0 = 没人超预算）
         let mut morph_normalized = 0u32;
         // 扩展三十八：本帧逐形状剔除余量合计（世界单位），进 `RenderStats`
         let mut morph_cull_inflate = 0.0f32;
@@ -224,9 +217,7 @@ impl Renderer {
         let frustum = Frustum::from_view_projection(&camera.view_projection());
         let mut culled = 0u32;
         let mut cull_unknown = 0u32;
-        // 扩展二十二：遮挡剔除。判定用的是**上一轮**读回的金字塔（比画面滞后几帧），
-        // 开关关闭或金字塔未就绪时 `occlusion_ready == false`，下面这段整体跳过，
-        // 实例数与关闭前逐个一致。
+        // 扩展二十二：遮挡剔除。判定用的是**上一轮**读回的金字塔（滞后几帧），未就绪时跳过。
         let occlusion_settings = scene.occlusion.sanitized();
         let occlusion_ready = occlusion_settings.enabled && self.occlusion.pyramid().is_some();
         let view_projection = camera.view_projection();
@@ -577,26 +568,25 @@ impl Renderer {
             // 的实例会按两倍位移外扩，盒大一圈、遮挡剔除白白失效。
             let morph = item.morph;
             let upload = &item.upload;
-            // 扩展三十六：只有「网格真有形状」且「实例至少有非零权重」时才计入，
-            // 否则着色器不会进形变分支，顶点输出与扩展三十五逐位相同。
-            // 扩展四十二：判据换成槽序权重（上传的那一份），与着色器同源。
-            if upload.count > 0 && upload.weights.iter().any(|w| *w != 0.0) {
+            // 扩展四十二：判据换成槽序权重（上传的那一份），与着色器同源 ——
+            // 「网格真有形状」且「至少有非零权重」才进形变路径。
+            let nonzero = upload.count > 0 && upload.weights.iter().any(|w| *w != 0.0);
+            if nonzero {
                 morph_instances += 1;
             }
-            // P5：把该实例的 32 个槽权重与 8 个序号字追加到 storage 表；
-            // 表满或没有形变时 count 归 0（着色器整段跳过）。
+            // P4-2：零权重实例不占名额；表满时只丢这个实例并计数（口径见 `morph_alloc`）。
             let mut morph_count = 0u32;
             let mut morph_offset = 0u32;
-            if upload.count > 0 {
-                let offset = (self.morph_instance_weights.len() / 32) as u32;
-                if offset < mesh::MAX_MORPH_INSTANCES as u32 {
-                    self.morph_instance_weights
-                        .extend_from_slice(&upload.weights);
-                    self.morph_instance_slots.extend_from_slice(&upload.slots);
-                    morph_offset = offset;
-                    morph_count = upload.count;
-                }
+            let slots_used = self.morph_instance_weights.len() / r3e_core::MORPH_SLOT_CAPACITY;
+            let reserved = morph_alloc::reserve(slots_used, mesh::MAX_MORPH_INSTANCES, nonzero);
+            if let Some(offset) = reserved.offset {
+                self.morph_instance_weights
+                    .extend_from_slice(&upload.weights);
+                self.morph_instance_slots.extend_from_slice(&upload.slots);
+                morph_offset = offset;
+                morph_count = upload.count;
             }
+            morph_overflow += u32::from(reserved.overflow);
             debug_assert!(joint_base < 0x1_0000, "joint_base 超出 16 位打包范围");
             let meta_x = (morph_offset << 16) | (joint_base & 0xFFFF);
             let instance = InstanceRaw {
@@ -754,6 +744,9 @@ impl Renderer {
                 r3e_core::MAX_JOINT_MATRICES
             );
         }
+        if morph_overflow > 0 {
+            log::warn!("形变实例表已满，{morph_overflow} 个非零权重实例本帧不做形变");
+        }
         // 扩展三十二：关节矩阵也走脏段上传 —— 同一姿势的蒙皮物件（无动画的
         // 摆件、暂停的动画）每帧矩阵逐字节相同，一个字节都不用再传。
         let joints = std::mem::take(&mut self.joint_scratch);
@@ -819,6 +812,7 @@ impl Renderer {
                 morph_cull_inflate,
                 morph_masked,
                 morph_masked_shapes,
+                morph_instance_overflow: morph_overflow,
             };
         }
 
@@ -870,6 +864,7 @@ impl Renderer {
             morph_cull_inflate,
             morph_masked,
             morph_masked_shapes,
+            morph_instance_overflow: morph_overflow,
         }
     }
 }
