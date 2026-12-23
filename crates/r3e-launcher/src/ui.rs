@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
-use eframe::egui::{self, Color32, ColorImage, Context, FontData, FontDefinitions, FontFamily};
+use eframe::egui::{self, Color32, Context};
 use eframe::egui::{Pos2, Rect, Sense, TextureHandle, TextureOptions};
 
 use crate::gifplayer::GifPlayer;
@@ -12,6 +12,7 @@ use crate::profile::{
     default_output_dir, list_profiles, load_profile, profiles_dir, resolve_output_dir,
     save_profile, scan_models, ModelAsset, RenderProfile, SizePreset, VIEW_NAMES,
 };
+use crate::widgets::{drag_value, install_chinese_font, load_color_image};
 
 const TONEMAPS: [&str; 5] = ["none", "reinhard", "aces", "neutral", "agx"];
 const SIZE_PRESETS: [SizePreset; 4] = [
@@ -70,6 +71,9 @@ pub struct LauncherApp {
     gif: Option<GifPlayer>,
     /// 预览区当前显示 GIF 而不是 PNG。
     show_gif: bool,
+    /// 引擎 RPC 端口（0 = 不启用编辑器桥）与握手令牌。
+    rpc_port: u16,
+    rpc_token: String,
     log_lines: Vec<String>,
 }
 
@@ -110,6 +114,8 @@ impl LauncherApp {
             preview_error: None,
             gif: None,
             show_gif: false,
+            rpc_port: crate::jobs::DEFAULT_RPC_PORT,
+            rpc_token: "dev".to_owned(),
             log_lines: Vec::new(),
         }
     }
@@ -176,6 +182,55 @@ impl LauncherApp {
         }
     }
 
+    /// 启动交互引擎并打开 RPC：端口先由启动器占一个（`--rpc-port 0` 的真实端口
+    /// 不会回报给启动器），之后「应用后处理」就打到这个端口。
+    fn start_engine_with_rpc(&mut self, context: &Context) {
+        self.rpc_port = crate::jobs::pick_free_port();
+        self.start_job(JobAction::Engine, context);
+    }
+
+    /// 联系表：把当前输出目录里已有的抓图拼成一张表，列 = 参数面板勾选的视图。
+    fn start_contact_sheet(&mut self, context: &Context) {
+        if self.jobs.is_running() {
+            self.notice = Some("已有任务运行中，请等待完成或先取消".to_owned());
+            return;
+        }
+        let views = self.profile.selected_views();
+        if views.is_empty() {
+            self.notice = Some("请至少勾选一个视图（它就是联系表的列）".to_owned());
+            return;
+        }
+        if self.output_dir.trim().is_empty() {
+            self.notice = Some("输出目录不能为空".to_owned());
+            return;
+        }
+        // 勾了模型就只拼这些，没勾就交给脚本按目录里的产物走。
+        let sheet_models: Vec<String> = self
+            .batch
+            .iter()
+            .filter_map(|index| self.models.get(*index))
+            .map(|model| model.name.clone())
+            .collect();
+        let request = JobRequest {
+            action: JobAction::ContactSheet,
+            root: self.root.clone(),
+            model: String::new(),
+            variant: String::new(),
+            out_dir: resolve_output_dir(&self.root, &self.output_dir),
+            width: self.profile.width,
+            height: self.profile.height,
+            views,
+            postfx: self.profile.postfx(),
+            sheet_models,
+            rpc_port: self.rpc_port,
+            rpc_token: self.rpc_token.clone(),
+        };
+        match self.jobs.start(request, context) {
+            Ok(()) => self.reset_for_job(JobAction::ContactSheet.label()),
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
     fn build_request(&self, model_index: usize, action: JobAction) -> Result<JobRequest, String> {
         let model = self
             .models
@@ -193,8 +248,10 @@ impl LauncherApp {
             .ok_or_else(|| format!("模型 {} 没有可用变体", model.name))?;
         let views = match action {
             JobAction::Gif => vec!["iso".to_owned()],
-            JobAction::Engine => vec!["front".to_owned()],
+            JobAction::Engine | JobAction::RpcPostfx => vec!["front".to_owned()],
             JobAction::Capture | JobAction::Both => self.profile.selected_views(),
+            // 联系表由 start_contact_sheet 单独构造请求，不走这里。
+            JobAction::ContactSheet => self.profile.selected_views(),
         };
         if views.is_empty() {
             return Err("请至少选择一个视图".to_owned());
@@ -215,6 +272,9 @@ impl LauncherApp {
             height: self.profile.height,
             views,
             postfx: self.profile.postfx(),
+            sheet_models: Vec::new(),
+            rpc_port: self.rpc_port,
+            rpc_token: self.rpc_token.clone(),
         })
     }
 
@@ -391,12 +451,24 @@ impl LauncherApp {
                         }
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("启动引擎").clicked() {
                         self.start_job(JobAction::Engine, context);
                     }
+                    if ui.button("启动引擎（可调参）").clicked() {
+                        self.start_engine_with_rpc(context);
+                    }
                     if ui.button("打开产物目录").clicked() {
                         self.open_output_dir();
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("RPC 端口");
+                    ui.add(egui::DragValue::new(&mut self.rpc_port).range(1..=65535));
+                    ui.label("令牌");
+                    ui.add(egui::TextEdit::singleline(&mut self.rpc_token).desired_width(60.0));
+                    if ui.button("应用后处理").clicked() {
+                        self.start_job(JobAction::RpcPostfx, context);
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
@@ -416,6 +488,9 @@ impl LauncherApp {
                     };
                     if ui.button(gif).clicked() {
                         self.start_batch(JobAction::Gif, context);
+                    }
+                    if ui.button("生成联系表").clicked() {
+                        self.start_contact_sheet(context);
                     }
                 });
                 ui.separator();
@@ -707,49 +782,5 @@ impl eframe::App for LauncherApp {
         self.show_left(context);
         self.show_parameters(context);
         self.show_center(context);
-    }
-}
-
-fn drag_value(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: &mut f32,
-    range: std::ops::RangeInclusive<f32>,
-) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.add(egui::DragValue::new(value).speed(0.01).range(range));
-    });
-}
-
-fn load_color_image(path: &Path) -> Result<ColorImage, String> {
-    let image = image::open(path)
-        .map_err(|error| format!("读取图片 {} 失败：{error}", path.display()))?
-        .to_rgba8();
-    let size = [image.width() as usize, image.height() as usize];
-    Ok(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
-}
-
-/// 微软雅黑优先；失败时按需求退回 Segoe UI，再交给 egui 默认字体。
-fn install_chinese_font(context: &Context) {
-    let candidates = [
-        ("microsoft_yahei", r"C:\Windows\Fonts\msyh.ttc"),
-        ("segoe_ui", r"C:\Windows\Fonts\segoeui.ttf"),
-    ];
-    for (name, path) in candidates {
-        let Ok(bytes) = fs::read(path) else {
-            continue;
-        };
-        let mut definitions = FontDefinitions::default();
-        definitions
-            .font_data
-            .insert(name.to_owned(), FontData::from_owned(bytes).into());
-        definitions
-            .families
-            .entry(FontFamily::Proportional)
-            .or_default()
-            .insert(0, name.to_owned());
-        context.set_fonts(definitions);
-        break;
     }
 }

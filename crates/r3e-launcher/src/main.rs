@@ -1,7 +1,9 @@
 mod gifplayer;
 mod jobs;
 mod profile;
+mod tools;
 mod ui;
+mod widgets;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -66,6 +68,9 @@ fn run_batch_smoke(root: PathBuf, models: Vec<&str>) -> i32 {
             height: profile.height,
             views: vec!["front".to_owned()],
             postfx: profile.postfx(),
+            sheet_models: Vec::new(),
+            rpc_port: 0,
+            rpc_token: String::new(),
         })
         .collect();
     let total = requests.len();
@@ -76,9 +81,40 @@ fn run_batch_smoke(root: PathBuf, models: Vec<&str>) -> i32 {
         eprintln!("批量启动失败：{error}");
         return 2;
     }
+    let mut failures = drain_until_idle(&mut manager, &context);
+    // 顺手验证联系表入口：拿同一批产物拼一张单列表（只有 front 一列）。
+    let sheet = jobs::JobRequest {
+        action: jobs::JobAction::ContactSheet,
+        root: root.clone(),
+        model: String::new(),
+        variant: String::new(),
+        out_dir: out_dir.clone(),
+        width: profile.width,
+        height: profile.height,
+        views: vec!["front".to_owned()],
+        postfx: profile.postfx(),
+        sheet_models: models.iter().map(|name| (*name).to_owned()).collect(),
+        rpc_port: 0,
+        rpc_token: String::new(),
+    };
+    if let Err(error) = manager.start(sheet, &context) {
+        eprintln!("联系表启动失败：{error}");
+        failures += 1;
+    } else {
+        failures += drain_until_idle(&mut manager, &context);
+    }
+    println!(
+        "批量自检结束：{total} 个模型，失败 {failures}，产物目录 {}",
+        out_dir.display()
+    );
+    i32::from(failures > 0)
+}
+
+/// 收消息直到队列清空；返回失败任务数。
+fn drain_until_idle(manager: &mut jobs::JobManager, context: &egui::Context) -> usize {
     let mut failures = 0;
     loop {
-        for message in manager.drain_messages(&context) {
+        for message in manager.drain_messages(context) {
             match message {
                 jobs::JobMessage::Progress(text) | jobs::JobMessage::Log(text) => {
                     eprintln!("{text}");
@@ -97,9 +133,5 @@ fn run_batch_smoke(root: PathBuf, models: Vec<&str>) -> i32 {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    println!(
-        "批量自检结束：{total} 个模型，失败 {failures}，产物目录 {}",
-        out_dir.display()
-    );
-    i32::from(failures > 0)
+    failures
 }

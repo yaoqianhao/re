@@ -17,6 +17,10 @@ pub enum JobAction {
     Gif,
     Both,
     Engine,
+    /// 把输出目录已有的抓图拼成一张联系表（跑 `scripts/r1_contact_sheet.py`）。
+    ContactSheet,
+    /// 把参数面板的后处理参数推给正在运行的引擎（`--rpc-port` + `scene.set_postfx`）。
+    RpcPostfx,
 }
 
 impl JobAction {
@@ -26,6 +30,8 @@ impl JobAction {
             Self::Gif => "抓 GIF",
             Self::Both => "截屏 + GIF",
             Self::Engine => "启动引擎",
+            Self::ContactSheet => "生成联系表",
+            Self::RpcPostfx => "实时调参",
         }
     }
 }
@@ -41,6 +47,11 @@ pub struct JobRequest {
     pub height: u32,
     pub views: Vec<String>,
     pub postfx: PostFxSettings,
+    /// 联系表只收这些模型（空 = 输出目录里已有的全部模型）。
+    pub sheet_models: Vec<String>,
+    /// 引擎 RPC 端口（0 = 不启用编辑器桥）与握手令牌，用于实时调参。
+    pub rpc_port: u16,
+    pub rpc_token: String,
 }
 
 #[derive(Clone)]
@@ -210,6 +221,12 @@ fn run_request(
     child: Arc<Mutex<Option<Child>>>,
     cancel_requested: Arc<AtomicBool>,
 ) -> JobReport {
+    if request.action == JobAction::ContactSheet {
+        return crate::tools::contact_sheet(&request, sender, context, child, cancel_requested);
+    }
+    if request.action == JobAction::RpcPostfx {
+        return crate::tools::rpc_postfx(&request, sender, context, child, cancel_requested);
+    }
     let scene = scene_path(&request);
     if request.action == JobAction::Engine && scene.is_file() {
         return JobReport {
@@ -313,16 +330,52 @@ fn run_capture(
         JobAction::Both => {
             command.arg("--gif-all").arg("--keep-frames");
         }
+        // 联系表与实时调参在 run_request 里已经提前返回，不会走到抓图。
+        JobAction::ContactSheet | JobAction::RpcPostfx => {}
     }
 
-    // stdout/stderr 共用临时日志文件，避免 Windows 管道缓冲区写满后互等。
+    let log_path = process_log_path(&request.out_dir, "process");
+    run_child(
+        &mut command,
+        "抓图",
+        &log_path,
+        sender,
+        context,
+        child_slot,
+        cancel_requested,
+    )
+}
+
+/// 进程日志路径：stdout/stderr 共用同一个文件，避免 Windows 管道缓冲区写满后互等。
+pub(crate) fn process_log_path(out_dir: &Path, tag: &str) -> PathBuf {
     static LOG_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let sequence = LOG_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let log_path = request.out_dir.join(format!(
-        "_launcher_process_{}_{sequence}.log",
+    out_dir.join(format!(
+        "_launcher_{tag}_{}_{sequence}.log",
         std::process::id()
-    ));
-    let log_file = fs::File::create(&log_path)
+    ))
+}
+
+/// 起子进程 → 轮询 → 回收日志。抓图 / 联系表 / 实时调参三条外部工具共用这套编排：
+/// 都怕管道缓冲区写满互等，也都需要把日志尾部实时回传给界面。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_child(
+    command: &mut Command,
+    label: &str,
+    log_path: &Path,
+    sender: &mpsc::Sender<JobMessage>,
+    context: &Context,
+    child_slot: Arc<Mutex<Option<Child>>>,
+    cancel_requested: Arc<AtomicBool>,
+) -> Result<(), String> {
+    if cancel_requested.load(Ordering::Acquire) {
+        return Err("任务已取消".to_owned());
+    }
+    if let Some(parent) = log_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("创建日志目录 {} 失败：{error}", parent.display()))?;
+    }
+    let log_file = fs::File::create(log_path)
         .map_err(|error| format!("创建进程日志 {} 失败：{error}", log_path.display()))?;
     let error_file = log_file
         .try_clone()
@@ -334,11 +387,12 @@ fn run_capture(
     send_message(
         sender,
         context,
-        JobMessage::Progress(format!("正在{}…", request.action.label())),
+        JobMessage::Progress(format!("正在{label}…")),
     );
+    let program = command.get_program().to_string_lossy().into_owned();
     let child = command
         .spawn()
-        .map_err(|error| format!("启动抓图工具 {} 失败：{error}", executable.display()))?;
+        .map_err(|error| format!("启动{label}失败（{program}）：{error}"))?;
     {
         let mut guard = child_slot.lock().map_err(|_| "子进程状态锁已失效")?;
         *guard = Some(child);
@@ -354,15 +408,15 @@ fn run_capture(
         }
         let status = {
             let mut guard = child_slot.lock().map_err(|_| "子进程状态锁已失效")?;
-            let child = guard.as_mut().ok_or("抓图子进程句柄丢失")?;
+            let child = guard.as_mut().ok_or("子进程句柄丢失")?;
             child
                 .try_wait()
-                .map_err(|error| format!("查询抓图进程失败：{error}"))?
+                .map_err(|error| format!("查询{label}进程失败：{error}"))?
         };
         if let Some(status) = status {
             break status;
         }
-        let tail = read_log_tail(&log_path);
+        let tail = read_log_tail(log_path);
         if tail != last_log {
             send_message(sender, context, JobMessage::Log(tail.clone()));
             last_log = tail;
@@ -372,19 +426,33 @@ fn run_capture(
     if let Ok(mut guard) = child_slot.lock() {
         guard.take();
     }
-    let final_log = read_log_tail(&log_path);
+    let final_log = read_log_tail(log_path);
     if final_log != last_log {
         send_message(sender, context, JobMessage::Log(final_log));
     }
-    let _ = fs::remove_file(&log_path);
+    let _ = fs::remove_file(log_path);
 
     if cancel_requested.load(Ordering::Acquire) {
         Err("任务已取消".to_owned())
     } else if status.success() {
         Ok(())
     } else {
-        Err(format!("抓图进程异常退出：{status}"))
+        Err(format!("{label}进程异常退出：{status}"))
     }
+}
+
+/// 引擎 RPC 的默认端口（与 `r3e-plugin` 的 `DEFAULT_ADDR`、既有文档里的示例同值）。
+pub const DEFAULT_RPC_PORT: u16 = 8787;
+
+/// 从 [`DEFAULT_RPC_PORT`] 起找一个能绑定的本地端口交给引擎：`--rpc-port 0` 的真实
+/// 端口不会回报给启动器（只落在引擎日志里），所以先由启动器占一个再传下去。
+pub fn pick_free_port() -> u16 {
+    for port in DEFAULT_RPC_PORT..=DEFAULT_RPC_PORT + 12 {
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    DEFAULT_RPC_PORT
 }
 
 fn read_log_tail(path: &Path) -> String {
@@ -472,6 +540,9 @@ fn evaluate_record(request: &JobRequest, record: &ManifestRecord) -> Result<Stri
         JobAction::Both if record.gif.is_some() => "截屏 + GIF 完成".to_owned(),
         JobAction::Both => "截屏完成（该资产无动画，未生成 GIF）".to_owned(),
         JobAction::Engine => "front 场景已生成".to_owned(),
+        // 联系表与实时调参不走抓图清单，这里只为匹配穷尽。
+        JobAction::ContactSheet => "联系表已生成".to_owned(),
+        JobAction::RpcPostfx => "调参已下发".to_owned(),
     };
     if !note.is_empty() {
         summary.push_str(&format!("（{note}）"));
@@ -498,6 +569,14 @@ fn spawn_engine(request: &JobRequest, scene: &Path) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // 带 RPC 启动：端口由启动器先占好，令牌由「实时调参」原样带回。
+    if request.rpc_port != 0 {
+        command
+            .arg("--rpc-port")
+            .arg(request.rpc_port.to_string())
+            .arg("--rpc-token")
+            .arg(&request.rpc_token);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
