@@ -686,21 +686,22 @@ R1 复跑命令：`bash scripts/r1_regression.sh -m <Model> 20261222-morph-p1`�
 6. **`lint-size` 800 行门禁的连带改动**：`gltf_import.rs` 原本 862 行（债务白名单），任何新增都会触发「债务上涨」。因此 `morph_frame_aabb` 写成结构体字段表达式（`gltf_morph::frame_aabb` 内部记 stats），并去掉该处的空行与注释，回到 862 行；`asset_scene_tests.rs` 因新字段涨到 802 行，把两处已换行的 `///` 注释合并成一行回到 800 行。两处都不改语义。
 7. **`MorphImportStats` 不能再 `derive(Eq)`**：`frame_aabb` 是 f32 元组。降为 `PartialEq` 后，`assert_eq!` 等现有用法不受影响（全仓无 `Eq` 约束的消费点）。
 
-### 14.4 基线状态（2026-12-23 增量重冻）
+### 14.4 基线状态（2026-12-23 重冻收口）
 
 `_ref/r1_runs/20261222-morph-p2/merged` 的 23 张取景改善图已并入
-`glTF-Sample-Assets/screenshot/snapshot/`；基线不入库（`.gitignore:27`），只在本地口径上生效。
-完整过程见 `R1全资产截图抓取方案.md` §11.7。
+`glTF-Sample-Assets/screenshot/snapshot/`，之后按「补齐到 HEAD」把同一批暴露出来的
+旧代次与资产口径问题一并收口；基线不入库（`.gitignore:27`），只在本地口径上生效。
+完整过程见 `R1全资产截图抓取方案.md` §11.7 / §11.8。
 
 | 项 | 实测 |
 |---|---|
-| 并入范围 | 只换 **23 项**：`SimpleMorph` 8（front/iso/top × glTF/glTF-Embedded + 2 GIF）、`MorphPrimitivesTest` 15（3 变体 × 5 视图） |
-| 基线规模 | 1798 → **1802**（1725 PNG + 77 GIF）。+4 来自 12-22 P0：`MorphStressTest` 的 2 张 `{label}.gif` 换成 6 张 `{label}__morph_*.gif`，净 +4；那批只并入、R1 方案 §11.4 没回写数字 |
+| 并入范围（morph） | 只换 **23 项**：`SimpleMorph` 8（front/iso/top × glTF/glTF-Embedded + 2 GIF）、`MorphPrimitivesTest` 15（3 变体 × 5 视图），取自 `merged` |
+| 基线规模 | 1798 → 1802（+4 来自 12-22 P0 的 `MorphStressTest` 逐片段 GIF）→ **1807 / 154**（替换 4 GIF + 18 PNG 旧代次、新增 `SuzanneMorphSparse` 5 张）→ **1827 / 158**（新增 4 个官方 Scatter 模型的 20 张） |
 | 差异性质 | **取景改善，不是渲染修正**：`morph_frame_aabb` 把默认权重形变盒并进 `--dump-asset` 取景盒 → 相机反解距离变大、物体在画幅内重排；着色与几何数据未变，同批 38 项像素逐字节一致（`AnimatedMorphCube` / `MorphStressTest` 默认权重为 0，形变盒与静止盒重合） |
-| 覆盖后校验 | `merged` ↔ `snapshot` 逐项 SHA-256 **1802/1802 全等**；23 张旧图留 `screenshot/snapshot.prev-20261223-morph-p2/`（确认无用可删） |
-| 联系表 | 1722×28806；`_ref/verify_contact_sheet.py` + `_ref/models_153.txt`：首列 **153/153 逐像素一致**、黑格 0、缺视图 0 → **PASS**（与并入前逐格平均差 0.0000） |
-| 全量复跑 | run `20261223-morph-p2-refreeze`（HEAD `fddf70fb`，全量 153 模型）：**1807 项 = 逐字节一致 1760 / 容差内 18 / 超差 4 / 基线不可复现 20 / 新增 5 / 缺失 0 / 错误 0**；**本批 23 张全部逐字节一致**；20 项不可复现仍是 `AnimationPointerUVs` / `PotOfCoalsAnimationPointer` 的静态图（并行调度影响相位，最大差 0） |
-| 未纳入的 27 项 | 4 GIF 超差（`IridescentDishWithOlives` / `ScatterPlant`）+ 18 容差内（最大差 1）= 基线仍是 12-22 14:45 两处渲染修正（`fef9d38b` / `a54b0c04`）**之前**的代次，14:35 的局部并入只补了 PNG、漏了 GIF；5 新增 = `SuzanneMorphSparse`（§14.3-1 为本机验证放进 `Models/` 的资产）。按「只换 23 项、其余不变」本次未动，处置口径待下一批决定 |
+| 覆盖后校验 | `merged` ↔ `snapshot` 逐项 SHA-256 **1802/1802 全等**；补齐批另以 run `20261223-baseline-154` 复核，1827 项 0 不符。旧图留 `screenshot/snapshot.prev-20261223-morph-p2/`（23 张）与 `snapshot.prev-20261223-stale27/`（22 张旧代次） |
+| 联系表 | 按 158 模型重生成，1722×29746；`_ref/verify_contact_sheet.py` + `_ref/models_158.txt`：首列 **158/158 逐像素一致**、黑格 0、缺视图 0 → **PASS**（与上一版共同行逐格平均差 0.0000）；`SuzanneMorphSparse` 无官方 screenshot，登记进 `NO_OFFICIAL_MODELS`，占位格仍逐像素校验 |
+| 全量复跑 | run `20261223-baseline-158`（HEAD `791a05f9`）：**1827 项 = 逐字节一致 1807 / 容差内 0 / 超差 0 / 新增 0 / 缺失 0 / 错误 0 / 基线不可复现 20**；**本批 23 张全部逐字节一致**；20 项不可复现仍是 `AnimationPointerUVs` / `PotOfCoalsAnimationPointer` 的静态图（并行调度影响相位，最大差 0） |
+| 中间态留档 | run `20261223-morph-p2-refreeze`（1807 项）暴露的 4 超差（`IridescentDishWithOlives` / `ScatterPlant` 的 GIF）+ 18 容差内（最大差 1）都是 12-22 14:45 两处渲染修正（`fef9d38b` / `a54b0c04`）**之前**的基线代次，14:35 的局部并入只补了 PNG；已在补齐批替换为 HEAD 产物 |
 
 ---
 
