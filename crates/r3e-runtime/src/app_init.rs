@@ -320,6 +320,16 @@ impl EngineApp {
             capture_frame: cli.capture_frame.clone(),
             capture_after: u64::from(cli.capture_after.unwrap_or(2).max(1)),
             time_scale: cli.time_scale.unwrap_or(1.0).max(0.0),
+            preview: cli.preview_stream.then(|| {
+                let port = cli.preview_port.expect("lib::run 已校验预览流端口");
+                match preview_stream::PreviewStream::connect(port, cli.preview_fps) {
+                    Ok(stream) => stream,
+                    Err(error) => {
+                        log::error!("预览流连接 127.0.0.1:{port} 失败: {error}");
+                        std::process::exit(2);
+                    }
+                }
+            }),
             step_frame_pending: false,
             capture_done: false,
             applied_env_map: None,

@@ -103,6 +103,11 @@ r3e —— Rust 3D Engine
   --capture-after N         配合 --capture-frame：第 N 帧之后截图，默认 2
   --time-scale X            模拟时间缩放：0.25 = 四分之一速慢放（脚本/物理/粒子同步变速）
 
+预览流选项（启动器内嵌实时预览，画面走回环 TCP 二进制帧）:
+  --preview-stream          隐藏窗口，每帧画面写回环连接（需 --preview-port）
+  --preview-port PORT       启动器监听的端口（引擎主动连 127.0.0.1:PORT）
+  --preview-fps N           预览流目标帧率，默认 30；stdin 收 `@cam px py pz tx ty tz` 改相机
+
 文本选项（M1 文字渲染）:
   --font PATH               指定文本字体（.ttf/.otf/.ttc，可重复，先给的优先）；不指定则自动找系统中文字体
 
@@ -366,6 +371,29 @@ pub fn parse(argv: Vec<String>, root: PathBuf) -> Parsed {
                     match v.trim().parse::<f32>() {
                         Ok(x) if x > 0.0 => cli.fixed_dt = Some(x),
                         _ => log::error!("--fixed-dt 取值应为正数秒，收到 `{v}`"),
+                    }
+                }
+                continue;
+            }
+            "--preview-stream" => {
+                cli.preview_stream = true;
+                i += 1;
+                continue;
+            }
+            "--preview-port" => {
+                if let Some(v) = take_value("--preview-port", &mut i) {
+                    match v.trim().parse::<u16>() {
+                        Ok(port) if port > 0 => cli.preview_port = Some(port),
+                        _ => log::error!("--preview-port 取值应为 1..65535，收到 `{v}`"),
+                    }
+                }
+                continue;
+            }
+            "--preview-fps" => {
+                if let Some(v) = take_value("--preview-fps", &mut i) {
+                    match v.trim().parse::<u32>() {
+                        Ok(n) if n > 0 => cli.preview_fps = Some(n),
+                        _ => log::error!("--preview-fps 取值应为正整数帧率，收到 `{v}`"),
                     }
                 }
                 continue;

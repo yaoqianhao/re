@@ -173,7 +173,17 @@ impl EngineApp {
                 quality_render_error = Some(format!("GPU particle setup failed: {error}"));
             }
             let render_start = self.quality_capture.as_ref().map(|_| Instant::now());
-            let rendered = renderer.render_report(&self.scene.borrow());
+            // 预览流：画面走离屏目标 → stdout，不碰 swapchain（窗口是隐藏的）；
+            // 普通窗口运行仍是原来的上屏路径，两者共用 `render_to_view`，逐像素同源。
+            let rendered = if let Some(preview) = self.preview.as_mut() {
+                let ok = preview_stream::emit_frame(preview, &self.scene.borrow(), renderer);
+                if !ok {
+                    self.exit_pending = true;
+                }
+                ok
+            } else {
+                renderer.render_report(&self.scene.borrow())
+            };
             if let Some(start) = render_start {
                 render_call_ms = start.elapsed().as_secs_f64() * 1000.0;
             }
@@ -217,21 +227,24 @@ impl EngineApp {
                     s.peak, s.threshold, s.violations
                 )
             };
-            window.set_title(&format!(
-                "r3e — Rust 3D Engine  |  {} 物件 / {} draw / {:.1} ms  |  {}  |  {}  |  {}  |  {}  |  {}",
-                stats.instances,
-                stats.draw_calls,
-                self.last_dt_ms,
-                if self.paused {
-                    "已暂停"
-                } else {
-                    "运行中"
-                },
-                pad_tag,
-                phys_tag,
-                audio_tag,
-                align_tag
-            ));
+            // 预览流下窗口是隐藏的，标题栏没人看：这行每帧一次系统调用，跳过。
+            if self.preview.is_none() {
+                window.set_title(&format!(
+                    "r3e — Rust 3D Engine  |  {} 物件 / {} draw / {:.1} ms  |  {}  |  {}  |  {}  |  {}  |  {}",
+                    stats.instances,
+                    stats.draw_calls,
+                    self.last_dt_ms,
+                    if self.paused {
+                        "已暂停"
+                    } else {
+                        "运行中"
+                    },
+                    pad_tag,
+                    phys_tag,
+                    audio_tag,
+                    align_tag
+                ));
+            }
         } else if self.quality_capture.is_some() {
             quality_render_error = Some("window or renderer unavailable".to_owned());
         }

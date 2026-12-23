@@ -102,6 +102,16 @@ pub fn run(parsed: cli::Parsed, editor: Option<Box<dyn EditorService>>) -> anyho
             anyhow::bail!("--quality-instances requires a positive count, --quality-capture and --particle-effect");
         }
     }
+    // 预览流：通道是「引擎连启动器」，所以端口必须由启动器给定；
+    // 它和 headless（不建窗口 / 不建 GPU）互斥，同时给出只会静默忽略其中一边。
+    if parsed.cli.preview_stream {
+        if parsed.cli.preview_port.is_none() {
+            anyhow::bail!("--preview-stream requires --preview-port");
+        }
+        if headless_frames.is_some() {
+            anyhow::bail!("--preview-stream cannot be combined with --headless-frames");
+        }
+    }
     let instance_count = if particle_effect.is_some() {
         parsed.cli.quality_instances.unwrap_or(1)
     } else {

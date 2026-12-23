@@ -44,6 +44,9 @@ mod cli_options;
 mod particle_api;
 mod quality_capture_guard;
 
+#[path = "preview_stream.rs"]
+mod preview_stream;
+
 /// UI 图片加载器：把「按路径取图」接到 r3e-asset 的解码链路（png / jpg / tga / bmp）。
 ///
 /// 渲染层不碰文件 IO，所有解码都发生在 CPU 侧，失败只记一次（见 `UiPass`）。
@@ -243,6 +246,15 @@ pub struct CliOptions {
     pub time_scale: Option<f32>,
     /// `--fixed-dt <seconds>`：固定仿真步长（回归抓帧用，墙钟负载不影响动画相位）。
     pub fixed_dt: Option<f32>,
+    /// `--preview-stream`：把每帧画面以二进制帧写给启动器，供内嵌显示。
+    ///
+    /// 窗口仍然创建（GPU 设备要从窗口的 surface 拿），但**全程隐藏**，
+    /// 画面一帧都不呈现到窗口上——用户只看到启动器里的那一块。
+    pub preview_stream: bool,
+    /// `--preview-port <port>`：启动器监听的端口，引擎连 127.0.0.1 发帧。
+    pub preview_port: Option<u16>,
+    /// `--preview-fps <n>`：预览流的目标帧率（缺省 30）。
+    pub preview_fps: Option<u32>,
 }
 
 pub struct EngineApp {
@@ -345,6 +357,8 @@ pub struct EngineApp {
     capture_after: u64,
     /// `--time-scale <x>`：模拟时间缩放（慢放/快放，作用于仿真 dt）。
     time_scale: f32,
+    /// `--preview-stream` 的写端；`None` = 普通窗口运行（画面直接上屏）。
+    preview: Option<preview_stream::PreviewStream>,
     /// `StepFrame` 场景命令登记的单帧步进请求（暂停状态下消费一次）。
     step_frame_pending: bool,
     /// 本帧是否已经截过图（一次进程只截一张，截完就退出）。

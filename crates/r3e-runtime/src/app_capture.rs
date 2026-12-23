@@ -44,6 +44,14 @@ impl EngineApp {
             if line.is_empty() {
                 continue;
             }
+            // 预览流：`@` 开头的控制行是相机指令，且**不暂停**脚本——拖相机时
+            // 动画要继续跑；普通控制台行暂停脚本是给逐帧调试用的，两者不能混。
+            if self.preview.is_some() && line.starts_with('@') {
+                if !self.apply_preview_command(&line) {
+                    log::warn!("预览流指令无法解析: {line}");
+                }
+                continue;
+            }
             if self.quality_capture.is_some() {
                 self.fail_quality("console input received");
                 return;

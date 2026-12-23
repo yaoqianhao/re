@@ -10,7 +10,10 @@ impl ApplicationHandler for EngineApp {
 
         let attrs = Window::default_attributes()
             .with_title("r3e — Rust 3D Engine")
-            .with_inner_size(self.window_attrs_size());
+            .with_inner_size(self.window_attrs_size())
+            // 预览流：窗口只用来拿 GPU 设备（surface 一帧都不呈现），
+            // 从第一个像素起就隐藏——用户只会看到启动器里内嵌的那块画面。
+            .with_visible(self.preview.is_none());
 
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
@@ -161,6 +164,11 @@ impl ApplicationHandler for EngineApp {
                 });
             }
             WindowEvent::RedrawRequested => {
+                // 预览流由 `about_to_wait` 节拍驱动（隐藏窗口没有可靠的重绘事件），
+                // 这里直接放行，免得同一帧被推进两次。
+                if self.preview.is_some() {
+                    return;
+                }
                 if self.quality_capture.is_some() {
                     use quality_capture_guard::capture_focus_valid;
                     let unattended = std::env::var_os("R3E_QUALITY_UNATTENDED").is_some();
@@ -199,7 +207,24 @@ impl ApplicationHandler for EngineApp {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // 预览流：靠 `ControlFlow::Poll` 在这里按目标帧率推帧。不能用
+        // `request_redraw` —— 隐藏窗口在 Windows 上没有 WM_PAINT，
+        // 那条路会让流一帧都发不出来。
+        if self.preview.is_some() {
+            if self.exit_pending || self.renderer.is_none() {
+                event_loop.exit();
+                return;
+            }
+            if let Some(preview) = self.preview.as_mut() {
+                preview.wait_frame_slot();
+            }
+            self.step_and_render();
+            if self.exit_pending {
+                event_loop.exit();
+            }
+            return;
+        }
         if let Some(window) = &self.window {
             window.request_redraw();
         }
