@@ -75,6 +75,10 @@ pub struct Renderer {
     pub(crate) depth_prepass_pipeline: wgpu::RenderPipeline,
     pub(crate) camera_buffer: wgpu::Buffer,
     pub(crate) camera_bind_group: wgpu::BindGroup,
+    /// C-4：散射 LUT pre-pass 专用相机 uniform（与主通道同一份数据，
+    /// 只把 `scatter_lut.x` 置 1）。无散射材质时不写、也不用。
+    pub(crate) camera_lut_buffer: wgpu::Buffer,
+    pub(crate) camera_lut_bind_group: wgpu::BindGroup,
     pub(crate) depth_view: wgpu::TextureView,
     /// 单采样深度纹理本体（`depth_view` 的来源）。扩展二十二要把它整张 copy
     /// 到回读缓冲，所以除了 view 还得握着 texture。
@@ -538,4 +542,56 @@ impl Renderer {
     pub fn mesh_cache(&self) -> &MeshCache {
         &self.mesh_cache
     }
+
+    /// C-4：相机 uniform 写两份 —— 主通道一份（`scatter_lut.x = 0`），散射 LUT
+    /// pre-pass 一份（`scatter_lut.x = 1`，见 `shader_variants_inject::scatter` 的
+    /// 第 ⑨ 步与 `frame.rs` 的 LUT pre-pass）。判据与 LUT pre-pass 完全一致：
+    /// 没有散射体积材质时那份 pass 不会提交，缓冲也不必写。
+    pub(crate) fn write_camera_uniforms(
+        &self,
+        uniform: &mut CameraUniform,
+        scene: &r3e_core::Scene,
+    ) {
+        self.queue
+            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(uniform));
+        let has_scatter = self.mesh_cache.has_asset_scatter_volume()
+            || scene
+                .materials
+                .iter()
+                .any(|m| m.extras.scatter_strength > 0.0 && m.extras.thickness > 0.0);
+        if has_scatter {
+            uniform.scatter_lut[0] = 1.0;
+            self.queue
+                .write_buffer(&self.camera_lut_buffer, 0, bytemuck::bytes_of(uniform));
+        }
+    }
+}
+
+/// C-4：相机三件套 —— 主通道 bind group、散射 LUT pre-pass 的 buffer 与 bind
+/// group（同一 layout，只差 `scatter_lut.x`，见 `write_camera_uniforms`）。
+/// `init_new` 一次性建好放进 `Renderer`。
+pub(crate) fn camera_bindings(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    main: &wgpu::Buffer,
+) -> (wgpu::BindGroup, wgpu::Buffer, wgpu::BindGroup) {
+    let make = |buffer: &wgpu::Buffer, label: &str| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        })
+    };
+    let lut = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("r3e-camera-lut-ubo"),
+        size: std::mem::size_of::<CameraUniform>() as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let main_group = make(main, "r3e-camera-bg");
+    let lut_group = make(&lut, "r3e-camera-lut-bg");
+    (main_group, lut, lut_group)
 }

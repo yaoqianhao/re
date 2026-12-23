@@ -12,7 +12,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
-/// 与 `scatter.wgsl` 的 `struct Params` 逐字段一致（48 字节，16 对齐）。
+/// 与 `scatter.wgsl` 的 `struct Params` 逐字段一致（32 字节，16 对齐）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct ScatterParams {
@@ -20,8 +20,6 @@ struct ScatterParams {
     screen_radius: [f32; 4],
     /// x = znear，y = zfar，z = tan(fov/2)，w = LUT alpha 门限。
     proj: [f32; 4],
-    /// x = 混合强度（scatterStrengthFactor），yzw = 保留。
-    mix_strength: [f32; 4],
 }
 
 /// 本帧散射 pass 的读数（供探针 / 测试）。
@@ -356,19 +354,18 @@ impl ScatterPass {
     /// 记录本帧卷积命令。半径（世界）不足触发阈值时零命令。
     ///
     /// `radius_world` = attenuationDistance × scatter_strength（世界单位），
-    /// `strength` = scatterStrengthFactor（混合强度），`depth_band` = 遮挡判据的
-    /// NDC 深度差阈值；`camera` 提供投影参数（半径换算逐像素进行，
-    /// 近处扩散大、远处扩散小）。
-    // 参数虽多，但每个都来自调用方现成的字段；包进结构体只会让调用点更绕
-    // （与 shadow.rs::prepare_shadow 同一口径）。
-    #[allow(clippy::too_many_arguments)]
+    /// `depth_band` = 遮挡判据的 NDC 深度差阈值；`camera` 提供投影参数
+    /// （半径换算逐像素进行，近处扩散大、远处扩散小）。
+    ///
+    /// 参考 `punctual.glsl:206-267` 的幅度是 `multiscatterColor`，卷积端不再乘
+    /// 任何强度 —— `scatterStrength` 已经折进半径（`mesh_cache::asset_scatter_params`），
+    /// 颜色折进 LUT（见 `shader_variants_inject::scatter`）。
     pub fn render(
         &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         radius_world: f32,
-        strength: f32,
         depth_band: f32,
         camera: &r3e_core::Camera,
     ) {
@@ -393,7 +390,6 @@ impl ScatterPass {
                 (camera.fov_deg.to_radians() * 0.5).tan(),
                 0.5,
             ],
-            mix_strength: [strength, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&self.params_buffer, 0, bytemuck::bytes_of(&params));
         {

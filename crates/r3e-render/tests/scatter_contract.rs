@@ -251,11 +251,11 @@ fn thin_wall_mode_surrenders_front_diffuse_and_adds_a_back_bsdf() {
 }
 
 #[test]
-fn volume_mode_marches_the_refracted_ray_instead_of_scaling_a_thin_wall_bsdf() {
+fn volume_mode_evaluates_the_ray_integral_instead_of_scaling_a_thin_wall_bsdf() {
     // 缺陷（2026-12-22 P0）：体积模式被薄壁近似压成全黑。旧实现把薄壁 BSDF 的
     // 前向项乘 `pow(attenColor, t/dist)`（ScatteringSkull 上 t/dist ≈ 11.8 →
     // 1.5e-5），骷髅身 RGB 接近 0。参考 `pbr.frag:552` 的 `if (thickness <= 0.0)`
-    // 说明体积模式**不改表面 BSDF**，散射改为沿折射射线累积（`pbr.frag:45-133`）。
+    // 说明体积模式**不改表面 BSDF**，散射改为沿折射射线积分（`pbr.frag:45-133`）。
     let flat = joined(INJECT);
     // ① 路由：薄壁权重按厚度归零，体积模式改走 `sc_volume`。
     assert!(
@@ -285,20 +285,25 @@ fn volume_mode_marches_the_refracted_ray_instead_of_scaling_a_thin_wall_bsdf() {
         !flat.contains("sc_ibl_fwd = sc_color * env_irradiance(-n) * sc_fwd * absorb"),
         "散射瓣不许再乘 absorb"
     );
-    // ④ 射线累积四件套：σ_t、σ_s = σ_t·ρ_ss、16 步、Beer-Lambert 透射率。
+    // ④ 射线积分的四件套：σ_t、弦长、`(1 - e^{-2σ_t L})/2 · ρ_ss`、入射光。
     assert!(flat.contains("sigma_t = max(-log(atten) / atten_dist, vec3<f32>(0.0));"));
-    assert!(flat.contains("let sigma_s = sigma_t * single_scatter;"));
+    assert!(flat.contains("let chord_len = thickness * model_scale;"));
     // σ_t 的缺省语义：attenuationDistance = 0 表示「既不吸收也不散射」，
     // 单散射必须恒 0 —— 否则「只是透射的资产」（ScatterAnemone 的 attenuD 缺省）
-    // 会凭空变成一块不透明的散射体。
+    // 会凭空变成一块不透明的散射体（`optical` 在 σ_t = 0 时精确为 0）。
     assert!(flat.contains("var sigma_t = vec3<f32>(0.0);"));
     assert!(flat.contains("if atten_dist > 0.0 {"));
-    assert!(flat.contains("for (var i = 1u; i <= SCATTER_VOLUME_STEPS; i = i + 1u) {"));
+    assert!(flat.contains("let inscatter = light_intensity * phase + ambient_irr / PI;"));
+    assert!(flat.contains(
+        "let optical = vec3<f32>(0.5) * (vec3<f32>(1.0) - exp(-2.0 * sigma_t * chord_len));"
+    ));
+    assert!(flat.contains("return inscatter * single_scatter * optical;"));
+    // 16 步中点求积必须删掉：稠密介质（ScatterColorAndDensity 的 0.058 cm 行）
+    // 每步跨越 1.2 个 e 折，步进会塌成「只有红通道」，颜色不再是公式的值。
     assert!(
-        flat.contains("let inscatter = (light_intensity * phase + ambient_irr / PI) * sigma_s;")
+        !flat.contains("SCATTER_VOLUME_STEPS"),
+        "步进求积必须换成闭式解（同一条公式的精确求值）"
     );
-    assert!(flat.contains("let transmittance = exp(-sigma_t * (t * (1.0 + cos_ray)));"));
-    assert!(flat.contains("scattered = scattered + inscatter * transmittance * step_len;"));
     // ρ_ss 映射必须是 Kulla-Conty 的那三个常数（手调系数过不了这一关）。
     assert!(flat.contains("vec3<f32>(4.09712) + vec3<f32>(4.20863) * rho_ms"));
     assert!(flat.contains("sqrt(vec3<f32>(9.59217) + vec3<f32>(41.6808) * rho_ms"));
@@ -329,12 +334,18 @@ fn volume_mode_marches_the_refracted_ray_instead_of_scaling_a_thin_wall_bsdf() {
 ///
 /// 为什么要有这一条：字符串锚点只能证明式子还在，证明不了量级。
 ///
-/// * 工况 A（光学薄，`thickness = 1e-3` → σ_t·t ≈ 0.06）：16 步中点求积完全
-///   分辨介质，必须与解析解 `σ_s·(1 - e^{-2σ_t·t})/(2σ_t)·phase` 对上 0.5% ——
+/// 着色器用的是同一个积分的闭式解 `ρ_ss/2 · (1 - e^{-2σ_t·t}) · 入射光`；
+/// 下面同时算 16 步中点求积（参考的原始方案），用它说明两者的差距：
+///
+/// * 工况 A（光学薄，`thickness = 1e-3` → σ_t·t ≈ 0.06）：16 步求积完全分辨
+///   介质，与解析解 `σ_s·(1 - e^{-2σ_t·t})/(2σ_t)·phase` 对上 0.5% ——
 ///   步长、`1 + cosRay`、`/ π`、相位函数任何一处写错都会偏出量级；
-/// * 工况 B（ScatteringSkull 的真实参数，σ_t·t ≈ 11.8）：修复后必须亮
+/// * 工况 B（ScatteringSkull 的真实参数，σ_t·t ≈ 11.8）：必须亮
 ///   （每单位入射辐亮度 > 0.01），而旧的「薄壁 × Beer-Lambert」必然全黑
 ///   （< 1e-3）。这一对就是 2026-12-22 那条 P0 的量化判据。
+/// * 工况 C（ScatterColorAndDensity 的 0.058 cm 行，σ_t·t ≈ 55）：
+///   16 步求积只剩红通道（绿通道每步 1.2 个 e 折，采不到），闭式解仍给出
+///   ρ_ss/2 的三通道比例 —— 这就是「球体发红」与「颜色不对」的根因。
 #[test]
 fn single_scattering_matches_the_analytic_limit_and_the_skull_is_no_longer_black() {
     const STEPS: u32 = 16;
@@ -405,6 +416,40 @@ fn single_scattering_matches_the_analytic_limit_and_the_skull_is_no_longer_black
             "通道 {c} 的旧吸收 {old_absorb:.3e} 没到全黑量级，参数抄错或公式理解有误"
         );
     }
+
+    // ---- 工况 C：ScatterColorAndDensity 的 0.058 cm 行 ----
+    // 材质：attenuationColor = [0.7498, 0.3679, 0.3679]、attenuationDistance =
+    // 5.76e-4 m、thicknessFactor = 8.9、节点缩放 0.01 → 弦长 ≈ 5e-2 m（厚度图
+    // 取 0.6）。multiscatterColorFactor 第一列 [0.8, 0.8, 0.1]。
+    let atten = [0.749_8_f32, 0.367_9, 0.367_9];
+    let dist = 5.76e-4_f32;
+    let chord = 5e-2_f32;
+    let rho_ms = [0.8_f32, 0.8, 0.1];
+    let sigma_t: [f32; 3] = std::array::from_fn(|i| -atten[i].ln() / dist);
+    let rho_ss: [f32; 3] = std::array::from_fn(|i| multi_to_single(rho_ms[i], g));
+    let sigma_s: [f32; 3] = std::array::from_fn(|i| sigma_t[i] * rho_ss[i]);
+    // 闭式解（着色器实际执行的式子）。
+    let closed: [f32; 3] = std::array::from_fn(|i| {
+        rho_ss[i] * 0.5 * (1.0 - (-2.0 * sigma_t[i] * chord).exp()) * phase * RADIANCE
+    });
+    // 16 步中点求积（参考的原始方案，同一组参数）。
+    let marched: [f32; 3] = std::array::from_fn(|i| march(sigma_t[i], sigma_s[i], chord, phase));
+    assert!(
+        marched[1] / marched[0] < 0.1,
+        "16 步求积在 σ_t·t ≈ 55 上应塌成单通道（实测 G/R = {:.3}），\
+         否则这条判据失去分辨力",
+        marched[1] / marched[0]
+    );
+    assert!(
+        closed[1] / closed[0] > 0.9,
+        "闭式解必须保住 ρ_ss 的三通道比例（G/R = {:.3}）—— 球体发红的根因就在这里",
+        closed[1] / closed[0]
+    );
+    assert!(
+        closed[2] / closed[0] < 0.5,
+        "蓝通道必须仍然按 ρ_ss 压低（B/R = {:.3}）",
+        closed[2] / closed[0]
+    );
 }
 
 #[test]

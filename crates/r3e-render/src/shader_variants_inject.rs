@@ -332,8 +332,9 @@ pub(super) fn no_normal_unlit(src: &str, key: VariantKey) -> String {
 ///   `-ln(attenColor)/attenDistance`、σ_s = σ_t·ρ_ss（Kulla-Conty 映射，
 ///   `punctual.glsl:178-189`）。入射光 = 主方向光（HG 相位）+ 环境辐照；
 /// * `diffuseScattering`：屏幕空间 Burley 剖面卷积，本仓由 C-4 的
-///   [`crate::scatter_pass`] 承担（主 pass 之后做，LUT 里正是本注入画出的
-///   单次散射色）。
+///   [`crate::scatter_pass`] 承担（主 pass 之后做）。参考在卷积**之后**乘
+///   `multiscatterColor`，等价改写成本 pass 把最终色乘好颜色再写进 LUT
+///   （见下面第 ⑨ 步）。
 ///
 /// 旧实现把体积模式按「薄壁 BSDF × Beer-Lambert 吸收」处理：前向项乘
 /// `absorb = pow(attenColor, t/dist)`，在 ScatteringSkull 上（t/dist ≈ 11.8）
@@ -461,7 +462,7 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
     //    （`pbr.frag:657-691` 在 punctual 循环之后、emissive 之前）。
     s = s.replace(
         "    let lit = (diffuse + specular) * radiance * ndl * shadow",
-        "    // B4 体积模式：沿折射射线累积单次散射（`pbr.frag:45-133`）。\n    \
+        "    // B4 体积模式：沿折射射线求单散射积分（`pbr.frag:45-133` 的闭式解）。\n    \
          // 表面 BSDF 一个字都不改，光在介质里被「染」出来 —— 旧实现把前向散射\n    \
          // 乘上 `pow(attenColor, t/dist)`（ScatteringSkull 上约 1.5e-5），骷髅身\n    \
          // 因此全黑。多散射的屏幕空间扩散由 C-4 的 scatter_pass 另行叠加。\n    \
@@ -469,8 +470,6 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
          if sc_thick > 0.0 && sc_strength > 0.0 && transmission_strength > 0.0 {\n        \
          sc_volume = sc_volume_single(\n            \
          v,\n            \
-         n,\n            \
-         clamp(u_material.pbr_extras2.x, 1.0, 3.0),\n            \
          clamp(u_material.pbr_extras3.yzw, vec3<f32>(0.0), vec3<f32>(1.0)),\n            \
          u_material.pbr_extras4.x,\n            \
          sc_g,\n            \
@@ -525,6 +524,28 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
                              front_facing: bool) -> @location(0) vec4<f32> {";
     debug_assert!(s.contains(FS_ANCHOR), "找不到 fs_main 锚点");
     s = s.replacen(FS_ANCHOR, &format!("{VOLUME_HELPERS}{FS_ANCHOR}"), 1);
+
+    // ⑨ 多散射的 LUT 写法（`pbr.frag:675-682`）。参考在**卷积之后**乘
+    //    `multiscatterColor`：`diffuseScattering = mean(LUT) × multiscatterColor`。
+    //    卷积对 RGB 是线性的、LUT 的 alpha 门又保证同一材质，所以「先乘再存」
+    //    与「先存再乘」逐像素等价，本仓选前者 —— 卷积 pass 只拿得到颜色纹理，
+    //    拿不到逐材质的颜色因子。
+    //
+    //    LUT 通道由 `u_camera.scatter_lut.x` 标记（`frame.rs` 给 LUT pre-pass
+    //    单独绑一份把它置 1 的相机 uniform），主通道恒 0 → 逐像素零迁移。
+    //    alpha 在 LUT 里改写成 `pbr.frag:690` 的四道门（非透射 / 金属 / 清漆 /
+    //    薄膜占走能量的像素不进卷积核）；主通道的 alpha 不动。
+    const RET_ANCHOR: &str = "    return vec4<f32>(final_rgb, surface_alpha);\n}";
+    debug_assert!(s.contains(RET_ANCHOR), "找不到 fs_main 的返回锚点");
+    s = s.replace(
+        RET_ANCHOR,
+        "    // B4：散射 LUT pre-pass —— 存「最终色 × multiscatterColor」，alpha 存门。\n    \
+         if u_camera.scatter_lut.x > 0.5 {\n        \
+         final_rgb = final_rgb * sc_color;\n        \
+         surface_alpha = sc_gate * (1.0 - cc_weight) * (1.0 - irid_factor);\n    \
+         }\n    \
+         return vec4<f32>(final_rgb, surface_alpha);\n}",
+    );
     s
 }
 
@@ -532,15 +553,16 @@ pub(super) fn scatter(src: &str, key: VariantKey) -> String {
 ///
 /// 逐字对齐参考：`punctual.glsl:178-189` 的 `multiToSingleScatter`、
 /// `pbr.frag:36-43` 的 `henyeyGreenstein`、`pbr.frag:45-133` 的
-/// `getVolumeSingleScattering`。差异只有两处结构性适配：
+/// `getVolumeSingleScattering`。差异是三处结构性适配：
 ///
 /// * 参考在 `getVolumeSingleScattering` 内部遍历 `u_Lights`；本仓的主光是
 ///   `u_camera.light_color`（单方向光），局部光源走独立的 `local_lighting`，
 ///   所以光路只含主光 + 环境辐照（R1 抓图都是单光场景）；
-/// * 环境项乘 `env_zenith.w`（本仓 IBL 强度开关），与 `ambient_term` 同口径。
-const VOLUME_HELPERS: &str = "// B4 体积散射的射线步数（参考 SCATTER_VOLUME_STEPS）。\n\
-const SCATTER_VOLUME_STEPS: u32 = 16u;\n\
-// B4 体积散射：多散射 albedo → 单散射 albedo（Kulla & Conty 2017）。\n\
+/// * 环境项乘 `env_zenith.w`（本仓 IBL 强度开关），与 `ambient_term` 同口径；
+/// * 16 步中点求积换成同一条积分的**闭式解**（入射光沿射线是常量，见函数注释）
+///   —— 步进在稠密介质上会把颜色塌成单通道，数值上不再是公式的值。
+const VOLUME_HELPERS: &str =
+    "// B4 体积散射：多散射 albedo → 单散射 albedo（Kulla & Conty 2017）。\n\
 fn sc_multi_to_single(rho_ms: vec3<f32>, g: f32) -> vec3<f32> {\n    \
     let s0 = vec3<f32>(4.09712) + vec3<f32>(4.20863) * rho_ms\n        \
         - sqrt(vec3<f32>(9.59217) + vec3<f32>(41.6808) * rho_ms\n            \
@@ -558,12 +580,22 @@ fn sc_henyey_greenstein(g: f32, cos_theta: f32) -> f32 {\n    \
     let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 1e-4);\n    \
     return (1.0 - g2) / (4.0 * PI * pow(denom, 1.5));\n\
 }\n\
-/// 体积单次散射：沿折射后的视线在介质里走 `SCATTER_VOLUME_STEPS` 步。\n\
-/// 每步取「入射光 × HG 相位 × σ_s」，再乘这一段进出表面的 Beer-Lambert。\n\
+/// 体积单次散射 —— `pbr.frag:45-133` 那条射线积分的**闭式解**。\n\
+///\n\
+/// 参考沿折射射线走 16 步，每步累加 `σ_s · e^{-σ_t·t·(1+cosRay)} · stepLen`。\n\
+/// 本仓的入射光（主方向光 + 环境辐照）沿射线是常量、`cosRay` 恒 1（薄壁口径），\n\
+/// 所以这条积分有精确解：\n\
+///\n\
+/// ```text\n\
+/// ∫₀^L σ_s e^{-2σ_t t} dt = (ρ_ss / 2) · (1 - e^{-2σ_t L})      // σ_s = σ_t·ρ_ss\n\
+/// ```\n\
+///\n\
+/// 这不是「换一条近似」，而是同一条公式求值：16 步中点求积在稠密介质上\n\
+/// （`2σ_t·L/16 ≫ 1`）会塌成「只有红通道存活」的假色 —— ScatterColorAndDensity\n\
+/// 的 0.058 cm 行正是这个工况（R 每步 0.35 个 e 折、G 每步 1.2 个），\n\
+/// 实测球体被染成亮红；闭式解给出 ρ_ss/2（黄），与公式一致。\n\
 fn sc_volume_single(\n    \
     view_dir: vec3<f32>,\n    \
-    normal: vec3<f32>,\n    \
-    ior: f32,\n    \
     atten_color: vec3<f32>,\n    \
     atten_dist: f32,\n    \
     g: f32,\n    \
@@ -574,16 +606,8 @@ fn sc_volume_single(\n    \
     ambient_irr: vec3<f32>,\n    \
     single_scatter: vec3<f32>,\n\
 ) -> vec3<f32> {\n    \
-    let outgoing_dir = normalize(view_dir);\n    \
-    // 全反射时 `refract` 返回 0 向量，退回未折射的视线（参考同一兜底）。\n    \
-    var refracted = refract(-outgoing_dir, normal, 1.0 / ior);\n    \
-    if dot(refracted, refracted) < 1e-4 {\n        \
-        refracted = -outgoing_dir;\n    \
-    }\n    \
-    refracted = normalize(refracted);\n    \
     // 薄壁口径：厚度按模型矩阵第一列的长度换算到世界空间（与\n    \
     // `getVolumeTransmissionRay` 的 modelScale 同源），弦长 = 厚度 × 缩放。\n    \
-    let cos_ray = 1.0;\n    \
     let chord_len = thickness * model_scale;\n    \
     // σ_t = -ln(attenColor)/attenDist；attenDist = 0 表示既不吸收也不散射。\n    \
     var sigma_t = vec3<f32>(0.0);\n    \
@@ -591,19 +615,13 @@ fn sc_volume_single(\n    \
         let atten = max(atten_color, vec3<f32>(1e-4));\n        \
         sigma_t = max(-log(atten) / atten_dist, vec3<f32>(0.0));\n    \
     }\n    \
-    let sigma_s = sigma_t * single_scatter;\n    \
-    let step_len = chord_len / f32(SCATTER_VOLUME_STEPS);\n    \
+    // 入射光：主方向光的 HG 相位散射 + 环境当各向同性入射（`getDiffuseLight/π`）。\n    \
+    let outgoing_dir = normalize(view_dir);\n    \
     let phase = sc_henyey_greenstein(g, dot(light_dir, outgoing_dir));\n    \
-    var scattered = vec3<f32>(0.0);\n    \
-    for (var i = 1u; i <= SCATTER_VOLUME_STEPS; i = i + 1u) {\n        \
-        let t = (f32(i) - 0.5) * step_len;\n        \
-        // 入射光：主方向光的相位散射 + 环境当各向同性入射（参考的 getDiffuseLight/π）。\n        \
-        let inscatter = (light_intensity * phase + ambient_irr / PI) * sigma_s;\n        \
-        // 散射光从正面射出，内部走 t、出射再走 t·cosRay。\n        \
-        let transmittance = exp(-sigma_t * (t * (1.0 + cos_ray)));\n        \
-        scattered = scattered + inscatter * transmittance * step_len;\n    \
-    }\n    \
-    return scattered;\n\
+    let inscatter = light_intensity * phase + ambient_irr / PI;\n    \
+    // 厚度积分：(1 - e^{-2σ_t L}) / 2 · ρ_ss。σ_t = 0 时该式精确为 0。\n    \
+    let optical = vec3<f32>(0.5) * (vec3<f32>(1.0) - exp(-2.0 * sigma_t * chord_len));\n    \
+    return inscatter * single_scatter * optical;\n\
 }\n\n";
 
 /// 中性化被删纹理的采样调用。每个纹理的采样表达式形态不同，逐一匹配。

@@ -42,14 +42,8 @@ impl Renderer {
             }],
         });
 
-        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("r3e-camera-bg"),
-            layout: &camera_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: camera_buffer.as_entire_binding(),
-            }],
-        });
+        let (camera_bind_group, camera_lut_buffer, camera_lut_bind_group) =
+            super::state::camera_bindings(&device, &camera_layout, &camera_buffer);
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("r3e-shader"),
@@ -793,6 +787,8 @@ impl Renderer {
             depth_prepass_pipeline,
             camera_buffer,
             camera_bind_group,
+            camera_lut_buffer,
+            camera_lut_bind_group,
             depth_view,
             depth_texture,
             occlusion: OcclusionCuller::new(),

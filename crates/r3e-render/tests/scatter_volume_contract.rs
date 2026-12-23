@@ -90,7 +90,7 @@ fn scatter_pass_builds_and_reports_on_headless_device() {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("probe-encoder"),
     });
-    pass.render(&queue, &mut encoder, &hdr, 0.5, 1.0, 0.02, &camera);
+    pass.render(&queue, &mut encoder, &hdr, 0.5, 0.02, &camera);
     let stats = pass.stats();
     assert!(stats.convolve, "开启态必须提交卷积 pass");
     assert_eq!(stats.radius_px, 0.5);
@@ -100,7 +100,7 @@ fn scatter_pass_builds_and_reports_on_headless_device() {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("probe-encoder-off"),
     });
-    pass.render(&queue, &mut encoder, &hdr, 0.0, 1.0, 0.02, &camera);
+    pass.render(&queue, &mut encoder, &hdr, 0.0, 0.02, &camera);
     assert_eq!(
         pass.stats(),
         ScatterStats {

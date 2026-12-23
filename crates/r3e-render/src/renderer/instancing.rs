@@ -71,7 +71,7 @@ impl Renderer {
             probe.intensity,
             probe.face_size as f32,
         ];
-        let uniform = CameraUniform {
+        let mut uniform = CameraUniform {
             view_proj: camera.view_projection().to_cols_array_2d(),
             inv_view_proj: camera.view_projection().inverse().to_cols_array_2d(),
             camera_pos: [camera.position.x, camera.position.y, camera.position.z, 1.0],
@@ -168,10 +168,10 @@ impl Renderer {
                 0.0,
                 0.0,
             ],
+            scatter_lut: [0.0; 4],
         };
         self.last_camera_uniform = uniform;
-        self.queue
-            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
+        self.write_camera_uniforms(&mut uniform, scene);
 
         // 分组键：网格 + 物件级 PBR 材质 + 是否半透明。内置网格与资产网格统一处理。
         //

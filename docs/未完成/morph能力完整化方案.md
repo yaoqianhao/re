@@ -702,6 +702,7 @@ R1 复跑命令：`bash scripts/r1_regression.sh -m <Model> 20261222-morph-p1`�
 | 联系表 | 按 158 模型重生成，1722×29746；`_ref/verify_contact_sheet.py` + `_ref/models_158.txt`：首列 **158/158 逐像素一致**、黑格 0、缺视图 0 → **PASS**（与上一版共同行逐格平均差 0.0000）；`SuzanneMorphSparse` 无官方 screenshot，登记进 `NO_OFFICIAL_MODELS`，占位格仍逐像素校验 |
 | 全量复跑 | run `20261223-baseline-158`（HEAD `791a05f9`）：**1827 项 = 逐字节一致 1807 / 容差内 0 / 超差 0 / 新增 0 / 缺失 0 / 错误 0 / 基线不可复现 20**；**本批 23 张全部逐字节一致**；20 项不可复现仍是 `AnimationPointerUVs` / `PotOfCoalsAnimationPointer` 的静态图（并行调度影响相位，最大差 0） |
 | 中间态留档 | run `20261223-morph-p2-refreeze`（1807 项）暴露的 4 超差（`IridescentDishWithOlives` / `ScatterPlant` 的 GIF）+ 18 容差内（最大差 1）都是 12-22 14:45 两处渲染修正（`fef9d38b` / `a54b0c04`）**之前**的基线代次，14:35 的局部并入只补了 PNG；已在补齐批替换为 HEAD 产物 |
+| 12-23 散射修正（非 morph） | 体积散射按 `pbr.frag:657-691` 重做后，**只换 15 张**（`ScatterAnisotropy` / `ScatterColorAndDensity` / `ScatterStrength` 各 5 视图），基线规模仍 **1827 / 158**；重冻后同 run 复比 15/15 逐字节一致，联系表重生成 PASS。详情见 `R1全资产截图抓取方案.md` §11.9 |
 
 ---
 

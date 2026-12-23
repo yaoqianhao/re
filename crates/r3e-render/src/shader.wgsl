@@ -57,6 +57,12 @@ struct Camera {
     // 自发光/透射合成增强（asset3d 风格）：x = 自发光渗进基色的系数，
     // y = 自发光增益，z/w 保留。缺省全 0 → 旧行为。
     emissive_composite: vec4<f32>,
+    // B4 散射 LUT 通道：x = 1 表示当前 pass 是散射 LUT pre-pass（`frame.rs`
+    // 为它单独绑一份相机 uniform），yzw 保留。
+    // 着色器据此把最终色**乘 multiscatterColor** 后写进 LUT —— 参考
+    // `pbr.frag:675-682` 在屏幕空间卷积之后再乘这个色，卷积对 RGB 线性，
+    // 等价于写 LUT 时先乘。主通道恒 0，逐像素零迁移。
+    scatter_lut: vec4<f32>,
 };
 
 @group(0) @binding(0)

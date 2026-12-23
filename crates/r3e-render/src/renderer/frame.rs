@@ -320,11 +320,12 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            // C-4：LUT pre-pass 用 `scatter_lut.x = 1` 的那份相机 uniform。
+            pass.set_bind_group(0, &self.camera_lut_bind_group, &[]);
             pass.set_bind_group(2, &self.joint_bind_group, &[]);
             pass.set_bind_group(3, &self.shadow_bind_group, &[]);
             // 只画散射材质分区：变体管线照常切换，非散射分区零 draw。
-            // 不透明段 + 半透明段都要画：散射材质常带 transmission（�髅正是），
+            // 不透明段 + 半透明段都要画：散射材质常带 transmission（骷髅正是），
             // 归属半透明段，只画不透明段会让 LUT 整张是空的。
             self.draw_group_range_filtered(
                 &mut pass,
@@ -724,17 +725,16 @@ impl Renderer {
         // 扩展十三：后处理链在文本 / UI 之前收口。
         let postfx_settings = scene.postfx.unwrap_or_default();
         // C-4 屏幕空间次表面散射：主通道画完、体积雾之前做屏幕空间扩散。
-        // 半径与强度从资产库材质表取最大值（attenuationDistance × scatterStrength）
-        // ——不能从 scene.materials 算：那是场景 JSON 的材质表，材质全在资产里的
+        // 半径取资产库材质表的最大值（attenuationDistance × scatterStrength）——
+        // 不能从 scene.materials 算：那是场景 JSON 的材质表，材质全在资产里的
         // 场景（R1 全部）它是空的，从它算半径恒 0（实测像素零变化）。
-        let (scatter_radius, scatter_strength) = self.mesh_cache.asset_scatter_params();
+        let (scatter_radius, _scatter_strength) = self.mesh_cache.asset_scatter_params();
         if scatter_radius > 0.0 {
             self.scatter_pass.render(
                 &self.queue,
                 &mut encoder,
                 self.postfx.hdr_view(),
                 scatter_radius,
-                scatter_strength,
                 // 遮挡判据：散射表面与主深度差的 NDC 阈值。
                 0.02,
                 &scene.camera,
