@@ -99,6 +99,13 @@ fn main() -> eframe::Result<()> {
         .position(|arg| arg == "--live-size")
         .and_then(|index| arguments.get(index + 1))
         .and_then(|raw| parse_live_size(raw));
+    // `--live-model PATH`：开窗直接用单个 glb/gltf 起内嵌预览（不需要场景 JSON，
+    // 也不要求 `<模型>/<变体>/` 排布）。与 `--live-capture` 搭配就是单文件通道的验收入口。
+    let live_model = arguments
+        .iter()
+        .position(|arg| arg == "--live-model")
+        .and_then(|index| arguments.get(index + 1))
+        .map(PathBuf::from);
     let options = eframe::NativeOptions {
         // 与引擎统一走 wgpu 30（egui-wgpu 0.38 的 wgpu 版本与 workspace 一致）。
         renderer: eframe::Renderer::Wgpu,
@@ -116,6 +123,9 @@ fn main() -> eframe::Result<()> {
             let mut app = LauncherApp::new(context, app_root.clone());
             if let Some(scene) = autostart_scene.clone() {
                 app.autostart_live(scene);
+            }
+            if let Some(model) = live_model.clone() {
+                app.autostart_model(model);
             }
             if let Some(path) = live_capture.clone() {
                 app.set_live_capture(path);

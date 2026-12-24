@@ -7,12 +7,42 @@ use super::*;
 
 impl LauncherApp {
     pub(crate) fn show_left(&mut self, ui: &mut egui::Ui) {
+        // 弹窗每帧轮询：选了目录就换模型库，选了个 glb 就直接预览那一个模型。
+        self.poll_models_picker(ui.ctx());
         egui::Panel::left("assets_panel")
             .resizable(true)
             .default_size(235.0)
             .min_size(160.0)
             .show(ui, |ui| {
                 ui.heading("资产");
+                ui.label("模型库目录")
+                    .on_hover_text("绝对路径，或相对仓库根；改完点「重扫」会记住这个目录");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.models_root)
+                        .hint_text("glTF-Sample-Assets/Models")
+                        .desired_width(f32::INFINITY),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("重扫")
+                        .on_hover_text("按上面的目录重扫（并写进 _ref/launcher_settings.json）")
+                        .clicked()
+                    {
+                        let dir = resolve_output_dir(&self.root, &self.models_root);
+                        self.set_models_root(dir);
+                    }
+                    if ui.button("浏览目录…").clicked() {
+                        self.open_models_picker(PickKind::Directory);
+                    }
+                    if ui
+                        .button("打开单个模型…")
+                        .on_hover_text("直接选一个 .glb / .gltf 起内嵌预览，不要求目录排布")
+                        .clicked()
+                    {
+                        self.open_models_picker(PickKind::ModelFile);
+                    }
+                });
+                ui.separator();
                 ui.add(
                     egui::TextEdit::singleline(&mut self.filter)
                         .hint_text("输入模型名过滤")

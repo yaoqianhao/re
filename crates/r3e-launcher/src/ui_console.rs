@@ -114,6 +114,18 @@ impl Console {
         }
     }
 
+    /// 本地指令的回显：命令原文 + 一行结果。
+    ///
+    /// `:model` 这类指令由 `LauncherApp` 自己执行（要动预览、动左栏选择），
+    /// 但「回显 / 进历史 / 清输入框」这三件事仍归控制台管，所以留这个入口。
+    pub fn local_note(&mut self, command: &str, text: &str) {
+        self.input.clear();
+        self.history.push(command.to_owned());
+        self.history_pos = None;
+        self.push(LineKind::Echo, format!("> {command}"));
+        self.push(LineKind::Note, text.to_owned());
+    }
+
     /// 提交当前输入框里的命令。
     pub fn submit(&mut self, env: ConsoleEnv) {
         let command = self.input.trim().to_owned();
@@ -253,7 +265,7 @@ const HELP_LINES: &[&str] = &[
     "  tx apply <op> --args '<json>'      可撤销的改动",
     "  tx intent <name> --args '<json>'   高层意图（一批命令 = 一格撤销）",
     "  --json                             机器可读输出",
-    "本地指令：:help 本帮助 / :cmds 列出全部 RPC 方法 / :clear 清屏",
+    "本地指令：:help 本帮助 / :cmds 列出全部 RPC 方法 / :clear 清屏 / :model 预览切到左栏选中模型",
     "↑/↓ 翻历史；端口与令牌取自右侧「RPC 端口 / 令牌」",
 ];
 
@@ -377,6 +389,19 @@ impl LauncherApp {
                 }
             });
         if submit {
+            // `:model` 是启动器本地指令：把预览切到左栏选中的模型。它不走 `r3e-cli`——
+            // 内嵌预览是同进程的 `PreviewHost`，没有 RPC 端口可打（启动器按依赖规则
+            // 也不许链接协议层）。要打真引擎进程，用「启动引擎（可调参）」+ `rpc …`。
+            let command = self.console.input.trim().to_owned();
+            if command == ":model" {
+                self.reload_live_selected();
+                let text = self
+                    .notice
+                    .take()
+                    .unwrap_or_else(|| "已把预览切到当前选中模型".to_owned());
+                self.console.local_note(":model", &text);
+                return;
+            }
             let env = ConsoleEnv {
                 root: self.root.clone(),
                 cli: self.root.join("target").join("debug").join("r3e-cli.exe"),

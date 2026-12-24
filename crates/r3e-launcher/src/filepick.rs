@@ -19,6 +19,45 @@ struct PickEntry {
     size: u64,
 }
 
+/// 收哪些文件（目录始终可进，目录本身也可能是要选的东西）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PickKind {
+    /// 场景 JSON。
+    #[default]
+    SceneJson,
+    /// 单个模型文件：`.glb` / `.gltf`。
+    ModelFile,
+    /// 只选目录：确认按钮选的是「当前目录」。
+    Directory,
+}
+
+impl PickKind {
+    fn title(self) -> &'static str {
+        match self {
+            Self::SceneJson => "选择场景 JSON",
+            Self::ModelFile => "选择模型文件（.glb / .gltf）",
+            Self::Directory => "选择目录",
+        }
+    }
+
+    /// 目录一律放行（要能往下翻），文件按种类过滤。
+    fn matches(self, path: &Path) -> bool {
+        match self {
+            Self::SceneJson => is_scene_json(path),
+            Self::ModelFile => is_model_file(path),
+            Self::Directory => false,
+        }
+    }
+
+    fn empty_hint(self) -> &'static str {
+        match self {
+            Self::SceneJson => "此目录没有子目录或 .json 文件",
+            Self::ModelFile => "此目录没有子目录或 .glb / .gltf 文件",
+            Self::Directory => "此目录没有子目录",
+        }
+    }
+}
+
 /// 文件选择器状态（挂在 [`crate::scenes::ScenePicker`] 上，跨帧保留）。
 #[derive(Debug, Default)]
 pub struct FilePicker {
@@ -32,14 +71,22 @@ pub struct FilePicker {
     error: Option<String>,
     /// 快捷位置（标签 + 路径），由调用方按上下文给。
     shortcuts: Vec<(String, PathBuf)>,
+    /// 这次在挑什么（决定标题、文件过滤与确认语义）。
+    kind: PickKind,
 }
 
 impl FilePicker {
     /// 打开弹窗并跳到 `dir`（不是目录时退到它的父目录）。
     pub fn open(&mut self, dir: &Path, shortcuts: Vec<(String, PathBuf)>) {
+        self.open_kind(dir, shortcuts, PickKind::SceneJson);
+    }
+
+    /// 按指定种类打开（模型库目录 / 单个模型文件 / 场景 JSON）。
+    pub fn open_kind(&mut self, dir: &Path, shortcuts: Vec<(String, PathBuf)>, kind: PickKind) {
         self.shortcuts = shortcuts;
         self.selected = None;
         self.error = None;
+        self.kind = kind;
         self.open = true;
         self.navigate(dir);
     }
@@ -71,7 +118,7 @@ impl FilePicker {
             let is_dir = path.is_dir();
             let name = entry.file_name().to_string_lossy().into_owned();
             // 隐藏项（`.git` 一类）不进列表，免得翻目录时被它们占满。
-            if name.starts_with('.') || (!is_dir && !is_scene_json(&path)) {
+            if name.starts_with('.') || (!is_dir && !self.kind.matches(&path)) {
                 continue;
             }
             let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
@@ -93,7 +140,7 @@ impl FilePicker {
         let mut chosen: Option<PathBuf> = None;
         let mut still_open = true;
         let mut cancelled = false;
-        egui::Window::new("选择场景 JSON")
+        egui::Window::new(self.kind.title())
             .open(&mut still_open)
             .collapsible(false)
             .resizable(true)
@@ -127,7 +174,7 @@ impl FilePicker {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if entries.is_empty() {
-                            ui.label("此目录没有子目录或 .json 文件");
+                            ui.label(self.kind.empty_hint());
                         }
                         for entry in &entries {
                             let text = if entry.is_dir {
@@ -154,6 +201,17 @@ impl FilePicker {
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
+                    // 「只选目录」时确认的就是当前所在目录，文件行只是用来往下翻。
+                    if self.kind == PickKind::Directory {
+                        if ui.button("选择此目录").clicked() {
+                            chosen = Some(self.dir.clone());
+                        }
+                        if ui.button("取消").clicked() {
+                            cancelled = true;
+                        }
+                        ui.label(format!("当前：{}", self.dir.display()));
+                        return;
+                    }
                     let picked = self.selected.clone();
                     if ui
                         .add_enabled(picked.is_some(), egui::Button::new("选择"))
@@ -182,6 +240,13 @@ fn is_scene_json(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+}
+
+/// 模型文件：`glb` / `gltf`（转小写比较，Windows 上大小写混用很常见）。
+pub(crate) fn is_model_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf"))
 }
 
 /// 目录在前，其次按名字（不区分大小写）。
@@ -238,6 +303,14 @@ mod tests {
         assert!(is_scene_json(Path::new("A.JSON")));
         assert!(!is_scene_json(Path::new("readme.md")));
         assert!(!is_scene_json(Path::new("noext")));
+    }
+
+    #[test]
+    fn model_filter_accepts_glb_and_gltf_only() {
+        assert!(is_model_file(Path::new("Box.glb")));
+        assert!(is_model_file(Path::new("A.GLTF")));
+        assert!(!is_model_file(Path::new("_scene_Box_front.json")));
+        assert!(!is_model_file(Path::new("noext")));
     }
 
     /// 无窗口跑一遍真实的 egui 帧：开目录、画列表、不确认 → 必须返回 `None` 且不 panic。

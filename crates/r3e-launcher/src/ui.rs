@@ -5,14 +5,16 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, Context};
 use eframe::egui::{TextureHandle, TextureOptions};
 
+use crate::filepick::{FilePicker, PickKind};
 use crate::gifplayer::GifPlayer;
 use crate::jobs::{
     open_directory, open_with_system, JobAction, JobManager, JobMessage, JobRequest,
 };
 use crate::liveview::LivePanel;
 use crate::profile::{
-    default_output_dir, list_profiles, load_profile, profiles_dir, resolve_output_dir,
-    save_profile, scan_models, ModelAsset, RenderProfile, VIEW_NAMES,
+    default_models_root, default_output_dir, list_profiles, load_profile, load_settings,
+    models_root_text, profiles_dir, resolve_output_dir, save_profile, save_settings, scan_models,
+    LauncherSettings, ModelAsset, RenderProfile, VIEW_NAMES,
 };
 use crate::scenes::ScenePicker;
 use crate::widgets::{
@@ -26,6 +28,10 @@ const VIEW_LABELS: [&str; 5] = ["正面", "等轴", "顶部", "侧面", "背面"
 mod ui_console;
 #[path = "ui_left.rs"]
 mod ui_left;
+#[path = "ui_live.rs"]
+mod ui_live;
+#[path = "ui_models.rs"]
+mod ui_models;
 #[path = "ui_scene.rs"]
 mod ui_scene;
 
@@ -55,6 +61,10 @@ pub struct LauncherApp {
     root: PathBuf,
     models: Vec<ModelAsset>,
     scan_error: Option<String>,
+    /// 模型库根目录（文本框内容，绝对路径或相对仓库根）。
+    models_root: String,
+    /// 「模型库目录 / 单个模型文件」共用的选择器（与场景选择器分开，互不打断）。
+    models_picker: FilePicker,
     filter: String,
     selected_model: Option<usize>,
     selected_variant: usize,
@@ -85,6 +95,8 @@ pub struct LauncherApp {
     live: LivePanel,
     /// `--live-autostart`：第一帧自动进入内嵌预览（真机验收入口）。
     autostart_live: Option<PathBuf>,
+    /// `--live-model PATH`：第一帧直接用单个 glb/gltf 起预览（单文件通道的验收入口）。
+    autostart_model: Option<PathBuf>,
     /// `--live-size WxH`：覆盖预览渲染尺寸（4K/8K、竖屏的验收入口）。
     live_size_override: Option<(u32, u32)>,
     /// 可选加载的场景（磁盘扫描）+ 选择状态，见 `scenes.rs`。
@@ -96,11 +108,17 @@ pub struct LauncherApp {
 impl LauncherApp {
     pub fn new(context: &eframe::CreationContext<'_>, root: PathBuf) -> Self {
         install_chinese_font(&context.egui_ctx);
-        let (models, scan_error) =
-            match scan_models(&root.join("glTF-Sample-Assets").join("Models")) {
-                Ok(models) => (models, None),
-                Err(error) => (Vec::new(), Some(error)),
-            };
+        // 模型库根目录可配置（`_ref/launcher_settings.json`），空/缺失回落默认目录。
+        let settings = load_settings(&root);
+        let models_root = if settings.models_root.trim().is_empty() {
+            models_root_text(&root, &default_models_root(&root))
+        } else {
+            settings.models_root
+        };
+        let (models, scan_error) = match scan_models(&resolve_output_dir(&root, &models_root)) {
+            Ok(models) => (models, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
         let (selected_model, selected_variant) = if models.is_empty() {
             (None, 0)
         } else {
@@ -118,6 +136,8 @@ impl LauncherApp {
             root,
             models,
             scan_error,
+            models_root,
+            models_picker: FilePicker::default(),
             filter: String::new(),
             selected_model,
             selected_variant,
@@ -141,6 +161,7 @@ impl LauncherApp {
             log_lines: Vec::new(),
             live,
             autostart_live: None,
+            autostart_model: None,
             live_size_override: None,
             scene,
             console: ui_console::Console::default(),
@@ -157,6 +178,11 @@ impl LauncherApp {
         self.autostart_live = Some(scene);
     }
 
+    /// 让下一帧直接用单个模型文件起预览（`--live-model` 用）。
+    pub fn autostart_model(&mut self, model: PathBuf) {
+        self.autostart_model = Some(model);
+    }
+
     /// 验收模式：内嵌预览渲 30 帧后写 PNG 并退出（`--live-capture` 用）。
     pub fn set_live_capture(&mut self, path: PathBuf) {
         self.live.set_capture(path, 30);
@@ -169,6 +195,9 @@ impl LauncherApp {
         self.selected_model = Some(index);
         self.selected_variant = self.models[index].default_variant();
     }
+
+    // 单文件模型 / 场景热切换的方法都在 `ui_live.rs`（`mod ui_live`），
+    // 模型库配置与选择器在 `ui_models.rs`（`mod ui_models`）。
 
     fn start_job(&mut self, action: JobAction, context: &Context) {
         if self.jobs.is_running() {
@@ -271,67 +300,6 @@ impl LauncherApp {
         match self.jobs.start(request, context) {
             Ok(()) => self.reset_for_job(JobAction::ContactSheet.label()),
             Err(error) => self.notice = Some(error),
-        }
-    }
-
-    /// 当前选中模型 / 变体对应的预览场景 JSON（`截屏` 与 `生成场景` 都落在 `_frames/`）。
-    fn live_scene_path(&self, model_index: usize) -> Option<PathBuf> {
-        let model = self.models.get(model_index)?;
-        let variant_index = if self.selected_model == Some(model_index) {
-            self.selected_variant
-        } else {
-            model.default_variant()
-        };
-        let variant = model.variants.get(variant_index)?;
-        Some(
-            resolve_output_dir(&self.root, &self.output_dir)
-                .join("R1")
-                .join("_frames")
-                .join(format!("_scene_{}_{}_front.json", model.name, variant.name)),
-        )
-    }
-
-    /// 内嵌预览：场景已在就直接起；不在就先跑一次「生成场景」，
-    /// 成功后由 `receive_jobs` 接着起预览（不要求用户点两次）。
-    fn begin_live(&mut self, context: &Context) {
-        if self.live.is_active() {
-            return;
-        }
-        let Some(index) = self.selected_model else {
-            self.notice = Some("请先选择一个模型".to_owned());
-            return;
-        };
-        let Some(scene) = self.live_scene_path(index) else {
-            self.notice = Some("当前模型没有可用变体".to_owned());
-            return;
-        };
-        if scene.is_file() {
-            self.start_live_with(&scene);
-        } else if self.jobs.is_running() {
-            self.notice = Some("已有任务运行中，等它结束后再点「内嵌预览」".to_owned());
-        } else {
-            self.live.set_pending();
-            self.start_job(JobAction::Scene, context);
-        }
-    }
-
-    /// 真正拉起引擎预览进程（场景文件由调用方保证存在）。
-    fn start_live_with(&mut self, scene: &std::path::Path) {
-        let size = self
-            .live_size_override
-            .unwrap_or((self.profile.width, self.profile.height));
-        // 同进程 GPU 路径：场景由 PreviewHost 装配，渲染器用 eframe 的 wgpu 设备，
-        // 画面是一张原生纹理——不再起子进程，也不再需要 RPC 端口。
-        match self.live.start(scene, size) {
-            Ok(()) => {
-                self.notice = None;
-                // 顶栏据此显示「正在预览：xxx」（`--live-scene` 直连也会走到）。
-                self.scene.current = Some(scene.to_path_buf());
-            }
-            Err(error) => {
-                self.live.set_error(error.clone());
-                self.notice = Some(error);
-            }
         }
     }
 
@@ -512,6 +480,15 @@ impl LauncherApp {
                 // 内嵌实时预览：引擎以子进程跑，画面收回本窗口（P4-B）。
                 if self.live.controls(ui) {
                     self.begin_live(ui.ctx());
+                }
+                // 预览开着时换模型：左栏选中哪个就切哪个（单文件模型直接按 glb 起）。
+                if self.live.is_active()
+                    && ui
+                        .button("加载选中模型")
+                        .on_hover_text("把左栏选中的模型热切换到当前预览（也可在控制台敲 :model）")
+                        .clicked()
+                {
+                    self.reload_live_selected();
                 }
                 ui.horizontal(|ui| {
                     ui.label("RPC 端口");
@@ -785,6 +762,9 @@ impl eframe::App for LauncherApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if let Some(scene) = self.autostart_live.take() {
             self.start_live_with(&scene);
+        }
+        if let Some(model) = self.autostart_model.take() {
+            self.start_live_model(&model);
         }
         self.show_left(ui);
         self.show_parameters(ui);

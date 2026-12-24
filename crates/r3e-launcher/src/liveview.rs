@@ -130,6 +130,26 @@ impl LivePanel {
 
     /// 起内嵌预览。`scene` 必须是已存在的场景 JSON（`_scene_*_front.json`）。
     pub fn start(&mut self, scene: &Path, size: (u32, u32)) -> Result<(), String> {
+        let host = PreviewHost::load(scene, None)?;
+        self.install(host, size)
+    }
+
+    /// 用**单个** glb/gltf 起预览：不需要场景 JSON，也不要求 `<模型>/<变体>/` 排布。
+    ///
+    /// 启动器的「打开单个模型…」与「加载选中模型」都走这条；装配细节见
+    /// [`PreviewHost::load_glb`]（含按 AABB 归一化取景）。
+    pub fn start_model(&mut self, model: &Path, size: (u32, u32)) -> Result<(), String> {
+        let host = PreviewHost::load_glb(model)?;
+        self.install(host, size)
+    }
+
+    /// 预览当前渲染尺寸（未预览时为 `None`）——「加载选中模型」按它热切换。
+    pub fn size(&self) -> Option<(u32, u32)> {
+        self.preview.as_ref().map(|preview| preview.size)
+    }
+
+    /// 装配好的场景 → 渲染器 / 原生纹理 / 轨道相机。`start` 与 `start_model` 共用。
+    fn install(&mut self, host: PreviewHost, size: (u32, u32)) -> Result<(), String> {
         self.stop();
         self.error = None;
         if size.0 == 0 || size.1 == 0 {
@@ -139,7 +159,6 @@ impl LivePanel {
             .gpu
             .clone()
             .ok_or_else(|| "启动器没有 wgpu 设备（需要 eframe 的 Wgpu 后端）".to_owned())?;
-        let host = PreviewHost::load(scene, None)?;
         // 场景自带的后处理段：勾掉「套用面板后处理」时回到这份值。
         let scene_postfx = host.with_scene(|scene| scene.postfx);
 

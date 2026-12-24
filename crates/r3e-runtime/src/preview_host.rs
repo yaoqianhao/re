@@ -11,8 +11,35 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use r3e_asset::AssetLibrary;
-use r3e_core::Scene;
+use r3e_core::{MeshRef, Scene};
 use r3e_doc::Document;
+
+/// 场景里所有节点所用网格的 AABB 并集（局部坐标，未乘节点变换）。
+///
+/// 只服务 [`PreviewHost::load_glb`] 的归一化：资产节点通常是「根 + 子网格」两层，
+/// 网格挂在子节点上（`spawn_asset_nodes` 返回的只是根），所以这里遍历全场景取盒。
+fn mesh_bounds(scene: &Scene, library: &AssetLibrary) -> Option<([f32; 3], [f32; 3])> {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    let mut any = false;
+    for node in scene.iter() {
+        let MeshRef::Asset { asset, mesh } = &node.mesh else {
+            continue;
+        };
+        let Some(entry) = library.get(*asset) else {
+            continue;
+        };
+        let Some(mesh) = entry.meshes.get(*mesh as usize) else {
+            continue;
+        };
+        for axis in 0..3 {
+            min[axis] = min[axis].min(mesh.aabb_min[axis]);
+            max[axis] = max[axis].max(mesh.aabb_max[axis]);
+        }
+        any = true;
+    }
+    any.then_some((min, max))
+}
 
 /// 场景后处理参数及其子结构（转发 `r3e_core::postfx`）。
 ///
@@ -79,6 +106,109 @@ impl PreviewHost {
         reader(&self.document.borrow())
     }
 
+    /// 直接用**单个** glb/gltf 起预览：不需要场景 JSON。
+    ///
+    /// 启动器「打开单个模型…」与「加载选中模型」走这条——用户随手挑一个文件就能看，
+    /// 不再要求 `<模型>/<变体>/` 目录结构（那条是 r1 抓图管线的口径）。
+    ///
+    /// 场景在内存里现造，取景与 r1 的 front 视图同口径：
+    ///
+    /// 1. 资产当「命令行资产」喂进 [`crate::app::collect_asset_specs`]，导入后
+    ///    `spawn_asset_nodes` 落一个节点；
+    /// 2. 读该节点网格的 AABB，把节点**归一化到最大边 1、几何中心归零**
+    ///    （极小/极大模型都不会被裁剪，相机距离可以写成常数）；
+    /// 3. 相机放 `+z` 侧 2.4 倍处，带一点俯角。
+    ///
+    /// 灯光 / 环境沿用场景默认值；`postfx` 留空（面板参数由启动器每帧下发）。
+    pub fn load_glb(model: &Path) -> Result<Self, String> {
+        let name = model
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "model".to_owned());
+        let base_dir = model
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+
+        let mut scene = Scene::new();
+        scene.set_texture_base_dir(Some(base_dir.clone()));
+        // 灯光 / 环境沿用 r1 front 场景「资产不带灯」那一支：平行光 + 三色天空 + IBL。
+        // 缺 IBL 时金属材质（Box.glb 一类）会暗成一块平板，看不出形体。
+        scene.light.color = glam::Vec3::new(1.0, 0.97, 0.94);
+        scene.light.intensity = 1.5;
+        scene.light.ambient = glam::Vec3::new(0.3, 0.3, 0.34);
+        scene.environment = Some(r3e_core::EnvironmentSettings {
+            sky_zenith: [0.35, 0.45, 0.65],
+            sky_horizon: [0.6, 0.62, 0.68],
+            ground: [0.2, 0.18, 0.16],
+            ..Default::default()
+        });
+        scene.background = r3e_core::Vec4::new(0.08, 0.1, 0.15, 1.0);
+        // 命令行资产（绝对路径）不经过 `assets` 段的相对路径解析，少一层坑。
+        let specs =
+            crate::app::collect_asset_specs(&scene, model, Some(&base_dir), &[model.into()]);
+        let library = crate::scene_material_import::load_assets(&specs);
+
+        let mut document = Document::new(scene);
+        let mut nodes = Vec::new();
+        let spawned = document.write(|scene| {
+            crate::asset_scene::spawn_asset_nodes(scene, &library, &specs, &mut nodes, false);
+            crate::asset_scene::attach_morph_bindings(scene, &library);
+            nodes.len()
+        });
+        if spawned == 0 {
+            return Err(format!("{} 里没有可加载的网格", model.display()));
+        }
+
+        // 归一化：网格 AABB → 缩放 / 位移。读不到 AABB（图元资产等）就保持原样。
+        if let Some(bounds) = document.write(|scene| mesh_bounds(scene, &library)) {
+            let (min, max) = bounds;
+            let extent = (0..3)
+                .map(|axis| max[axis] - min[axis])
+                .fold(0.0f32, f32::max);
+            if extent > 1e-6 {
+                let scale = 1.0 / extent;
+                let center = [
+                    (min[0] + max[0]) * 0.5,
+                    (min[1] + max[1]) * 0.5,
+                    (min[2] + max[2]) * 0.5,
+                ];
+                document.write(|scene| {
+                    for id in &nodes {
+                        if let Some(node) = scene.get_mut(*id) {
+                            node.transform.scale = glam::Vec3::splat(scale);
+                            node.transform.position = glam::Vec3::new(
+                                -center[0] * scale,
+                                -center[1] * scale,
+                                -center[2] * scale,
+                            );
+                        }
+                    }
+                    scene.update_world_transforms();
+                });
+            }
+        }
+
+        // 相机：归一化后最大边 1、中心在原点，1.5 倍距离能占到画面约七成高度。
+        document.write(|scene| {
+            scene.camera.position = glam::Vec3::new(0.0, 0.32, 1.5);
+            scene.camera.target = glam::Vec3::ZERO;
+            scene.name = name.clone();
+            scene.update_world_transforms();
+        });
+
+        log::info!(
+            "内嵌预览（单模型）装配完成：{spawned} 个节点（{}）",
+            model.display()
+        );
+        Ok(Self {
+            document: Rc::new(RefCell::new(document)),
+            library: Arc::new(library),
+            scene_path: model.to_path_buf(),
+            spawned,
+        })
+    }
+
     /// 轨道相机 → 场景相机。这是预览唯一的场景写点：相机是**运行期视图状态**，
     /// 与 `EngineApp` 每帧相机同性质——不进落盘、不进撤销栈。
     pub fn set_camera(&mut self, position: [f32; 3], target: [f32; 3]) {
@@ -115,5 +245,47 @@ impl PreviewHost {
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_secs())
             .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 样例资产（`glTF-Sample-Assets` 不在时跳过——抓图管线也有同样的前提）。
+    fn sample_glb() -> Option<PathBuf> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../glTF-Sample-Assets/Models/Box/glTF-Binary/Box.glb");
+        path.is_file().then_some(path)
+    }
+
+    /// 单个 glb 能装配成预览：节点数 > 0、网格仍是资产、并按 AABB 归一化过。
+    #[test]
+    fn load_glb_spawns_and_normalizes() {
+        let Some(model) = sample_glb() else {
+            eprintln!("跳过：样例资产不存在");
+            return;
+        };
+        let host = PreviewHost::load_glb(&model).expect("单个 glb 应能装配");
+        assert!(host.spawned_nodes() >= 1, "至少要 spawn 一个节点");
+        host.with_scene(|scene| {
+            let node = scene.iter().next().expect("场景里应当有节点");
+            assert!(
+                node.mesh.is_asset() || !node.children.is_empty(),
+                "应当装配出资产节点"
+            );
+            assert!(
+                node.transform.scale.x.is_finite() && node.transform.scale.x > 0.0,
+                "缩放必须是有限正数，实际 {:?}",
+                node.transform.scale
+            );
+            // 取景相机：归一化后中心在原点，距离 2.4 倍（Box.glb 本身是单位盒，
+            // 归一化是恒等变换，所以这里只看「相机没贴到模型里」）。
+            assert_eq!(scene.camera.target.to_array(), [0.0, 0.0, 0.0]);
+            let distance = (scene.camera.position - scene.camera.target).length();
+            assert!(distance > 0.1, "相机不该贴在模型上，实际距离 {distance}");
+        });
+        // 资产库要真的装进去：渲染器按 `AssetId` 取网格，库空就等于黑屏。
+        assert!(!host.asset_library().is_empty(), "资产库不该是空的");
     }
 }

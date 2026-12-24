@@ -241,6 +241,56 @@ pub fn discover_repo_root() -> Result<PathBuf, String> {
         .ok_or_else(|| "未找到仓库根目录（需要 assets/ 子目录）".to_owned())
 }
 
+/// 启动器自己的设置（目前只有「模型库根目录」）。
+///
+/// 存 `<仓库根>/_ref/launcher_settings.json`：和 `launcher_profiles` 同域——都是
+/// 「本机习惯」而不是项目配置，所以跟着仓库根走、不进库。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LauncherSettings {
+    /// 模型库根目录（绝对路径，或相对仓库根）。空 = 用默认的
+    /// [`default_models_root`]。
+    #[serde(default)]
+    pub models_root: String,
+}
+
+pub fn settings_path(root: &Path) -> PathBuf {
+    root.join("_ref").join("launcher_settings.json")
+}
+
+/// 读设置。文件不存在 / 解析失败一律回默认——配置写坏了不该让启动器打不开。
+pub fn load_settings(root: &Path) -> LauncherSettings {
+    fs::read_to_string(settings_path(root))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_settings(root: &Path, settings: &LauncherSettings) -> Result<(), String> {
+    let path = settings_path(root);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("创建 {} 失败：{error}", parent.display()))?;
+    }
+    let text = serde_json::to_string_pretty(settings)
+        .map_err(|error| format!("序列化启动器设置失败：{error}"))?;
+    fs::write(&path, text).map_err(|error| format!("写设置 {} 失败：{error}", path.display()))
+}
+
+/// 默认模型库目录（Khronos 样例资产的排布：`<模型>/<变体>/*.glb`）。
+///
+/// 「可配置」不是要换掉它，而是**允许**换掉：样例资产之外，常常还需要看自己导出的
+/// 一两个模型目录。
+pub fn default_models_root(root: &Path) -> PathBuf {
+    root.join("glTF-Sample-Assets").join("Models")
+}
+
+/// 模型库根目录的落盘形态：相对仓库根时存相对路径，换机器也能用。
+pub fn models_root_text(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .map(|rest| rest.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"))
+}
+
 pub fn default_output_dir(root: &Path) -> PathBuf {
     // 毫秒时间戳既能标识本次启动，也降低连续启动时目录重用的概率。
     let timestamp = SystemTime::now()
@@ -485,6 +535,39 @@ mod tests {
         assert_eq!(loaded.size_preset, SizePreset::Custom);
 
         let _ = fs::remove_file(&path);
+    }
+
+    /// 模型库根目录的持久化：仓库根内 → 存相对路径；坏文件 → 回默认（不炸启动器）。
+    #[test]
+    fn settings_roundtrip_keeps_relative_models_root() {
+        let root = std::env::temp_dir().join("r3e_launcher_settings_test");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("建临时仓库根失败");
+
+        let absolute = root.join("MyModels");
+        let text = models_root_text(&root, &absolute);
+        assert_eq!(text, "MyModels", "仓库根内的目录应当存相对路径");
+        save_settings(
+            &root,
+            &LauncherSettings {
+                models_root: text.clone(),
+            },
+        )
+        .expect("写设置失败");
+        assert_eq!(load_settings(&root).models_root, text);
+        assert_eq!(
+            resolve_output_dir(&root, &text),
+            absolute,
+            "相对路径要拼回仓库根"
+        );
+
+        fs::write(settings_path(&root), "not json").expect("写坏文件失败");
+        assert_eq!(
+            load_settings(&root).models_root,
+            "",
+            "配置损坏应当回落默认，而不是让启动器打不开"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// 名称里的路径分隔符必须被替换，否则存档会写到自己想去的目录外面。
