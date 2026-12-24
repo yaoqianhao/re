@@ -29,6 +29,8 @@ pub enum PickKind {
     ModelFile,
     /// 只选目录：确认按钮选的是「当前目录」。
     Directory,
+    /// 单个粒子特效（`.ron`）：左栏「特效」页的「打开特效…」。
+    EffectRon,
 }
 
 impl PickKind {
@@ -37,6 +39,7 @@ impl PickKind {
             Self::SceneJson => "选择场景 JSON",
             Self::ModelFile => "选择模型文件（.glb / .gltf / .fbx / .blend）",
             Self::Directory => "选择目录",
+            Self::EffectRon => "选择粒子特效（.ron）",
         }
     }
 
@@ -46,6 +49,7 @@ impl PickKind {
             Self::SceneJson => is_scene_json(path),
             Self::ModelFile => is_model_file(path) || is_blend_file(path),
             Self::Directory => false,
+            Self::EffectRon => is_effect_file(path),
         }
     }
 
@@ -54,6 +58,7 @@ impl PickKind {
             Self::SceneJson => "此目录没有子目录或 .json 文件",
             Self::ModelFile => "此目录没有子目录或模型文件（glb/gltf/fbx/blend）",
             Self::Directory => "此目录没有子目录",
+            Self::EffectRon => "此目录没有子目录或 .ron 特效文件",
         }
     }
 }
@@ -258,6 +263,13 @@ fn is_blend_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("blend"))
+}
+
+/// 粒子特效的唯一扩展名（`particle_core::load_effect` 只吃 RON）。
+pub(crate) fn is_effect_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ron"))
 }
 
 /// 目录在前，其次按名字（不区分大小写）。

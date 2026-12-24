@@ -19,6 +19,7 @@ use r3e_runtime::preview_host::PreviewAnimCommand;
 use r3e_runtime::preview_host::PreviewAnimation;
 use r3e_runtime::preview_host::PreviewLights;
 use r3e_runtime::preview_host::ScenePostFx;
+use r3e_runtime::preview_particles::PreviewParticles;
 use r3e_runtime::PreviewHost;
 
 /// 一次预览会话：场景 + 渲染器 + 目标纹理。
@@ -159,6 +160,19 @@ impl LivePanel {
         self.install(host, size)
     }
 
+    /// 用**单个** RON 粒子特效起预览（左栏「特效」页）。
+    ///
+    /// 装配细节见 [`PreviewHost::load_effect`]：场景是现造的固定取景，特效挂世界原点。
+    pub fn start_effect(&mut self, effect: &Path, size: (u32, u32)) -> Result<(), String> {
+        let host = PreviewHost::load_effect(effect)?;
+        self.install(host, size)
+    }
+
+    /// 当前预览的粒子实例（特效预览才有）。
+    pub fn particles(&self) -> Option<&PreviewParticles> {
+        self.preview.as_ref()?.host.particles()
+    }
+
     /// 预览当前渲染尺寸（未预览时为 `None`）——「加载选中模型」按它热切换。
     pub fn size(&self) -> Option<(u32, u32)> {
         self.preview.as_ref().map(|preview| preview.size)
@@ -188,6 +202,11 @@ impl LivePanel {
             size,
         );
         renderer.set_asset_library(host.asset_library());
+        // 特效贴图（`fog_cloud.png` 一类）相对特效文件写，按同一基准解析；
+        // 模型预览没有这一层（贴图走资产库），`None` 时保持渲染器原样。
+        if let Some(provider) = host.image_provider() {
+            renderer.set_ui_image_provider(provider);
+        }
 
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("r3e-launcher-preview"),
@@ -341,17 +360,46 @@ impl LivePanel {
     /// 时间推进：交给 `PreviewHost::advance_animation`，全暂停时它一次不写场景。
     ///
     /// `dt` 按真实帧间隔算（预览的渲染节奏就是墙上时间），但夹在 0.1s 以内——
-    /// 切场景 / 拖窗口卡一帧之后，动画不该一下跨过大半秒。
-    fn drive_animation(&mut self) {
+    /// 切场景 / 拖窗口卡一帧之后，动画不该一下跨过大半秒。返回值给粒子复用同一份
+    /// `dt`：两条通道共用一个时钟，否则第二次取 `Instant::now()` 会拿到 ~0。
+    fn drive_animation(&mut self) -> f32 {
         let now = Instant::now();
         let dt = now.saturating_duration_since(self.last_tick).as_secs_f32();
         self.last_tick = now;
+        let dt = dt.min(0.1);
+        if !self.anim_enabled {
+            return dt;
+        }
+        if let Some(preview) = self.preview.as_mut() {
+            preview.host.advance_animation(dt);
+        }
+        dt
+    }
+
+    /// 粒子推进：与动画同一帧序（渲染前），`anim_enabled` 关掉时一起冻结。
+    fn drive_particles(&mut self, dt: f32) {
         if !self.anim_enabled {
             return;
         }
         if let Some(preview) = self.preview.as_mut() {
-            preview.host.advance_animation(dt.min(0.1));
+            let errors = preview.host.advance_particles(dt);
+            if let Some(error) = errors.first() {
+                self.error = Some(error.clone());
+            }
         }
+    }
+
+    /// 把本帧粒子几何推给渲染器（模型预览没有粒子，一次不推）。
+    ///
+    /// 推送顺序与 `EngineApp` 的帧循环一致：alpha / additive / 贴图分组 / ribbon。
+    fn push_particles(host: &PreviewHost, renderer: &mut Renderer) {
+        let Some(data) = host.particle_draw_data() else {
+            return;
+        };
+        renderer.set_particle_sprites(data.sprites);
+        renderer.set_particle_additive_sprites(data.additive);
+        renderer.set_textured_particle_sprites(data.textured);
+        renderer.set_trail_ribbons(data.ribbon_vertices, data.ribbon_indices);
     }
 
     /// 面板参数 → 预览场景的后处理段。只在值变化时写：
@@ -391,7 +439,8 @@ impl LivePanel {
         self.sync_lights(panel_lights);
         // 动画在相机之前推：相机只影响视图矩阵，晚一帧无感；动画晚一帧会让
         // 本帧画的上一个姿势（`update_world_transforms` 必须在本帧渲染前跑到）。
-        self.drive_animation();
+        let dt = self.drive_animation();
+        self.drive_particles(dt);
         self.apply_camera();
         // 渲染放在画 UI 之前：egui 这一帧采样的就是刚渲完的纹理。
         if let Some(preview) = self.preview.as_mut() {
@@ -401,6 +450,7 @@ impl LivePanel {
                 view,
                 ..
             } = preview;
+            Self::push_particles(host, renderer);
             host.with_scene(|scene| renderer.render_to_texture(scene, view));
             self.frames += 1;
         }

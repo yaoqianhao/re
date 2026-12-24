@@ -58,7 +58,14 @@ impl LauncherApp {
                 let notice = format!("模型库已切换到 {}", self.models_root);
                 self.notice = Some(notice);
             }
-            Some(path) => self.start_live_model(&path),
+            Some(path) => {
+                // 同一个弹窗也服务「打开单个特效…」：`.ron` 走特效预览，其余按模型。
+                if crate::filepick::is_effect_file(&path) {
+                    self.start_live_effect(&path);
+                } else {
+                    self.start_live_model(&path);
+                }
+            }
             None => {}
         }
     }

@@ -107,6 +107,13 @@ fn main() -> eframe::Result<()> {
         .position(|arg| arg == "--live-model")
         .and_then(|index| arguments.get(index + 1))
         .map(PathBuf::from);
+    // `--live-effect PATH`：开窗直接用单个 RON 粒子特效起预览（左栏「特效」页的验收入口，
+    // 与 `--live-capture` 搭配就能把特效画面写成 PNG）。
+    let live_effect = arguments
+        .iter()
+        .position(|arg| arg == "--live-effect")
+        .and_then(|index| arguments.get(index + 1))
+        .map(PathBuf::from);
     // `--live-sun yaw,pitch,intensity[,warmth]`：覆盖预览打光，用来验「光源旋钮真的
     // 改变画面」。与 `--live-capture` 搭配：同一条命令跑两个角度，出的图应当不同。
     let live_sun = arguments
@@ -141,6 +148,9 @@ fn main() -> eframe::Result<()> {
             }
             if let Some(model) = live_model.clone() {
                 app.autostart_model(model);
+            }
+            if let Some(effect) = live_effect.clone() {
+                app.autostart_effect(effect);
             }
             if let Some(path) = live_capture.clone() {
                 app.set_live_capture(path);

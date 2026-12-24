@@ -14,6 +14,16 @@ impl LauncherApp {
             .default_size(235.0)
             .min_size(160.0)
             .show(ui, |ui| {
+                // 顶部分页：资产（模型库）与特效（RON 粒子特效）各一页。
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.effects.tab, ui_effects::LeftTab::Assets, "资产");
+                    ui.selectable_value(&mut self.effects.tab, ui_effects::LeftTab::Effects, "特效");
+                });
+                ui.separator();
+                if self.effects.tab == ui_effects::LeftTab::Effects {
+                    self.show_effects_tab(ui);
+                    return;
+                }
                 ui.heading("资产");
                 ui.label("模型库目录")
                     .on_hover_text("绝对路径，或相对仓库根；改完点「重扫」会记住这个目录");

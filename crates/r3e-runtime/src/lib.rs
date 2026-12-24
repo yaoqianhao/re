@@ -48,6 +48,8 @@ mod physics_sync;
 pub mod port;
 pub mod prefab_ops;
 pub mod preview_host;
+mod preview_lights;
+pub mod preview_particles;
 pub mod probe;
 mod quality_capture;
 mod scene_material_import;

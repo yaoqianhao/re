@@ -1,0 +1,202 @@
+//! 粒子特效预览：把一份 RON 特效装配成「一个能直接渲染的场景」+ 每帧推进。
+//!
+//! 与 `particle.rs` 的分工：那边是引擎运行期的粒子系统（挂节点、GPU/混合后端、
+//! 脚本 RPC 全套）；这里只服务启动器左栏的「特效」页——一次跑一个特效，只走
+//! CPU 后端，输出四组 CPU 几何（alpha / additive / 贴图 / ribbon）。
+//!
+//! 为什么不复用场景 JSON：特效资产（[`particle_core::EffectAsset`]）不自带包围盒，
+//! 也没有相机 / 灯光 / 环境，装配一个真场景反而要先编一份最小 JSON 落盘。
+
+use std::path::{Path, PathBuf};
+
+use glam::Mat4;
+use r3e_core::mesh::TextureImage;
+use r3e_core::{EnvironmentSettings, Scene, Vec4};
+use r3e_render::{ParticleSprite, RibbonVertex, TexturedSpriteGroup, UiImageProvider};
+
+use crate::particle::{ParticleBackend, ParticleInstanceId, ParticleSystem};
+
+/// 特效预览的固定机位：距离与仰角照抄 `assets/quality/stage3/fx21_scene_fluid_particles.json`，
+/// 视线中心下移到世界原点附近——特效实例挂在原点，按该场景的 `y=1.4` 取景会整体偏下。
+const CAMERA_POSITION: [f32; 3] = [4.2, 2.2, 6.4];
+const CAMERA_TARGET: [f32; 3] = [0.0, 0.6, 0.0];
+const CAMERA_FOV_DEG: f32 = 50.0;
+
+/// 一帧要推给渲染器的粒子几何，字段与 `EngineApp` 的推送顺序一一对应。
+pub struct ParticleDrawData {
+    pub sprites: Vec<ParticleSprite>,
+    pub additive: Vec<ParticleSprite>,
+    pub textured: Vec<TexturedSpriteGroup>,
+    pub ribbon_vertices: Vec<RibbonVertex>,
+    pub ribbon_indices: Vec<u32>,
+}
+
+/// 预览里的一份粒子特效实例（CPU 后端）。
+pub struct PreviewParticles {
+    system: ParticleSystem,
+    id: ParticleInstanceId,
+    path: PathBuf,
+    name: String,
+    emitters: usize,
+    elapsed: f32,
+}
+
+/// 特效预览的场景：深色背景 + 一盏平行光 + 天空环境 + 固定机位。
+///
+/// 深色背景是「看发光体」的前提（能量丝 / 软雾在亮背景上直接糊掉）；灯光只用来
+/// 给 alpha 混合的光点一点形体，强度刻意压低，避免盖过特效自身颜色。
+pub fn effect_scene() -> Scene {
+    let mut scene = Scene::new();
+    scene.background = Vec4::new(0.02, 0.025, 0.035, 1.0);
+    scene.light.color = glam::Vec3::new(1.0, 0.97, 0.94);
+    scene.light.intensity = 1.0;
+    scene.light.ambient = glam::Vec3::new(0.25, 0.26, 0.3);
+    scene.environment = Some(EnvironmentSettings {
+        sky_zenith: [0.10, 0.12, 0.18],
+        sky_horizon: [0.16, 0.17, 0.20],
+        ground: [0.05, 0.05, 0.06],
+        ..Default::default()
+    });
+    scene.camera.position = glam::Vec3::from_array(CAMERA_POSITION);
+    scene.camera.target = glam::Vec3::from_array(CAMERA_TARGET);
+    scene.camera.fov_deg = CAMERA_FOV_DEG;
+    scene
+}
+
+impl PreviewParticles {
+    /// 读 RON → 起一个挂在世界原点的 CPU 实例。
+    ///
+    /// 与 `ParticleSystem::spawn` 的区别：特效只读一次（名字 / emitter 数要显示在
+    /// 面板上），所以先 `load_effect` 再 `spawn_effect_with_backend`，省掉二次解析。
+    pub fn open(path: &Path, scene: &Scene) -> Result<Self, String> {
+        let effect = particle_core::load_effect(path)
+            .map_err(|error| format!("解析特效 {} 失败：{error}", path.display()))?;
+        let name = effect.name.clone();
+        let emitters = effect.emitters.len();
+        let mut system = ParticleSystem::default();
+        let id = system
+            .spawn_effect_with_backend(effect, scene, None, Mat4::IDENTITY, ParticleBackend::Cpu)
+            .map_err(|error| format!("装配特效 {} 失败：{error}", path.display()))?;
+        Ok(Self {
+            system,
+            id,
+            path: path.to_path_buf(),
+            name,
+            emitters,
+            elapsed: 0.0,
+        })
+    }
+
+    /// 推进一帧；返回粒子系统报出的问题（挂到面板上，不 panic）。
+    ///
+    /// `dt <= 0` 直接返回：时间没走就不该让粒子动（拖窗口 / 冻结时尤其明显）。
+    pub fn advance(&mut self, scene: &Scene, dt: f32) -> Vec<String> {
+        if !dt.is_finite() || dt <= 0.0 {
+            return Vec::new();
+        }
+        self.elapsed += dt;
+        self.system.update(scene, dt)
+    }
+
+    /// 本帧的 CPU 几何（四组通道）。
+    pub fn draw_data(&self, scene: &Scene) -> ParticleDrawData {
+        let (sprites, additive) = self.system.sprites(scene);
+        let (ribbon_vertices, ribbon_indices) = self.system.ribbon_meshes(scene);
+        ParticleDrawData {
+            sprites,
+            additive,
+            textured: self.system.textured_sprite_groups(scene),
+            ribbon_vertices,
+            ribbon_indices,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn emitters(&self) -> usize {
+        self.emitters
+    }
+
+    pub fn elapsed(&self) -> f32 {
+        self.elapsed
+    }
+
+    /// 当前存活粒子数。只跑 CPU 后端，所以不需要 GPU 读回那条路。
+    pub fn alive(&self) -> usize {
+        self.system.alive_count(self.id).unwrap_or(0)
+    }
+}
+
+/// 特效贴图加载器：RON 里的 `texture_path` 是**相对特效文件**写的
+/// （`fog_cloud.png` 就在特效旁边），而引擎侧那张 `FsUiImageProvider` 按工作目录
+/// 解析——预览必须按特效所在目录解析，否则贴图雾一律退回纯色块。
+pub struct EffectImageProvider {
+    base: PathBuf,
+}
+
+impl EffectImageProvider {
+    pub fn new(base: PathBuf) -> Self {
+        Self { base }
+    }
+}
+
+impl UiImageProvider for EffectImageProvider {
+    fn load_ui_image(&self, path: &str) -> Result<TextureImage, String> {
+        let candidate = Path::new(path);
+        let resolved = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            self.base.join(candidate)
+        };
+        r3e_asset::load_texture_image(&resolved)
+            .ok_or_else(|| format!("无法解码特效贴图 `{}`", resolved.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_scene_looks_at_the_effect_origin() {
+        let scene = effect_scene();
+        // 机位不能落进目标点（否则视图矩阵退化），也不能远到看不清 0~2 单位的特效。
+        let offset = scene.camera.position - scene.camera.target;
+        assert!(offset.length() > 1.0 && offset.length() < 20.0);
+        assert!((scene.camera.fov_deg - CAMERA_FOV_DEG).abs() < 1e-6);
+        assert!(
+            scene.environment.is_some(),
+            "天空段要给出，否则环境旋钮无处可写"
+        );
+    }
+
+    /// 真实特效跑一遍：装配成功、推进不出错、而且真的出粒子。
+    ///
+    /// 资产缺失时跳过（`assets/` 不是所有 checkout 都带完整夹具）。
+    #[test]
+    fn loop_probe_emits_particles() {
+        let path = Path::new("assets/quality/stage3/loop_probe.ron");
+        if !path.is_file() {
+            return;
+        }
+        let scene = effect_scene();
+        let mut particles = PreviewParticles::open(path, &scene).expect("特效应能装配");
+        assert_eq!(particles.emitters(), 1);
+        assert!(!particles.name().is_empty());
+        // 0.25/s + life 2s：跑 6 秒至少该有一个活着的粒子。
+        let mut errors = Vec::new();
+        for _ in 0..360 {
+            errors.extend(particles.advance(&scene, 1.0 / 60.0));
+        }
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(particles.alive() >= 1, "6 秒后应当有存活粒子");
+        let data = particles.draw_data(&scene);
+        assert!(!(data.sprites.is_empty() && data.additive.is_empty()));
+    }
+}

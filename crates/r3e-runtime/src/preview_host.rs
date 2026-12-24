@@ -73,65 +73,13 @@ pub struct PreviewHost {
     /// 三色天空的具体色值，反推会悄悄改掉场景原貌。
     base_light: r3e_core::Light,
     base_environment: Option<r3e_core::EnvironmentSettings>,
+    /// 特效预览的粒子实例（模型 / 场景预览时为 `None`，两者互斥）。
+    particles: Option<crate::preview_particles::PreviewParticles>,
 }
 
-/// 内嵌预览的可调光源（启动器「光源」面板 → 每帧下发）。
-///
-/// 只管**平行光 + 环境项**：内嵌预览是「看模型」用的，局部点光 / 聚光属于场景内容
-/// （走 `scene.light.upsert`），不该被一个视图旋钮盖掉。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PreviewLights {
-    /// 太阳方位角（度，绕 +Y）：0 = 太阳在 +Z 侧，正值往 +X 转。
-    pub yaw_deg: f32,
-    /// 太阳高度角（度）：90 = 正上方，0 = 贴地平线。
-    pub pitch_deg: f32,
-    /// 太阳强度：直接光与天空太阳盘共用，0 = 阴天。
-    pub sun_intensity: f32,
-    /// 色温：0 = 冷（偏蓝），0.5 = 中性，1 = 暖（偏橙）。
-    pub warmth: f32,
-    /// 环境（IBL）总强度。
-    pub env_intensity: f32,
-    /// 常数环境光（`light.ambient`），与环境段叠加。
-    pub ambient: f32,
-}
-
-impl Default for PreviewLights {
-    fn default() -> Self {
-        // 与 `load_model` 的默认打光对齐：中性色温、1.5 太阳、0.3 环境光。
-        Self {
-            yaw_deg: 35.0,
-            pitch_deg: 45.0,
-            sun_intensity: 1.5,
-            warmth: 0.5,
-            env_intensity: 1.0,
-            ambient: 0.3,
-        }
-    }
-}
-
-impl PreviewLights {
-    /// 指向太阳的单位向量（世界空间）。高度角夹在 ±89°，避免与「正上/正下」退化。
-    pub fn sun_dir(&self) -> [f32; 3] {
-        let yaw = self.yaw_deg.to_radians();
-        let pitch = self.pitch_deg.clamp(-89.0, 89.0).to_radians();
-        let level = pitch.cos();
-        [level * yaw.sin(), pitch.sin(), level * yaw.cos()]
-    }
-
-    /// 色温 → 线性 RGB：在「冷 / 中性 / 暖」三点之间线性插值。
-    pub fn sun_color(&self) -> [f32; 3] {
-        const COOL: [f32; 3] = [0.72, 0.84, 1.0];
-        const NEUTRAL: [f32; 3] = [1.0, 0.97, 0.94];
-        const WARM: [f32; 3] = [1.0, 0.70, 0.42];
-        let t = self.warmth.clamp(0.0, 1.0);
-        let (from, to, k) = if t <= 0.5 {
-            (COOL, NEUTRAL, t / 0.5)
-        } else {
-            (NEUTRAL, WARM, (t - 0.5) / 0.5)
-        };
-        [0, 1, 2].map(|axis| from[axis] + (to[axis] - from[axis]) * k)
-    }
-}
+/// 光源旋钮类型搬到了 [`crate::preview_lights`]，这里原样再导出：
+/// 启动器按 `r3e_runtime::preview_host::PreviewLights` 引用的写法不必改。
+pub use crate::preview_lights::PreviewLights;
 
 /// 内嵌预览里的一条动画实例（只读快照，供启动器的动画面板用）。
 ///
@@ -218,12 +166,77 @@ impl PreviewHost {
             spawned,
             base_light,
             base_environment,
+            particles: None,
         })
     }
 
     /// 以只读方式访问场景（渲染 / 读相机）。
     pub fn with_scene<R>(&self, reader: impl FnOnce(&Scene) -> R) -> R {
         reader(&self.document.borrow())
+    }
+
+    /// 以**单个 RON 粒子特效**起预览：场景由 `effect_scene` 现造（深色背景 + 固定机位），
+    /// 特效实例挂世界原点——特效没有包围盒，取景只能写死（`load_model` 是按 AABB 归一化）。
+    pub fn load_effect(effect: &Path) -> Result<Self, String> {
+        let mut scene = crate::preview_particles::effect_scene();
+        // 贴图相对特效文件写（`fog_cloud.png` 就在旁边），基准目录交给贴图加载器。
+        let base_dir = effect
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        scene.set_texture_base_dir(Some(base_dir));
+        let document = Document::new(scene);
+        let particles =
+            crate::preview_particles::PreviewParticles::open(effect, document.as_scene())?;
+        log::info!(
+            "内嵌预览特效装配完成：{}（{} 个 emitter）",
+            effect.display(),
+            particles.emitters()
+        );
+        Ok(Self {
+            base_light: document.as_scene().light,
+            base_environment: document.as_scene().environment,
+            document: Rc::new(RefCell::new(document)),
+            // 特效预览不需要网格，但渲染器仍会拿它取贴图 → 给一个空库而不是 `None`。
+            library: Arc::new(AssetLibrary::default()),
+            scene_path: effect.to_path_buf(),
+            spawned: 0,
+            particles: Some(particles),
+        })
+    }
+
+    /// 特效贴图加载器：模型 / 场景预览时为 `None`（那条路走资产库自带的贴图）。
+    pub fn image_provider(&self) -> Option<Arc<dyn r3e_render::UiImageProvider>> {
+        self.particles.as_ref().map(|_| {
+            let base = self
+                .scene_path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
+            Arc::new(crate::preview_particles::EffectImageProvider::new(base))
+                as Arc<dyn r3e_render::UiImageProvider>
+        })
+    }
+
+    /// 特效实例（模型 / 场景预览时为 `None`）。
+    pub fn particles(&self) -> Option<&crate::preview_particles::PreviewParticles> {
+        self.particles.as_ref()
+    }
+
+    /// 推进粒子一帧，返回系统报出的问题（帧序与 `EngineApp` 一致：先推进再渲染）。
+    pub fn advance_particles(&mut self, dt: f32) -> Vec<String> {
+        let Some(particles) = self.particles.as_mut() else {
+            return Vec::new();
+        };
+        let document = self.document.borrow();
+        particles.advance(&document, dt)
+    }
+
+    /// 本帧要推给渲染器的粒子几何；没有特效实例时返回 `None`。
+    pub fn particle_draw_data(&self) -> Option<crate::preview_particles::ParticleDrawData> {
+        let particles = self.particles.as_ref()?;
+        let document = self.document.borrow();
+        Some(particles.draw_data(&document))
     }
 
     /// 直接用**单个** glb/gltf/fbx 起预览：不需要场景 JSON。
@@ -331,6 +344,7 @@ impl PreviewHost {
             spawned,
             base_light,
             base_environment,
+            particles: None,
         })
     }
 

@@ -28,6 +28,8 @@ const VIEW_LABELS: [&str; 5] = ["正面", "等轴", "顶部", "侧面", "背面"
 mod ui_anim;
 #[path = "ui_console.rs"]
 mod ui_console;
+#[path = "ui_effects.rs"]
+mod ui_effects;
 #[path = "ui_left.rs"]
 mod ui_left;
 #[path = "ui_lights.rs"]
@@ -109,6 +111,8 @@ pub struct LauncherApp {
     scene: ScenePicker,
     /// 底部「引擎控制台」（`ui_console.rs`）。
     console: ui_console::Console,
+    /// 左栏「资产 / 特效」两页的状态与分页选择（`ui_effects.rs`）。
+    effects: ui_effects::EffectsPanel,
 }
 
 impl LauncherApp {
@@ -172,6 +176,7 @@ impl LauncherApp {
             pending_anim: None,
             scene,
             console: ui_console::Console::default(),
+            effects: ui_effects::EffectsPanel::default(),
         }
     }
 
@@ -780,6 +785,7 @@ impl eframe::App for LauncherApp {
         }
         // 命令行的动画覆盖排在这里：预览刚在上面装配完，实例才存在。
         self.apply_pending_anim();
+        self.apply_pending_effect();
         self.show_left(ui);
         self.show_parameters(ui);
         self.show_center(ui);
