@@ -7,6 +7,13 @@
 use super::*;
 
 impl LauncherApp {
+    /// 命令行覆盖预览打光（`--live-sun yaw,pitch,intensity[,warmth]`）。
+    ///
+    /// 直接写面板参数：渲染只认 `profile.lights`，命令行不过是「另一个人先拖了滑块」。
+    pub fn set_live_sun(&mut self, lights: LightSettings) {
+        self.profile.lights = lights;
+    }
+
     /// 内嵌预览该用多大：命令行覆盖 > 当前预览尺寸（热切换别缩小窗口）> 面板分辨率。
     pub(crate) fn live_target_size(&self) -> (u32, u32) {
         self.live_size_override

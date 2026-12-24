@@ -15,6 +15,7 @@ use eframe::egui::{self, Color32, Context, Pos2, Rect, Sense};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use r3e_render::Renderer;
+use r3e_runtime::preview_host::PreviewLights;
 use r3e_runtime::preview_host::ScenePostFx;
 use r3e_runtime::PreviewHost;
 
@@ -31,6 +32,8 @@ struct Preview {
     scene_postfx: Option<ScenePostFx>,
     /// 已经写进场景的那一份，用来避免重复写。
     applied_postfx: Option<ScenePostFx>,
+    /// 已经写进场景的光源那一份（勾掉「套用面板光源」时要回到装配值，见 `restore_lights`）。
+    applied_lights: Option<PreviewLights>,
 }
 
 /// 内嵌实时预览面板的全部状态。
@@ -46,6 +49,8 @@ pub struct LivePanel {
     pub fps: u32,
     /// 是否把参数面板的后处理参数套到预览上（关掉就看场景 JSON 原值）。
     apply_panel_postfx: bool,
+    /// 是否把参数面板的光源旋钮套到预览上（关掉就回到装配时的打光）。
+    apply_panel_lights: bool,
     /// 轨道相机：绕 `target` 的球坐标（度 / 场景单位）。
     azimuth: f32,
     elevation: f32,
@@ -69,6 +74,7 @@ impl Default for LivePanel {
             error: None,
             fps: 60,
             apply_panel_postfx: true,
+            apply_panel_lights: true,
             azimuth: 35.0,
             elevation: 18.0,
             distance: 2.5,
@@ -124,6 +130,8 @@ impl LivePanel {
             ui.add(egui::DragValue::new(&mut self.fps).range(1..=240));
             ui.checkbox(&mut self.apply_panel_postfx, "套用面板后处理")
                 .on_hover_text("勾选时右侧面板的色调映射 / 曝光 / Bloom / SSAO / FXAA 实时作用到预览；取消则按场景 JSON 原值渲染");
+            ui.checkbox(&mut self.apply_panel_lights, "套用面板光源")
+                .on_hover_text("勾选时右侧「光源」的方位 / 高度 / 强度 / 色温 / 环境实时作用到预览；取消则回到场景装配时的打光");
         });
         start
     }
@@ -213,6 +221,9 @@ impl LivePanel {
             size,
             scene_postfx,
             applied_postfx: scene_postfx,
+            // 装配时的打光由 `PreviewHost` 自己记住（`restore_lights`），这里只标记
+            // 「面板光源尚未下发」，第一帧就会写一遍面板值。
+            applied_lights: None,
         });
         self.frames = 0;
         self.last_sent = None;
@@ -267,6 +278,31 @@ impl LivePanel {
         self.last_sent = Some(command);
     }
 
+    /// 面板光源 → 预览场景的 `light` / `environment`。只在值变化时写。
+    ///
+    /// 勾掉「套用面板光源」时调 [`PreviewHost::restore_lights`] 回到装配值——这里不能
+    /// 像后处理那样「写 None」，因为光源不是一个可空的段。
+    fn sync_lights(&mut self, panel: Option<PreviewLights>) {
+        let Some(preview) = self.preview.as_mut() else {
+            return;
+        };
+        if !self.apply_panel_lights {
+            if preview.applied_lights.is_some() {
+                preview.host.restore_lights();
+                preview.applied_lights = None;
+            }
+            return;
+        }
+        let Some(wanted) = panel else {
+            return;
+        };
+        if preview.applied_lights == Some(wanted) {
+            return;
+        }
+        preview.host.set_lights(wanted);
+        preview.applied_lights = Some(wanted);
+    }
+
     /// 面板参数 → 预览场景的后处理段。只在值变化时写：
     /// 渲染层虽然按相等性换 uniform，但每帧写场景会白碰一次 `Document` 的脏标记。
     ///
@@ -290,16 +326,18 @@ impl LivePanel {
 
     /// 中间栏的实时画面：渲一帧 → 贴原生纹理 → 处理相机交互。
     ///
-    /// `panel_postfx` 是参数面板当前的后处理参数，由调用方每帧传入（本模块不认识
-    /// 面板结构，只认场景侧的 `ScenePostFx`）。
+    /// `panel_postfx` / `panel_lights` 是参数面板当前的旋钮值，由调用方每帧传入
+    /// （本模块不认识面板结构，只认场景侧的类型）。
     pub fn show_viewport(
         &mut self,
         ui: &mut egui::Ui,
         height: f32,
         context: &Context,
         panel_postfx: Option<ScenePostFx>,
+        panel_lights: Option<PreviewLights>,
     ) {
         self.sync_postfx(panel_postfx);
+        self.sync_lights(panel_lights);
         self.apply_camera();
         // 渲染放在画 UI 之前：egui 这一帧采样的就是刚渲完的纹理。
         if let Some(preview) = self.preview.as_mut() {

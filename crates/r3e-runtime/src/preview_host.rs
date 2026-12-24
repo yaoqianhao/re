@@ -58,6 +58,70 @@ pub struct PreviewHost {
     scene_path: PathBuf,
     /// 本次装配出的节点数（界面显示与自检用）。
     spawned: usize,
+    /// 装配时的光源 / 环境快照：勾掉「套用面板光源」时原样写回。
+    ///
+    /// 为什么不从 `PreviewLights` 反推：`PreviewLights` 只是六个旋钮，装不下
+    /// 三色天空的具体色值，反推会悄悄改掉场景原貌。
+    base_light: r3e_core::Light,
+    base_environment: Option<r3e_core::EnvironmentSettings>,
+}
+
+/// 内嵌预览的可调光源（启动器「光源」面板 → 每帧下发）。
+///
+/// 只管**平行光 + 环境项**：内嵌预览是「看模型」用的，局部点光 / 聚光属于场景内容
+/// （走 `scene.light.upsert`），不该被一个视图旋钮盖掉。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PreviewLights {
+    /// 太阳方位角（度，绕 +Y）：0 = 太阳在 +Z 侧，正值往 +X 转。
+    pub yaw_deg: f32,
+    /// 太阳高度角（度）：90 = 正上方，0 = 贴地平线。
+    pub pitch_deg: f32,
+    /// 太阳强度：直接光与天空太阳盘共用，0 = 阴天。
+    pub sun_intensity: f32,
+    /// 色温：0 = 冷（偏蓝），0.5 = 中性，1 = 暖（偏橙）。
+    pub warmth: f32,
+    /// 环境（IBL）总强度。
+    pub env_intensity: f32,
+    /// 常数环境光（`light.ambient`），与环境段叠加。
+    pub ambient: f32,
+}
+
+impl Default for PreviewLights {
+    fn default() -> Self {
+        // 与 `load_glb` 的默认打光对齐：中性色温、1.5 太阳、0.3 环境光。
+        Self {
+            yaw_deg: 35.0,
+            pitch_deg: 45.0,
+            sun_intensity: 1.5,
+            warmth: 0.5,
+            env_intensity: 1.0,
+            ambient: 0.3,
+        }
+    }
+}
+
+impl PreviewLights {
+    /// 指向太阳的单位向量（世界空间）。高度角夹在 ±89°，避免与「正上/正下」退化。
+    pub fn sun_dir(&self) -> [f32; 3] {
+        let yaw = self.yaw_deg.to_radians();
+        let pitch = self.pitch_deg.clamp(-89.0, 89.0).to_radians();
+        let level = pitch.cos();
+        [level * yaw.sin(), pitch.sin(), level * yaw.cos()]
+    }
+
+    /// 色温 → 线性 RGB：在「冷 / 中性 / 暖」三点之间线性插值。
+    pub fn sun_color(&self) -> [f32; 3] {
+        const COOL: [f32; 3] = [0.72, 0.84, 1.0];
+        const NEUTRAL: [f32; 3] = [1.0, 0.97, 0.94];
+        const WARM: [f32; 3] = [1.0, 0.70, 0.42];
+        let t = self.warmth.clamp(0.0, 1.0);
+        let (from, to, k) = if t <= 0.5 {
+            (COOL, NEUTRAL, t / 0.5)
+        } else {
+            (NEUTRAL, WARM, (t - 0.5) / 0.5)
+        };
+        [0, 1, 2].map(|axis| from[axis] + (to[axis] - from[axis]) * k)
+    }
 }
 
 impl PreviewHost {
@@ -93,11 +157,17 @@ impl PreviewHost {
             "内嵌预览场景装配完成：{spawned} 个节点（{}）",
             scene_path.display()
         );
+        // 光源快照要在装配完之后取：场景 JSON 里的 `light` / `environment` 到这里
+        // 才全部就位（资产导入不会改它们，但顺序上以「装配完」为准更好读）。
+        let base_light = document.as_scene().light;
+        let base_environment = document.as_scene().environment;
         Ok(Self {
             document: Rc::new(RefCell::new(document)),
             library: Arc::new(library),
             scene_path: scene_path.to_path_buf(),
             spawned,
+            base_light,
+            base_environment,
         })
     }
 
@@ -201,11 +271,15 @@ impl PreviewHost {
             "内嵌预览（单模型）装配完成：{spawned} 个节点（{}）",
             model.display()
         );
+        let base_light = document.as_scene().light;
+        let base_environment = document.as_scene().environment;
         Ok(Self {
             document: Rc::new(RefCell::new(document)),
             library: Arc::new(library),
             scene_path: model.to_path_buf(),
             spawned,
+            base_light,
+            base_environment,
         })
     }
 
@@ -231,6 +305,44 @@ impl PreviewHost {
         self.document
             .borrow_mut()
             .write(|scene| scene.postfx = postfx);
+    }
+
+    /// 光源旋钮 → 场景 `light` + `environment` 段（内嵌预览实时生效）。
+    ///
+    /// 为什么两处都写：直接光的颜色 / 强度 / 方向走 `light`（`CameraUniform.light_*`），
+    /// 而天空太阳盘与 IBL 走 `environment`（`env_sun` / `env_sun_dir` / `env_zenith`）。
+    /// 只改一处会出现「模型亮了但天空没变」这种半截效果。
+    ///
+    /// 与 [`PreviewHost::set_camera`] 同为运行期视图状态：不进落盘、不进撤销栈。
+    /// 调用方负责只在值变化时调（写一次会碰一次 `Document` 的脏标记）。
+    pub fn set_lights(&mut self, lights: PreviewLights) {
+        let dir = lights.sun_dir();
+        let color = lights.sun_color();
+        self.document.borrow_mut().write(|scene| {
+            // `light.direction` 是「光射出方向」，所以是指向太阳的向量取反。
+            scene.light.direction = -glam::Vec3::from_array(dir);
+            scene.light.color = glam::Vec3::from_array(color);
+            scene.light.intensity = lights.sun_intensity;
+            scene.light.ambient = glam::Vec3::splat(lights.ambient);
+            // 场景没写 `environment` 段时造一份默认的：否则「环境强度」这个旋钮
+            // 无处可写，用户会以为滑块坏了（`env_horizon.w` 这个开关也靠它打开）。
+            let mut env = scene.environment.unwrap_or_default();
+            env.sun_dir = dir;
+            env.sun_color = color;
+            env.sun_intensity = lights.sun_intensity;
+            env.intensity = lights.env_intensity;
+            scene.environment = Some(env);
+        });
+    }
+
+    /// 回到装配时的光源 / 环境（勾掉「套用面板光源」时用）。
+    pub fn restore_lights(&mut self) {
+        let light = self.base_light;
+        let environment = self.base_environment;
+        self.document.borrow_mut().write(|scene| {
+            scene.light = light;
+            scene.environment = environment;
+        });
     }
 
     pub fn spawned_nodes(&self) -> usize {
@@ -287,5 +399,84 @@ mod tests {
         });
         // 资产库要真的装进去：渲染器按 `AssetId` 取网格，库空就等于黑屏。
         assert!(!host.asset_library().is_empty(), "资产库不该是空的");
+    }
+
+    /// 光源旋钮要同时写 `light` 与 `environment`，且能原样退回装配值。
+    ///
+    /// 只写一处是这个功能最容易踩的坑：直接光走 `light`，天空太阳盘 / IBL 走
+    /// `environment`，漏一处就是「模型亮了但天空没变」。
+    #[test]
+    fn set_lights_writes_light_and_environment_then_restores() {
+        let Some(model) = sample_glb() else {
+            eprintln!("跳过：样例资产不存在");
+            return;
+        };
+        let mut host = PreviewHost::load_glb(&model).expect("单个 glb 应能装配");
+        let (base_light, base_env) = host.with_scene(|scene| (scene.light, scene.environment));
+
+        let lights = PreviewLights {
+            yaw_deg: 180.0,
+            pitch_deg: 10.0,
+            sun_intensity: 3.5,
+            warmth: 1.0,
+            env_intensity: 0.4,
+            ambient: 0.9,
+        };
+        host.set_lights(lights);
+        host.with_scene(|scene| {
+            // 太阳在 -Z 侧偏上（方位 180°、高度 10°），所以光朝 +Z 偏下打。
+            assert!(
+                scene.light.direction.z > 0.5 && scene.light.direction.y < 0.0,
+                "平行光方向应当指向 +Z 偏下，实际 {:?}",
+                scene.light.direction
+            );
+            assert!((scene.light.intensity - 3.5).abs() < 1e-6);
+            assert!((scene.light.ambient.x - 0.9).abs() < 1e-6);
+            let env = scene.environment.expect("环境段应当被补上");
+            assert!(
+                (env.sun_intensity - 3.5).abs() < 1e-6,
+                "天空太阳盘也要跟着变"
+            );
+            assert!((env.intensity - 0.4).abs() < 1e-6);
+            // 暖色：红 > 绿 > 蓝。
+            assert!(env.sun_color[0] > env.sun_color[1] && env.sun_color[1] > env.sun_color[2]);
+        });
+
+        host.restore_lights();
+        host.with_scene(|scene| {
+            // `r3e_core::Light` 没实现 `PartialEq`，逐字段比（都是 `Copy` 标量/向量）。
+            assert_eq!(
+                scene.light.direction, base_light.direction,
+                "平行光方向应当回到装配值"
+            );
+            assert_eq!(
+                scene.light.color, base_light.color,
+                "平行光颜色应当回到装配值"
+            );
+            assert_eq!(scene.light.intensity, base_light.intensity);
+            assert_eq!(scene.light.ambient, base_light.ambient);
+            assert_eq!(scene.environment, base_env, "环境段应当回到装配值");
+        });
+    }
+
+    /// 色温三点插值：冷 / 中性 / 暖各就各位，且越暖蓝越少。
+    #[test]
+    fn preview_lights_warmth_maps_between_three_tones() {
+        let cool = PreviewLights {
+            warmth: 0.0,
+            ..PreviewLights::default()
+        };
+        let neutral = PreviewLights {
+            warmth: 0.5,
+            ..PreviewLights::default()
+        };
+        let warm = PreviewLights {
+            warmth: 1.0,
+            ..PreviewLights::default()
+        };
+        assert!(cool.sun_color()[2] > cool.sun_color()[0], "冷色偏蓝");
+        assert!(warm.sun_color()[0] > warm.sun_color()[2], "暖色偏红");
+        let (neutral, warm_c) = (neutral.sun_color(), warm.sun_color());
+        assert!(neutral[2] > warm_c[2] && neutral[0] <= warm_c[0]);
     }
 }

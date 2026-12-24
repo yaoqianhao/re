@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui;
-use profile::{discover_repo_root, resolve_output_dir, RenderProfile};
+use profile::{discover_repo_root, resolve_output_dir, LightSettings, RenderProfile};
 use ui::LauncherApp;
 
 fn main() -> eframe::Result<()> {
@@ -106,6 +106,13 @@ fn main() -> eframe::Result<()> {
         .position(|arg| arg == "--live-model")
         .and_then(|index| arguments.get(index + 1))
         .map(PathBuf::from);
+    // `--live-sun yaw,pitch,intensity[,warmth]`：覆盖预览打光，用来验「光源旋钮真的
+    // 改变画面」。与 `--live-capture` 搭配：同一条命令跑两个角度，出的图应当不同。
+    let live_sun = arguments
+        .iter()
+        .position(|arg| arg == "--live-sun")
+        .and_then(|index| arguments.get(index + 1))
+        .and_then(|raw| parse_live_sun(raw));
     let options = eframe::NativeOptions {
         // 与引擎统一走 wgpu 30（egui-wgpu 0.38 的 wgpu 版本与 workspace 一致）。
         renderer: eframe::Renderer::Wgpu,
@@ -133,6 +140,9 @@ fn main() -> eframe::Result<()> {
             if let Some(size) = live_size {
                 app.set_live_size(size);
             }
+            if let Some(sun) = live_sun {
+                app.set_live_sun(sun);
+            }
             Ok(Box::new(app))
         }),
     )
@@ -146,6 +156,27 @@ fn parse_live_size(raw: &str) -> Option<(u32, u32)> {
     let width = width.parse::<u32>().ok()?;
     let height = height.parse::<u32>().ok()?;
     (width > 0 && height > 0).then_some((width, height))
+}
+
+/// 解析 `--live-sun yaw,pitch,intensity[,warmth]`。
+///
+/// 只覆盖四个最影响观感的旋钮（角度决定明暗面、强度决定曝光、色温决定冷暖）；
+/// 环境强度 / 环境光仍走面板默认值，免得命令行参数变成第二套参数表。
+fn parse_live_sun(raw: &str) -> Option<LightSettings> {
+    let mut parts = raw.split(',').map(|part| part.trim().parse::<f32>());
+    let yaw = parts.next().and_then(Result::ok)?;
+    let pitch = parts.next().and_then(Result::ok)?;
+    let intensity = parts.next().and_then(Result::ok)?;
+    let mut lights = LightSettings {
+        yaw_deg: yaw,
+        pitch_deg: pitch,
+        sun_intensity: intensity,
+        ..LightSettings::default()
+    };
+    if let Some(warmth) = parts.next().and_then(Result::ok) {
+        lights.warmth = warmth;
+    }
+    Some(lights)
 }
 
 /// 打印场景清单（`--scene-list`）。返回非 0 表示清单为空（便于当成验收门槛）。

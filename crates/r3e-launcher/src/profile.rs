@@ -152,6 +152,9 @@ pub struct RenderProfile {
     pub bloom: BloomSettings,
     pub fxaa: bool,
     pub ssao: SsaoSettings,
+    /// 内嵌预览的光源旋钮。老参数档里没有这一段，`default` 保证照样能读。
+    #[serde(default)]
+    pub lights: LightSettings,
 }
 
 impl Default for RenderProfile {
@@ -177,6 +180,84 @@ impl Default for RenderProfile {
                 intensity: 1.0,
                 samples: 16,
             },
+            lights: LightSettings::default(),
+        }
+    }
+}
+
+/// 内嵌预览的光源旋钮（右栏「光源」折叠区），随参数档一起存。
+///
+/// 只覆盖平行光与环境项：局部点光 / 聚光属于场景内容，由 `scene.light.upsert` 管，
+/// 不该被一个预览旋钮盖掉。字段逐个 `#[serde(default)]`，坏值只坏一格、不整档失败。
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct LightSettings {
+    /// 太阳方位角（度，绕 +Y）。
+    #[serde(default = "default_light_yaw")]
+    pub yaw_deg: f32,
+    /// 太阳高度角（度）：90 = 正上方。
+    #[serde(default = "default_light_pitch")]
+    pub pitch_deg: f32,
+    /// 太阳强度：0 = 阴天（只剩天空）。
+    #[serde(default = "default_light_sun")]
+    pub sun_intensity: f32,
+    /// 色温：0 = 冷、0.5 = 中性、1 = 暖。
+    #[serde(default = "default_light_warmth")]
+    pub warmth: f32,
+    /// 环境（IBL）总强度。
+    #[serde(default = "default_light_env")]
+    pub env_intensity: f32,
+    /// 常数环境光。
+    #[serde(default = "default_light_ambient")]
+    pub ambient: f32,
+}
+
+fn default_light_yaw() -> f32 {
+    35.0
+}
+
+fn default_light_pitch() -> f32 {
+    45.0
+}
+
+fn default_light_sun() -> f32 {
+    1.5
+}
+
+fn default_light_warmth() -> f32 {
+    0.5
+}
+
+fn default_light_env() -> f32 {
+    1.0
+}
+
+fn default_light_ambient() -> f32 {
+    0.3
+}
+
+impl Default for LightSettings {
+    fn default() -> Self {
+        Self {
+            yaw_deg: default_light_yaw(),
+            pitch_deg: default_light_pitch(),
+            sun_intensity: default_light_sun(),
+            warmth: default_light_warmth(),
+            env_intensity: default_light_env(),
+            ambient: default_light_ambient(),
+        }
+    }
+}
+
+impl LightSettings {
+    /// 面板值 → 预览侧类型（本模块不认识 `r3e-runtime` 的渲染细节，只做搬运）。
+    pub fn to_preview(self) -> r3e_runtime::preview_host::PreviewLights {
+        r3e_runtime::preview_host::PreviewLights {
+            yaw_deg: self.yaw_deg,
+            pitch_deg: self.pitch_deg,
+            sun_intensity: self.sun_intensity,
+            warmth: self.warmth,
+            env_intensity: self.env_intensity,
+            ambient: self.ambient,
         }
     }
 }
@@ -450,6 +531,47 @@ pub fn list_profiles(root: &Path) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// 老参数档没有 `lights` 段：必须能读出来（缺省 = 默认打光），否则升级即坏档。
+    #[test]
+    fn profile_without_lights_section_falls_back_to_default() {
+        let json = r#"{
+            "size_preset": "Hd",
+            "width": 1280,
+            "height": 720,
+            "views": [true, true, true, true, true],
+            "tonemap": "none",
+            "exposure": 0.0,
+            "bloom": {"enabled": false, "threshold": 1.0, "knee": 0.5, "intensity": 0.18},
+            "fxaa": false,
+            "ssao": {"enabled": false, "radius": 0.5, "bias": 0.025, "intensity": 1.0, "samples": 16}
+        }"#;
+        let profile: RenderProfile = serde_json::from_str(json).expect("老档应能读");
+        let lights = LightSettings::default();
+        assert_eq!(profile.lights.sun_intensity, lights.sun_intensity);
+        assert_eq!(profile.lights.yaw_deg, lights.yaw_deg);
+        assert_eq!(lights.pitch_deg, 45.0, "默认是从侧上方打光");
+    }
+
+    /// 光源旋钮 → 预览类型：逐字段搬运，漏一个就是「拖动没反应」。
+    #[test]
+    fn light_settings_map_to_preview_lights() {
+        let lights = LightSettings {
+            yaw_deg: -120.0,
+            pitch_deg: 8.0,
+            sun_intensity: 2.5,
+            warmth: 0.9,
+            env_intensity: 0.6,
+            ambient: 0.15,
+        };
+        let preview = lights.to_preview();
+        assert_eq!(preview.yaw_deg, -120.0);
+        assert_eq!(preview.pitch_deg, 8.0);
+        assert_eq!(preview.sun_intensity, 2.5);
+        assert_eq!(preview.warmth, 0.9);
+        assert_eq!(preview.env_intensity, 0.6);
+        assert_eq!(preview.ambient, 0.15);
+    }
+
     /// 面板参数 → 场景 `postfx` 段：内嵌预览靠这条映射实时生效，字段错了就是静默不生效。
     #[test]
     fn panel_postfx_maps_to_scene_postfx() {
@@ -516,6 +638,10 @@ mod tests {
                 samples: 32,
                 ..RenderProfile::default().ssao
             },
+            lights: LightSettings {
+                yaw_deg: -60.0,
+                ..LightSettings::default()
+            },
         };
 
         let path = save_profile(&root, "unit-test", &profile).expect("保存参数档失败");
@@ -530,6 +656,8 @@ mod tests {
         assert!(loaded.bloom.enabled);
         assert!((loaded.bloom.intensity - 0.42).abs() < 1e-6);
         assert!(loaded.fxaa);
+        // 光源也得跟着参数档走：换了机器重新打开，打光不该回到默认。
+        assert!((loaded.lights.yaw_deg + 60.0).abs() < 1e-6);
         assert!(loaded.ssao.enabled);
         assert_eq!(loaded.ssao.samples, 32);
         assert_eq!(loaded.size_preset, SizePreset::Custom);

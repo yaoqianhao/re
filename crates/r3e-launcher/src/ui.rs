@@ -14,7 +14,7 @@ use crate::liveview::LivePanel;
 use crate::profile::{
     default_models_root, default_output_dir, list_profiles, load_profile, load_settings,
     models_root_text, profiles_dir, resolve_output_dir, save_profile, save_settings, scan_models,
-    LauncherSettings, ModelAsset, RenderProfile, VIEW_NAMES,
+    LauncherSettings, LightSettings, ModelAsset, RenderProfile, VIEW_NAMES,
 };
 use crate::scenes::ScenePicker;
 use crate::widgets::{
@@ -28,6 +28,8 @@ const VIEW_LABELS: [&str; 5] = ["正面", "等轴", "顶部", "侧面", "背面"
 mod ui_console;
 #[path = "ui_left.rs"]
 mod ui_left;
+#[path = "ui_lights.rs"]
+mod ui_lights;
 #[path = "ui_live.rs"]
 mod ui_live;
 #[path = "ui_models.rs"]
@@ -583,6 +585,8 @@ impl LauncherApp {
                             egui::Slider::new(&mut self.profile.exposure, -8.0..=16.0).text("曝光"),
                         );
                         ui.separator();
+                        self.show_light_parameters(ui);
+                        ui.separator();
                         ui.checkbox(&mut self.profile.bloom.enabled, "启用 Bloom");
                         drag_value(
                             ui,
@@ -684,8 +688,9 @@ impl LauncherApp {
             if self.live.is_active() {
                 // 面板参数每帧下发一次；预览侧按值比对，只有变了才写进场景。
                 let panel = self.profile.postfx().to_scene();
+                let lights = self.profile.lights.to_preview();
                 self.live
-                    .show_viewport(ui, preview_height, &context, Some(panel));
+                    .show_viewport(ui, preview_height, &context, Some(panel), Some(lights));
             } else {
                 let mut drawn_gif = false;
                 if self.show_gif {
