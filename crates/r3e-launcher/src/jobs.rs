@@ -53,9 +53,13 @@ pub struct JobRequest {
     pub postfx: PostFxSettings,
     /// 联系表只收这些模型（空 = 输出目录里已有的全部模型）。
     pub sheet_models: Vec<String>,
-    /// 引擎 RPC 端口（0 = 不启用编辑器桥）与握手令牌，用于实时调参。
+    /// 引擎 RPC 端口（0 = 不启用编辑器桥）与握手令牌，用于实时调参 / 控制台。
     pub rpc_port: u16,
     pub rpc_token: String,
+    /// 「启动引擎」要打开的场景（`None` = 不传位置参数，引擎回落到
+    /// `<root>/assets/scene.json`）。只有 [`JobAction::Engine`] 用它：
+    /// 启动引擎不跑抓图，场景由启动器直接指定。
+    pub scene: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -231,15 +235,21 @@ fn run_request(
     if request.action == JobAction::RpcPostfx {
         return crate::tools::rpc_postfx(&request, sender, context, child, cancel_requested);
     }
-    let scene = scene_path(&request);
-    if request.action == JobAction::Engine && scene.is_file() {
+    // 启动引擎：**不跑 r1 截屏**，直接把场景交给引擎窗口。
+    // `scene` 为 `None` 时不传位置参数，引擎回落到 `assets/scene.json`
+    // （`r3e-runtime` 的 `cli.rs`：positional 缺省即默认场景 + 默认脚本）。
+    if request.action == JobAction::Engine {
         return JobReport {
-            result: spawn_engine(&request, &scene).map(|_| "引擎已启动".to_owned()),
+            result: spawn_engine(&request, request.scene.as_deref()).map(|_| {
+                match &request.scene {
+                    Some(path) => format!("引擎已启动：{}", path.display()),
+                    None => "引擎已启动（默认场景 assets/scene.json）".to_owned(),
+                }
+            }),
             artifacts: None,
         };
     }
-
-    let views = if request.action == JobAction::Engine || request.action == JobAction::Scene {
+    let views = if request.action == JobAction::Scene {
         vec!["front".to_owned()]
     } else {
         request.views.clone()
@@ -272,11 +282,7 @@ fn run_request(
     match read_manifest_record(&request) {
         Ok(record) => {
             let artifacts = collect_artifacts(&request, &record);
-            let mut result = evaluate_record(&request, &record);
-            if result.is_ok() && request.action == JobAction::Engine {
-                result = spawn_engine(&request, &scene)
-                    .map(|_| "front 场景已生成，引擎已启动".to_owned());
-            }
+            let result = evaluate_record(&request, &record);
             JobReport {
                 result,
                 artifacts: Some(artifacts),
@@ -555,20 +561,16 @@ fn evaluate_record(request: &JobRequest, record: &ManifestRecord) -> Result<Stri
     Ok(summary)
 }
 
-fn scene_path(request: &JobRequest) -> PathBuf {
-    request.out_dir.join("R1").join("_frames").join(format!(
-        "_scene_{}_{}_front.json",
-        request.model, request.variant
-    ))
-}
-
-fn spawn_engine(request: &JobRequest, scene: &Path) -> Result<(), String> {
+fn spawn_engine(request: &JobRequest, scene: Option<&Path>) -> Result<(), String> {
     let executable = request.root.join("target").join("debug").join("r3e.exe");
     let size = format!("{}x{}", request.width, request.height);
     let mut command = Command::new(&executable);
+    command.current_dir(&request.root);
+    // 位置参数第一项才是场景；不传就由引擎用 `assets/scene.json`。
+    if let Some(scene) = scene {
+        command.arg(scene);
+    }
     command
-        .current_dir(&request.root)
-        .arg(scene)
         .arg("--window-size")
         .arg(size)
         .stdin(Stdio::null())

@@ -22,6 +22,8 @@ use crate::widgets::{
 const TONEMAPS: [&str; 5] = ["none", "reinhard", "aces", "neutral", "agx"];
 const VIEW_LABELS: [&str; 5] = ["正面", "等轴", "顶部", "侧面", "背面"];
 
+#[path = "ui_console.rs"]
+mod ui_console;
 #[path = "ui_left.rs"]
 mod ui_left;
 #[path = "ui_scene.rs"]
@@ -87,6 +89,8 @@ pub struct LauncherApp {
     live_size_override: Option<(u32, u32)>,
     /// 可选加载的场景（磁盘扫描）+ 选择状态，见 `scenes.rs`。
     scene: ScenePicker,
+    /// 底部「引擎控制台」（`ui_console.rs`）。
+    console: ui_console::Console,
 }
 
 impl LauncherApp {
@@ -139,6 +143,7 @@ impl LauncherApp {
             autostart_live: None,
             live_size_override: None,
             scene,
+            console: ui_console::Console::default(),
         }
     }
 
@@ -261,6 +266,7 @@ impl LauncherApp {
             sheet_models,
             rpc_port: self.rpc_port,
             rpc_token: self.rpc_token.clone(),
+            scene: None,
         };
         match self.jobs.start(request, context) {
             Ok(()) => self.reset_for_job(JobAction::ContactSheet.label()),
@@ -373,6 +379,16 @@ impl LauncherApp {
             sheet_models: Vec::new(),
             rpc_port: self.rpc_port,
             rpc_token: self.rpc_token.clone(),
+            // 启动引擎直连「当前预览 / 选中的场景」，没有再回落到 r1 截屏。
+            // 都为 None 时交给引擎自己的默认场景（`assets/scene.json`）。
+            scene: (action == JobAction::Engine)
+                .then(|| {
+                    self.scene
+                        .current
+                        .clone()
+                        .or_else(|| self.scene.pick.clone())
+                })
+                .flatten(),
         })
     }
 
@@ -710,20 +726,7 @@ impl LauncherApp {
                 }
             }
             ui.separator();
-            ui.label("进程日志（末尾 60 行）");
-            egui::ScrollArea::vertical()
-                .id_salt("process_log")
-                .auto_shrink([false, false])
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    if self.log_lines.is_empty() {
-                        ui.label("暂无日志");
-                    } else {
-                        for line in &self.log_lines {
-                            ui.label(line);
-                        }
-                    }
-                });
+            self.show_bottom_tabs(ui);
         });
         if self.jobs.is_running() {
             ui.ctx().request_repaint_after(Duration::from_millis(120));

@@ -237,6 +237,7 @@ fn run_batch_smoke(root: PathBuf, models: Vec<&str>) -> i32 {
             sheet_models: Vec::new(),
             rpc_port: 0,
             rpc_token: String::new(),
+            scene: None,
         })
         .collect();
     let total = requests.len();
@@ -262,6 +263,7 @@ fn run_batch_smoke(root: PathBuf, models: Vec<&str>) -> i32 {
         sheet_models: models.iter().map(|name| (*name).to_owned()).collect(),
         rpc_port: 0,
         rpc_token: String::new(),
+        scene: None,
     };
     if let Err(error) = manager.start(sheet, &context) {
         eprintln!("联系表启动失败：{error}");
