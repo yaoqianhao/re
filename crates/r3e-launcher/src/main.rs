@@ -2,11 +2,12 @@ mod gifplayer;
 mod jobs;
 mod liveview;
 mod profile;
+mod scenes;
 mod tools;
 mod ui;
 mod widgets;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui;
@@ -29,6 +30,20 @@ fn main() -> eframe::Result<()> {
             .map(String::as_str)
             .unwrap_or("Box");
         std::process::exit(run_live_smoke(root, model));
+    }
+    // `--scene-list [输出目录]`：不开窗口，打印「可选加载的场景」清单。
+    // 与 `--live-smoke` 同理：扫描口径（去哪找、怎么去重排序）没有显示环境也能验。
+    if let Some(index) = arguments.iter().position(|arg| arg == "--scene-list") {
+        let output_dir = arguments
+            .get(index + 1)
+            .filter(|arg| !arg.starts_with("--"))
+            .cloned()
+            .unwrap_or_else(|| {
+                profile::default_output_dir(&root)
+                    .to_string_lossy()
+                    .into_owned()
+            });
+        std::process::exit(run_scene_list(&root, &output_dir));
     }
     if let Some(index) = arguments.iter().position(|arg| arg == "--batch-smoke") {
         let models = arguments
@@ -120,6 +135,21 @@ fn parse_live_size(raw: &str) -> Option<(u32, u32)> {
     let width = width.parse::<u32>().ok()?;
     let height = height.parse::<u32>().ok()?;
     (width > 0 && height > 0).then_some((width, height))
+}
+
+/// 打印场景清单（`--scene-list`）。返回非 0 表示清单为空（便于当成验收门槛）。
+fn run_scene_list(root: &Path, output_dir: &str) -> i32 {
+    let entries = scenes::scan(root, output_dir);
+    for entry in &entries {
+        println!(
+            "[{}] {:<44} {}",
+            entry.source.tag(),
+            entry.label,
+            entry.path.display()
+        );
+    }
+    println!("共 {} 个可加载场景", entries.len());
+    i32::from(entries.is_empty())
 }
 
 /// 生成预览场景（front 视图，保留场景 JSON），返回场景路径。

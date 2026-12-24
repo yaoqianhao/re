@@ -13,6 +13,7 @@ use crate::profile::{
     default_output_dir, list_profiles, load_profile, profiles_dir, resolve_output_dir,
     save_profile, scan_models, ModelAsset, RenderProfile, VIEW_NAMES,
 };
+use crate::scenes::ScenePicker;
 use crate::widgets::{
     drag_value, install_chinese_font, load_color_image, show_png_preview, show_size_controls,
 };
@@ -22,6 +23,8 @@ const VIEW_LABELS: [&str; 5] = ["正面", "等轴", "顶部", "侧面", "背面"
 
 #[path = "ui_left.rs"]
 mod ui_left;
+#[path = "ui_scene.rs"]
+mod ui_scene;
 
 enum TaskStatus {
     Idle,
@@ -81,6 +84,8 @@ pub struct LauncherApp {
     autostart_live: Option<PathBuf>,
     /// `--live-size WxH`：覆盖预览渲染尺寸（4K/8K、竖屏的验收入口）。
     live_size_override: Option<(u32, u32)>,
+    /// 可选加载的场景（磁盘扫描）+ 选择状态，见 `scenes.rs`。
+    scene: ScenePicker,
 }
 
 impl LauncherApp {
@@ -101,6 +106,9 @@ impl LauncherApp {
         // 内嵌预览用 eframe 的 wgpu 设备（wgpu 30，与引擎同源），不是另开一份。
         let mut live = LivePanel::default();
         live.set_gpu(context.wgpu_render_state.clone());
+        // 场景清单启动时扫一次（IO 只发生在这里 / 刷新 / 任务结束）。
+        let mut scene = ScenePicker::default();
+        scene.refresh(&root, &output_dir);
         Self {
             root,
             models,
@@ -129,6 +137,7 @@ impl LauncherApp {
             live,
             autostart_live: None,
             live_size_override: None,
+            scene,
         }
     }
 
@@ -307,7 +316,11 @@ impl LauncherApp {
         // 同进程 GPU 路径：场景由 PreviewHost 装配，渲染器用 eframe 的 wgpu 设备，
         // 画面是一张原生纹理——不再起子进程，也不再需要 RPC 端口。
         match self.live.start(scene, size) {
-            Ok(()) => self.notice = None,
+            Ok(()) => {
+                self.notice = None;
+                // 顶栏据此显示「正在预览：xxx」（`--live-scene` 直连也会走到）。
+                self.scene.current = Some(scene.to_path_buf());
+            }
             Err(error) => {
                 self.live.set_error(error.clone());
                 self.notice = Some(error);
@@ -397,6 +410,8 @@ impl LauncherApp {
                 }
                 JobMessage::Finished(report) => {
                     let succeeded = report.result.is_ok();
+                    // 任务可能刚写出新的场景 JSON，清单跟着更新一次。
+                    self.refresh_scenes();
                     self.status = match report.result {
                         Ok(message) => TaskStatus::Success(message),
                         Err(message) => TaskStatus::Failed(message),
@@ -670,6 +685,7 @@ impl LauncherApp {
                 ui.colored_label(Color32::YELLOW, status);
             }
             ui.separator();
+            self.show_scene_bar(ui);
             self.show_artifact_buttons(&context, ui);
             ui.add_space(6.0);
             let preview_height = (ui.available_height() - 220.0).max(90.0);
