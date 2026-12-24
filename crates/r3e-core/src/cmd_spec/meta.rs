@@ -581,4 +581,17 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Heavy,
         since: "M1-S1-D",
     },
+    CommandSpec {
+        name: "asset.import",
+        rpc: Some("asset.import"),
+        domain: Domain::Meta,
+        params: &[],
+        returns: "Value",
+        // 写的是**资产库槽位**，不写场景：场景哈希、撤销栈、脏标记一概不动，
+        // 所以对事务而言它是只读的（事务期间导入不会有「提交时基哈希漂移」）。
+        reversible: true,
+        // 解析一整份 glb / fbx 并换库（渲染层随后整批重建 GPU 网格缓存）。
+        cost: Cost::Heavy,
+        since: "M1-S4-G",
+    },
 ];

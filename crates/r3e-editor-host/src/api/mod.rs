@@ -31,15 +31,16 @@ use r3e_core::{LocalLight, LocalLightKind, Node, ObjectDesc, Scene};
 use r3e_core::{ShadowSettings, MAX_CASCADES, MAX_SCENE_STACK};
 use r3e_doc::Document;
 use r3e_editor::{
-    AnimApi, AnimLayerPatch, AudioSpatialPatch, CastQuery, CharacterBindQuery, CharacterHoverQuery,
-    CharacterModeQuery, CharacterNameQuery, CharacterStepQuery, CharacterTeleportQuery, EngineApi,
-    EngineInfo, EnvironmentMapPatch, EnvironmentPatch, LightPatch, ListenerPatch, MaterialPatch,
-    MaterialUpsert, MeshStatsQuery, NavApi, NavBakeOptions, NavFileTarget, NavNearestQuery,
-    NavPathQuery, NavPointQuery, NavReachQuery, NavSmoothQuery, NodeBrief, OverlapQuery,
-    PhysicsInfo, PostFxPatch, QuerySpec, RayQuery, RpcFailure, ShadowPatch, SimulateQuery,
-    SnapshotQuery, SsaoPatch, TerrainBlocksQuery, TerrainCreateQuery, TerrainGenQuery,
-    TerrainMeshQuery, TerrainNameQuery, TerrainResampleQuery, TerrainSampleQuery, TransformPatch,
-    UiPatch, ValidateQuery, VerifyQuery, PROTOCOL_VERSION, SERVER_BUSY,
+    AnimApi, AnimLayerPatch, AssetApi, AudioSpatialPatch, CastQuery, CharacterBindQuery,
+    CharacterHoverQuery, CharacterModeQuery, CharacterNameQuery, CharacterStepQuery,
+    CharacterTeleportQuery, EngineApi, EngineInfo, EnvironmentMapPatch, EnvironmentPatch,
+    LightPatch, ListenerPatch, MaterialPatch, MaterialUpsert, MeshStatsQuery, NavApi,
+    NavBakeOptions, NavFileTarget, NavNearestQuery, NavPathQuery, NavPointQuery, NavReachQuery,
+    NavSmoothQuery, NodeBrief, OverlapQuery, PhysicsInfo, PostFxPatch, QuerySpec, RayQuery,
+    RpcFailure, ShadowPatch, SimulateQuery, SnapshotQuery, SsaoPatch, TerrainBlocksQuery,
+    TerrainCreateQuery, TerrainGenQuery, TerrainMeshQuery, TerrainNameQuery, TerrainResampleQuery,
+    TerrainSampleQuery, TransformPatch, UiPatch, ValidateQuery, VerifyQuery, PROTOCOL_VERSION,
+    SERVER_BUSY,
 };
 use r3e_editor::{PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
 use r3e_nav::Nav;
@@ -87,6 +88,12 @@ pub struct LocalEngineApi<'a> {
     /// 物理层只能给出纯解析的穿模结论，悬空一律记 `unchecked`，绝不用包围盒
     /// 顶替真实形状去下结论。
     pub meshes: Option<Arc<dyn MeshProvider>>,
+    /// 资产库槽位（`asset.import`）：与主循环 / 渲染器 / 物理装配共用**同一个**
+    /// `Arc<AssetLibrary>`。导入的语义是「换库」，所以这里必须是槽位而不是快照。
+    ///
+    /// `None` = 该宿主没有资产库（headless 测试），`asset.import` 明确回
+    /// `MESH_SOURCE_UNAVAILABLE`，不假装导入成功。
+    pub assets: Option<&'a Rc<RefCell<Arc<r3e_asset::AssetLibrary>>>>,
     /// 渲染器：`engine.stats` 读它的 `RenderStats`，`capture.frame` 用它离屏出图。
     /// 窗口 / GPU 未就绪时为 `None`，此时两个方法都明确回报「不可用」而不是编数字。
     pub renderer: Option<&'a mut Renderer>,
@@ -106,6 +113,7 @@ pub struct LocalEngineApi<'a> {
 
 // ---- M0-S2：按功能域拆分的子模块（原 3553 行单体 impl 已全部下沉） ----
 mod anim;
+mod asset;
 mod audio;
 mod character;
 mod env;
@@ -433,6 +441,16 @@ impl EngineApi for LocalEngineApi<'_> {
 
     fn terrain_mesh(&mut self, query: TerrainMeshQuery) -> Result<Value, RpcFailure> {
         terrain::terrain_mesh(self, query)
+    }
+}
+
+/// 资产导入（`asset.*`）。
+///
+/// 与 `nav.*` / `prefab.*` 同一种分层：协议层是子 trait（`EngineApi: AssetApi`），
+/// 宿主这边一句委托，换库与脏口径的说明在 `api::asset` 子模块。
+impl AssetApi for LocalEngineApi<'_> {
+    fn asset_import(&mut self, path: &str) -> Result<Value, RpcFailure> {
+        asset::asset_import(self, path)
     }
 }
 

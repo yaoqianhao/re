@@ -19,14 +19,16 @@ use crate::terrain::{
 use crate::verify::VerifyQuery;
 
 mod anim;
+mod asset;
 mod nav;
 mod prefab;
 pub use anim::AnimApi;
+pub use asset::AssetApi;
 pub use nav::NavApi;
 pub use prefab::{PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
 /// 宿主要实现的引擎操作集合。缺省返回「未实现」，宿主只点亮本期需要的方法。
-/// 继承 [`NavApi`] / [`PrefabApi`] / [`AnimApi`]，调用方一律通过 `EngineApi` 访问。
-pub trait EngineApi: NavApi + PrefabApi + AnimApi {
+/// 继承 [`NavApi`] / [`PrefabApi`] / [`AnimApi`] / [`AssetApi`]，调用方一律通过 `EngineApi` 访问。
+pub trait EngineApi: NavApi + PrefabApi + AnimApi + AssetApi {
     fn info(&mut self) -> EngineInfo;
 
     fn scene_list(
@@ -300,11 +302,9 @@ pub trait EngineApi: NavApi + PrefabApi + AnimApi {
     fn script_eval(&mut self, _source: &str) -> Result<Value, RpcFailure> {
         Err(RpcFailure::unsupported("script.eval"))
     }
-
     fn script_reload(&mut self) -> Result<Value, RpcFailure> {
         Err(RpcFailure::unsupported("script.reload"))
     }
-
     /// 开一笔事务，返回事务句柄（M1-S1）。
     ///
     /// 回包契约：`{ "txId": String, "baseHash": u64, "version": u64, "staged": 0 }`。

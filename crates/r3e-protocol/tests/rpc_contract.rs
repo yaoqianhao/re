@@ -6,6 +6,28 @@
 use r3e_protocol::*;
 use serde_json::{json, Value};
 
+/// 四个子模块共用的「什么都没实现」宿主：`BareStub` + 四条子 trait 的空实现。
+///
+/// 抽成宏只为一件事：本文件已经顶到 `lint-size` 的 800 行上限，而每加一条带 RPC 的
+/// 子 trait（如 `AssetApi`），五个桩就得各多一行 `impl`。语义与逐条 `impl` 一字不差。
+macro_rules! bare_stub {
+    () => {
+        /// 什么都没实现的宿主：验证 trait 缺省实现拒绝各类命令。
+        struct BareStub;
+
+        impl EngineApi for BareStub {
+            fn info(&mut self) -> EngineInfo {
+                unimplemented!("本测试不查 info")
+            }
+        }
+
+        impl NavApi for BareStub {}
+        impl PrefabApi for BareStub {}
+        impl AnimApi for BareStub {}
+        impl AssetApi for BareStub {}
+    };
+}
+
 #[cfg(test)]
 mod save_rpc_tests {
     use super::*;
@@ -30,19 +52,10 @@ mod save_rpc_tests {
     impl NavApi for SaveStub {}
     impl PrefabApi for SaveStub {}
     impl AnimApi for SaveStub {}
+    impl AssetApi for SaveStub {}
 
-    /// 什么都没实现的宿主：验证 trait 缺省实现拒绝 `scene.save`。
-    struct BareStub;
-
-    impl EngineApi for BareStub {
-        fn info(&mut self) -> EngineInfo {
-            unimplemented!("本测试不查 info")
-        }
-    }
-
-    impl NavApi for BareStub {}
-    impl PrefabApi for BareStub {}
-    impl AnimApi for BareStub {}
+    // 什么都没实现的宿主：验证 trait 缺省实现拒绝 `scene.save`。
+    bare_stub!();
 
     fn request(method: &str, params: Value) -> Request {
         Request {
@@ -150,19 +163,10 @@ mod scene_stack_rpc_tests {
     impl NavApi for StackStub {}
     impl PrefabApi for StackStub {}
     impl AnimApi for StackStub {}
+    impl AssetApi for StackStub {}
 
-    /// 什么都没实现的宿主：验证缺省实现一律拒绝。
-    struct BareStub;
-
-    impl EngineApi for BareStub {
-        fn info(&mut self) -> EngineInfo {
-            unimplemented!("本测试不查 info")
-        }
-    }
-
-    impl NavApi for BareStub {}
-    impl PrefabApi for BareStub {}
-    impl AnimApi for BareStub {}
+    // 什么都没实现的宿主：验证缺省实现一律拒绝。
+    bare_stub!();
 
     fn request(method: &str, params: Value) -> Request {
         Request {
@@ -340,18 +344,9 @@ mod audio_spatial_rpc_tests {
     impl NavApi for SpatialStub {}
     impl PrefabApi for SpatialStub {}
     impl AnimApi for SpatialStub {}
+    impl AssetApi for SpatialStub {}
 
-    struct BareStub;
-
-    impl EngineApi for BareStub {
-        fn info(&mut self) -> EngineInfo {
-            unimplemented!("本测试不查 info")
-        }
-    }
-
-    impl NavApi for BareStub {}
-    impl PrefabApi for BareStub {}
-    impl AnimApi for BareStub {}
+    bare_stub!();
 
     fn request(method: &str, params: Value) -> Request {
         Request {
@@ -594,19 +589,10 @@ mod stats_capture_rpc_tests {
     impl NavApi for FeedbackStub {}
     impl PrefabApi for FeedbackStub {}
     impl AnimApi for FeedbackStub {}
+    impl AssetApi for FeedbackStub {}
 
-    /// 什么都没实现的宿主：验证 trait 缺省实现拒绝这两个新方法。
-    struct BareStub;
-
-    impl EngineApi for BareStub {
-        fn info(&mut self) -> EngineInfo {
-            unimplemented!("本测试不查 info")
-        }
-    }
-
-    impl NavApi for BareStub {}
-    impl PrefabApi for BareStub {}
-    impl AnimApi for BareStub {}
+    // 什么都没实现的宿主：验证 trait 缺省实现拒绝这两个新方法。
+    bare_stub!();
 
     fn request(method: &str, params: Value) -> Request {
         Request {

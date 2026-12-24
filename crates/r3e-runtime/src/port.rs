@@ -43,6 +43,13 @@ pub struct EngineAccess<'a> {
     /// `None` = 该宿主拿不到网格来源（headless 测试）：需要形状的物理复核必须
     /// 明确回报「装配不了」，而不是拿包围盒猜出来的形状顶上去。
     pub meshes: Option<Arc<dyn MeshProvider>>,
+    /// 资产库槽位（`asset.import` 用）：与主循环、渲染器、物理装配共用**同一个**
+    /// `Arc<AssetLibrary>`，换库即原地替换槽位内容，下一帧所有取数方自动看到新库。
+    ///
+    /// 为什么给槽位而不是给 `Arc<AssetLibrary>` 快照：导入的语义就是「换库」，
+    /// 只读快照没法换。`None` = 该宿主没有资产库（headless 测试），此时
+    /// `asset.import` 应明确回报「不可用」，绝不假装导入成功。
+    pub assets: Option<&'a Rc<RefCell<Arc<r3e_asset::AssetLibrary>>>>,
     /// 窗口 / GPU 未就绪时为 `None`，此时依赖渲染器的请求应明确回报「不可用」。
     pub renderer: Option<&'a mut Renderer>,
     pub frame_ms: FrameTimeStats,

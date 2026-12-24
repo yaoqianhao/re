@@ -10,6 +10,7 @@
 pub mod app;
 mod asset_attach;
 mod asset_color_anim;
+pub mod asset_import;
 mod asset_interaction;
 mod asset_lights;
 #[cfg(test)]
@@ -58,6 +59,7 @@ pub mod terrain_scene;
 pub mod time;
 
 pub use app::{CliOptions, EngineApp, HeadlessReport, HEADLESS_FIXED_DT};
+pub use asset_import::{import_asset, AssetImportReport};
 pub use capture::{absolute_path, capture_to_file, default_capture_name, CaptureInfo};
 pub use cli::{find_project_root, parse, print_usage, run_offscreen_tools, Parsed};
 pub use port::{EditorService, EngineAccess};

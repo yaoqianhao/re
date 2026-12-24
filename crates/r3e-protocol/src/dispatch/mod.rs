@@ -247,6 +247,21 @@ pub fn dispatch(api: &mut dyn EngineApi, req: &Request) -> Response {
             Ok(r) => Response::ok(id, r),
             Err(f) => Response::fail(id, f),
         },
+        // 运行期资产导入：只接受非空路径。空串若放过，宿主会把「没给路径」当成
+        // 「导入当前目录」，报出来的错与真实原因（参数没填）隔了一层。
+        "asset.import" => {
+            let path = match require_str(params, "path") {
+                Ok(p) if !p.trim().is_empty() => p,
+                Ok(_) => {
+                    return Response::fail(id, RpcFailure::invalid_params("参数 `path` 不能为空"))
+                }
+                Err(f) => return Response::fail(id, f),
+            };
+            match api.asset_import(path) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
         _ => query::dispatch_query(api, id, params, &method, &req.method),
     }
 }

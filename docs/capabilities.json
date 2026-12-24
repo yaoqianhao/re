@@ -4,8 +4,8 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 445,
-    "rpc": 92,
+    "commands": 446,
+    "rpc": 93,
     "script_only": 353,
     "domains": 18,
     "invariants": 48
@@ -562,6 +562,16 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "asset.import",
+      "domain": "meta",
+      "rpc": "asset.import",
+      "params": [],
+      "returns": "Value",
+      "reversible": true,
+      "cost": "heavy",
+      "since": "M1-S4-G"
     },
     {
       "name": "attach_body",

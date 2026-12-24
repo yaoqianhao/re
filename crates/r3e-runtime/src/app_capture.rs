@@ -101,6 +101,8 @@ impl EngineApp {
                 physics: &self.physics,
                 audio: &self.audio,
                 meshes: Some(Arc::clone(&meshes)),
+                // 资产库槽位：`asset.import` 靠它换库，因此给的是槽位本身而不是快照。
+                assets: Some(&self.assets),
                 scripts: &mut self.scripts,
                 renderer: self.renderer.as_mut(),
                 frame_ms: self.frame_times.snapshot(),

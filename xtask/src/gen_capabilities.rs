@@ -68,7 +68,9 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// Morph-B1：443 → 445（`morph_clips` / `set_morph_clip` 两条**全归 `Domain::Anim`**，
 /// 纯脚本无 RPC：morph 片段选择只走脚本，不进编辑器面板；`script_only` 351 → 353，
 /// 域数不变。理由见 `cmd_spec/anim.rs` 的注释与方案 §15.2 P3-1）。
-const EXPECTED_COMMANDS: usize = 445;
+/// 资产预览：445 → 446（`asset.import` 一条**归 `Domain::Meta`**：它写资产库不写场景，
+/// 没有脚本函数入口；RPC 92 → 93，`script_only` 与域数均不变）。
+const EXPECTED_COMMANDS: usize = 446;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[

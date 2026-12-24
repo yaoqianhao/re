@@ -12,7 +12,7 @@
 
 use r3e_core::cmd_spec;
 use r3e_editor::{
-    dispatch, AnimApi, EngineApi, EngineInfo, NavApi, PrefabApi, Request, RpcFailure,
+    dispatch, AnimApi, AssetApi, EngineApi, EngineInfo, NavApi, PrefabApi, Request, RpcFailure,
     INVALID_PARAMS, JSONRPC, RPC_METHODS,
 };
 use serde_json::{json, Value};
@@ -32,6 +32,7 @@ impl EngineApi for Stub {
 
 impl NavApi for Stub {}
 impl PrefabApi for Stub {}
+impl AssetApi for Stub {}
 
 impl AnimApi for Stub {
     fn anim_events(

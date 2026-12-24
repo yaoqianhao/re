@@ -170,10 +170,13 @@ pub use asset_types::TextureInfo;
 pub use asset_types::{AssetEntry, AssetExtensions};
 pub use asset_types::{CameraAsset, CameraKind};
 pub use asset_types::{SplatCloud, SplatColorSpace, SPLAT_SH_TOTAL};
-/// 资产库：按  索引已导入的资产文件。
+/// 资产库：按 `AssetId` 索引已导入的资产文件。
+///
+/// 条目以 `Arc` 持有（`asset.import` 的运行期换库要按指针搬，不重克隆顶点/贴图），
+/// 读方法仍返回 `&AssetEntry`，调用方口径一字未变。
 #[derive(Debug, Default)]
 pub struct AssetLibrary {
-    entries: HashMap<AssetId, AssetEntry>,
+    entries: HashMap<AssetId, Arc<AssetEntry>>,
     order: Vec<AssetId>,
     /// 扩展名 → 导入器。所有来源都必须经此分派，库里不存在「格式专属」旁路。
     importers: ImporterRegistry,
@@ -211,11 +214,13 @@ impl AssetLibrary {
     }
 
     pub fn get(&self, id: AssetId) -> Option<&AssetEntry> {
-        self.entries.get(&id)
+        self.entries.get(&id).map(Arc::as_ref)
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &AssetEntry> {
-        self.order.iter().filter_map(move |id| self.entries.get(id))
+        self.order
+            .iter()
+            .filter_map(move |id| self.entries.get(id).map(Arc::as_ref))
     }
 
     /// 按 `MeshRef` 取网格资产；内置网格返回 `None`。
@@ -254,11 +259,30 @@ impl AssetLibrary {
 
     /// 登记一个已导入的条目（供测试与自定义导入器使用）。
     pub fn insert(&mut self, entry: AssetEntry) -> AssetId {
+        self.insert_shared(Arc::new(entry))
+    }
+
+    /// 以共享句柄登记：同名（同 `AssetId`）条目被覆盖，`order` 里只留一个位置。
+    ///
+    /// 与 [`Self::insert`] 的差别只有所有权：这里收 `Arc`，运行期换库才能直接搬旧条目。
+    pub fn insert_shared(&mut self, entry: Arc<AssetEntry>) -> AssetId {
         let id = entry.id;
         if self.entries.insert(id, entry).is_none() {
             self.order.push(id);
         }
         id
+    }
+
+    /// 把 `other` 的全部条目按 `Arc` 共享搬进本库（顺序沿用 `other` 的登记顺序）。
+    ///
+    /// 只搬条目，**不搬导入器注册表**：本库的导入器由 [`Self::new`] 决定，
+    /// 调用方若注册过自定义格式，应当在新库上重新注册一次。
+    pub fn extend_from(&mut self, other: &AssetLibrary) {
+        for id in &other.order {
+            if let Some(entry) = other.entries.get(id) {
+                self.insert_shared(Arc::clone(entry));
+            }
+        }
     }
 
     /// 导入一个 FBX 文件并登记到资产库（`load` 的便捷别名）。

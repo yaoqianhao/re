@@ -24,6 +24,7 @@
 //! | `api.rs` | `trait EngineApi`（73 方法，全部在主线程调用；`nav.*` 十条在 `api/nav.rs`） |
 //! | `api/nav.rs` | `trait NavApi`：`nav.*` 十条的协议面（M2-D04 拆出，`EngineApi` 继承） |
 //! | `api/anim.rs` | `trait AnimApi`：`anim.events` / `anim.ik` 两条的协议面（M2-F05 拆出，`EngineApi` 继承） |
+//! | `api/asset.rs` | `trait AssetApi`：`asset.import` 的协议面（资产预览：运行期换资产库） |
 //! | `dispatch/mod.rs` | 派发骨架 + 参数解码 + 元命令（`ping` / `engine.*` / `script.*` / `capture.*`） |
 //! | `dispatch/tx.rs` | `tx.*` 事务臂（M1-S1：begin / apply / preview / commit / rollback） |
 //! | `dispatch/scene.rs` | `scene.*` / `anim.*` 臂 |
@@ -56,7 +57,9 @@ pub use self::character::*;
 pub use self::client::*;
 pub use self::dispatch::{canonical_method, dispatch};
 pub use self::terrain::*;
-pub use api::{AnimApi, EngineApi, NavApi, PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
+pub use api::{
+    AnimApi, AssetApi, EngineApi, NavApi, PrefabApi, PrefabInfoRequest, PrefabSpawnRequest,
+};
 pub use inspect::*;
 pub use material::*;
 pub use msg::*;
@@ -152,6 +155,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// 「跨进程能力面」为一张诊断卡虚增两条。两条都挂 `Domain::Anim`（既有域），
 /// 故本表增员而 `domains` 仍为 18。
 ///
+/// 现状增 1 条（92 → 93）：`asset.import`。运行期把 `.glb` / `.gltf` / `.fbx` /
+/// AIR 落盘文件加进资产库，让「不在场景 `assets` 段里」的资产也能被单独预览。
+/// 它写的是**资产库**而不是场景，故挂 `Domain::Meta`；宿主侧换库后立即把新库
+/// 注入渲染器，下一帧即按需上传 GPU 网格。
+///
 /// 命名铁律：本表里的名字必须是 `dispatch::canonical_method()` 归一后的形态——只含小写
 /// 字母、数字和点，**不能带下划线**（归一化会把下划线直接删掉，`tx.apply_intent`
 /// 会被请求端归一成 `tx.applyintent` 而永远匹配不上；`cmd_spec` 的
@@ -160,6 +168,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const RPC_METHODS: &[&str] = &[
     "anim.events",
     "anim.ik",
+    "asset.import",
     "audio.spatial.clear",
     "audio.spatial.list",
     "audio.spatial.listener",

@@ -69,6 +69,7 @@ impl Harness {
             character: None,
             scripts: &mut self.scripts,
             meshes: None,
+            assets: None,
             renderer: None,
             frame_ms: FrameTimeStats {
                 samples: 2,

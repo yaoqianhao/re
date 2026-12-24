@@ -102,6 +102,8 @@ fn api_with_nav<'a>(
         // 单元测试没有资产库：物理复核会因此退回「只出解析结论 + 记 unchecked」，
         // 这正是 headless 下该有的诚实结论（M1-S4-G）。
         meshes: None,
+        // 单元测试没有资产库槽位：`asset.import` 应当回「不可用」，而不是假装导入成功。
+        assets: None,
         // 单元测试没有窗口 / GPU：渲染器缺席正是「headless 也得给出可解释结果」的场景。
         renderer: None,
         frame_ms: FrameTimeStats {
