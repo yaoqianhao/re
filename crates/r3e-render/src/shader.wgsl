@@ -1280,6 +1280,39 @@ fn world_at(uv: vec2<f32>, depth: f32) -> vec3<f32> {
 
 
 /// 体积折射的出射屏幕 UV —— 对齐 glTF-Sample-Renderer 的
+/// 折射偏移的屏幕自适应上限（UV 单位，见 [`refraction_uv`]）。
+///
+/// 尺度取「**一个厚度在屏幕上跨多少 UV**」的一部分：折射位移本来是
+/// `thickness × modelScale` 量级，但 glTF 的 `thicknessFactor` 常按整模尺寸给
+/// （ABeautifulGame 的玻璃珠 thickness=0.22，球径只有 ~0.06），直接用厚度当上限
+/// 等于不设限，采样点会飞到球外很远的亮物体上，玻璃就"看起来像实心球"。
+/// 取 `SCALE` 倍把它拉回到与物体自身尺度相当的量级；上下限防止极小物件把偏移
+/// 收成 0、也防止大体积（玻璃罐）被削得过狠。对分辨率与相机距离都不敏感。
+const REFRACT_UV_SCALE: f32 = 0.3;
+const REFRACT_UV_LIMIT_MIN: f32 = 0.006;
+const REFRACT_UV_LIMIT_MAX: f32 = 0.12;
+
+/// 世界坐标 → 屏幕 UV（framebuffer 口径：(0,0) 在左上）。
+fn project_uv(p: vec3<f32>) -> vec2<f32> {
+    let clip = u_camera.view_proj * vec4<f32>(p, 1.0);
+    if abs(clip.w) < 1e-5 {
+        return vec2<f32>(0.5, 0.5);
+    }
+    let ndc = clip.xy / clip.w;
+    // wgpu NDC.y=+1 在顶部，而 framebuffer UV 的 (0,0) 在左上 → Y 翻转。
+    return vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+/// 把折射 UV 相对表面点 UV 的偏移夹到 `limit` 内（只缩长度、不改方向）。
+fn limit_refract(base: vec2<f32>, refracted: vec2<f32>, limit: f32) -> vec2<f32> {
+    let delta = refracted - base;
+    let dist = length(delta);
+    if dist <= limit {
+        return refracted;
+    }
+    return base + delta * (limit / dist);
+}
+
 /// getVolumeTransmissionRay + getIBLVolumeRefraction：沿折射方向走 thickness，
 /// 再用 view_proj 投影回屏幕。比屏幕空间偏移更准（采样点真正落到折射后的几何）。
 fn refraction_uv(world_pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, thickness: f32, ior: f32,
@@ -1288,13 +1321,14 @@ fn refraction_uv(world_pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, thickness: f3
     // 参考 ibl.glsl::getIBLVolumeRefraction 的 `position + transmissionRay`，
     // 其中 transmissionRay 是逐分量乘 modelScale 的 vec3，不是标量长度。
     let exit_pos = world_pos + normalize(dir) * thickness * model_scale;
-    let clip = u_camera.view_proj * vec4<f32>(exit_pos, 1.0);
-    if abs(clip.w) < 1e-5 {
-        return vec2<f32>(0.5, 0.5);
-    }
-    let ndc = clip.xy / clip.w;
-    // wgpu NDC.y=+1 在顶部，而 framebuffer UV 的 (0,0) 在左上 → Y 翻转。
-    return vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let base = project_uv(world_pos);
+    // 厚度的屏幕尺度：沿法线走一个厚度后的 UV 位移。
+    let thickness_uv = length(project_uv(world_pos + n * thickness * model_scale) - base);
+    let limit = clamp(
+        thickness_uv * REFRACT_UV_SCALE,
+        REFRACT_UV_LIMIT_MIN,
+        REFRACT_UV_LIMIT_MAX);
+    return limit_refract(base, project_uv(exit_pos), limit);
 }
 
 /// KHR 扩展贴图采样：flag=0 时直接返回 1.0（不采样，旧资产零迁移）。
@@ -2174,10 +2208,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             let fb_lod_max = log2(max(f32(textureDimensions(scene_color_tex).x), 2.0));
             // 参考侧的 env 输入尺寸（`renderer.js:123-124`）恒为 1024。
             let fb_lod_offset = log2(1024.0) - fb_lod_max;
+            // 上限取快照**实际层数**（`textureNumLevels`），不再硬编码：
+            // 高分辨率下 mip 链更深（见 `snapshot_mip_levels`），8K 需要 lod≈6
+            // 才能得到与 1024 基准相同的物理模糊尺度。
+            let trans_mip_max = max(f32(textureNumLevels(scene_color_tex)) - 1.0, 0.0);
             let trans_lod = clamp(
                 fb_lod_max * roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0) - fb_lod_offset,
                 0.0,
-                3.0); // SNAPSHOT_MIP_LEVELS - 1，由契约测试钉住
+                trans_mip_max); // SNAPSHOT_MIP_LEVELS - 1（层数按尺寸自适应，见 shader 契约测试）
             var transmitted = vec3<f32>(0.0);
             if dispersion > 0.0 {
                 // B-4 色散：RGB 三个 IOR 分别走各自的折射射线。

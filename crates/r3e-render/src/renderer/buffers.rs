@@ -3,64 +3,6 @@ use r3e_core::MAX_CASCADES;
 
 use super::*;
 
-impl Renderer {
-    pub fn resize(&mut self, width: u32, height: u32) {
-        let width = width.max(1);
-        let height = height.max(1);
-        if (width, height) == self.size {
-            return;
-        }
-        self.size = (width, height);
-        self.config.width = width;
-        self.config.height = height;
-        // 离屏构造没有 swapchain：只重建尺寸相关附件，不配置 surface。
-        if let Some(surface) = &self.surface {
-            surface.configure(&self.device, &self.config);
-        }
-        let (depth_texture, depth_view) = create_depth_target(&self.device, width, height);
-        self.depth_texture = depth_texture;
-        self.depth_view = depth_view;
-        // 扩展二十二：金字塔绑的是旧尺寸的深度，换尺寸后必须作废，
-        // 否则会拿旧画面的 tile 去剔新画面的物件（误剔）
-        self.occlusion.reset();
-        // 扩展十九：MSAA 附件与窗口同尺寸，必须一起重建，否则 resolve 目标尺寸对不上
-        let (msaa_color, msaa_color_view, msaa_depth, msaa_depth_view) =
-            create_msaa_targets(&self.device, width, height);
-        self._msaa_color = msaa_color;
-        self.msaa_color_view = msaa_color_view;
-        self._msaa_depth = msaa_depth;
-        self.msaa_depth_view = msaa_depth_view;
-        // KHR_materials_unlit 掩码目标：与 HDR 同尺寸，必须一起重建。
-        let (unlit_mask_texture, unlit_mask_view) =
-            create_unlit_mask_target(&self.device, width, height);
-        self.unlit_mask_texture = unlit_mask_texture;
-        self.unlit_mask_view = unlit_mask_view;
-        // 后处理的离屏目标必须一起重建：纹理不能原地 resize，
-        // 不重建就会继续按旧尺寸采样，画面被拉成旧分辨率的内容。
-        self.postfx.resize(&self.device, width, height);
-        // 遮蔽图与深度图同尺寸，必须跟着一起换
-        self.ssao
-            .resize(&self.device, width, height, &self.depth_view);
-        // B7a：散射图是半分辨率，深度绑定组也握着旧视图，必须一起重建
-        self.volfog
-            .resize(&self.device, width, height, &self.depth_view);
-        // B8：遮挡图是半分辨率，两个绑定组都握着旧视图，必须一起重建
-        self.god_rays.resize(
-            &self.device,
-            (width, height),
-            self.postfx.hdr_view(),
-            &self.depth_view,
-        );
-        // P9 造边的深度绑定组握着旧视图，必须一起重建。
-        self.edge_pass
-            .resize(&self.device, (width, height), &self.depth_view);
-        // C-4 散射 LUT 与深度绑定组同样握着旧视图，一起重建。
-        self.scatter_pass
-            .resize(&self.device, (width, height), &self.depth_view);
-        log::debug!("窗口尺寸变化: {width}x{height}");
-    }
-}
-
 /// 创建 1x1 中性法线贴图：(0.5, 0.5, 1.0) 对应切线空间里的「正上方」。
 /// 用线性格式上传，避免 0.5 被 sRGB 解码成 0.21 而把法线整体压弯。
 pub(crate) fn create_flat_normal_texture(

@@ -45,29 +45,6 @@ impl Renderer {
         true
     }
 
-    /// 取一帧 swapchain 纹理。`None` = 本帧应跳过（surface 失效 / 非致命错误）。
-    /// 供 [`Self::render`] 与 [`Self::capture_frame`] 共用同一段错误处理。
-    pub(crate) fn acquire_surface_frame(&mut self) -> Option<wgpu::SurfaceTexture> {
-        // 离屏构造（启动器内嵌预览）没有 swapchain，直接走上屏跳过路径。
-        let surface = self.surface.as_ref()?;
-        match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(f) => Some(f),
-            wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
-                surface.configure(&self.device, &self.config);
-                Some(f)
-            }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                log::warn!("surface 已失效，重新配置");
-                surface.configure(&self.device, &self.config);
-                None
-            }
-            other => {
-                log::debug!("跳帧: {other:?}");
-                None
-            }
-        }
-    }
-
     /// 把场景渲染到任意目标视图；窗口与截图共用此实现，画面逐像素同源。
     /// 阴影 / 遮蔽 / 后处理 / 文本 / UI 全部包含。
     pub(crate) fn render_to_view(&mut self, scene: &Scene, view: &wgpu::TextureView) {
@@ -366,6 +343,18 @@ impl Renderer {
 
         let has_transmission = scene.materials.iter().any(|m| m.extras.transmission > 0.0)
             || self.mesh_cache.has_asset_transmission();
+        if !has_transmission {
+            // 异常路径才记：为假时透射材质采样白色兜底纹理，看起来像实心玻璃。
+            // 读数能区分「材质没挂上」（网格数对不上）与「pass 编排没走」。
+            let (mesh_total, mesh_trans) = self.mesh_cache.transmission_debug();
+            log::debug!(
+                "透射判定为假: 场景材质={} 资产={} 已上传网格={} 透射网格={}",
+                scene.materials.iter().any(|m| m.extras.transmission > 0.0),
+                self.mesh_cache.has_asset_transmission(),
+                mesh_total,
+                mesh_trans
+            );
+        }
         if has_transmission && transparent_start < groups.len() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("r3e-backface-depth-pass"),

@@ -300,6 +300,21 @@ impl MeshCache {
         })
     }
 
+    /// 透射判定的读数：(`已上传网格数`, `其中材质带透射的网格数`)。
+    ///
+    /// 只给诊断日志用：`has_asset_transmission()` 为假时，透射材质会退化成
+    /// 「采样白色兜底纹理」——画面表现为不透明的实心球。有这组读数就能一眼区分
+    /// 「材质没挂上」与「pass 编排没走」。
+    pub(crate) fn transmission_debug(&self) -> (usize, usize) {
+        let total = self.meshes.len();
+        let transmissive = self
+            .meshes
+            .keys()
+            .filter(|mesh| self.mesh_transmission(**mesh))
+            .count();
+        (total, transmissive)
+    }
+
     /// 已上传网格的资产材质中是否有 **KHR_materials_unlit** 材质。
     ///
     /// 与 [`Self::has_asset_transmission`] 同口径：查 provider 的材质表，

@@ -42,24 +42,34 @@ fn main() -> eframe::Result<()> {
             .unwrap_or_else(|| vec!["Box", "DamagedHelmet"]);
         std::process::exit(run_batch_smoke(root, models));
     }
+    // `--live-scene PATH`：直接用给定场景 JSON 起预览（不跑 r1_capture）。
+    // 调材质 / 看局部细节时省掉「先生成场景」这一步。
+    let explicit_scene = arguments
+        .iter()
+        .position(|arg| arg == "--live-scene")
+        .and_then(|index| arguments.get(index + 1))
+        .map(PathBuf::from);
     // `--live-autostart Model`：开好窗口就自动进入内嵌预览（真机验收用，
     // 免得每次都要手点；wgpu 校验失败会直接落在 stderr / 退出码上）。
-    let autostart_scene = arguments
-        .iter()
-        .position(|arg| arg == "--live-autostart")
-        .map(|index| {
-            let model = arguments
-                .get(index + 1)
-                .map(String::as_str)
-                .unwrap_or("Box");
-            match ensure_preview_scene(&root, model) {
-                Ok(scene) => scene,
-                Err(error) => {
-                    eprintln!("{error}");
-                    std::process::exit(2);
+    let autostart_scene = match explicit_scene {
+        Some(path) => Some(path),
+        None => arguments
+            .iter()
+            .position(|arg| arg == "--live-autostart")
+            .map(|index| {
+                let model = arguments
+                    .get(index + 1)
+                    .map(String::as_str)
+                    .unwrap_or("Box");
+                match ensure_preview_scene(&root, model) {
+                    Ok(scene) => scene,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        std::process::exit(2);
+                    }
                 }
-            }
-        });
+            }),
+    };
     // `--live-capture PATH`（搭配 --live-autostart）：渲 30 帧后写 PNG 并退出，
     // 让「同进程 GPU 出图」有一条可自动判定的验收口径。
     let live_capture = arguments

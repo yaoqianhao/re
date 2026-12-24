@@ -1,16 +1,63 @@
 //! 完全版透射辅助 pass：scene_snapshot 的 mip 链生成。
 //!
 //! copy 完 mip 0 后，逐层用 compute 2x2 downsample 生成 mip 1..N-1。
-//! 粗糙透射（`trans_lod = roughness × (levels-1)`）据此得到模糊背景折射。
+//! 粗糙透射据此得到模糊背景折射。
 
-/// mip 层数：mip 0 全分辨率 + 3 层降采样（roughness 1 → mip 3）。
-pub(crate) const SNAPSHOT_MIP_LEVELS: u32 = 4;
+/// 按渲染尺寸决定快照 mip 层数（屏幕尺寸自适应）。
+///
+/// 参考实现的 framebuffer 恒为 1024、4 层够用。层数需求随分辨率增长：
+/// 同一物理模糊尺度 `1024 / 2^lod` 换算到 `W` 宽纹理上，需要
+/// `lod = log2(W) - 10 + 10·roughness·ior`，8K(7680) 下 roughness=1 时 lod≈13，
+/// 实际受层数限制 —— 所以层数必须跟着宽走，否则高分辨率下折射被卡在浅层，
+/// 玻璃珠会糊成一片平均色（看起来"不透明"）。
+///
+/// 公式：`4 + ceil(log2(max(W,H)/1024))`，夹在 `[4, 8]`（8 层足够覆盖 8K 的
+/// 需要，也不至于为小窗口白建纹理）。
+pub(crate) fn snapshot_mip_levels(size: (u32, u32)) -> u32 {
+    let max_dim = size.0.max(size.1).max(1) as f32;
+    let extra = (max_dim / 1024.0).log2().ceil().max(0.0) as u32;
+    let levels = (4 + extra).clamp(4, 8);
+    // 不能超过该尺寸纹理本身能拥有的层数（floor(log2(max))+1）。
+    let limit = (max_dim.log2().floor() as u32).saturating_add(1);
+    levels.min(limit.max(1))
+}
+
+/// 建快照纹理 + 对应 mip pass（层数按尺寸自适应）。
+///
+/// 初始化与窗口 resize 共用同一条路径：层数依赖尺寸，重建时必须换掉整套
+/// （纹理 / 视图 / pass），否则每帧 copy 的 extent 与纹理尺寸不符会撞校验。
+pub(crate) fn create_scene_snapshot(
+    device: &wgpu::Device,
+    size: (u32, u32),
+) -> (wgpu::Texture, wgpu::TextureView, SnapshotMipPass) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("r3e-scene-snapshot"),
+        size: wgpu::Extent3d {
+            width: size.0.max(1),
+            height: size.1.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: snapshot_mip_levels(size),
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: crate::postfx::HDR_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::STORAGE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let pass = SnapshotMipPass::new(device, &texture, size);
+    (texture, view, pass)
+}
 
 pub(crate) struct SnapshotMipPass {
     pipeline_h: wgpu::ComputePipeline,
     pipeline_v: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// 本实例的 mip 层数（由 [`snapshot_mip_levels`] 按尺寸算出）。
+    levels: u32,
     params_h: Vec<wgpu::Buffer>,
     params_v: Vec<wgpu::Buffer>,
     src_views: Vec<wgpu::TextureView>,
@@ -25,6 +72,7 @@ pub(crate) struct SnapshotMipPass {
 
 impl SnapshotMipPass {
     pub(crate) fn new(device: &wgpu::Device, snapshot: &wgpu::Texture, size: (u32, u32)) -> Self {
+        let levels = snapshot_mip_levels(size);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("r3e-snapshot-mip-bgl"),
             entries: &[
@@ -107,10 +155,10 @@ impl SnapshotMipPass {
         // GPU 真正执行时读到的全是最后一层（i=2, sigma=1.5）的参数，前两层
         // 的 `textureStore` 按错误尺寸越界写，mip 1..3 全是垃圾。表现是
         // 「lod>0 的透射一片死黑」而「改 mip 生成算法画面完全不变」。
-        let params_h: Vec<_> = (0..SNAPSHOT_MIP_LEVELS - 1)
+        let params_h: Vec<_> = (0..levels - 1)
             .map(|_| make_params("r3e-snapshot-mip-params-h"))
             .collect();
-        let params_v: Vec<_> = (0..SNAPSHOT_MIP_LEVELS - 1)
+        let params_v: Vec<_> = (0..levels - 1)
             .map(|_| make_params("r3e-snapshot-mip-params-v"))
             .collect();
         let level_view = |level: u32| {
@@ -121,9 +169,9 @@ impl SnapshotMipPass {
                 ..Default::default()
             })
         };
-        let src_views = (0..SNAPSHOT_MIP_LEVELS - 1).map(level_view).collect();
-        let dst_views = (1..SNAPSHOT_MIP_LEVELS).map(level_view).collect();
-        let (tmp_textures, tmp_views): (Vec<_>, Vec<_>) = (0..SNAPSHOT_MIP_LEVELS - 1)
+        let src_views = (0..levels - 1).map(level_view).collect();
+        let dst_views = (1..levels).map(level_view).collect();
+        let (tmp_textures, tmp_views): (Vec<_>, Vec<_>) = (0..levels - 1)
             .map(|i| {
                 let w = (size.0 >> i).max(1) >> 1;
                 let h = (size.1 >> i).max(1) >> 1;
@@ -152,6 +200,7 @@ impl SnapshotMipPass {
             pipeline_v,
             layout,
             sampler,
+            levels,
             params_h,
             params_v,
             src_views,
@@ -168,7 +217,7 @@ impl SnapshotMipPass {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        for i in 0..SNAPSHOT_MIP_LEVELS as usize - 1 {
+        for i in 0..self.levels as usize - 1 {
             let sw = (self.size.0 >> i).max(1);
             let sh = (self.size.1 >> i).max(1);
             let dw = (sw >> 1).max(1);

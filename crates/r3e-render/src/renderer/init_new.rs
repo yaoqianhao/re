@@ -255,30 +255,9 @@ impl Renderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        // P1：HDR 场景颜色快照
-        let scene_snapshot = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("r3e-scene-snapshot"),
-            size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: crate::renderer::transmission_pass::SNAPSHOT_MIP_LEVELS,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: crate::postfx::HDR_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::STORAGE_BINDING,
-            view_formats: &[],
-        });
-        let scene_snapshot_view =
-            scene_snapshot.create_view(&wgpu::TextureViewDescriptor::default());
-        let snapshot_mip_pass = crate::renderer::transmission_pass::SnapshotMipPass::new(
-            &device,
-            &scene_snapshot,
-            (width, height),
-        );
+        // P1：HDR 场景颜色快照（mip 层数按渲染尺寸自适应，见 create_scene_snapshot）
+        let (scene_snapshot, scene_snapshot_view, snapshot_mip_pass) =
+            crate::renderer::transmission_pass::create_scene_snapshot(&device, (width, height));
         // B 级升级：backface 厚度纹理（只渲染透射物体背面）。
         let backface_depth_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("r3e-backface-depth"),

@@ -47,7 +47,12 @@ fn g6_b_data_model() {
 #[test]
 fn g6_b_four_physics_features() {
     // B-1 屏幕空间折射：射线出射点投影到 NDC 再映射到 framebuffer uv。
-    assert!(SHADER.contains("u_camera.view_proj * vec4<f32>(exit_pos, 1.0)"));
+    // 2026-12-24 起投影收进 `project_uv`（供折射与偏移上限共用），
+    // 折射偏移另经 `limit_refract` 按物体厚度的屏幕尺度自适应。
+    assert!(SHADER.contains("fn project_uv(p: vec3<f32>) -> vec2<f32>"));
+    assert!(SHADER.contains("let clip = u_camera.view_proj * vec4<f32>(p, 1.0);"));
+    assert!(SHADER.contains("let exit_pos = world_pos + normalize(dir) * thickness * model_scale;"));
+    assert!(SHADER.contains("limit_refract(base, project_uv(exit_pos), limit)"));
     assert!(SHADER.contains("textureSampleLevel(scene_color_tex, s_transmission"));
     // B-2 折射射线长度（对齐参考 getVolumeTransmissionRay 的 length，供 Beer-Lambert 用）。
     assert!(SHADER.contains("let refr_thickness = material_thickness;"));

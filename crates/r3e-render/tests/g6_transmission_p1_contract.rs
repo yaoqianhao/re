@@ -1,10 +1,14 @@
 //! 完全版透射 P1：scene_snapshot 资源与帧首 copy 契约。
 
 const FRAME: &str = include_str!("../src/renderer/frame.rs");
-// Renderer::new 已拆到 init_new.rs；INIT 覆盖两处，保持原契约断言不变。
+// 构造入口已拆成 init_new（装配）+ init_entry（new/new_offscreen），
+// 快照纹理创建又搬到 transmission_pass::create_scene_snapshot（层数按尺寸自适应），
+// INIT 覆盖全部四处，保持原契约断言不变。
 const INIT: &str = concat!(
     include_str!("../src/renderer/init.rs"),
-    include_str!("../src/renderer/init_new.rs")
+    include_str!("../src/renderer/init_new.rs"),
+    include_str!("../src/renderer/init_entry.rs"),
+    include_str!("../src/renderer/transmission_pass.rs"),
 );
 const STATE: &str = include_str!("../src/renderer/state.rs");
 const POSTFX: &str = include_str!("../src/postfx.rs");

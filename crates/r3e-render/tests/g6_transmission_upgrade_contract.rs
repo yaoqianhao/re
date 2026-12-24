@@ -29,18 +29,21 @@ fn g6_upgrade_snapshot_mip_chain() {
     assert!(MIP_WGSL.contains("@compute @workgroup_size(8, 8)"));
     assert!(MIP_WGSL.contains("textureSampleLevel(t_src, s_linear, uv, 0.0)"));
     assert!(MIP_WGSL.contains("textureStore(dst"));
-    assert!(PASS.contains("SNAPSHOT_MIP_LEVELS: u32 = 4"));
+    // mip 层数按渲染尺寸自适应（2026-12-24）：4 层只够 1024 基准，
+    // 8K 需要更深，否则折射被卡在浅层、玻璃糊成一片。
+    assert!(PASS.contains("fn snapshot_mip_levels"));
+    assert!(PASS.contains(".clamp(4, 8)"));
     assert!(PASS.contains("StorageTextureAccess::WriteOnly"));
     assert!(PASS.contains("dispatch_workgroups"));
-    assert!(INIT.contains("SNAPSHOT_MIP_LEVELS"));
-    assert!(INIT.contains("STORAGE_BINDING"));
+    assert!(INIT.contains("create_scene_snapshot"));
+    assert!(PASS.contains("STORAGE_BINDING"));
     assert!(STATE.contains("snapshot_mip_pass"));
     let frame_compact: String = FRAME.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(frame_compact.contains("snapshot_mip_pass.encode"));
-    // shader 按 mip 0..3 采样（参考 ibl.glsl:71 的 log2(宽) × roughness × ior 系数，
-    // 上限钉在 SNAPSHOT_MIP_LEVELS - 1 = 3）。
+    // shader 按 mip 0..N-1 采样（参考 ibl.glsl:71 的 log2(宽) × roughness × ior 系数），
+    // 上限取 textureNumLevels —— 层数随尺寸变化，不能再写死 3。
     assert!(SHADER.contains("fb_lod_max * roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0)"));
-    assert!(SHADER.contains("// SNAPSHOT_MIP_LEVELS - 1"));
+    assert!(SHADER.contains("f32(textureNumLevels(scene_color_tex)) - 1.0"));
 }
 
 #[test]

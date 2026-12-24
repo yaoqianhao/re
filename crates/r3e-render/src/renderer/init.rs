@@ -25,3 +25,6 @@ mod init_new;
 
 #[path = "init_entry.rs"]
 mod init_entry;
+
+#[path = "resize.rs"]
+mod resize;
