@@ -36,7 +36,7 @@ impl LauncherApp {
                     }
                     if ui
                         .button("打开单个模型…")
-                        .on_hover_text("直接选一个 .glb / .gltf 起内嵌预览，不要求目录排布")
+                        .on_hover_text("直接选一个 .glb / .gltf / .fbx 起内嵌预览；.blend 会提示先在 Blender 导出，不要求目录排布")
                         .clicked()
                     {
                         self.open_models_picker(PickKind::ModelFile);
@@ -64,7 +64,13 @@ impl LauncherApp {
                         .width(170.0)
                         .show_ui(ui, |ui| {
                             for (index, variant) in model.variants.iter().enumerate() {
-                                let format_label = if variant.has_glb { "GLB" } else { "glTF" };
+                                let format_label = if variant.has_glb {
+                                    "GLB"
+                                } else if variant.has_fbx {
+                                    "FBX"
+                                } else {
+                                    "glTF"
+                                };
                                 ui.selectable_value(
                                     &mut variant_index,
                                     index,

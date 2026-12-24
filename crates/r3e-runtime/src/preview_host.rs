@@ -16,7 +16,7 @@ use r3e_doc::Document;
 
 /// 场景里所有节点所用网格的 AABB 并集（局部坐标，未乘节点变换）。
 ///
-/// 只服务 [`PreviewHost::load_glb`] 的归一化：资产节点通常是「根 + 子网格」两层，
+/// 只服务 [`PreviewHost::load_model`] 的归一化：资产节点通常是「根 + 子网格」两层，
 /// 网格挂在子节点上（`spawn_asset_nodes` 返回的只是根），所以这里遍历全场景取盒。
 fn mesh_bounds(scene: &Scene, library: &AssetLibrary) -> Option<([f32; 3], [f32; 3])> {
     let mut min = [f32::INFINITY; 3];
@@ -97,7 +97,7 @@ pub struct PreviewLights {
 
 impl Default for PreviewLights {
     fn default() -> Self {
-        // 与 `load_glb` 的默认打光对齐：中性色温、1.5 太阳、0.3 环境光。
+        // 与 `load_model` 的默认打光对齐：中性色温、1.5 太阳、0.3 环境光。
         Self {
             yaw_deg: 35.0,
             pitch_deg: 45.0,
@@ -226,7 +226,7 @@ impl PreviewHost {
         reader(&self.document.borrow())
     }
 
-    /// 直接用**单个** glb/gltf 起预览：不需要场景 JSON。
+    /// 直接用**单个** glb/gltf/fbx 起预览：不需要场景 JSON。
     ///
     /// 启动器「打开单个模型…」与「加载选中模型」走这条——用户随手挑一个文件就能看，
     /// 不再要求 `<模型>/<变体>/` 目录结构（那条是 r1 抓图管线的口径）。
@@ -240,7 +240,8 @@ impl PreviewHost {
     /// 3. 相机放 `+z` 侧 2.4 倍处，带一点俯角。
     ///
     /// 灯光 / 环境沿用场景默认值；`postfx` 留空（面板参数由启动器每帧下发）。
-    pub fn load_glb(model: &Path) -> Result<Self, String> {
+    pub fn load_model(model: &Path) -> Result<Self, String> {
+        crate::scene_material_import::validate_model_format(model)?;
         let name = model
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
@@ -544,12 +545,12 @@ mod tests {
 
     /// 单个 glb 能装配成预览：节点数 > 0、网格仍是资产、并按 AABB 归一化过。
     #[test]
-    fn load_glb_spawns_and_normalizes() {
+    fn load_model_spawns_and_normalizes() {
         let Some(model) = sample_glb() else {
             eprintln!("跳过：样例资产不存在");
             return;
         };
-        let host = PreviewHost::load_glb(&model).expect("单个 glb 应能装配");
+        let host = PreviewHost::load_model(&model).expect("单个 glb 应能装配");
         assert!(host.spawned_nodes() >= 1, "至少要 spawn 一个节点");
         host.with_scene(|scene| {
             let node = scene.iter().next().expect("场景里应当有节点");
@@ -572,6 +573,27 @@ mod tests {
         assert!(!host.asset_library().is_empty(), "资产库不该是空的");
     }
 
+    /// 本机 FBX 样本存在时才跑；资产本体不入库，CI 没有它就跳过。
+    fn sample_fbx() -> Option<PathBuf> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/Rodents/fbx.fbx");
+        path.is_file().then_some(path)
+    }
+
+    /// FBX 与 GLB 共用装配、动画查询和推进入口，不存在预览专用的格式分支。
+    #[test]
+    fn load_model_accepts_fbx_through_same_pipeline() {
+        let Some(model) = sample_fbx() else {
+            eprintln!("跳过：FBX 样例资产不存在");
+            return;
+        };
+        let mut host = PreviewHost::load_model(&model).expect("单个 FBX 应能装配");
+        assert!(host.spawned_nodes() > 0);
+        assert!(!host.asset_library().is_empty());
+        if host.animations().iter().any(|anim| anim.playing) {
+            assert!(host.advance_animation(0.1));
+        }
+    }
+
     /// 光源旋钮要同时写 `light` 与 `environment`，且能原样退回装配值。
     ///
     /// 只写一处是这个功能最容易踩的坑：直接光走 `light`，天空太阳盘 / IBL 走
@@ -582,7 +604,7 @@ mod tests {
             eprintln!("跳过：样例资产不存在");
             return;
         };
-        let mut host = PreviewHost::load_glb(&model).expect("单个 glb 应能装配");
+        let mut host = PreviewHost::load_model(&model).expect("单个 glb 应能装配");
         let (base_light, base_env) = host.with_scene(|scene| (scene.light, scene.environment));
 
         let lights = PreviewLights {
@@ -665,7 +687,7 @@ mod tests {
             eprintln!("跳过：样例资产不存在");
             return;
         };
-        let mut host = PreviewHost::load_glb(&model).expect("单个 glb 应能装配");
+        let mut host = PreviewHost::load_model(&model).expect("单个 glb 应能装配");
         assert!(host.animations().is_empty(), "Box.glb 没有动画片段");
         assert!(!host.advance_animation(0.1), "没有播放中的实例时不该写场景");
     }
@@ -677,7 +699,7 @@ mod tests {
             eprintln!("跳过：样例资产不存在");
             return;
         };
-        let mut host = PreviewHost::load_glb(&model).expect("Fox.glb 应能装配");
+        let mut host = PreviewHost::load_model(&model).expect("Fox.glb 应能装配");
         let listed = host.animations();
         let node = listed
             .iter()
@@ -711,7 +733,7 @@ mod tests {
             eprintln!("跳过：样例资产不存在");
             return;
         };
-        let mut host = PreviewHost::load_glb(&model).expect("Fox.glb 应能装配");
+        let mut host = PreviewHost::load_model(&model).expect("Fox.glb 应能装配");
         let node = host
             .animations()
             .into_iter()

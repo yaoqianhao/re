@@ -25,7 +25,7 @@ pub enum PickKind {
     /// 场景 JSON。
     #[default]
     SceneJson,
-    /// 单个模型文件：`.glb` / `.gltf`。
+    /// 单个模型文件：`.glb` / `.gltf` / `.fbx`；`.blend` 可选中后会提示先导出。
     ModelFile,
     /// 只选目录：确认按钮选的是「当前目录」。
     Directory,
@@ -35,7 +35,7 @@ impl PickKind {
     fn title(self) -> &'static str {
         match self {
             Self::SceneJson => "选择场景 JSON",
-            Self::ModelFile => "选择模型文件（.glb / .gltf）",
+            Self::ModelFile => "选择模型文件（.glb / .gltf / .fbx / .blend）",
             Self::Directory => "选择目录",
         }
     }
@@ -44,7 +44,7 @@ impl PickKind {
     fn matches(self, path: &Path) -> bool {
         match self {
             Self::SceneJson => is_scene_json(path),
-            Self::ModelFile => is_model_file(path),
+            Self::ModelFile => is_model_file(path) || is_blend_file(path),
             Self::Directory => false,
         }
     }
@@ -52,7 +52,7 @@ impl PickKind {
     fn empty_hint(self) -> &'static str {
         match self {
             Self::SceneJson => "此目录没有子目录或 .json 文件",
-            Self::ModelFile => "此目录没有子目录或 .glb / .gltf 文件",
+            Self::ModelFile => "此目录没有子目录或模型文件（glb/gltf/fbx/blend）",
             Self::Directory => "此目录没有子目录",
         }
     }
@@ -242,11 +242,22 @@ fn is_scene_json(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
 }
 
-/// 模型文件：`glb` / `gltf`（转小写比较，Windows 上大小写混用很常见）。
+/// 可直接交给统一资产管线的模型文件：`glb` / `gltf` / `fbx`。
 pub(crate) fn is_model_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf"))
+        .is_some_and(|ext| {
+            ["glb", "gltf", "fbx"]
+                .iter()
+                .any(|format| ext.eq_ignore_ascii_case(format))
+        })
+}
+
+/// Blender 工程只用于给出导出提示，不进入运行时的模型扫描与抓图管线。
+fn is_blend_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("blend"))
 }
 
 /// 目录在前，其次按名字（不区分大小写）。
@@ -306,9 +317,12 @@ mod tests {
     }
 
     #[test]
-    fn model_filter_accepts_glb_and_gltf_only() {
+    fn model_filter_accepts_fbx_and_offers_blend_for_export_hint() {
         assert!(is_model_file(Path::new("Box.glb")));
         assert!(is_model_file(Path::new("A.GLTF")));
+        assert!(is_model_file(Path::new("Character.FBX")));
+        assert!(PickKind::ModelFile.matches(Path::new("scene.blend")));
+        assert!(!is_model_file(Path::new("scene.blend")));
         assert!(!is_model_file(Path::new("_scene_Box_front.json")));
         assert!(!is_model_file(Path::new("noext")));
     }

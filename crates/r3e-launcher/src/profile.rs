@@ -287,6 +287,7 @@ impl RenderProfile {
 pub struct VariantAsset {
     pub name: String,
     pub has_glb: bool,
+    pub has_fbx: bool,
 }
 
 #[derive(Clone)]
@@ -357,7 +358,7 @@ pub fn save_settings(root: &Path, settings: &LauncherSettings) -> Result<(), Str
     fs::write(&path, text).map_err(|error| format!("写设置 {} 失败：{error}", path.display()))
 }
 
-/// 默认模型库目录（Khronos 样例资产的排布：`<模型>/<变体>/*.glb`）。
+/// 默认模型库目录（Khronos 样例资产的排布：`<模型>/<变体>/`；支持 glb/gltf/fbx）。
 ///
 /// 「可配置」不是要换掉它，而是**允许**换掉：样例资产之外，常常还需要看自己导出的
 /// 一两个模型目录。
@@ -392,7 +393,7 @@ pub fn resolve_output_dir(root: &Path, text: &str) -> PathBuf {
     }
 }
 
-/// 只登记变体目录中直接存在 glb/gltf 的模型，截图目录不会被当成变体。
+/// 只登记变体目录中直接存在 glb/gltf/fbx 的模型，截图目录不会被当成变体。
 pub fn scan_models(models_dir: &Path) -> Result<Vec<ModelAsset>, String> {
     let entries = fs::read_dir(models_dir)
         .map_err(|error| format!("读取模型库 {} 失败：{error}", models_dir.display()))?;
@@ -423,11 +424,12 @@ fn scan_variants(model_dir: &Path) -> Vec<VariantAsset> {
             if !directory.is_dir() {
                 continue;
             }
-            let (has_glb, has_gltf) = asset_presence(&directory);
-            if has_glb || has_gltf {
+            let (has_glb, has_gltf, has_fbx) = asset_presence(&directory);
+            if has_glb || has_gltf || has_fbx {
                 variants.push(VariantAsset {
                     name: entry.file_name().to_string_lossy().into_owned(),
                     has_glb,
+                    has_fbx,
                 });
             }
         }
@@ -436,9 +438,10 @@ fn scan_variants(model_dir: &Path) -> Vec<VariantAsset> {
     variants
 }
 
-fn asset_presence(directory: &Path) -> (bool, bool) {
+fn asset_presence(directory: &Path) -> (bool, bool, bool) {
     let mut has_glb = false;
     let mut has_gltf = false;
+    let mut has_fbx = false;
     if let Ok(entries) = fs::read_dir(directory) {
         for entry in entries.filter_map(Result::ok) {
             if !entry.path().is_file() {
@@ -453,11 +456,12 @@ fn asset_presence(directory: &Path) -> (bool, bool) {
             {
                 Some("glb") => has_glb = true,
                 Some("gltf") => has_gltf = true,
+                Some("fbx") => has_fbx = true,
                 _ => {}
             }
         }
     }
-    (has_glb, has_gltf)
+    (has_glb, has_gltf, has_fbx)
 }
 
 /// serde_json 输出不带 BOM，直接满足场景加载器的 UTF-8 JSON 输入约定。
@@ -742,5 +746,19 @@ mod tests {
         assert!(!SizePreset::PhoneLandscape.is_portrait());
         assert!(!SizePreset::TabletLandscape.is_portrait());
         assert!(!SizePreset::Uhd8K.is_portrait());
+    }
+
+    #[test]
+    fn model_scan_includes_fbx_variants() {
+        let root = std::env::temp_dir().join(format!("r3e_launcher_scan_{}", std::process::id()));
+        let variant = root.join("Robot").join("FBX");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&variant).expect("建临时模型目录失败");
+        std::fs::write(variant.join("robot.FBX"), b"fixture").expect("写 FBX 夹具失败");
+        let models = scan_models(&root).expect("扫描模型库失败");
+        assert_eq!(models.len(), 1);
+        assert!(models[0].variants[0].has_fbx);
+        assert!(!models[0].variants[0].has_glb);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

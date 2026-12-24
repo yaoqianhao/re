@@ -116,7 +116,7 @@ impl LauncherApp {
     }
 
     /// 预览开着时把画面换到「当前选中模型」：优先用已生成的场景 JSON，
-    /// 没有就直接按变体目录里的 glb 起预览（单文件通道）。
+    /// 没有就直接按变体目录里的 glb/gltf/fbx 起预览（单文件通道）。
     pub(crate) fn reload_live_selected(&mut self) {
         if !self.live.is_active() {
             self.notice = Some("先点「内嵌预览」把预览开起来".to_owned());
@@ -139,7 +139,7 @@ impl LauncherApp {
         }
     }
 
-    /// 当前选中模型 / 变体目录里的第一个 glb/gltf（单文件预览的兜底入口）。
+    /// 当前选中模型 / 变体目录里的第一个 glb/gltf/fbx（单文件预览的兜底入口）。
     fn selected_model_file(&self) -> Option<PathBuf> {
         let model = self.models.get(self.selected_model?)?;
         // 变体下标可能因为换库失效：越界就退回该模型的默认变体。

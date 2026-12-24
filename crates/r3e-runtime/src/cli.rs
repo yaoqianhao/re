@@ -79,9 +79,9 @@ r3e —— Rust 3D Engine
   --ccd on|off              逐刚体 CCD 缺省值，默认 on（需后端支持，见 --physics-backend）
 
 资产选项（M1 静态网格）:
-  --asset PATH              导入 FBX 并按资产内节点路径 spawn（可重复）
+  --asset PATH              导入 FBX/glTF/GLB 并按资产内节点路径 spawn（可重复）
   --assets-root DIR         场景 assets 段相对路径的解析根（默认场景文件所在目录）
-  --dump-asset PATH         导入 FBX 打印资产报告后退出（不建窗口）
+  --dump-asset PATH         按扩展名导入模型并打印资产报告后退出（不建窗口）
   --particle-effect PATH    加载 RON 粒子特效
   --particle-node NAME      将特效绑定到指定场景节点
   --particle-backend MODE   粒子模拟: cpu（默认）| wgpu | mixed（CPU 丝 + GPU 雾）
@@ -90,7 +90,7 @@ r3e —— Rust 3D Engine
   --save-scene PATH         读入场景后按引擎写法保存到 PATH 并退出（不建窗口）
 
 动画选项（P3 节点动画）:
-  --dump-anim PATH          导入 FBX 打印各动画片段采样表后退出（不建窗口）
+  --dump-anim PATH          按扩展名导入模型并打印各动画片段采样表后退出（不建窗口）
   --anim-clip NAME          配合 --dump-anim 只看指定片段
   --show-bones              把骨架节点画成小方块，肉眼确认节点动画
   --run-seconds SEC         窗口运行指定秒数后自动退出（无人值守验证）
@@ -191,7 +191,7 @@ pub fn parse(argv: Vec<String>, root: PathBuf) -> Parsed {
             "--asset" => {
                 if let Some(v) = take_value("--asset", &mut i) {
                     if v.trim().is_empty() {
-                        log::error!("--asset 需要非空的 FBX 路径");
+                        log::error!("--asset 需要非空的模型路径");
                     } else {
                         cli.assets.push(PathBuf::from(v));
                     }

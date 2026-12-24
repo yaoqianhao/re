@@ -5,7 +5,7 @@
 //!        [--out DIR] [--gif-all] [--views front,iso,top,side,back]
 //!
 //! 流程（每个模型）：
-//!   1. 找资产：优先 glTF-Binary/*.glb，否则 glTF/*.gltf
+//!   1. 找资产：优先 glTF-Binary/*.glb，否则 glTF/*.gltf；变体目录也接受 FBX
 //!   2. `--dump-asset` 读 AABB → 算 per-model 相机（中心 + 半径 × margin）
 //!   3. 生成临时场景 JSON（1280×720 由 CLI 参数控制）
 //!   4. `--capture-frame` 截静态图 → {out}/R1/{model}.png
@@ -47,7 +47,7 @@ const FIXED_DT: f32 = 1.0 / 60.0;
 #[derive(Debug, Clone, serde::Serialize)]
 struct ModelRecord {
     model: String,
-    /// 格式变体名（glTF / glTF-Binary / glTF-Draco / glTF-Embedded ...）。
+    /// 格式变体名（glTF / glTF-Binary / glTF-Draco / glTF-Embedded / FBX ...）。
     /// 单变体模型为 None；逐变体回归时为 Some。
     #[serde(skip_serializing_if = "Option::is_none")]
     variant: Option<String>,
@@ -200,26 +200,39 @@ fn discover_variants(dir: &Path) -> Vec<String> {
     out
 }
 
-/// 在变体目录里找第一个 .glb 或 .gltf。
+/// 在变体目录里找第一个 .glb、.gltf 或 .fbx。
 fn find_asset_in(dir: &Path) -> Option<PathBuf> {
     let rd = fs::read_dir(dir).ok()?;
     let mut entries: Vec<PathBuf> = rd
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| {
-            matches!(
-                p.extension().and_then(|x| x.to_str()),
-                Some("glb") | Some("gltf")
-            )
+            p.extension().and_then(|x| x.to_str()).is_some_and(|ext| {
+                ["glb", "gltf", "fbx"]
+                    .iter()
+                    .any(|format| ext.eq_ignore_ascii_case(format))
+            })
         })
         .collect();
     entries.sort();
-    // glb 优先（与旧口径一致）
+    // 保持 GLB 优先，再按 glTF、FBX 顺序选择，避免同目录多格式时结果漂移。
     let glb = entries
         .iter()
-        .find(|p| p.extension().and_then(|x| x.to_str()) == Some("glb"))
+        .find(|p| {
+            p.extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"))
+        })
         .cloned();
-    glb.or_else(|| entries.into_iter().next())
+    let gltf = entries
+        .iter()
+        .find(|p| {
+            p.extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("gltf"))
+        })
+        .cloned();
+    glb.or(gltf).or_else(|| entries.into_iter().next())
 }
 
 /// 从 dump 日志/错误里提取可读的失败根因（用于 manifest note）。
@@ -266,7 +279,7 @@ fn capture_variant(
     // 画幅宽高比：距离拟合与 xfov 都必须用它，不能当常数。
     let aspect = size.0 as f32 / size.1 as f32;
     let dir = models_dir.join(model);
-    // 1. 找资产：在指定格式变体目录里找 glb/gltf
+    // 1. 找资产：在指定格式变体目录里找 glb/gltf/fbx
     let vdir = dir.join(variant);
     let asset = find_asset_in(&vdir);
     let Some(asset) = asset else {
@@ -275,7 +288,7 @@ fn capture_variant(
             variant: Some(variant.to_string()),
             asset: None,
             status: "skipped: no asset".into(),
-            note: Some("无 glb 也无 gltf".into()),
+            note: Some("无 glb/gltf/fbx".into()),
             aabb: None,
             camera: None,
             views: None,
@@ -535,7 +548,7 @@ fn main() {
     let gif_all = args.iter().any(|a| a == "--gif-all");
     // `--no-gif`：只出静态图（单模型快速预览用，省掉 12 帧 GIF 抓取）。
     let no_gif = args.iter().any(|a| a == "--no-gif");
-    // `--variant NAME`：只跑指定格式变体（如 glTF / glTF-Binary）。
+    // `--variant NAME`：只跑指定格式变体（如 glTF / glTF-Binary / FBX）。
     let only_variant = args
         .windows(2)
         .find(|w| w[0] == "--variant")

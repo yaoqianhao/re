@@ -50,7 +50,7 @@ impl LauncherApp {
         self.models_picker.open_kind(&start, shortcuts, kind);
     }
 
-    /// 每帧轮询模型选择器：目录 → 换模型库；`.glb/.gltf` → 直接预览这一个模型。
+    /// 每帧轮询模型选择器：目录 → 换模型库；模型文件 → 直接预览这一个模型。
     pub(crate) fn poll_models_picker(&mut self, context: &Context) {
         match self.models_picker.show(context) {
             Some(path) if path.is_dir() => {

@@ -99,7 +99,7 @@ pub struct LauncherApp {
     live: LivePanel,
     /// `--live-autostart`：第一帧自动进入内嵌预览（真机验收入口）。
     autostart_live: Option<PathBuf>,
-    /// `--live-model PATH`：第一帧直接用单个 glb/gltf 起预览（单文件通道的验收入口）。
+    /// `--live-model PATH`：第一帧直接用单个 glb/gltf/fbx 起预览（单文件通道的验收入口）。
     autostart_model: Option<PathBuf>,
     /// `--live-size WxH`：覆盖预览渲染尺寸（4K/8K、竖屏的验收入口）。
     live_size_override: Option<(u32, u32)>,

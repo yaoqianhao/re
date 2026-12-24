@@ -24,6 +24,35 @@ pub(crate) fn texture_base_dir(scene_path: &Path, assets_root: Option<&Path>) ->
     })
 }
 
+/// 单模型预览的格式闸门：格式差异止于资产导入器，不能在这里另开渲染分支。
+///
+/// `.blend` 是 Blender 工程而不是通用交换格式；运行时没有 Blender 解析器，
+/// 因此给出导出路径，而不是把它误报成「空模型」。其余扩展名以资产库注册表为准。
+pub(crate) fn validate_model_format(path: &Path) -> Result<(), String> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension == "blend" {
+        return Err(format!(
+            "暂不支持直接预览 `{}`：运行时不解析 Blender 工程。请在 Blender 中导出 glTF/GLB 或 FBX（动画随导出保留）后再打开。",
+            path.display()
+        ));
+    }
+    let library = AssetLibrary::new();
+    let importers = library.importers();
+    if importers.find(&extension).is_some() {
+        return Ok(());
+    }
+    Err(format!(
+        "不支持直接预览 `{}`：扩展名 `{}` 没有注册导入器。当前支持：{}；`.blend` 请先在 Blender 中导出 glTF/GLB 或 FBX。",
+        path.display(),
+        if extension.is_empty() { "<无>" } else { &extension },
+        importers.supported_extensions().join(" / ")
+    ))
+}
+
 /// 按顺序导入资产；导入失败只记日志，不影响其余资产与启动流程。
 ///
 /// 同一路径可能被命令行与多个场景声明同时引用（例如只想换 transform、或 `spawn: false`
@@ -105,5 +134,27 @@ pub(crate) fn load_scene_material_textures(
     }
     if imported > 0 {
         log::info!("材质贴图共导入 {imported} 张");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_model_format;
+    use std::path::Path;
+
+    #[test]
+    fn model_format_gate_accepts_registered_formats() {
+        for name in ["mesh.glb", "mesh.GLTF", "mesh.fbx"] {
+            assert!(validate_model_format(Path::new(name)).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn model_format_gate_explains_blend_and_unknown_extensions() {
+        let blend = validate_model_format(Path::new("character.blend"))
+            .expect_err("blend 不应直接进入资产解析");
+        assert!(blend.contains("Blender") && blend.contains("导出") && blend.contains("FBX"));
+        let unknown = validate_model_format(Path::new("mesh.obj")).expect_err("obj 未注册");
+        assert!(unknown.contains("fbx") && unknown.contains("glb") && unknown.contains("gltf"));
     }
 }

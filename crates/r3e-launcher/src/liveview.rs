@@ -150,12 +150,12 @@ impl LivePanel {
         self.install(host, size)
     }
 
-    /// 用**单个** glb/gltf 起预览：不需要场景 JSON，也不要求 `<模型>/<变体>/` 排布。
+    /// 用**单个** glb/gltf/fbx 起预览：不需要场景 JSON，也不要求 `<模型>/<变体>/` 排布。
     ///
     /// 启动器的「打开单个模型…」与「加载选中模型」都走这条；装配细节见
-    /// [`PreviewHost::load_glb`]（含按 AABB 归一化取景）。
+    /// [`PreviewHost::load_model`]（含按 AABB 归一化取景）。
     pub fn start_model(&mut self, model: &Path, size: (u32, u32)) -> Result<(), String> {
-        let host = PreviewHost::load_glb(model)?;
+        let host = PreviewHost::load_model(model)?;
         self.install(host, size)
     }
 

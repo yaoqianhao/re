@@ -99,8 +99,9 @@ fn main() -> eframe::Result<()> {
         .position(|arg| arg == "--live-size")
         .and_then(|index| arguments.get(index + 1))
         .and_then(|raw| parse_live_size(raw));
-    // `--live-model PATH`：开窗直接用单个 glb/gltf 起内嵌预览（不需要场景 JSON，
-    // 也不要求 `<模型>/<变体>/` 排布）。与 `--live-capture` 搭配就是单文件通道的验收入口。
+    // `--live-model PATH`：开窗直接用单个 glb/gltf/fbx 起内嵌预览（不需要场景 JSON，
+    // 也不要求 `<模型>/<变体>/` 排布）。`.blend` 会提示先在 Blender 导出。与 `--live-capture`
+    // 搭配就是单文件通道的验收入口。
     let live_model = arguments
         .iter()
         .position(|arg| arg == "--live-model")
