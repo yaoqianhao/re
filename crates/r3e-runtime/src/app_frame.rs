@@ -67,13 +67,22 @@ impl EngineApp {
             self.frame_index += 1;
 
             // 1) 脚本：可能生成 / 销毁 / 修改物件
-            let fps = if self.last_dt_ms > 0.0 {
-                1000.0 / self.last_dt_ms as f64
-            } else {
-                0.0
-            };
-            self.scripts
-                .tick(dt as f64, self.time, self.frame_index, fps);
+            //
+            // 事务期脚本静默（`-32013` 的处置，见 docs/ARCHITECTURE.md §3.1.2「事务与
+            // 脚本互斥」）：脚本每帧都写场景，而事务的冲突判据是「全场景哈希 == base」，
+            // 于是活场景上的 `tx.commit` 必然报警。放宽哈希会让真实并发冲突漏检，因此
+            // 这里选择让脚本在未决事务期间停下——这期间世界本就该静止（提交完自动恢复）。
+            // 注意：`tx_session()` 的借用必须在 `tick` 之前结束（`tick` 会可变借文档）。
+            let tx_open = self.scene.borrow().tx_session().is_some();
+            if !tx_open {
+                let fps = if self.last_dt_ms > 0.0 {
+                    1000.0 / self.last_dt_ms as f64
+                } else {
+                    0.0
+                };
+                self.scripts
+                    .tick(dt as f64, self.time, self.frame_index, fps);
+            }
             if self.quality_capture.is_some() {
                 if let Some(error) = self.scripts.last_error.clone() {
                     self.fail_quality(format!("script failed: {error}"));

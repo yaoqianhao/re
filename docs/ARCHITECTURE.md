@@ -236,6 +236,16 @@ M1 的第一块地基：把 `r3e-doc` 里早已实现的 `Transaction`（一次�
 
 `base` 只在 `begin` 时取一次，`commit` 成功后强制重取（方案风险 R4：「事务态与 `StateHash` 双源」的处置）。哈希出网形态是字符串不是数字：JSON 数字进 JS 会被 `Number` 截到 53 位有效位，而冲突判定恰好依赖这个值。
 
+**事务与脚本互斥（`-32013` 的处置）**：冲突判据是「全场景 `state_hash` 与 `base` 相等」，而脚本 `on_update` 每帧都写场景——活场景上事务一开，哈希就被推走，`commit` 必报 `TX_CONFLICT`。三条路线的取舍：
+
+| 路线 | 结论 |
+|---|---|
+| 基哈希忽略脚本写过的字段 | **不可行**。脚本写的就是普通字段（`transform` / `color` / `visible`…），与人工编辑落在同一格；「忽略」等于给所有真实并发冲突开绿灯，`-32013` 退化成「好看但没用」 |
+| 字段级冲突检测（只比对 staged 命令触及的目标） | 语义最准，但要给 `Document` 加逐字段版本，超出 M1 范围，留待后续 |
+| **事务期脚本静默**（采用） | `App` 每帧的 `scripts.tick` 在「文档有未决事务」时跳过，`commit` / `rollback` 后自动恢复（`app_frame.rs`）。事务是「改一笔 → 看预览 → 提交」的编辑动作，这期间世界本就该静止（与 `App::paused` 同语义），`-32013` 因此仍只看「除脚本以外有没有别人写」，语义不被稀释 |
+
+边界写清楚：脚本停下期间动画不再推进；客户端开事务后不再提交时世界会一直静止，恢复手段是 `tx.rollback` 或重启进程（本机 RPC，不做超时）。物理 / 动画 / 行为图这些**非脚本**的每帧写点仍会推哈希——要拿稳定基线跑事务，调用方还得自己暂停仿真（`App::paused` + 单帧步进）。
+
 测试面：`crates/r3e-doc/tests/tx.rs` 18 个用例（影子隔离、提交记账、冲突、回滚、换场景作废；M1-S3-A 增意图记账：`staged` 涨 N 而 `intents` 涨 1、一次 `undo` 全退）、`crates/r3e-protocol/tests/tx_contract.rs`（`tx.*` **六**方法可分发 + 参数整形，M1-S3-A 增 `tx.intent`）、`crates/r3e-editor-host/src/api/tests/tx.rs`（M1-S3-A：`scene.spawn_prefab` 意图的记账口径、白名单拒绝、`nodes` 整形与 256 上限、影子外预检；M1-S3-B 增 `scene.place_light`：按灯数记账、一次 `undo` 全退、`key` 必填与光源表容量预检）、`crates/r3e-editor/tests/cmd_spec_contract.rs`（`tx.*` 进能力表）。
 
 ### 3.2 代码规模
