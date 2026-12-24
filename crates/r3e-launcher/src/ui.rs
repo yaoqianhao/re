@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -7,7 +6,9 @@ use eframe::egui::{self, Color32, Context};
 use eframe::egui::{TextureHandle, TextureOptions};
 
 use crate::gifplayer::GifPlayer;
-use crate::jobs::{open_with_system, JobAction, JobManager, JobMessage, JobRequest};
+use crate::jobs::{
+    open_directory, open_with_system, JobAction, JobManager, JobMessage, JobRequest,
+};
 use crate::liveview::LivePanel;
 use crate::profile::{
     default_output_dir, list_profiles, load_profile, profiles_dir, resolve_output_dir,
@@ -621,10 +622,8 @@ impl LauncherApp {
 
     fn open_output_dir(&mut self) {
         let directory = resolve_output_dir(&self.root, &self.output_dir);
-        let result = fs::create_dir_all(&directory)
-            .map_err(|error| format!("创建输出目录失败：{error}"))
-            .and_then(|_| open_with_system(&directory));
-        if let Err(error) = result {
+        // 目录统一走 `open_directory`：它不经 shell，创建失败也能带出原因。
+        if let Err(error) = open_directory(&directory) {
             self.notice = Some(error);
         }
     }

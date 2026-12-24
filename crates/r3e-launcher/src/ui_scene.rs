@@ -79,10 +79,14 @@ impl LauncherApp {
                     load = Some(resolve_output_dir(&self.root, &text));
                 }
             }
-            if ui.button("打开 scenes/").clicked() {
-                let directory = self.root.join("scenes");
-                let _ = fs::create_dir_all(&directory);
-                if let Err(error) = open_with_system(&directory) {
+            // 目录用 `open_directory`（explorer 直连、不经 shell）：`cmd /c start`
+            // 在部分机器上被策略拦截时只会在弹出的控制台里报错，UI 看不到原因。
+            let scenes_dir = self.root.join("scenes");
+            let open = ui
+                .button("打开 scenes/")
+                .on_hover_text(scenes_dir.display().to_string());
+            if open.clicked() {
+                if let Err(error) = open_directory(&scenes_dir) {
                     self.notice = Some(error);
                 }
             }
