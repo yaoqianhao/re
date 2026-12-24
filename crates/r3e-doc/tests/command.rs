@@ -106,6 +106,108 @@ fn spawn_duplicate_name_is_rejected_by_core() {
 }
 
 #[test]
+fn despawn_node_undo_restores_whole_subtree_in_place() {
+    // 层级：root → child → grand，外加一个排在后面的 tail。
+    // 删 child：grand 要跟着走；撤销要连 order（遍历序）、父 children 一起还原。
+    let mut doc = Document::default();
+    // 建场景也走命令层：`Document::write` 是裸写点，doc-gate 要求逐处登记，
+    // 而这里要验的本来就是命令，不必去开那个口子。
+    for desc in [
+        ObjectDesc {
+            name: "root".to_string(),
+            ..Default::default()
+        },
+        ObjectDesc {
+            name: "child".to_string(),
+            parent: Some("root".to_string()),
+            ..Default::default()
+        },
+        ObjectDesc {
+            name: "grand".to_string(),
+            parent: Some("child".to_string()),
+            position: Some([1.0, 2.0, 3.0]),
+            ..Default::default()
+        },
+        ObjectDesc {
+            name: "tail".to_string(),
+            ..Default::default()
+        },
+    ] {
+        doc.apply(&CommandKind::spawn_node(desc))
+            .expect("建场景的 spawn 应当成功");
+    }
+
+    let before = snap(&doc);
+    let hash = doc.state_hash();
+    let order: Vec<String> = doc.as_scene().iter().map(|n| n.name.clone()).collect();
+    let id = id_of(&doc, "child");
+
+    let cmd = CommandKind::despawn_node(doc.as_scene(), id).expect("子树抓取应当成功");
+    doc.apply(&cmd).expect("删除应当成功");
+    assert!(doc.find("child").is_none(), "child 应被删掉");
+    assert!(doc.find("grand").is_none(), "子物件应随根一起删掉");
+    assert!(doc.find("root").is_some(), "只删子树，父物件要留下");
+
+    doc.undo().expect("撤销应当成功");
+    assert_eq!(snap(&doc), before, "撤销必须精确还原整棵子树");
+    assert_eq!(doc.state_hash(), hash, "撤销后状态哈希应逐位相同");
+    let after: Vec<String> = doc.as_scene().iter().map(|n| n.name.clone()).collect();
+    assert_eq!(after, order, "order（遍历序）必须原位还原");
+}
+
+#[test]
+fn despawn_node_snapshot_keeps_instance_record_and_template_handle() {
+    // 实例节点被删时 `forget_instance` 会摘掉记录与模板句柄；
+    // 撤销必须把两者成对还回来，否则实例会退化成「按模板 ID 现查表」。
+    let mut scene = Scene::new();
+    scene
+        .define_prefab(r3e_core::PrefabTemplate::new(
+            "prop.crate",
+            ObjectDesc {
+                name: "crate".to_string(),
+                ..Default::default()
+            },
+        ))
+        .expect("模板应当登记成功");
+    scene
+        .spawn_instance(r3e_core::PrefabInstance::new("crate#1", "prop.crate"))
+        .expect("实例应当建成功");
+    let mut doc = Document::new(scene);
+    doc.mark_clean();
+
+    let hash = doc.state_hash();
+    let id = id_of(&doc, "crate#1");
+    let cmd = CommandKind::despawn_node(doc.as_scene(), id).expect("子树抓取应当成功");
+    doc.apply(&cmd).expect("删除应当成功");
+    assert!(
+        doc.as_scene().instance("crate#1").is_none(),
+        "实例记录应被摘掉"
+    );
+    assert!(
+        doc.as_scene().instance_template("crate#1").is_none(),
+        "模板句柄应被摘掉"
+    );
+
+    doc.undo().expect("撤销应当成功");
+    assert!(
+        doc.as_scene().instance("crate#1").is_some(),
+        "撤销应把实例记录还回来"
+    );
+    assert!(
+        doc.as_scene().instance_template("crate#1").is_some(),
+        "撤销应把模板句柄还回来"
+    );
+    assert_eq!(doc.state_hash(), hash, "撤销后状态哈希应逐位相同");
+}
+
+#[test]
+fn despawn_node_on_missing_node_errors() {
+    let doc = base_doc();
+    let err = CommandKind::despawn_node(doc.as_scene(), 9999).expect_err("不存在的节点必须报错");
+    assert!(matches!(err, DocError::NotFound(_)));
+}
+
+#[test]
 fn set_transform_roundtrip() {
     let doc0 = base_doc();
     let id = id_of(&doc0, "cube");

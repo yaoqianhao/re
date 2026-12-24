@@ -232,7 +232,7 @@ M1 的第一块地基：把 `r3e-doc` 里早已实现的 `Transaction`（一次�
 两条硬规矩：
 
 1. **同一时刻只允许一笔未决事务**（`TX_BUSY`）。多笔并行会让各自影子各推一份未来，提交顺序不同得到不同结果——那是「先解决语义再谈并发」的问题，不是实现细节。
-2. **`tx.apply` 的 `op` 走白名单**，白名单 = 有 `CommandKind` 且能补齐前像的写点。首版 5 条：`scene.spawn` / `scene.settransform` / `scene.setvisible` / `light.remove` / `ui.remove`。白名单外的写点（`scene.remove` / `scene.setmaterial` / `light.set` / `ui.set` / 环境类）回 `TX_REJECTED`——**不允许为了「凑齐」在事务里绕过命令直改场景**，那会让 `undo` 悄悄失效。
+2. **`tx.apply` 的 `op` 走白名单**，白名单 = 有 `CommandKind` 且能补齐前像的写点。现有 7 条：`scene.spawn` / `scene.settransform` / `scene.setvisible` / `light.remove` / `ui.remove` / `scene.material.upsert` / `scene.remove`（子树删除前像：`Scene::capture_subtree` → `CommandKind::DespawnNode` → `Scene::restore_subtree`）。白名单外的写点（`scene.setmaterial` / `light.set` / `ui.set` / 环境类）回 `TX_REJECTED`——**不允许为了「凑齐」在事务里绕过命令直改场景**，那会让 `undo` 悄悄失效。
 
 `base` 只在 `begin` 时取一次，`commit` 成功后强制重取（方案风险 R4：「事务态与 `StateHash` 双源」的处置）。哈希出网形态是字符串不是数字：JSON 数字进 JS 会被 `Number` 截到 53 位有效位，而冲突判定恰好依赖这个值。
 

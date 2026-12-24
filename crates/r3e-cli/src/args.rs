@@ -232,7 +232,7 @@ pub enum Cmd {
 /// 表里混着两类名字，来源各不相同，都在引擎侧有据可查：
 ///
 /// - **`tx apply` 的 op**：`r3e-editor-host/src/api/tx.rs` 的 `Intent::parse`
-///   （`scene.spawn` / `scene.settransform` / `scene.setvisible` /
+///   （`scene.spawn` / `scene.settransform` / `scene.setvisible` / `scene.remove` /
 ///   `light.remove` / `ui.remove` / `scene.material.upsert`）；
 /// - **`tx intent` 的高层意图**：同文件的 `IntentPlan::parse` 与 `INTENTS`
 ///   （`scene.spawn_prefab` / `scene.place_light` / `scene.paint_terrain`）。
@@ -240,9 +240,10 @@ pub enum Cmd {
 ///   所以「不在方法表」不是写错名字，别拿方法表统一校验（`tx_only_methods_exist`
 ///   单测因此把两类来源分开核对）。
 ///
-/// 另有一条只有 `tx apply` 认、但本身也是协议方法的：`scene.remove`
-/// （协议里可 rpc 直调，事务侧没有对应 op，`rpc` 放行等于给一条
-/// 「删了就撤不回来」的旁路，比改属性更狠）。
+/// `scene.remove` 本身也是协议方法（`rpc` 能直调），但它的事务侧 op 已补齐
+/// （前像 = 整棵子树，撤销原位插回），所以这里照样只放行 `tx apply`：
+/// 删物件是「撤不回来就没人敢用」的写点，露一条 rpc 直调旁路等于让它退回
+/// 「删了就没」的老形态。
 ///
 /// M2-B01 追加 `character.*` 三条：`create` / `config` 写的是节点上的
 /// `Node::character`（进场景、进 `state_hash`），`teleport` 只改控制器运行态但

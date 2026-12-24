@@ -4,7 +4,10 @@
 //! 收敛入口 `set_material`（拒绝绕过 `sanitized`，否则 NaN 会从编辑命令漏进场景）。
 //! 撤销 = 把前像按同一个写函数写回去，写函数的幂等性保证 round-trip 精确。
 
-use r3e_core::{CharacterSpec, Node, NodeId, ObjectDesc, Scene, SurfaceMaterial, Transform, Vec4};
+use r3e_core::{
+    CharacterSpec, Node, NodeId, NodeSubtreeSnapshot, ObjectDesc, Scene, SurfaceMaterial,
+    Transform, Vec4,
+};
 
 use crate::{command::CommandKind, DocError};
 
@@ -20,6 +23,32 @@ pub(super) fn despawn(s: &mut Scene, name: &str) -> Result<(), DocError> {
     } else {
         Err(DocError::NotFound(format!("节点 `{name}`")))
     }
+}
+
+/// 按前像删整棵子树（`DespawnNode` 的 apply）。
+///
+/// 删的必须是快照里那棵树：节点已经不在就回 `NotFound`，而不是「顺手删掉同名的别人」。
+pub(super) fn despawn_subtree(
+    s: &mut Scene,
+    snapshot: &NodeSubtreeSnapshot,
+) -> Result<(), DocError> {
+    let root = snapshot.root();
+    if s.get(root).is_none() {
+        return Err(DocError::NotFound(format!("节点 #{root}")));
+    }
+    s.despawn_id(root);
+    Ok(())
+}
+
+/// 按前像把子树原位插回（`DespawnNode` 的 undo）。
+///
+/// 冲突（同 id / 重名）是 [`r3e_core::Scene::restore_subtree`] 判的，这里只翻成
+/// [`DocError::Rejected`]：撤销栈不该把「场景变了」当成找不到目标。
+pub(super) fn restore_subtree(
+    s: &mut Scene,
+    snapshot: &NodeSubtreeSnapshot,
+) -> Result<(), DocError> {
+    s.restore_subtree(snapshot).map_err(DocError::Rejected)
 }
 
 fn node_mut(s: &mut Scene, id: NodeId) -> Result<&mut Node, DocError> {
@@ -66,6 +95,14 @@ impl CommandKind {
     /// 新建物件命令。
     pub fn spawn_node(desc: ObjectDesc) -> Self {
         Self::SpawnNode { desc }
+    }
+
+    /// 删除物件命令：前像在构造时抓（整棵子树），撤销即原位插回。
+    pub fn despawn_node(s: &Scene, id: NodeId) -> Result<Self, DocError> {
+        let snapshot = s
+            .capture_subtree(id)
+            .ok_or_else(|| DocError::NotFound(format!("节点 #{id}")))?;
+        Ok(Self::DespawnNode { snapshot })
     }
 
     /// 改变换命令；`new` 为要写入的变换，前像从当前场景抓。

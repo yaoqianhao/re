@@ -220,6 +220,7 @@ mod query;
 mod route;
 mod terrain;
 mod tx;
+mod tx_apply;
 mod tx_violations;
 mod ui_light;
 mod verify;

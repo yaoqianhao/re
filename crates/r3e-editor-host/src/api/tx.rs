@@ -23,8 +23,9 @@
 //! | `light.remove` | [`CommandKind::remove_local_light`] |
 //! | `ui.remove` | [`CommandKind::remove_ui`] |
 //! | `scene.material.upsert` | [`CommandKind::upsert_scene_material`]（M1-S4-E 前置补债） |
+//! | `scene.remove` | [`CommandKind::despawn_node`]（子树删除前像，M1 补债） |
 //!
-//! 其余写点（`scene.remove` / `scene.setmaterial` / `light.set` / `ui.set` / 环境类）
+//! 其余写点（`scene.setmaterial` / `light.set` / `ui.set` / 环境类）
 //! 目前**没有**对应命令（`CommandKind` 尚未覆盖，或 patch → 对象的合并逻辑仍在
 //! RPC 实现里直写场景），调用即回 `TX_REJECTED`。这个表只许增加命令后同步扩白名单，
 //! 不允许为了「凑齐」在事务里绕过命令直接改场景。
@@ -101,6 +102,9 @@ enum Intent {
     },
     RemoveLight(String),
     RemoveUi(String),
+    /// 删物件（含子物件）。`scene.remove` 原先直写场景、撤销不回来，
+    /// 现在走 [`CommandKind::despawn_node`]：前像是整棵子树，撤销原位插回。
+    RemoveNode(String),
     /// 场景材质表的一行（S4-D 的 `scene.material.upsert` 还债时并入）。
     ///
     /// 存的是**已收敛的表行**而不是 RPC 的 `MaterialUpsert`：收敛（`sanitized`）
@@ -159,6 +163,9 @@ impl Intent {
             }
             "light.remove" => Ok(Self::RemoveLight(required_str(args, "key")?)),
             "ui.remove" => Ok(Self::RemoveUi(required_str(args, "key")?)),
+            // 键名与 RPC `scene.remove` 的 `node` 参数一致：同一个调用方不必为
+            // 「事务外」与「事务内」记两套参数名。
+            "scene.remove" => Ok(Self::RemoveNode(required_str(args, "node")?)),
             "scene.material.upsert" => {
                 let decl = super::material::upsert_from_args(args)?;
                 Ok(Self::MaterialUpsert(super::material::decl_from_upsert(
@@ -170,7 +177,8 @@ impl Intent {
                 format!(
                     "`{other}` 未纳入事务白名单（M1-S1 首版仅 scene.spawn / \
                      scene.settransform / scene.setvisible / light.remove / ui.remove，\
-                     M1-S4-E 并入 scene.material.upsert）"
+                     M1-S4-E 并入 scene.material.upsert，\
+                     子树删除并入 scene.remove）"
                 ),
             )),
         }
@@ -208,6 +216,10 @@ impl Intent {
             }
             Self::RemoveLight(key) => CommandKind::remove_local_light(scene, &key),
             Self::RemoveUi(key) => CommandKind::remove_ui(scene, &key),
+            Self::RemoveNode(node) => {
+                let id = find_node_doc(scene, &node)?;
+                CommandKind::despawn_node(scene, id)
+            }
             Self::MaterialUpsert(row) => Ok(CommandKind::upsert_scene_material(scene, row)),
         }
     }

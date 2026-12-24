@@ -775,6 +775,8 @@ mod occlusion;
 // editor-host 都要按它分流 Conflict 与 Invalid，转出去比各自 contains 中文更稳。
 pub mod prefab;
 mod skin;
+mod subtree;
+pub use subtree::NodeSubtreeSnapshot;
 
 #[cfg(test)]
 mod tests_anim_a;
@@ -786,3 +788,5 @@ mod tests_anim_support;
 mod tests_morph;
 #[cfg(test)]
 mod tests_save;
+#[cfg(test)]
+mod tests_subtree;

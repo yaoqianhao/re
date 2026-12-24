@@ -11,16 +11,16 @@
 //!
 //! | 域 | 命令 |
 //! |---|---|
-//! | 节点 | `SpawnNode` `SetTransform` `SetVisible` `SetNodeColor` `SetNodeMaterial` |
+//! | 节点 | `SpawnNode` `DespawnNode` `SetTransform` `SetVisible` `SetNodeColor` `SetNodeMaterial` |
 //! | 环境 | `SetCamera` `SetEnvironment` `SetPostFx` |
 //! | 灯光 | `UpsertLocalLight` `RemoveLocalLight` |
 //! | 地形 | `UpsertTerrainPatch` `RemoveTerrainPatch` |
 //! | 材质 | `UpsertMaterial` `RemoveMaterial` `SetNodeMaterialRef` |
 //! | UI / 文本 | `UpsertUi` `RemoveUi` `UpsertText` `RemoveText` |
 //!
-//! 未纳入（M1）：`DespawnNode` / `RenameNode` / `SetAnim*` / `SetMorph*`。前者需要 core
-//! 侧补「删除前像 → 重新插入」的 API（`Node` 无法由公开接口再造），后三者要等命令面
-//! 覆盖动画与形变域，见 `docs/已完成/M0S3_DOC_LAYER.md` §7 偏离登记。
+//! 未纳入（M1）：`RenameNode` / `SetAnim*` / `SetMorph*`。后三者要等命令面覆盖动画与
+//! 形变域，见 `docs/已完成/M0S3_DOC_LAYER.md` §7 偏离登记。`DespawnNode` 已随 core 侧
+//! [`r3e_core::Scene::capture_subtree`] / [`r3e_core::Scene::restore_subtree`] 补齐。
 
 mod env;
 mod material;
@@ -30,9 +30,9 @@ mod ui;
 
 use r3e_core::prefab::{ObjectOverride, PrefabTemplate};
 use r3e_core::{
-    Camera, CharacterSpec, EnvironmentSettings, LocalLight, NodeId, ObjectDesc, PostFxSettings,
-    Scene, SceneMaterialDecl, ScreenText, SurfaceMaterial, TerrainPatch, Transform, UiElement,
-    Vec4,
+    Camera, CharacterSpec, EnvironmentSettings, LocalLight, NodeId, NodeSubtreeSnapshot,
+    ObjectDesc, PostFxSettings, Scene, SceneMaterialDecl, ScreenText, SurfaceMaterial,
+    TerrainPatch, Transform, UiElement, Vec4,
 };
 
 use crate::{DocError, Document, Mark, UndoGroup};
@@ -76,6 +76,16 @@ pub enum CommandKind {
     SpawnNode {
         /// 物件描述（撤销时用其中的 `name` 定位）。
         desc: ObjectDesc,
+    },
+    /// 删除物件（含子物件）。撤销靠整棵子树的删除前像原位插回。
+    ///
+    /// 为什么不能像其它命令那样只存「名字 + 几个字段」：`Node` 无法由公开接口再造，
+    /// 而删除会连带剪掉 skins / morphs 绑定与 prefab 实例记录。前像必须把整棵子树
+    /// 连同它在 `order` / 父 `children` 里的下标一起抓下来，见
+    /// [`Scene::capture_subtree`] / [`Scene::restore_subtree`]。
+    DespawnNode {
+        /// 删除前像（根 + 所有后代 + 相关绑定）。
+        snapshot: NodeSubtreeSnapshot,
     },
     /// 改节点变换。
     SetTransform {
@@ -253,6 +263,7 @@ impl CommandKind {
     pub fn label(&self) -> &'static str {
         match self {
             Self::SpawnNode { .. } => "新建物件",
+            Self::DespawnNode { .. } => "删除物件",
             Self::SetTransform { .. } => "移动/旋转/缩放",
             Self::SetVisible { .. } => "切换可见性",
             Self::SetNodeColor { .. } => "改颜色",
@@ -281,6 +292,7 @@ impl CommandKind {
     pub fn apply(&self, s: &mut Scene) -> Result<(), DocError> {
         match self {
             Self::SpawnNode { desc } => scene::spawn(s, desc),
+            Self::DespawnNode { snapshot } => scene::despawn_subtree(s, snapshot),
             Self::SetTransform { id, new, .. } => scene::write_transform(s, *id, *new),
             Self::SetVisible { id, new, .. } => scene::write_visible(s, *id, *new),
             Self::SetNodeColor { id, new, .. } => scene::write_color(s, *id, *new),
@@ -311,6 +323,7 @@ impl CommandKind {
     pub fn undo(&self, s: &mut Scene) -> Result<(), DocError> {
         match self {
             Self::SpawnNode { desc } => scene::despawn(s, &desc.name),
+            Self::DespawnNode { snapshot } => scene::restore_subtree(s, snapshot),
             Self::SetTransform { id, old, .. } => scene::write_transform(s, *id, *old),
             Self::SetVisible { id, old, .. } => scene::write_visible(s, *id, *old),
             Self::SetNodeColor { id, old, .. } => scene::write_color(s, *id, *old),
@@ -363,6 +376,7 @@ impl CommandKind {
     pub fn target_name(&self) -> Option<&str> {
         match self {
             Self::SpawnNode { desc } => Some(&desc.name),
+            Self::DespawnNode { snapshot } => snapshot.root_name(),
             Self::SetNodeMaterial { name, .. } => Some(name),
             Self::UpsertLocalLight { next, .. } => Some(&next.key),
             Self::RemoveLocalLight { old } => Some(&old.key),
