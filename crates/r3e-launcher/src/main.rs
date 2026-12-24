@@ -1,3 +1,4 @@
+mod filepick;
 mod gifplayer;
 mod jobs;
 mod liveview;

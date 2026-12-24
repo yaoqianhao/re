@@ -61,6 +61,8 @@ pub struct ScenePicker {
     pub input: String,
     /// 正在预览的场景（由 `start_live_with` 写入，用于顶栏显示）。
     pub current: Option<PathBuf>,
+    /// 「浏览…」用的内置文件选择弹窗。
+    pub picker: crate::filepick::FilePicker,
 }
 
 impl ScenePicker {

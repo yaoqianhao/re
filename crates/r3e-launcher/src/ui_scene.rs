@@ -79,6 +79,29 @@ impl LauncherApp {
                     load = Some(resolve_output_dir(&self.root, &text));
                 }
             }
+            if ui.button("浏览…").clicked() {
+                // 起点：当前选中场景所在目录 → 其次 scenes/。
+                let start = self
+                    .scene
+                    .pick
+                    .as_ref()
+                    .and_then(|path| path.parent())
+                    .map(std::path::Path::to_path_buf)
+                    .filter(|dir| dir.is_dir())
+                    .unwrap_or_else(|| self.root.join("scenes"));
+                let shortcuts = vec![
+                    ("仓库 scenes/".to_owned(), self.root.join("scenes")),
+                    (
+                        "历史场景".to_owned(),
+                        self.root.join("_ref").join("launcher_runs"),
+                    ),
+                    (
+                        "本次输出".to_owned(),
+                        resolve_output_dir(&self.root, &self.output_dir),
+                    ),
+                ];
+                self.scene.picker.open(&start, shortcuts);
+            }
             // 目录用 `open_directory`（explorer 直连、不经 shell）：`cmd /c start`
             // 在部分机器上被策略拦截时只会在弹出的控制台里报错，UI 看不到原因。
             let scenes_dir = self.root.join("scenes");
@@ -91,6 +114,10 @@ impl LauncherApp {
                 }
             }
         });
+        // 弹窗每帧都要画（它自己跨帧保留状态）；确认后直接加载。
+        if let Some(path) = self.scene.picker.show(ui.ctx()) {
+            load = Some(path);
+        }
         if let Some(path) = load {
             self.load_scene(&path);
         }
