@@ -705,7 +705,10 @@ impl LauncherApp {
             ui.add_space(6.0);
             let preview_height = (ui.available_height() - 220.0).max(90.0);
             if self.live.is_active() {
-                self.live.show_viewport(ui, preview_height, &context);
+                // 面板参数每帧下发一次；预览侧按值比对，只有变了才写进场景。
+                let panel = self.profile.postfx().to_scene();
+                self.live
+                    .show_viewport(ui, preview_height, &context, Some(panel));
             } else {
                 let mut drawn_gif = false;
                 if self.show_gif {

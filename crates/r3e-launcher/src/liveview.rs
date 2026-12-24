@@ -15,6 +15,7 @@ use eframe::egui::{self, Color32, Context, Pos2, Rect, Sense};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use r3e_render::Renderer;
+use r3e_runtime::preview_host::ScenePostFx;
 use r3e_runtime::PreviewHost;
 
 /// 一次预览会话：场景 + 渲染器 + 目标纹理。
@@ -26,6 +27,10 @@ struct Preview {
     view: wgpu::TextureView,
     texture_id: egui::TextureId,
     size: (u32, u32),
+    /// 场景 JSON 自带的后处理段（勾掉「套用面板后处理」时回到这份值）。
+    scene_postfx: Option<ScenePostFx>,
+    /// 已经写进场景的那一份，用来避免重复写。
+    applied_postfx: Option<ScenePostFx>,
 }
 
 /// 内嵌实时预览面板的全部状态。
@@ -39,6 +44,8 @@ pub struct LivePanel {
     error: Option<String>,
     /// 目标帧率（只决定重绘节奏，不改变渲染内容）。
     pub fps: u32,
+    /// 是否把参数面板的后处理参数套到预览上（关掉就看场景 JSON 原值）。
+    apply_panel_postfx: bool,
     /// 轨道相机：绕 `target` 的球坐标（度 / 场景单位）。
     azimuth: f32,
     elevation: f32,
@@ -61,6 +68,7 @@ impl Default for LivePanel {
             pending: false,
             error: None,
             fps: 60,
+            apply_panel_postfx: true,
             azimuth: 35.0,
             elevation: 18.0,
             distance: 2.5,
@@ -114,6 +122,8 @@ impl LivePanel {
             }
             ui.label("帧率");
             ui.add(egui::DragValue::new(&mut self.fps).range(1..=240));
+            ui.checkbox(&mut self.apply_panel_postfx, "套用面板后处理")
+                .on_hover_text("勾选时右侧面板的色调映射 / 曝光 / Bloom / SSAO / FXAA 实时作用到预览；取消则按场景 JSON 原值渲染");
         });
         start
     }
@@ -130,6 +140,8 @@ impl LivePanel {
             .clone()
             .ok_or_else(|| "启动器没有 wgpu 设备（需要 eframe 的 Wgpu 后端）".to_owned())?;
         let host = PreviewHost::load(scene, None)?;
+        // 场景自带的后处理段：勾掉「套用面板后处理」时回到这份值。
+        let scene_postfx = host.with_scene(|scene| scene.postfx);
 
         // 与引擎同一 device / queue：这是「纹理能直接给 egui 用」的前提。
         let info = r3e_render::gfx::info_from_adapter(&gpu.adapter);
@@ -180,6 +192,8 @@ impl LivePanel {
             view,
             texture_id,
             size,
+            scene_postfx,
+            applied_postfx: scene_postfx,
         });
         self.frames = 0;
         self.last_sent = None;
@@ -234,8 +248,39 @@ impl LivePanel {
         self.last_sent = Some(command);
     }
 
+    /// 面板参数 → 预览场景的后处理段。只在值变化时写：
+    /// 渲染层虽然按相等性换 uniform，但每帧写场景会白碰一次 `Document` 的脏标记。
+    ///
+    /// `panel` 为 `None`（或勾掉「套用面板后处理」）时回到场景 JSON 原值。
+    fn sync_postfx(&mut self, panel: Option<ScenePostFx>) {
+        let apply = self.apply_panel_postfx;
+        let Some(preview) = self.preview.as_mut() else {
+            return;
+        };
+        let wanted = if apply {
+            panel.or(preview.scene_postfx)
+        } else {
+            preview.scene_postfx
+        };
+        if preview.applied_postfx == wanted {
+            return;
+        }
+        preview.host.set_postfx(wanted);
+        preview.applied_postfx = wanted;
+    }
+
     /// 中间栏的实时画面：渲一帧 → 贴原生纹理 → 处理相机交互。
-    pub fn show_viewport(&mut self, ui: &mut egui::Ui, height: f32, context: &Context) {
+    ///
+    /// `panel_postfx` 是参数面板当前的后处理参数，由调用方每帧传入（本模块不认识
+    /// 面板结构，只认场景侧的 `ScenePostFx`）。
+    pub fn show_viewport(
+        &mut self,
+        ui: &mut egui::Ui,
+        height: f32,
+        context: &Context,
+        panel_postfx: Option<ScenePostFx>,
+    ) {
+        self.sync_postfx(panel_postfx);
         self.apply_camera();
         // 渲染放在画 UI 之前：egui 这一帧采样的就是刚渲完的纹理。
         if let Some(preview) = self.preview.as_mut() {

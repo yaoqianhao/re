@@ -109,6 +109,38 @@ pub struct PostFxSettings {
     pub ssao: SsaoSettings,
 }
 
+impl PostFxSettings {
+    /// 面板参数 → 场景 `postfx` 段（内嵌预览实时生效用）。
+    ///
+    /// 与抓图链路同源不同道：那条把参数写成 `_launcher_postfx.json` 交给 r1_capture
+    /// 注入场景文件，这条直接写进预览场景的内存副本，所以拖滑块能立刻看到画面变化。
+    /// 未知色调映射名回落到 `none`（与引擎 `TonemapMode::from_name` 的容忍口径一致），
+    /// `samples` 越界由引擎侧 `sanitized()` 夹紧。
+    pub fn to_scene(&self) -> r3e_runtime::preview_host::ScenePostFx {
+        use r3e_runtime::preview_host as engine;
+        engine::ScenePostFx {
+            exposure: self.exposure,
+            tonemap: engine::TonemapMode::from_name(&self.tonemap)
+                .unwrap_or(engine::TonemapMode::None),
+            bloom: engine::BloomSettings {
+                enabled: self.bloom.enabled,
+                threshold: self.bloom.threshold,
+                knee: self.bloom.knee,
+                intensity: self.bloom.intensity,
+            },
+            fxaa: self.fxaa,
+            ssao: engine::SsaoSettings {
+                enabled: self.ssao.enabled,
+                radius: self.ssao.radius,
+                bias: self.ssao.bias,
+                intensity: self.ssao.intensity,
+                samples: self.ssao.samples.min(255) as u8,
+            },
+            edge: Default::default(),
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RenderProfile {
     pub size_preset: SizePreset,
@@ -367,6 +399,49 @@ pub fn list_profiles(root: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 面板参数 → 场景 `postfx` 段：内嵌预览靠这条映射实时生效，字段错了就是静默不生效。
+    #[test]
+    fn panel_postfx_maps_to_scene_postfx() {
+        let profile = RenderProfile {
+            tonemap: "agx".to_owned(),
+            exposure: 1.5,
+            bloom: BloomSettings {
+                enabled: true,
+                threshold: 0.9,
+                knee: 0.3,
+                intensity: 0.5,
+            },
+            fxaa: true,
+            ssao: SsaoSettings {
+                enabled: true,
+                radius: 0.4,
+                bias: 0.02,
+                intensity: 0.8,
+                samples: 12,
+            },
+            ..RenderProfile::default()
+        };
+        let scene = profile.postfx().to_scene();
+        assert_eq!(scene.exposure, 1.5);
+        assert_eq!(scene.tonemap.name(), "agx");
+        assert!(scene.bloom.enabled);
+        assert_eq!(scene.bloom.threshold, 0.9);
+        assert_eq!(scene.bloom.knee, 0.3);
+        assert_eq!(scene.bloom.intensity, 0.5);
+        assert!(scene.fxaa);
+        assert!(scene.ssao.enabled);
+        assert_eq!(scene.ssao.radius, 0.4);
+        assert_eq!(scene.ssao.bias, 0.02);
+        assert_eq!(scene.ssao.intensity, 0.8);
+        assert_eq!(scene.ssao.samples, 12);
+        // 未知名字回落 `none`（与引擎 `TonemapMode::from_name` 的容忍口径一致）。
+        let bogus = PostFxSettings {
+            tonemap: "bogus".to_owned(),
+            ..profile.postfx()
+        };
+        assert_eq!(bogus.to_scene().tonemap.name(), "none");
+    }
 
     /// 存 → 列 → 载：面板每个开关都必须原样回来，否则「加载参数档」是假的。
     #[test]

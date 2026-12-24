@@ -14,6 +14,15 @@ use r3e_asset::AssetLibrary;
 use r3e_core::Scene;
 use r3e_doc::Document;
 
+/// 场景后处理参数及其子结构（转发 `r3e_core::postfx`）。
+///
+/// 启动器按 `xtask/dep_rules.json` 只许依赖 `r3e-runtime` / `r3e-render`，而「面板参数
+/// 实时作用到预览」需要它自己构造这个结构再交给 [`PreviewHost::set_postfx`] —— 于是在
+/// 装配层做一次类型转发，下游不必直接依赖 core。
+pub use r3e_core::postfx::{BloomSettings, PostFxSettings as ScenePostFx, TonemapMode};
+/// SSAO 参数在 `r3e_core` 里定义于独立的 `ssao` 模块（`postfx` 只是使用它）。
+pub use r3e_core::ssao::SsaoSettings;
+
 /// 已装配、可直接渲染的场景。
 pub struct PreviewHost {
     document: Rc<RefCell<Document>>,
@@ -82,6 +91,16 @@ impl PreviewHost {
     /// 资产库：交给 `Renderer::set_asset_library`，网格 / 贴图才有数据来源。
     pub fn asset_library(&self) -> Arc<AssetLibrary> {
         Arc::clone(&self.library)
+    }
+
+    /// 后处理参数 → 场景 `postfx` 段。启动器面板的实时反馈走这里，不落盘。
+    ///
+    /// 与 [`PreviewHost::set_camera`] 同为运行期写点：`None` 表示回到场景 JSON 原值。
+    /// 调用方负责只在值变化时调（写一次会碰一次 `Document` 的脏标记）。
+    pub fn set_postfx(&mut self, postfx: Option<ScenePostFx>) {
+        self.document
+            .borrow_mut()
+            .write(|scene| scene.postfx = postfx);
     }
 
     pub fn spawned_nodes(&self) -> usize {
