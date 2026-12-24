@@ -113,6 +113,13 @@ fn main() -> eframe::Result<()> {
         .position(|arg| arg == "--live-sun")
         .and_then(|index| arguments.get(index + 1))
         .and_then(|raw| parse_live_sun(raw));
+    // `--live-anim-clip NAME[:SEC]`：切到模型自带的某条动画片段并停在 `SEC` 秒。
+    // 「复数切换」的验收入口：同一条命令跑两个片段，出的图应当不同（且各自可复现）。
+    let live_anim = arguments
+        .iter()
+        .position(|arg| arg == "--live-anim-clip")
+        .and_then(|index| arguments.get(index + 1))
+        .and_then(|raw| parse_live_anim(raw));
     let options = eframe::NativeOptions {
         // 与引擎统一走 wgpu 30（egui-wgpu 0.38 的 wgpu 版本与 workspace 一致）。
         renderer: eframe::Renderer::Wgpu,
@@ -142,6 +149,9 @@ fn main() -> eframe::Result<()> {
             }
             if let Some(sun) = live_sun {
                 app.set_live_sun(sun);
+            }
+            if let Some((clip, time)) = live_anim.clone() {
+                app.set_live_anim(clip, time);
             }
             Ok(Box::new(app))
         }),
@@ -177,6 +187,18 @@ fn parse_live_sun(raw: &str) -> Option<LightSettings> {
         lights.warmth = warmth;
     }
     Some(lights)
+}
+
+/// 解析 `--live-anim-clip NAME[:SEC]`；`SEC` 省略按 0（片段起始处）。
+///
+/// 只给一个片段名，不指定实例：同一份资产在预览里可能有多条实例（节点动画 + 权重），
+/// 「哪个实例有这条片段就切哪个」才是用户期待的口径，见 `PreviewHost::freeze_animation_at`。
+fn parse_live_anim(raw: &str) -> Option<(String, f32)> {
+    let (clip, time) = match raw.split_once(':') {
+        Some((clip, time)) => (clip.trim(), time.trim().parse::<f32>().ok()?),
+        None => (raw.trim(), 0.0),
+    };
+    (!clip.is_empty() && time.is_finite() && time >= 0.0).then(|| (clip.to_owned(), time))
 }
 
 /// 打印场景清单（`--scene-list`）。返回非 0 表示清单为空（便于当成验收门槛）。
@@ -343,4 +365,21 @@ fn drain_until_idle(manager: &mut jobs::JobManager, context: &egui::Context) -> 
         std::thread::sleep(Duration::from_millis(100));
     }
     failures
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `--live-anim-clip`：省 `:SEC` 按 0，带了就按秒；坏值一律当没写（不炸启动）。
+    #[test]
+    fn parse_live_anim_accepts_clip_and_optional_time() {
+        assert_eq!(parse_live_anim("Survey"), Some(("Survey".to_owned(), 0.0)));
+        assert_eq!(
+            parse_live_anim(" Walk : 0.5 "),
+            Some(("Walk".to_owned(), 0.5))
+        );
+        assert_eq!(parse_live_anim("Run:abc"), None);
+        assert_eq!(parse_live_anim("  "), None);
+    }
 }

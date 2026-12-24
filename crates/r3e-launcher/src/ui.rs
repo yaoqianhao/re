@@ -24,6 +24,8 @@ use crate::widgets::{
 const TONEMAPS: [&str; 5] = ["none", "reinhard", "aces", "neutral", "agx"];
 const VIEW_LABELS: [&str; 5] = ["正面", "等轴", "顶部", "侧面", "背面"];
 
+#[path = "ui_anim.rs"]
+mod ui_anim;
 #[path = "ui_console.rs"]
 mod ui_console;
 #[path = "ui_left.rs"]
@@ -101,6 +103,8 @@ pub struct LauncherApp {
     autostart_model: Option<PathBuf>,
     /// `--live-size WxH`：覆盖预览渲染尺寸（4K/8K、竖屏的验收入口）。
     live_size_override: Option<(u32, u32)>,
+    /// `--live-anim-clip NAME[:SEC]`：预览起来后切到该片段并停在 `SEC`（验收入口）。
+    pending_anim: Option<(String, f32)>,
     /// 可选加载的场景（磁盘扫描）+ 选择状态，见 `scenes.rs`。
     scene: ScenePicker,
     /// 底部「引擎控制台」（`ui_console.rs`）。
@@ -165,6 +169,7 @@ impl LauncherApp {
             autostart_live: None,
             autostart_model: None,
             live_size_override: None,
+            pending_anim: None,
             scene,
             console: ui_console::Console::default(),
         }
@@ -587,6 +592,8 @@ impl LauncherApp {
                         ui.separator();
                         self.show_light_parameters(ui);
                         ui.separator();
+                        self.show_animation_parameters(ui);
+                        ui.separator();
                         ui.checkbox(&mut self.profile.bloom.enabled, "启用 Bloom");
                         drag_value(
                             ui,
@@ -771,6 +778,8 @@ impl eframe::App for LauncherApp {
         if let Some(model) = self.autostart_model.take() {
             self.start_live_model(&model);
         }
+        // 命令行的动画覆盖排在这里：预览刚在上面装配完，实例才存在。
+        self.apply_pending_anim();
         self.show_left(ui);
         self.show_parameters(ui);
         self.show_center(ui);

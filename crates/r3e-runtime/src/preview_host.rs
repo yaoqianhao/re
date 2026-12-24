@@ -41,6 +41,15 @@ fn mesh_bounds(scene: &Scene, library: &AssetLibrary) -> Option<([f32; 3], [f32;
     any.then_some((min, max))
 }
 
+/// 实例名前缀：`<资产名>/<片段名>` 去掉最后一段。
+///
+/// 与 `Scene::anim_clip_names` 的前缀口径一致——实例名里没有 `/` 时整串就是前缀。
+fn anim_prefix(instance: &str) -> &str {
+    instance
+        .rsplit_once('/')
+        .map_or(instance, |(prefix, _)| prefix)
+}
+
 /// 场景后处理参数及其子结构（转发 `r3e_core::postfx`）。
 ///
 /// 启动器按 `xtask/dep_rules.json` 只许依赖 `r3e-runtime` / `r3e-render`，而「面板参数
@@ -122,6 +131,47 @@ impl PreviewLights {
         };
         [0, 1, 2].map(|axis| from[axis] + (to[axis] - from[axis]) * k)
     }
+}
+
+/// 内嵌预览里的一条动画实例（只读快照，供启动器的动画面板用）。
+///
+/// 「复数」指的是同一模型可以有多条实例：每个资产实例一条节点动画（各自带一份可切换
+/// 片段表），weights-only 资产另有一条 morph 实例。启动器只认这份快照，不直接摸 `Scene`。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewAnimation {
+    /// 实例名（`<资产前缀>/<片段名>`）：播放控制与切片段都按它寻址。
+    pub instance: String,
+    /// 当前片段名。
+    pub clip: String,
+    /// 当前片段时长（秒）。
+    pub duration: f32,
+    /// 播放头（秒，已按循环规则取模）。
+    pub time: f32,
+    pub playing: bool,
+    pub speed: f32,
+    pub looping: bool,
+    /// 该实例所属前缀下的全部可切换片段名（含当前片段）。
+    pub clips: Vec<String>,
+    /// 权重（morph）实例：换片段走 `Scene::set_morph_clip`，节点动画走 `set_anim_clip`。
+    pub morph: bool,
+}
+
+/// 预览动画的一次控制（启动器面板 → 场景）。
+///
+/// 控件本来就是离散动作，所以按「一次一件事」下发；`instance` 是
+/// [`PreviewAnimation::instance`]，不用下标——重载场景后下标会变、名字不会。
+#[derive(Debug, Clone, PartialEq)]
+pub enum PreviewAnimCommand {
+    /// 播放 / 暂停（暂停保留当前播放头）。
+    Play { instance: String, playing: bool },
+    /// 播放速度（负值倒放）。
+    Speed { instance: String, speed: f32 },
+    /// 是否循环。
+    Looping { instance: String, looping: bool },
+    /// 跳到指定时间（秒）。
+    Time { instance: String, time: f32 },
+    /// 换片段（时间归零并恢复播放，与 `Scene::set_anim_clip` 同口径）。
+    Clip { instance: String, clip: String },
 }
 
 impl PreviewHost {
@@ -345,6 +395,127 @@ impl PreviewHost {
         });
     }
 
+    /// 场景里全部动画实例的快照：节点动画在前、权重（morph）实例在后。
+    ///
+    /// 与 [`PreviewHost::set_lights`] 一样是只读查询，不碰 `Document` 的脏标记——
+    /// 启动器每帧都读它画面板，写脏了会让渲染层每帧重建缓存。
+    pub fn animations(&self) -> Vec<PreviewAnimation> {
+        self.with_scene(|scene| {
+            let mut out = Vec::with_capacity(scene.animations.len() + scene.morph_anims.len());
+            for inst in &scene.animations {
+                out.push(PreviewAnimation {
+                    instance: inst.name.clone(),
+                    clip: inst.clip.name.clone(),
+                    duration: inst.clip.duration,
+                    time: inst.sample_time(),
+                    playing: inst.playing,
+                    speed: inst.speed,
+                    looping: inst.looping,
+                    clips: scene.anim_clip_names(anim_prefix(&inst.name)),
+                    morph: false,
+                });
+            }
+            for inst in &scene.morph_anims {
+                out.push(PreviewAnimation {
+                    instance: inst.name.clone(),
+                    clip: inst.clip_name().to_string(),
+                    duration: inst.clip.duration,
+                    time: inst.time,
+                    playing: inst.playing,
+                    speed: inst.speed,
+                    looping: inst.looping,
+                    clips: scene.morph_clip_names(anim_prefix(&inst.name)),
+                    morph: true,
+                });
+            }
+            out
+        })
+    }
+
+    /// 推进动画一帧，返回是否写了一次场景。
+    ///
+    /// 帧序照抄 `EngineApp`：`update_animations`（写局部 TRS / 骨骼 / 权重）→
+    /// `update_world_transforms`（顺带解蒙皮矩阵），必须在渲染之前。没有动画实例的
+    /// 场景**一次不写**——静态模型的内嵌预览开销与加这个功能之前完全相同。
+    ///
+    /// `dt = 0` 是「只重采样」：面板换了片段 / 拖了播放头之后，暂停状态下也得把这一帧
+    /// 的姿势算出来，否则画面停在上一次采样的姿态上（看着像「换了片段没反应」）。
+    pub fn advance_animation(&mut self, dt: f32) -> bool {
+        let any =
+            self.with_scene(|scene| !scene.animations.is_empty() || !scene.morph_anims.is_empty());
+        if !any {
+            return false;
+        }
+        self.document.borrow_mut().write(|scene| {
+            scene.update_animations(dt.max(0.0));
+            scene.update_world_transforms();
+        });
+        true
+    }
+
+    /// 执行一次动画控制，返回是否命中实例（名字写错时面板能看到 false）。
+    ///
+    /// 同为运行期视图状态：不进落盘、不进 `state_hash`、无撤销语义——播放头本来就
+    /// 不是场景内容（`EngineApp` 每帧改它，落在场景文件里等于每帧都要写盘）。
+    pub fn control_animation(&mut self, command: &PreviewAnimCommand) -> bool {
+        self.document.borrow_mut().write(|scene| match command {
+            PreviewAnimCommand::Play { instance, playing } => {
+                if *playing {
+                    scene.play_anim(instance)
+                } else {
+                    scene.stop_anim(instance)
+                }
+            }
+            PreviewAnimCommand::Speed { instance, speed } => scene.set_anim_speed(instance, *speed),
+            PreviewAnimCommand::Looping { instance, looping } => {
+                scene.set_anim_looping(instance, *looping)
+            }
+            PreviewAnimCommand::Time { instance, time } => scene.set_anim_time(instance, *time),
+            PreviewAnimCommand::Clip { instance, clip } => {
+                // 节点动画与权重动画是两套片段表：先按节点口径切，不命中再按权重口径切。
+                scene.set_anim_clip(instance, clip) || scene.set_morph_clip(instance, clip)
+            }
+        })
+    }
+
+    /// 命令行验收：把所有含该片段的实例切过去、跳到 `time` 并暂停。
+    ///
+    /// 暂停是刻意的——同一条命令跑两次要出同一张图，播放头不能自己往前走
+    /// （`--live-capture` 是渲固定帧数后抓帧）。
+    pub fn freeze_animation_at(&mut self, clip: &str, time: f32) -> bool {
+        let targets: Vec<String> = self
+            .animations()
+            .into_iter()
+            .filter(|anim| {
+                anim.clips
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(clip))
+            })
+            .map(|anim| anim.instance)
+            .collect();
+        if targets.is_empty() {
+            return false;
+        }
+        for instance in targets {
+            let clip = clip.to_owned();
+            self.control_animation(&PreviewAnimCommand::Clip {
+                instance: instance.clone(),
+                clip,
+            });
+            self.control_animation(&PreviewAnimCommand::Time {
+                instance: instance.clone(),
+                time,
+            });
+            self.control_animation(&PreviewAnimCommand::Play {
+                instance,
+                playing: false,
+            });
+        }
+        // 换片段 / 跳播放头只改状态、不产出姿势：补一次零步长采样，让这一帧就是目标姿态。
+        self.advance_animation(0.0);
+        true
+    }
+
     pub fn spawned_nodes(&self) -> usize {
         self.spawned
     }
@@ -478,5 +649,115 @@ mod tests {
         assert!(warm.sun_color()[0] > warm.sun_color()[2], "暖色偏红");
         let (neutral, warm_c) = (neutral.sun_color(), warm.sun_color());
         assert!(neutral[2] > warm_c[2] && neutral[0] <= warm_c[0]);
+    }
+
+    /// 带多条片段的样例（Fox 有 Survey / Walk / Run 三条），用于复数切换。
+    fn animated_glb() -> Option<PathBuf> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../glTF-Sample-Assets/Models/Fox/glTF-Binary/Fox.glb");
+        path.is_file().then_some(path)
+    }
+
+    /// 静态模型不该凭空多出动画实例，也不该因为「推进一帧」而写场景。
+    #[test]
+    fn static_model_has_no_animation_to_advance() {
+        let Some(model) = sample_glb() else {
+            eprintln!("跳过：样例资产不存在");
+            return;
+        };
+        let mut host = PreviewHost::load_glb(&model).expect("单个 glb 应能装配");
+        assert!(host.animations().is_empty(), "Box.glb 没有动画片段");
+        assert!(!host.advance_animation(0.1), "没有播放中的实例时不该写场景");
+    }
+
+    /// 模型自带的动画要能被列出来（复数实例 + 可切换片段表），并且真的走时间。
+    #[test]
+    fn animations_list_instances_and_advance_time() {
+        let Some(model) = animated_glb() else {
+            eprintln!("跳过：样例资产不存在");
+            return;
+        };
+        let mut host = PreviewHost::load_glb(&model).expect("Fox.glb 应能装配");
+        let listed = host.animations();
+        let node = listed
+            .iter()
+            .find(|anim| !anim.morph)
+            .expect("Fox 应当有节点动画实例");
+        assert!(
+            node.clips.len() >= 2,
+            "Fox 有三条片段，可切换表不该只有 {:?}",
+            node.clips
+        );
+        assert!(node.duration > 0.0, "片段时长应当为正");
+        assert!(node.playing, "装配后默认就在播放");
+        assert!(host.advance_animation(0.1), "有播放中的实例时应当推进时间");
+        let after = host
+            .animations()
+            .into_iter()
+            .find(|anim| anim.instance == node.instance)
+            .expect("实例还在");
+        assert!(
+            after.time > 0.0,
+            "播放头应当离开 0，实际 {}（片段 {}s）",
+            after.time,
+            after.duration
+        );
+    }
+
+    /// 换片段 / 暂停 / 跳时间都要落到场景上；`freeze_animation_at` 停在此刻。
+    #[test]
+    fn control_animation_switches_clip_and_freezes() {
+        let Some(model) = animated_glb() else {
+            eprintln!("跳过：样例资产不存在");
+            return;
+        };
+        let mut host = PreviewHost::load_glb(&model).expect("Fox.glb 应能装配");
+        let node = host
+            .animations()
+            .into_iter()
+            .find(|anim| !anim.morph)
+            .expect("Fox 应当有节点动画实例");
+        let other = node
+            .clips
+            .iter()
+            .find(|clip| !clip.eq_ignore_ascii_case(&node.clip))
+            .cloned()
+            .expect("至少要有一条别的片段");
+
+        assert!(host.freeze_animation_at(&other, 0.2), "命中片段时应当成功");
+        let frozen = host
+            .animations()
+            .into_iter()
+            .find(|anim| anim.instance == node.instance)
+            .expect("实例还在");
+        assert!(
+            frozen.clip.eq_ignore_ascii_case(&other),
+            "片段应当换成 {other}，实际 {}",
+            frozen.clip
+        );
+        assert!(!frozen.playing, "验收模式要停在那一刻");
+        assert!((frozen.time - 0.2).abs() < 1e-5, "播放头停在 0.2s");
+        // 全暂停后推进只重采样、不走时间（`update_animations` 对暂停实例照旧采样，
+        // 否则暂停时会停在上一次采样的姿态上）。
+        host.advance_animation(0.1);
+        let paused = host
+            .animations()
+            .into_iter()
+            .find(|anim| anim.instance == node.instance)
+            .expect("实例还在");
+        assert!(
+            (paused.time - 0.2).abs() < 1e-5,
+            "暂停时播放头不该动，实际 {}",
+            paused.time
+        );
+
+        // 恢复播放：`play` 从当前播放头继续。
+        assert!(host.control_animation(&PreviewAnimCommand::Play {
+            instance: node.instance.clone(),
+            playing: true,
+        }));
+        assert!(host.advance_animation(0.1));
+        // 片段名写错时返回 false，面板据此提示而不是静默。
+        assert!(!host.freeze_animation_at("不存在的片段", 0.0));
     }
 }

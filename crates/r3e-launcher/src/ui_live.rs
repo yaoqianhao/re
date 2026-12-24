@@ -14,6 +14,26 @@ impl LauncherApp {
         self.profile.lights = lights;
     }
 
+    /// 命令行覆盖动画（`--live-anim-clip NAME[:SEC]`）：预览起来后切片段并停在那一刻。
+    ///
+    /// 只能挂待办：这条命令比预览早（场景是 `--live-model` 那一帧才装配的），如实现在
+    /// `LauncherApp::new` 里下发会因为「还没有场景」直接失败。
+    pub fn set_live_anim(&mut self, clip: String, time: f32) {
+        self.pending_anim = Some((clip, time));
+    }
+
+    /// 把挂起的动画覆盖落地。预览没起来就保持挂起（等待别处先起预览）。
+    pub(crate) fn apply_pending_anim(&mut self) {
+        if !self.live.is_active() {
+            return;
+        }
+        if let Some((clip, time)) = self.pending_anim.take() {
+            if !self.live.freeze_animation_at(&clip, time) {
+                self.notice = Some(format!("场景里没有片段 `{clip}`"));
+            }
+        }
+    }
+
     /// 内嵌预览该用多大：命令行覆盖 > 当前预览尺寸（热切换别缩小窗口）> 面板分辨率。
     pub(crate) fn live_target_size(&self) -> (u32, u32) {
         self.live_size_override

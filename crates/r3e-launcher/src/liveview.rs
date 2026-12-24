@@ -15,6 +15,8 @@ use eframe::egui::{self, Color32, Context, Pos2, Rect, Sense};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use r3e_render::Renderer;
+use r3e_runtime::preview_host::PreviewAnimCommand;
+use r3e_runtime::preview_host::PreviewAnimation;
 use r3e_runtime::preview_host::PreviewLights;
 use r3e_runtime::preview_host::ScenePostFx;
 use r3e_runtime::PreviewHost;
@@ -51,6 +53,10 @@ pub struct LivePanel {
     apply_panel_postfx: bool,
     /// 是否把参数面板的光源旋钮套到预览上（关掉就回到装配时的打光）。
     apply_panel_lights: bool,
+    /// 是否推进动画时间（关掉就冻结在当前播放头，便于对像素 / 看姿势）。
+    anim_enabled: bool,
+    /// 上一帧的时刻，用来算 `dt`（渲染节奏由 `fps` 控制，不按固定步长）。
+    last_tick: Instant,
     /// 轨道相机：绕 `target` 的球坐标（度 / 场景单位）。
     azimuth: f32,
     elevation: f32,
@@ -75,6 +81,8 @@ impl Default for LivePanel {
             fps: 60,
             apply_panel_postfx: true,
             apply_panel_lights: true,
+            anim_enabled: true,
+            last_tick: Instant::now(),
             azimuth: 35.0,
             elevation: 18.0,
             distance: 2.5,
@@ -303,6 +311,49 @@ impl LivePanel {
         preview.applied_lights = Some(wanted);
     }
 
+    /// 当前预览里的动画实例快照（面板没开预览时为空）。
+    pub fn animations(&self) -> Vec<PreviewAnimation> {
+        self.preview
+            .as_ref()
+            .map(|preview| preview.host.animations())
+            .unwrap_or_default()
+    }
+
+    /// 下发一次动画控制（播放 / 换片段 / 跳时间 / 速度 / 循环）。
+    pub fn control_animation(&mut self, command: PreviewAnimCommand) -> bool {
+        self.preview
+            .as_mut()
+            .is_some_and(|preview| preview.host.control_animation(&command))
+    }
+
+    /// 命令行验收：切到指定片段并停在 `time`（`--live-anim-clip` 用）。
+    pub fn freeze_animation_at(&mut self, clip: &str, time: f32) -> bool {
+        self.preview
+            .as_mut()
+            .is_some_and(|preview| preview.host.freeze_animation_at(clip, time))
+    }
+
+    /// 面板上的「播放动画」开关。
+    pub fn anim_enabled_mut(&mut self) -> &mut bool {
+        &mut self.anim_enabled
+    }
+
+    /// 时间推进：交给 `PreviewHost::advance_animation`，全暂停时它一次不写场景。
+    ///
+    /// `dt` 按真实帧间隔算（预览的渲染节奏就是墙上时间），但夹在 0.1s 以内——
+    /// 切场景 / 拖窗口卡一帧之后，动画不该一下跨过大半秒。
+    fn drive_animation(&mut self) {
+        let now = Instant::now();
+        let dt = now.saturating_duration_since(self.last_tick).as_secs_f32();
+        self.last_tick = now;
+        if !self.anim_enabled {
+            return;
+        }
+        if let Some(preview) = self.preview.as_mut() {
+            preview.host.advance_animation(dt.min(0.1));
+        }
+    }
+
     /// 面板参数 → 预览场景的后处理段。只在值变化时写：
     /// 渲染层虽然按相等性换 uniform，但每帧写场景会白碰一次 `Document` 的脏标记。
     ///
@@ -338,6 +389,9 @@ impl LivePanel {
     ) {
         self.sync_postfx(panel_postfx);
         self.sync_lights(panel_lights);
+        // 动画在相机之前推：相机只影响视图矩阵，晚一帧无感；动画晚一帧会让
+        // 本帧画的上一个姿势（`update_world_transforms` 必须在本帧渲染前跑到）。
+        self.drive_animation();
         self.apply_camera();
         // 渲染放在画 UI 之前：egui 这一帧采样的就是刚渲完的纹理。
         if let Some(preview) = self.preview.as_mut() {
@@ -483,5 +537,18 @@ mod tests {
         for (actual, expected) in position.iter().zip([1.0f32, 2.0, 3.0]) {
             assert!((actual - expected).abs() < 1e-3, "{position:?}");
         }
+    }
+
+    /// 没开预览时动画接口一律「无事发生」：面板不该因为读实例列表而 panic。
+    #[test]
+    fn animation_accessors_are_noop_before_preview_starts() {
+        let mut panel = LivePanel::default();
+        assert!(panel.animations().is_empty());
+        assert!(!panel.control_animation(PreviewAnimCommand::Play {
+            instance: "asset/live".to_owned(),
+            playing: false,
+        }));
+        assert!(!panel.freeze_animation_at("live", 0.0));
+        assert!(*panel.anim_enabled_mut(), "默认要播放动画");
     }
 }
