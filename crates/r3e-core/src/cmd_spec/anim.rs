@@ -2,7 +2,13 @@
 //!
 //! 生成方式见 `docs/已完成/M0S2_API_SPLIT.md` §4：脚本名与签名由 `temp/gen_cmd_spec.py` 扫
 //! `register_fn` 得到，`rpc` 一列是人工对照 `dispatch` 分支裁决的结果；
-//! `reversible` / `cost` 两列按文档记录的规则统一裁决，逐条复核留到 S5-02。
+//! `reversible` / `cost` 两列按文档记录的统一规则裁决，逐条复核留到 S5-02。
+//!
+//! 播放控制七条（`anim_info` / `play_anim` / `stop_anim` / `set_anim_clip` /
+//! `set_anim_time` / `set_anim_speed` / `set_anim_looping`）的 `rpc` 已点亮：
+//! 它们本来就是脚本与编辑器面板共用的同一份实例状态，缺的只是进程外入口。
+//! 补入口**没有**新增命令条目，故 `commands` 总数不变、`script_only` 少七条。
+//! 名字按 `dispatch` 的归一化规则写成去下划线形态（`anim.setclip`）。
 
 use super::{CommandSpec, Cost, Domain, SINCE_V0};
 
@@ -40,7 +46,7 @@ pub(super) static ALL: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "play_anim",
-        rpc: None,
+        rpc: Some("anim.play"),
         domain: Domain::Anim,
         params: &["&str"],
         returns: "bool",
@@ -50,7 +56,7 @@ pub(super) static ALL: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "stop_anim",
-        rpc: None,
+        rpc: Some("anim.stop"),
         domain: Domain::Anim,
         params: &["&str"],
         returns: "bool",
@@ -60,7 +66,7 @@ pub(super) static ALL: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "set_anim_speed",
-        rpc: None,
+        rpc: Some("anim.setspeed"),
         domain: Domain::Anim,
         params: &["&str", "f64"],
         returns: "bool",
@@ -70,7 +76,7 @@ pub(super) static ALL: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "set_anim_time",
-        rpc: None,
+        rpc: Some("anim.settime"),
         domain: Domain::Anim,
         params: &["&str", "f64"],
         returns: "bool",
@@ -90,7 +96,7 @@ pub(super) static ALL: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "set_anim_looping",
-        rpc: None,
+        rpc: Some("anim.setlooping"),
         domain: Domain::Anim,
         params: &["&str", "bool"],
         returns: "bool",
@@ -240,7 +246,7 @@ pub(super) static ALL: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "anim_info",
-        rpc: None,
+        rpc: Some("anim.info"),
         domain: Domain::Anim,
         params: &["&str"],
         returns: "String",
@@ -260,7 +266,7 @@ pub(super) static ALL: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "set_anim_clip",
-        rpc: None,
+        rpc: Some("anim.setclip"),
         domain: Domain::Anim,
         params: &["&str", "&str"],
         returns: "bool",

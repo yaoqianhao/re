@@ -5,8 +5,8 @@
   "protocol_version": 1,
   "counts": {
     "commands": 446,
-    "rpc": 93,
-    "script_only": 353,
+    "rpc": 100,
+    "script_only": 346,
     "domains": 18,
     "invariants": 48
   },
@@ -259,7 +259,7 @@
     {
       "name": "anim_info",
       "domain": "anim",
-      "rpc": null,
+      "rpc": "anim.info",
       "params": [
         "&str"
       ],
@@ -3047,7 +3047,7 @@
     {
       "name": "play_anim",
       "domain": "anim",
-      "rpc": null,
+      "rpc": "anim.play",
       "params": [
         "&str"
       ],
@@ -3602,7 +3602,7 @@
     {
       "name": "set_anim_clip",
       "domain": "anim",
-      "rpc": null,
+      "rpc": "anim.setclip",
       "params": [
         "&str",
         "&str"
@@ -3878,7 +3878,7 @@
     {
       "name": "set_anim_looping",
       "domain": "anim",
-      "rpc": null,
+      "rpc": "anim.setlooping",
       "params": [
         "&str",
         "bool"
@@ -3891,7 +3891,7 @@
     {
       "name": "set_anim_speed",
       "domain": "anim",
-      "rpc": null,
+      "rpc": "anim.setspeed",
       "params": [
         "&str",
         "f64"
@@ -3904,7 +3904,7 @@
     {
       "name": "set_anim_time",
       "domain": "anim",
-      "rpc": null,
+      "rpc": "anim.settime",
       "params": [
         "&str",
         "f64"
@@ -4619,7 +4619,7 @@
     {
       "name": "stop_anim",
       "domain": "anim",
-      "rpc": null,
+      "rpc": "anim.stop",
       "params": [
         "&str"
       ],

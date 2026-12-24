@@ -364,6 +364,50 @@ fn bone_mask_spec_is_normalized() {
 }
 
 #[test]
+fn anim_playback_rpcs_drive_instance_state() {
+    let (scene, physics, mut scripts) = anim_fixture();
+    let mut api = api(&scene, &physics, &mut scripts);
+
+    // 只读：状态 + 该资产可切换的片段表（`anim.info`）。
+    let info = api.anim_info("hero/walk").expect("info 应成功");
+    assert_eq!(info["instance"], json!("hero/walk"));
+    assert_eq!(info["kind"], json!("node"));
+    assert_eq!(info["clip"], json!("walk"));
+    assert_eq!(info["clips"], json!(["atk"]), "可切换片段只有 atk");
+    assert_eq!(info["duration"], json!(1.0));
+
+    // 六条控制命令：回包就是**调用之后**的状态，不用再查一次。
+    let out = api.anim_stop("hero/walk").expect("暂停应成功");
+    assert_eq!(out["playing"], json!(false));
+    let out = api.anim_set_time("hero/walk", 0.25).expect("跳时间应成功");
+    assert!((out["time"].as_f64().unwrap_or(-1.0) - 0.25).abs() < 1e-6);
+    let out = api.anim_set_speed("hero/walk", 2.0).expect("改速率应成功");
+    assert_eq!(out["speed"], json!(2.0));
+    let out = api
+        .anim_set_looping("hero/walk", false)
+        .expect("改循环应成功");
+    assert_eq!(out["looping"], json!(false));
+    let out = api.anim_play("hero/walk").expect("播放应成功");
+    assert_eq!(out["playing"], json!(true));
+    let out = api
+        .anim_set_clip("hero/walk", "ATK")
+        .expect("换片段应成功（名字大小写不敏感）");
+    assert_eq!(out["clip"], json!("atk"));
+
+    // 未命中一律参数错误并点名：回 false 会让人以为「命令发了、只是没效果」。
+    let err = api.anim_play("nobody").expect_err("实例不存在应报错");
+    assert_eq!(err.code, r3e_editor::INVALID_PARAMS);
+    assert!(err.message.contains("nobody"), "{}", err.message);
+    let err = api
+        .anim_set_clip("hero/walk", "ghost")
+        .expect_err("片段不存在应报错");
+    assert_eq!(err.code, r3e_editor::INVALID_PARAMS);
+    assert!(err.message.contains("ghost"), "{}", err.message);
+    let err = api.anim_info("nobody").expect_err("info 也应报错");
+    assert_eq!(err.code, r3e_editor::INVALID_PARAMS);
+}
+
+#[test]
 fn audio_spatial_set_upserts_and_lists() {
     let (scene, physics, mut scripts) = fixture();
     let mut api = api(&scene, &physics, &mut scripts);

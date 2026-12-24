@@ -73,12 +73,12 @@ pub const JSONRPC: &str = "2.0";
 /// 桥协议版本（方法表或字段语义不兼容地变更时 +1）。
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// 对外 RPC 能力方法表（83 条，字典序），与 `r3e_core::cmd_spec` 中 `rpc = Some` 的条目一一对应。
+/// 对外 RPC 能力方法表（100 条，字典序），与 `r3e_core::cmd_spec` 中 `rpc = Some` 的条目一一对应。
 ///
 /// 为什么单独列出：`dispatch` 的 `match` 臂比它多 3 条——传输层心跳 `ping`（不计入能力），
 /// 以及两条历史别名 `enginestats` / `captureframe`（无点旧写法，仍接受但不再声明）。
 /// 能力清单（`docs/capabilities.json`）与 `cargo xtask gen-capabilities` 的硬断言都要
-/// 「83 == 命令表 rpc 条目数 == 本表长度」，故必须有一条机器可读的权威列表，
+/// 「100 == 命令表 rpc 条目数 == 本表长度」，故必须有一条机器可读的权威列表，
 /// 而不是靠人肉数 `match` 臂。
 ///
 /// 增删方法的三步：改 `dispatch` 臂 → 改 `cmd_spec` → 改本表（`cargo xtask
@@ -160,6 +160,15 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// 它写的是**资产库**而不是场景，故挂 `Domain::Meta`；宿主侧换库后立即把新库
 /// 注入渲染器，下一帧即按需上传 GPU 网格。
 ///
+/// 动画播放控制增 7 条（93 → 100）：`anim.info` / `anim.play` / `anim.stop` /
+/// `anim.setclip` / `anim.settime` / `anim.setspeed` / `anim.setlooping`。
+/// 此前这七件事只有脚本侧 `register_fn`，进程外只能改场景节点、改不动播放头——
+/// 「引擎里在播什么」在 CLI 上是个黑盒。七条**1:1 复用**既有脚本命令条目
+/// （`cmd_spec` 里只把 `rpc` 从 `None` 改成 `Some`），故 `commands` 总数不变，
+/// `script_only` 反而少了七条：这不是「新增能力」，是把已有能力面补上跨进程入口。
+/// 名字按归一化规则写成 `setclip` / `settime` 这类**去下划线**形态，与
+/// `scene.settransform` 同族。
+///
 /// 命名铁律：本表里的名字必须是 `dispatch::canonical_method()` 归一后的形态——只含小写
 /// 字母、数字和点，**不能带下划线**（归一化会把下划线直接删掉，`tx.apply_intent`
 /// 会被请求端归一成 `tx.applyintent` 而永远匹配不上；`cmd_spec` 的
@@ -168,6 +177,13 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const RPC_METHODS: &[&str] = &[
     "anim.events",
     "anim.ik",
+    "anim.info",
+    "anim.play",
+    "anim.setclip",
+    "anim.setlooping",
+    "anim.setspeed",
+    "anim.settime",
+    "anim.stop",
     "asset.import",
     "audio.spatial.clear",
     "audio.spatial.list",

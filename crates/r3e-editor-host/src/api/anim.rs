@@ -268,3 +268,127 @@ pub(super) fn anim_ik(api: &mut LocalEngineApi<'_>, instance: &str) -> Result<Va
         },
     }))
 }
+
+// ---------------- 播放控制七条 ----------------
+//
+// `anim.info` 只读（走 `borrow()`，不推进版本）；其余六条**共用一个写点**：它们改的
+// 是同一份运行期状态、回的是同一个状态回包，拆成六个 `document.write` 只会让写点
+// 台账多记五笔，换不来任何隔离。
+//
+// 回包字段与脚本面 `anim_info` 的读数同源（`AnimInstance` / `MorphAnimInstance` 的
+// 公开字段），因此 CLI 与脚本看到的时间 / 速度不会是两份口径。
+
+/// `anim.*` 控制类命令的操作单（六条共用一个写点，见本段说明）。
+pub(super) enum AnimOp<'a> {
+    Play(&'a str),
+    Stop(&'a str),
+    SetClip { instance: &'a str, clip: &'a str },
+    SetTime { instance: &'a str, time: f32 },
+    SetSpeed { instance: &'a str, speed: f32 },
+    SetLooping { instance: &'a str, looping: bool },
+}
+
+/// 实例状态（`anim.info`）：控制类回包的字段 + `clips`（该资产可切换的片段名）。
+pub(super) fn anim_info(api: &mut LocalEngineApi<'_>, instance: &str) -> Result<Value, RpcFailure> {
+    let scene = api.scene.borrow();
+    let mut state = anim_state_value(&scene, instance)?;
+    state["clips"] = json!(anim_clips_of(&scene, instance));
+    Ok(state)
+}
+
+/// 执行一次播放控制并回读**调用之后**的状态。
+///
+/// 未命中（实例名或片段名解析不到）一律回参数错误并带上名字：回 `false` 会让调用方
+/// 以为「命令发了、只是没效果」，而真正的原因是名字拼错了。
+pub(super) fn anim_control(
+    api: &mut LocalEngineApi<'_>,
+    op: AnimOp<'_>,
+) -> Result<Value, RpcFailure> {
+    let mut document = api.scene.borrow_mut();
+    document.write(|scene| -> Result<Value, RpcFailure> {
+        let instance = op_instance(&op);
+        let applied = match &op {
+            AnimOp::Play(name) => scene.play_anim(name),
+            AnimOp::Stop(name) => scene.stop_anim(name),
+            AnimOp::SetClip { instance, clip } => {
+                if !scene.set_anim_clip(instance, clip) {
+                    return Err(RpcFailure::invalid_params(format!(
+                        "实例 `{instance}` 解析不到片段 `{clip}`（片段名见 anim.info 的 `clips`）"
+                    )));
+                }
+                true
+            }
+            AnimOp::SetTime { instance, time } => scene.set_anim_time(instance, *time),
+            AnimOp::SetSpeed { instance, speed } => scene.set_anim_speed(instance, *speed),
+            AnimOp::SetLooping { instance, looping } => scene.set_anim_looping(instance, *looping),
+        };
+        if !applied {
+            return Err(no_instance(instance));
+        }
+        anim_state_value(scene, instance)
+    })
+}
+
+/// 操作单作用的实例名。
+fn op_instance<'a>(op: &AnimOp<'a>) -> &'a str {
+    match op {
+        AnimOp::Play(name) | AnimOp::Stop(name) => name,
+        AnimOp::SetClip { instance, .. }
+        | AnimOp::SetTime { instance, .. }
+        | AnimOp::SetSpeed { instance, .. }
+        | AnimOp::SetLooping { instance, .. } => instance,
+    }
+}
+
+/// 节点动画实例优先，其次 morph 权重实例（与脚本面 `anim_instance` 的同名口径一致）。
+fn anim_state_value(scene: &Scene, instance: &str) -> Result<Value, RpcFailure> {
+    if let Some(inst) = scene.anim_instance(instance) {
+        return Ok(json!({
+            "instance": inst.name,
+            "kind": "node",
+            "clip": inst.clip.name,
+            "playing": inst.playing,
+            "speed": inst.speed,
+            "looping": inst.looping,
+            "time": inst.sample_time(),
+            "duration": inst.clip.duration,
+        }));
+    }
+    if let Some(m) = scene.morph_anim(instance) {
+        return Ok(json!({
+            "instance": m.name,
+            "kind": "morph",
+            "clip": m.clip.name,
+            "playing": m.playing,
+            "speed": m.speed,
+            "looping": m.looping,
+            "time": m.time,
+            "duration": m.clip.duration,
+        }));
+    }
+    Err(no_instance(instance))
+}
+
+/// 该实例所属资产下可切换的片段名。
+///
+/// 前缀取实例名的**第一段**（`<资产名>/<片段名>`），与核心侧 `find_anim_clip` 的解析
+/// 范围严格一致：这里列出来的名字，`anim.setclip` 一定能切过去。节点动画与 morph
+/// 各用各的片段表——两张表本来就可以不同名，混用会让人以为切换被拒是 bug。
+fn anim_clips_of(scene: &Scene, instance: &str) -> Vec<String> {
+    if let Some(inst) = scene.anim_instance(instance) {
+        return scene.anim_clip_names(asset_of(&inst.name));
+    }
+    if let Some(m) = scene.morph_anim(instance) {
+        return scene.morph_clip_names(asset_of(&m.name));
+    }
+    Vec::new()
+}
+
+/// 实例名（`<资产名>/<片段名>`）的资产段。
+fn asset_of(instance_name: &str) -> &str {
+    instance_name.split('/').next().unwrap_or("")
+}
+
+fn no_instance(instance: &str) -> RpcFailure {
+    RpcFailure::invalid_params(format!("没有名为 `{instance}` 的动画实例"))
+}

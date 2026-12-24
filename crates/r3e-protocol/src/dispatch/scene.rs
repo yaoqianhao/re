@@ -569,14 +569,8 @@ pub(super) fn dispatch_scene(
         }
         // `instance` 必填：IK 链是「某个实例的腿」，没有「全部实例」这个有意义的默认。
         "anim.ik" => {
-            let instance = match require_str(params, "instance") {
-                Ok(s) if !s.trim().is_empty() => s,
-                Ok(_) => {
-                    return Response::fail(
-                        id,
-                        RpcFailure::invalid_params("参数 `instance` 不能为空"),
-                    )
-                }
+            let instance = match anim_instance_arg(params) {
+                Ok(s) => s,
                 Err(f) => return Response::fail(id, f),
             };
             match api.anim_ik(instance) {
@@ -584,8 +578,107 @@ pub(super) fn dispatch_scene(
                 Err(f) => Response::fail(id, f),
             }
         }
+        // ---------------- 播放控制七条 ----------------
+        // 参数名与脚本面的参数**同序同名**（`instance` / `clip` / `time` / `speed` /
+        // `looping`），`instance` 一律必填且不许为空串：空串在宿主侧是「取第一个实例」
+        // 的脚本默认行为，控制类命令把它暴露成协议就会变成「不写参数也能改别人」。
+        "anim.info" => match anim_instance_arg(params) {
+            Ok(instance) => match api.anim_info(instance) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            },
+            Err(f) => Response::fail(id, f),
+        },
+        "anim.play" => match anim_instance_arg(params) {
+            Ok(instance) => match api.anim_play(instance) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            },
+            Err(f) => Response::fail(id, f),
+        },
+        "anim.stop" => match anim_instance_arg(params) {
+            Ok(instance) => match api.anim_stop(instance) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            },
+            Err(f) => Response::fail(id, f),
+        },
+        "anim.setclip" => {
+            let instance = match anim_instance_arg(params) {
+                Ok(s) => s,
+                Err(f) => return Response::fail(id, f),
+            };
+            let clip = match require_str(params, "clip") {
+                Ok(s) if !s.trim().is_empty() => s,
+                Ok(_) => {
+                    return Response::fail(id, RpcFailure::invalid_params("参数 `clip` 不能为空"))
+                }
+                Err(f) => return Response::fail(id, f),
+            };
+            match api.anim_set_clip(instance, clip) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
+        "anim.settime" => {
+            let instance = match anim_instance_arg(params) {
+                Ok(s) => s,
+                Err(f) => return Response::fail(id, f),
+            };
+            let time = match require_f32(params, "time") {
+                Ok(v) => v,
+                Err(f) => return Response::fail(id, f),
+            };
+            match api.anim_set_time(instance, time) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
+        "anim.setspeed" => {
+            let instance = match anim_instance_arg(params) {
+                Ok(s) => s,
+                Err(f) => return Response::fail(id, f),
+            };
+            let speed = match require_f32(params, "speed") {
+                Ok(v) => v,
+                Err(f) => return Response::fail(id, f),
+            };
+            match api.anim_set_speed(instance, speed) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
+        "anim.setlooping" => {
+            let instance = match anim_instance_arg(params) {
+                Ok(s) => s,
+                Err(f) => return Response::fail(id, f),
+            };
+            let looping = match opt_bool(params, "looping") {
+                Ok(Some(v)) => v,
+                Ok(None) => {
+                    return Response::fail(id, RpcFailure::invalid_params("缺少布尔参数 `looping`"))
+                }
+                Err(f) => return Response::fail(id, f),
+            };
+            match api.anim_set_looping(instance, looping) {
+                Ok(r) => Response::ok(id, r),
+                Err(f) => Response::fail(id, f),
+            }
+        }
         _ => media::dispatch_media(api, id, params, method, raw),
     }
+}
+
+/// 取必填的动画实例名（`anim.*` 控制类命令共用）：缺失、非字符串、空串都在本层拒。
+///
+/// 空串单独拦：宿主层对空名沿用脚本口径「取第一个实例」，让协议面也能空着传，等于
+/// 给了一条「不指名就改到第一个实例」的隐式入口。
+fn anim_instance_arg(params: &Value) -> Result<&str, RpcFailure> {
+    let instance = require_str(params, "instance")?;
+    if instance.trim().is_empty() {
+        return Err(RpcFailure::invalid_params("参数 `instance` 不能为空"));
+    }
+    Ok(instance)
 }
 
 /// 从 RPC 参数解析一份材质表行（[`MaterialUpsert`]，**整行声明而非补丁**）。

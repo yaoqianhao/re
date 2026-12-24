@@ -70,6 +70,10 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// 域数不变。理由见 `cmd_spec/anim.rs` 的注释与方案 §15.2 P3-1）。
 /// 资产预览：445 → 446（`asset.import` 一条**归 `Domain::Meta`**：它写资产库不写场景，
 /// 没有脚本函数入口；RPC 92 → 93，`script_only` 与域数均不变）。
+/// 动画播放控制：446 不变（`anim_info` / `play_anim` / `stop_anim` / `set_anim_clip` /
+/// `set_anim_time` / `set_anim_speed` / `set_anim_looping` 七条**复用既有命令条目**，
+/// 只把 `rpc` 从 `None` 换成 `Some`：RPC 93 → 100，`script_only` 353 → 346，域数不变）。
+/// 这不是「新增能力」，而是把脚本侧早就有的播放控制补上跨进程入口。
 const EXPECTED_COMMANDS: usize = 446;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。

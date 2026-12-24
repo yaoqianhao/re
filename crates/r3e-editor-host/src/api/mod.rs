@@ -510,7 +510,7 @@ impl PrefabApi for LocalEngineApi<'_> {
     }
 }
 
-/// 动画诊断两条（M2-F05）：`anim.events` / `anim.ik`。
+/// 动画面（M2-F05 两条诊断 + 播放控制七条）：`anim.*`。
 ///
 /// 与 [`NavApi`] / [`PrefabApi`] 同样单独成块，理由同样是分层对齐：协议层是
 /// `EngineApi: AnimApi` 子 trait，缺省实现回 `METHOD_NOT_FOUND`，宿主这边一句话
@@ -529,6 +529,27 @@ impl AnimApi for LocalEngineApi<'_> {
     }
     fn anim_ik(&mut self, instance: &str) -> Result<Value, RpcFailure> {
         anim::anim_ik(self, instance)
+    }
+    fn anim_info(&mut self, instance: &str) -> Result<Value, RpcFailure> {
+        anim::anim_info(self, instance)
+    }
+    fn anim_play(&mut self, instance: &str) -> Result<Value, RpcFailure> {
+        anim::anim_control(self, anim::AnimOp::Play(instance))
+    }
+    fn anim_stop(&mut self, instance: &str) -> Result<Value, RpcFailure> {
+        anim::anim_control(self, anim::AnimOp::Stop(instance))
+    }
+    fn anim_set_clip(&mut self, instance: &str, clip: &str) -> Result<Value, RpcFailure> {
+        anim::anim_control(self, anim::AnimOp::SetClip { instance, clip })
+    }
+    fn anim_set_time(&mut self, instance: &str, time: f32) -> Result<Value, RpcFailure> {
+        anim::anim_control(self, anim::AnimOp::SetTime { instance, time })
+    }
+    fn anim_set_speed(&mut self, instance: &str, speed: f32) -> Result<Value, RpcFailure> {
+        anim::anim_control(self, anim::AnimOp::SetSpeed { instance, speed })
+    }
+    fn anim_set_looping(&mut self, instance: &str, looping: bool) -> Result<Value, RpcFailure> {
+        anim::anim_control(self, anim::AnimOp::SetLooping { instance, looping })
     }
 }
 
