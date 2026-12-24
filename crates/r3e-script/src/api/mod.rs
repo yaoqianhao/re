@@ -441,28 +441,14 @@ fn with_text(ctx: &ScriptContext, key: &str, edit: impl FnOnce(&mut ScreenText))
     )
 }
 
-/// 轻量 JSON → ObjectDesc：避免为了脚本再引一个 serde 依赖。
+/// JSON → `ObjectDesc`：字段与场景文件 `objects` 条目完全一致。
+///
+/// **不能**绕经 `Scene` 再取回网格字符串。`Node` 只存 [`MeshRef`]，资产网格的文本
+/// 形态是 `asset:<8 位散列>#<序号>`——`AssetId` 本身已经是路径的 FNV 散列，这个
+/// 字符串再交给 `Scene::spawn` 会被当成**路径**二次散列，物件从此指向一个不存在的
+/// 资产、永远画不出来（旧实现踩过：`asset:99522525#0` 被再次散列）。
+/// 直接反序列化还顺带让 `material` / `materialRef` / `tags` / `parent` / `physics`
+/// / `interact_radius` 这些字段第一次真正生效——旧实现只搬了 8 个字段，其余静默丢弃。
 fn serde_json_lite(json: &str) -> Result<ObjectDesc, String> {
-    // 借助 r3e-core 的 serde 实现：包装成单物件场景再取出
-    let wrapped = format!("{{\"objects\":[{json}]}}");
-    let scene = r3e_doc::parse_scene(&wrapped)?;
-    let first = scene.iter().next().ok_or("空物件")?;
-    let mut desc = ObjectDesc {
-        name: first.name.clone(),
-        mesh: Some(first.mesh.as_string()),
-        position: Some(first.transform.position.to_array()),
-        scale: Some(first.transform.scale.to_array()),
-        color: Some(first.color.to_array()),
-        visible: Some(first.visible),
-        // 交互标志在上面那一趟 `parse_scene` 里已经落到节点上，重建描述时必须带回来：
-        // 否则 `create_node_json` 写 `"hoverable": false` 会被静默丢弃，
-        // 拾取过滤（B8-D3）在脚本侧就永远看不到 false。
-        hoverable: (!first.hoverable).then_some(false),
-        selectable: (!first.selectable).then_some(false),
-        ..Default::default()
-    };
-    if let Some(rot) = Some(first.transform.euler_deg()) {
-        desc.rotation = Some(rot.to_array());
-    }
-    Ok(desc)
+    serde_json::from_str(json).map_err(|e| format!("物件描述不合法: {e}"))
 }
