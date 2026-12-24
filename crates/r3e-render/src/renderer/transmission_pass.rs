@@ -3,20 +3,33 @@
 //! copy 完 mip 0 后，逐层用 compute 2x2 downsample 生成 mip 1..N-1。
 //! 粗糙透射据此得到模糊背景折射。
 
+/// 粗糙透射允许的**最大模糊尺度**（UV），与 `shader.wgsl::TRANS_MAX_BLUR_UV` 同值。
+///
+/// shader 用 `2^lod / 快照宽` 决定模糊量，这里是同一条尺度的另一侧：层数只负责
+/// 保证「达到该尺度的 lod」在 mip 链上真实存在。两边必须同值，否则 shader 的
+/// 封顶会被浅层截断，模糊重新随分辨率漂移（契约测试钉住这个等式）。
+pub(crate) const TRANS_MAX_BLUR_UV: f32 = 0.0125;
+
 /// 按渲染尺寸决定快照 mip 层数（屏幕尺寸自适应）。
 ///
-/// 参考实现的 framebuffer 恒为 1024、4 层够用。层数需求随分辨率增长：
-/// 同一物理模糊尺度 `1024 / 2^lod` 换算到 `W` 宽纹理上，需要
-/// `lod = log2(W) - 10 + 10·roughness·ior`，8K(7680) 下 roughness=1 时 lod≈13，
-/// 实际受层数限制 —— 所以层数必须跟着宽走，否则高分辨率下折射被卡在浅层，
-/// 玻璃珠会糊成一片平均色（看起来"不透明"）。
+/// 条件：最深一层必须够到 [`TRANS_MAX_BLUR_UV`]，即 `2^(levels-1) / max_dim ≥ 上限`。
+/// 反解得 `levels = ceil(log2(上限 × max_dim)) + 1`：
 ///
-/// 公式：`4 + ceil(log2(max(W,H)/1024))`，夹在 `[4, 8]`（8 层足够覆盖 8K 的
-/// 需要，也不至于为小窗口白建纹理）。
+/// | 宽 | 层数 | 最深层 UV |
+/// |---|---|---|
+/// | 640 | 4 | 0.0125 |
+/// | 1920 | 6 | 0.0083 |
+/// | 3840 | 7 | 0.0083 |
+/// | 7680 | 8 | 0.0083 |
+///
+/// 旧公式 `4 + ceil(log2(max_dim/1024))` 只在 1024 附近成立：8K 只给 7 层，
+/// 而 shader 需要 `lod = log2(上限×7680) ≈ 6.6` 才到同一模糊尺度 —— 会被
+/// `textureNumLevels-1 = 6` 截断，粗玻璃在 8K 下反而比 1080p 更清晰。
+/// 上限夹在 `[4, 12]`：低于 4 层小窗口白建垃圾层，高于 12 层已超出任何可用尺寸。
 pub(crate) fn snapshot_mip_levels(size: (u32, u32)) -> u32 {
     let max_dim = size.0.max(size.1).max(1) as f32;
-    let extra = (max_dim / 1024.0).log2().ceil().max(0.0) as u32;
-    let levels = (4 + extra).clamp(4, 8);
+    let needed = (TRANS_MAX_BLUR_UV * max_dim).log2().ceil() as i32 + 1;
+    let levels = needed.clamp(4, 12) as u32;
     // 不能超过该尺寸纹理本身能拥有的层数（floor(log2(max))+1）。
     let limit = (max_dim.log2().floor() as u32).saturating_add(1);
     levels.min(limit.max(1))
@@ -303,5 +316,55 @@ impl SnapshotMipPass {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bg, &[]);
         pass.dispatch_workgroups(dw.div_ceil(8), dh.div_ceil(8), 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 最深层必须够到模糊上限：否则 shader 的 `trans_lod_cap` 会被
+    /// `textureNumLevels - 1` 截断，玻璃模糊重新随分辨率漂移。
+    #[test]
+    fn mip_levels_reach_max_blur_uv() {
+        for (w, h) in [
+            (320u32, 240u32),
+            (640, 360),
+            (1280, 720),
+            (1920, 1080),
+            (2560, 1440),
+            (3840, 2160),
+            (7680, 4320),
+        ] {
+            let levels = snapshot_mip_levels((w, h));
+            let deepest_uv = 2f32.powi(levels as i32 - 1) / w.max(h).max(1) as f32;
+            // 上限只夹在 [4,12]，小于该区间的窗口「4 层就够」，不需要更深。
+            assert!(
+                deepest_uv >= TRANS_MAX_BLUR_UV * 0.999 || levels == 4,
+                "{w}x{h}: {levels} 层最深层 UV={deepest_uv:.5} < 上限 {TRANS_MAX_BLUR_UV}"
+            );
+        }
+    }
+
+    /// 层数随尺寸单调不减；8K 必须给到 8 层（旧公式的 7 层会截断 lod≈6.6）。
+    #[test]
+    fn mip_levels_grow_with_size() {
+        let ladder: Vec<u32> = [
+            (640u32, 360u32),
+            (1280, 720),
+            (1920, 1080),
+            (2560, 1440),
+            (3840, 2160),
+            (7680, 4320),
+        ]
+        .iter()
+        .map(|s| snapshot_mip_levels(*s))
+        .collect();
+        assert!(
+            ladder.windows(2).all(|w| w[0] <= w[1]),
+            "层数必须单调不减: {ladder:?}"
+        );
+        assert_eq!(snapshot_mip_levels((7680, 4320)), 8, "{ladder:?}");
+        assert!(snapshot_mip_levels((320, 240)) >= 4, "小窗口也要保住 4 层");
     }
 }

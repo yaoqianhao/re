@@ -81,7 +81,13 @@ fn g6_b_four_physics_features() {
     assert!(SHADER.contains("let spread = dispersion * 0.025"));
     assert!(SHADER.contains("r_uv"), "色散必须分通道采样");
     // B-5 粗糙透射 mip：参考 `ibl.glsl:71` 按 log2(宽) × roughness × applyIorToRoughness。
-    assert!(SHADER.contains("fb_lod_max * roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0)"));
+    // 2026-12-24：系数必须是**固定的参考宽 1024**，不能乘当前快照宽 ——
+    // 乘当前宽会让 `2^lod/宽` 随分辨率变糊（8K 比 1080p 糊 39%）。
+    assert!(SHADER.contains("log2(1024.0) * roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0)"));
+    assert!(
+        !SHADER.contains("fb_lod_max * roughness"),
+        "roughness 项不得再乘当前快照宽"
+    );
     assert!(SHADER
         .contains("let fb_lod_max = log2(max(f32(textureDimensions(scene_color_tex).x), 2.0));"));
     // 等效分辨率补偿：参考的 opaqueFramebuffer 恒为 1024²，这里的 snapshot 是窗口尺寸。

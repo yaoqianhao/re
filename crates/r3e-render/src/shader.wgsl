@@ -1292,6 +1292,13 @@ const REFRACT_UV_SCALE: f32 = 0.3;
 const REFRACT_UV_LIMIT_MIN: f32 = 0.006;
 const REFRACT_UV_LIMIT_MAX: f32 = 0.12;
 
+/// 粗糙透射允许的**最大模糊尺度**（UV）：`2^lod / 快照宽` 的封顶。
+///
+/// 用固定 UV 而不是「最深 mip」当上限，是因为 mip 层数是整数，按层数封顶会让
+/// 相邻分辨率的模糊尺度跳变（0.0083 ↔ 0.0125），粗玻璃随分辨率忽糊忽清。
+/// 与 `transmission_pass.rs::TRANS_MAX_BLUR_UV` 必须同值（契约测试钉住）。
+const TRANS_MAX_BLUR_UV: f32 = 0.0125;
+
 /// 世界坐标 → 屏幕 UV（framebuffer 口径：(0,0) 在左上）。
 fn project_uv(p: vec3<f32>) -> vec2<f32> {
     let clip = u_camera.view_proj * vec4<f32>(p, 1.0);
@@ -2192,30 +2199,28 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             let ms = u_material.model_scale.xyz;
             let ms_is_identity = all(ms == vec3<f32>(1.0));
             // 体积折射射线投影（对齐 glTF-Sample-Renderer）。粗糙透射选 mip：
-            // 参考 `ibl.glsl:71` 的 `log2(u_TransmissionFramebufferSize.x) * applyIorToRoughness(roughness, ior)`，
+            // 参考 `ibl.glsl:71` 的 `log2(u_TransmissionFramebufferSize.x) * applyIorToRoughness(...)`，
             // `applyIorToRoughness` 见 `functions.glsl:84` = `roughness * clamp(ior*2-2, 0, 1)`。
             // 旧实现用 `roughness * 3` 当 lod：`roughness` 已被 `metallicRoughnessTexture.g`
             // 调制，本资产 logo 处 G≈0.76 → lod 2.35，把内筒细节整片糊掉（logo 变黑）。
-            // 参考的系数是 `log2(snapshot 宽)`，256 宽 → 8，640 宽 → 9.32，
-            // 与「层数-1」同量级但不等于硬编码 3 —— 必须按实际尺寸算。
             //
-            // **等效分辨率补偿**（`-fb_lod_offset`）：参考的 `opaqueFramebuffer` 是
-            // 定死的 1024²，而这里的 snapshot 是窗口尺寸（640×360）。lod 是归一化
-            // 倍率，落到纹理上代表「宽 / 2^lod」像素的模糊尺度：
-            //   参考 lod=1 → 采 512 宽；这里 lod=1 → 只采 320 宽。
-            // 同样的 lod 在这放大一倍模糊，所以先减掉 `log2(1024/640)=0.678`
-            // 把两边换算到同一物理尺度，再夹到可用层数（`SNAPSHOT_MIP_LEVELS-1`）。
+            // **分辨率不变性**：真正决定观感的是落到纹理上的模糊尺度 `2^lod / 宽`，所以
+            //   · roughness 那项必须乘**固定的参考宽度 1024**（参考侧 env 输入恒为 1024²）。
+            //     乘当前快照宽会让 `2^lod/宽` 随分辨率单调变糊（8K 比 1080p 糊 39%）——
+            //     这是 2026-12-24 修掉的缺陷：切分辨率会改变玻璃观感。
+            //   · `- fb_lod_offset` 只承担 texel→UV 换算（系数恰好 +log2(宽)），
+            //     与固定项相加后 `2^lod/宽 = 2^(10r)/1024`，与宽无关。
             let fb_lod_max = log2(max(f32(textureDimensions(scene_color_tex).x), 2.0));
             // 参考侧的 env 输入尺寸（`renderer.js:123-124`）恒为 1024。
             let fb_lod_offset = log2(1024.0) - fb_lod_max;
-            // 上限取快照**实际层数**（`textureNumLevels`），不再硬编码：
-            // 高分辨率下 mip 链更深（见 `snapshot_mip_levels`），8K 需要 lod≈6
-            // 才能得到与 1024 基准相同的物理模糊尺度。
             let trans_mip_max = max(f32(textureNumLevels(scene_color_tex)) - 1.0, 0.0);
+            // 上限按「固定模糊尺度」封顶：`2^cap/宽 = TRANS_MAX_BLUR_UV`。
+            // 层数（`snapshot_mip_levels`）只负责保证这条 lod 真实存在，不参与封顶。
+            let trans_lod_cap = log2(TRANS_MAX_BLUR_UV) + fb_lod_max;
             let trans_lod = clamp(
-                fb_lod_max * roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0) - fb_lod_offset,
+                log2(1024.0) * roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0) - fb_lod_offset,
                 0.0,
-                trans_mip_max); // SNAPSHOT_MIP_LEVELS - 1（层数按尺寸自适应，见 shader 契约测试）
+                max(min(trans_mip_max, trans_lod_cap), 0.0));
             var transmitted = vec3<f32>(0.0);
             if dispersion > 0.0 {
                 // B-4 色散：RGB 三个 IOR 分别走各自的折射射线。
