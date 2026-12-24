@@ -39,6 +39,10 @@ pub struct PreviewParticles {
     name: String,
     emitters: usize,
     elapsed: f32,
+    /// 时间轴暂停位：只冻结本特效，不复用模型动画的 `anim_enabled`。
+    paused: bool,
+    /// 暂停下「单步」的待推进量（下一帧 `advance` 先消费它）。
+    pending_step: Option<f32>,
 }
 
 /// 特效预览的场景：深色背景 + 一盏平行光 + 天空环境 + 固定机位。
@@ -84,14 +88,21 @@ impl PreviewParticles {
             name,
             emitters,
             elapsed: 0.0,
+            paused: false,
+            pending_step: None,
         })
     }
 
     /// 推进一帧；返回粒子系统报出的问题（挂到面板上，不 panic）。
     ///
-    /// `dt <= 0` 直接返回：时间没走就不该让粒子动（拖窗口 / 冻结时尤其明显）。
+    /// 两条短路：单步排在暂停之前（暂停下也要能前进一帧）；`dt <= 0` 不动
+    /// （拖窗口 / 冻结时尤其明显）。
     pub fn advance(&mut self, scene: &Scene, dt: f32) -> Vec<String> {
-        if !dt.is_finite() || dt <= 0.0 {
+        if let Some(step) = self.pending_step.take() {
+            self.elapsed += step;
+            return self.system.update(scene, step);
+        }
+        if self.paused || !dt.is_finite() || dt <= 0.0 {
             return Vec::new();
         }
         self.elapsed += dt;
@@ -130,6 +141,53 @@ impl PreviewParticles {
     /// 当前存活粒子数。只跑 CPU 后端，所以不需要 GPU 读回那条路。
     pub fn alive(&self) -> usize {
         self.system.alive_count(self.id).unwrap_or(0)
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// 暂停 / 继续。暂停只是不再推进，已发射的粒子留在世界里（看着像定格）。
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    /// 暂停下前进一帧（1/60 s）：下一帧的 [`PreviewParticles::advance`] 先消费它。
+    ///
+    /// 不入 `system` 的暂停位：单步是「预览时间轴」的动作，不是粒子系统的状态。
+    pub fn step_once(&mut self) {
+        self.pending_step = Some(1.0 / 60.0);
+    }
+
+    /// 清空已发射粒子、时间归零并继续播放（面板的「重播」）。
+    ///
+    /// 走 `ParticleSystem::stop` 而不是重建实例：`stop` 已经做了「清世界 + 停表 +
+    /// 清 GPU 步进」，恢复只需把暂停位放开——两处口径不必各写一遍。
+    pub fn replay(&mut self) -> Result<(), String> {
+        self.system.stop(self.id)?;
+        self.system.set_paused(self.id, false)?;
+        self.elapsed = 0.0;
+        self.paused = false;
+        self.pending_step = None;
+        Ok(())
+    }
+
+    pub fn intensity(&self) -> f32 {
+        self.system.intensity(self.id).unwrap_or(1.0)
+    }
+
+    pub fn set_intensity(&mut self, value: f32) -> Result<(), String> {
+        self.system.set_intensity(self.id, value)
+    }
+
+    /// 溶解阈值；特效没有 sprite 材质时返回 `None`（面板据此不画这根滑杆）。
+    pub fn dissolve(&self) -> Option<f32> {
+        self.system.dissolve_amount(self.id).ok()
+    }
+
+    /// 改写溶解阈值，保留 RON 里的 `dissolve_edge`（`edge = None`）。
+    pub fn set_dissolve(&mut self, amount: f32) -> Result<(), String> {
+        self.system.set_dissolve(self.id, amount, None)
     }
 }
 
@@ -198,5 +256,60 @@ mod tests {
         assert!(particles.alive() >= 1, "6 秒后应当有存活粒子");
         let data = particles.draw_data(&scene);
         assert!(!(data.sprites.is_empty() && data.additive.is_empty()));
+    }
+
+    /// 时间轴：暂停不动、单步只走 1/60、重播清空并归零。
+    #[test]
+    fn timeline_pauses_steps_and_replays() {
+        let path = Path::new("assets/quality/stage3/loop_probe.ron");
+        if !path.is_file() {
+            return;
+        }
+        let scene = effect_scene();
+        let mut particles = PreviewParticles::open(path, &scene).expect("特效应能装配");
+
+        particles.set_paused(true);
+        for _ in 0..60 {
+            particles.advance(&scene, 1.0 / 60.0);
+        }
+        assert_eq!(particles.elapsed(), 0.0, "暂停时时间轴不该走");
+        assert_eq!(particles.alive(), 0, "暂停时不该出生粒子");
+
+        // 单步穿透暂停：一次只推 1/60 秒。
+        particles.step_once();
+        particles.advance(&scene, 1.0 / 60.0);
+        assert!((particles.elapsed() - 1.0 / 60.0).abs() < 1e-6);
+
+        // 继续后按真实 dt 累计。
+        particles.set_paused(false);
+        particles.advance(&scene, 0.5);
+        assert!((particles.elapsed() - (0.5 + 1.0 / 60.0)).abs() < 1e-5);
+
+        // 重播：清空世界、归零并恢复播放。
+        particles.advance(&scene, 0.5);
+        particles.replay().expect("重播不该失败");
+        assert_eq!(particles.alive(), 0);
+        assert_eq!(particles.elapsed(), 0.0);
+        assert!(!particles.paused());
+    }
+
+    /// 参数滑杆的两个写点：Intensity 恒可写，溶解只对带 sprite 材质的特效可写。
+    #[test]
+    fn intensity_and_dissolve_follow_the_system() {
+        let path = Path::new("assets/quality/stage3/loop_probe.ron");
+        if !path.is_file() {
+            return;
+        }
+        let scene = effect_scene();
+        let mut particles = PreviewParticles::open(path, &scene).expect("特效应能装配");
+
+        particles.set_intensity(2.5).expect("写 Intensity");
+        assert!((particles.intensity() - 2.5).abs() < 1e-6);
+        assert!(particles.set_intensity(9.0).is_err(), "越界值必须被拒");
+
+        // loop_probe 带 sprite renderer：溶解阈值存在，写回后能读出来。
+        assert!(particles.dissolve().is_some(), "有 sprite 就该有溶解阈值");
+        particles.set_dissolve(0.7).expect("写溶解");
+        assert_eq!(particles.dissolve(), Some(0.7));
     }
 }

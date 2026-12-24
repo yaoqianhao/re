@@ -207,20 +207,19 @@ impl PreviewHost {
 
     /// 特效贴图加载器：模型 / 场景预览时为 `None`（那条路走资产库自带的贴图）。
     pub fn image_provider(&self) -> Option<Arc<dyn r3e_render::UiImageProvider>> {
-        self.particles.as_ref().map(|_| {
-            let base = self
-                .scene_path
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."));
-            Arc::new(crate::preview_particles::EffectImageProvider::new(base))
-                as Arc<dyn r3e_render::UiImageProvider>
-        })
+        self.particles.as_ref()?;
+        let base = self
+            .scene_path
+            .parent()
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        let provider: Arc<dyn r3e_render::UiImageProvider> =
+            Arc::new(crate::preview_particles::EffectImageProvider::new(base));
+        Some(provider)
     }
 
-    /// 特效实例（模型 / 场景预览时为 `None`）。
-    pub fn particles(&self) -> Option<&crate::preview_particles::PreviewParticles> {
-        self.particles.as_ref()
+    /// 可变特效实例：时间轴（暂停 / 单步 / 重播）与参数滑杆走这条。
+    pub fn particles_mut(&mut self) -> Option<&mut crate::preview_particles::PreviewParticles> {
+        self.particles.as_mut()
     }
 
     /// 推进粒子一帧，返回系统报出的问题（帧序与 `EngineApp` 一致：先推进再渲染）。

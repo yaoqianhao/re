@@ -182,15 +182,65 @@ impl LauncherApp {
         if let Some(note) = &self.effects.note {
             ui.colored_label(Color32::YELLOW, note);
         }
-        // 正在跑的特效：名字 / emitter 数 / 存活粒子 / 已播放时长（粒子系统的状态口径）。
-        if let Some(particles) = self.live.particles() {
+        // 正在跑的特效：名字 / 状态 / 时间轴 / 参数滑杆。
+        let mut action_error: Option<String> = None;
+        if let Some(particles) = self.live.particles_mut() {
             ui.label(format!("正在预览：{}", particles.name()));
-            ui.label(format!(
-                "{} 个 emitter / {} 个存活粒子 / {:.1}s",
-                particles.emitters(),
-                particles.alive(),
-                particles.elapsed()
-            ));
+            let paused = particles.paused();
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(if paused { "继续" } else { "暂停" }).clicked() {
+                    particles.set_paused(!paused);
+                }
+                if ui
+                    .button("重播")
+                    .on_hover_text("清空已发射粒子并从 0 秒重新开始")
+                    .clicked()
+                {
+                    if let Err(error) = particles.replay() {
+                        action_error = Some(error);
+                    }
+                }
+                if ui
+                    .add_enabled(paused, egui::Button::new("单步"))
+                    .on_hover_text("暂停时前进 1/60 秒（观察单帧形态）")
+                    .clicked()
+                {
+                    particles.step_once();
+                }
+                ui.label(format!(
+                    "{} · {} emitter · {} 存活 · {:.1}s",
+                    if paused { "暂停" } else { "播放" },
+                    particles.emitters(),
+                    particles.alive(),
+                    particles.elapsed()
+                ));
+            });
+            // 滑杆值每帧从粒子系统读回：本地副本一旦分叉，面板就会「显示 1.0、实际 0.4」。
+            let mut intensity = particles.intensity();
+            if ui
+                .add(egui::Slider::new(&mut intensity, 0.0..=3.0).text("Intensity"))
+                .on_hover_text("user_params.Intensity，与引擎脚本改的是同一份")
+                .changed()
+            {
+                if let Err(error) = particles.set_intensity(intensity) {
+                    action_error = Some(error);
+                }
+            }
+            // 溶解只对带 sprite 材质的特效有意义：没有材质就没有阈值可写。
+            if let Some(mut amount) = particles.dissolve() {
+                if ui
+                    .add(egui::Slider::new(&mut amount, 0.0..=1.0).text("溶解"))
+                    .on_hover_text("改写 sprite 材质的溶解阈值，dissolve_edge 保留 RON 原值")
+                    .changed()
+                {
+                    if let Err(error) = particles.set_dissolve(amount) {
+                        action_error = Some(error);
+                    }
+                }
+            }
+        }
+        if let Some(error) = action_error {
+            self.effects.note = Some(error);
         }
         ui.label(format!("共 {} 个特效", self.effects.list.len()));
         let mut picked: Option<usize> = None;

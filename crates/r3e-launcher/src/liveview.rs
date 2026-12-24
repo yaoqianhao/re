@@ -168,9 +168,9 @@ impl LivePanel {
         self.install(host, size)
     }
 
-    /// 当前预览的粒子实例（特效预览才有）。
-    pub fn particles(&self) -> Option<&PreviewParticles> {
-        self.preview.as_ref()?.host.particles()
+    /// 可变粒子实例：时间轴（暂停 / 单步 / 重播）与参数滑杆都走这条。
+    pub fn particles_mut(&mut self) -> Option<&mut PreviewParticles> {
+        self.preview.as_mut()?.host.particles_mut()
     }
 
     /// 预览当前渲染尺寸（未预览时为 `None`）——「加载选中模型」按它热切换。
@@ -376,16 +376,18 @@ impl LivePanel {
         dt
     }
 
-    /// 粒子推进：与动画同一帧序（渲染前），`anim_enabled` 关掉时一起冻结。
+    /// 粒子推进：与动画同一帧序（渲染前）。
+    ///
+    /// 冻结动画时把 `dt` 压成 0 而不是直接返回——特效自己的暂停位与「单步」
+    /// 都在 `PreviewParticles::advance` 里判，这条通道不该替它做决定。
     fn drive_particles(&mut self, dt: f32) {
-        if !self.anim_enabled {
+        let dt = if self.anim_enabled { dt } else { 0.0 };
+        let Some(preview) = self.preview.as_mut() else {
             return;
-        }
-        if let Some(preview) = self.preview.as_mut() {
-            let errors = preview.host.advance_particles(dt);
-            if let Some(error) = errors.first() {
-                self.error = Some(error.clone());
-            }
+        };
+        let errors = preview.host.advance_particles(dt);
+        if let Some(error) = errors.first() {
+            self.error = Some(error.clone());
         }
     }
 
