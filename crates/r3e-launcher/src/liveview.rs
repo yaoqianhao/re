@@ -168,7 +168,7 @@ impl LivePanel {
         self.install(host, size)
     }
 
-    /// 可变粒子实例：时间轴（暂停 / 单步 / 重播）与参数滑杆都走这条。
+    /// 可变粒子实例：只用于播放控制（暂停 / 单步 / 重播），不含属性编辑。
     pub fn particles_mut(&mut self) -> Option<&mut PreviewParticles> {
         self.preview.as_mut()?.host.particles_mut()
     }

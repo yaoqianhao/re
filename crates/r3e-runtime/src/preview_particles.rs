@@ -171,24 +171,6 @@ impl PreviewParticles {
         self.pending_step = None;
         Ok(())
     }
-
-    pub fn intensity(&self) -> f32 {
-        self.system.intensity(self.id).unwrap_or(1.0)
-    }
-
-    pub fn set_intensity(&mut self, value: f32) -> Result<(), String> {
-        self.system.set_intensity(self.id, value)
-    }
-
-    /// 溶解阈值；特效没有 sprite 材质时返回 `None`（面板据此不画这根滑杆）。
-    pub fn dissolve(&self) -> Option<f32> {
-        self.system.dissolve_amount(self.id).ok()
-    }
-
-    /// 改写溶解阈值，保留 RON 里的 `dissolve_edge`（`edge = None`）。
-    pub fn set_dissolve(&mut self, amount: f32) -> Result<(), String> {
-        self.system.set_dissolve(self.id, amount, None)
-    }
 }
 
 /// 特效贴图加载器：RON 里的 `texture_path` 是**相对特效文件**写的
@@ -291,25 +273,5 @@ mod tests {
         assert_eq!(particles.alive(), 0);
         assert_eq!(particles.elapsed(), 0.0);
         assert!(!particles.paused());
-    }
-
-    /// 参数滑杆的两个写点：Intensity 恒可写，溶解只对带 sprite 材质的特效可写。
-    #[test]
-    fn intensity_and_dissolve_follow_the_system() {
-        let path = Path::new("assets/quality/stage3/loop_probe.ron");
-        if !path.is_file() {
-            return;
-        }
-        let scene = effect_scene();
-        let mut particles = PreviewParticles::open(path, &scene).expect("特效应能装配");
-
-        particles.set_intensity(2.5).expect("写 Intensity");
-        assert!((particles.intensity() - 2.5).abs() < 1e-6);
-        assert!(particles.set_intensity(9.0).is_err(), "越界值必须被拒");
-
-        // loop_probe 带 sprite renderer：溶解阈值存在，写回后能读出来。
-        assert!(particles.dissolve().is_some(), "有 sprite 就该有溶解阈值");
-        particles.set_dissolve(0.7).expect("写溶解");
-        assert_eq!(particles.dissolve(), Some(0.7));
     }
 }

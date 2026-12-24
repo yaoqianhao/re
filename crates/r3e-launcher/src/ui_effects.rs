@@ -182,7 +182,11 @@ impl LauncherApp {
         if let Some(note) = &self.effects.note {
             ui.colored_label(Color32::YELLOW, note);
         }
-        // 正在跑的特效：名字 / 状态 / 时间轴 / 参数滑杆。
+        // 正在跑的特效：只读预览 + 播放控制。
+        //
+        // 这里**不做**属性编辑（Intensity / 溶解这类会改 effect 的滑杆不放）：
+        // 启动器的定位是「看」，改资产应当回到特效编辑器，否则预览出来的画面
+        // 与磁盘上的 RON 不再是同一份东西。
         let mut action_error: Option<String> = None;
         if let Some(particles) = self.live.particles_mut() {
             ui.label(format!("正在预览：{}", particles.name()));
@@ -215,29 +219,6 @@ impl LauncherApp {
                     particles.elapsed()
                 ));
             });
-            // 滑杆值每帧从粒子系统读回：本地副本一旦分叉，面板就会「显示 1.0、实际 0.4」。
-            let mut intensity = particles.intensity();
-            if ui
-                .add(egui::Slider::new(&mut intensity, 0.0..=3.0).text("Intensity"))
-                .on_hover_text("user_params.Intensity，与引擎脚本改的是同一份")
-                .changed()
-            {
-                if let Err(error) = particles.set_intensity(intensity) {
-                    action_error = Some(error);
-                }
-            }
-            // 溶解只对带 sprite 材质的特效有意义：没有材质就没有阈值可写。
-            if let Some(mut amount) = particles.dissolve() {
-                if ui
-                    .add(egui::Slider::new(&mut amount, 0.0..=1.0).text("溶解"))
-                    .on_hover_text("改写 sprite 材质的溶解阈值，dissolve_edge 保留 RON 原值")
-                    .changed()
-                {
-                    if let Err(error) = particles.set_dissolve(amount) {
-                        action_error = Some(error);
-                    }
-                }
-            }
         }
         if let Some(error) = action_error {
             self.effects.note = Some(error);

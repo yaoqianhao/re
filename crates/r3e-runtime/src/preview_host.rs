@@ -217,7 +217,7 @@ impl PreviewHost {
         Some(provider)
     }
 
-    /// 可变特效实例：时间轴（暂停 / 单步 / 重播）与参数滑杆走这条。
+    /// 可变特效实例：只用于播放控制（暂停 / 单步 / 重播），不含属性编辑。
     pub fn particles_mut(&mut self) -> Option<&mut crate::preview_particles::PreviewParticles> {
         self.particles.as_mut()
     }
