@@ -66,6 +66,8 @@ pub mod skin_align;
 pub mod spawn;
 pub mod splat;
 pub mod ssao;
+// 内购契约（阶段 3 移动端）：只定形状，不碰平台 SDK。
+pub mod store;
 pub mod tangent;
 pub mod terrain;
 pub mod text;

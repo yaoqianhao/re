@@ -13,6 +13,13 @@ default-run = "r3e"
 name = "r3e"
 path = "src/main.rs"
 
+# Android：`NativeActivity` 加载的就是这个 cdylib（`android.app.lib_name = r3e_app`）。
+# 桌面构建仍然只产 bin；`crate-type` 里的 `rlib` 让 Windows 上 `cargo check` 也能编。
+[lib]
+name = "r3e_app"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
 [features]
 default = []
 # 把 Rapier 物理后端编进二进制：`cargo run --features rapier -- --physics on --physics-backend rapier`

@@ -41,6 +41,7 @@ mod asset_uv_anim;
 mod asset_visibility_anim;
 pub mod capture;
 pub mod cli;
+pub mod mobile;
 pub mod nav_ops;
 pub mod particle;
 mod physics_bind;

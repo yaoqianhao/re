@@ -3,6 +3,19 @@
 use super::*;
 
 impl ApplicationHandler for EngineApp {
+    /// Android 切后台 / 旋转 / 分屏：系统会销毁 surface，必须把「渲染器 + 窗口」一起丢掉
+    /// （先 drop 渲染器：surface 归它持有），回前台由 [`Self::resumed`] 原路重建。
+    ///
+    /// 桌面平台不会收到这个回调，行为与之前逐位一致。
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        if self.window.is_none() && self.renderer.is_none() {
+            return;
+        }
+        log::info!("suspended：释放渲染器与窗口，等待 resumed 重建");
+        self.renderer = None;
+        self.window = None;
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;

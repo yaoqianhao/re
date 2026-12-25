@@ -40,6 +40,7 @@ const USAGE: &str = "\
   invariants         不变量三源比对（登记表 / 反例测试 / 能力清单必须集合相等）
   scene-verify       assets/verify 夹具体检：反例须报出带坐标的码，正向对照须干净
   gif-diff           GIF 帧差判据（morph 片段逐帧是否真的在动）；不进 verify，缺产物返回 2
+  android-preflight  Android 出包前置检查：NDK / SDK / JDK / cargo-ndk / rust target 缺什么一次说清
 ";
 
 fn main() {
@@ -58,6 +59,7 @@ fn main() {
         "gen-capabilities" => gen_capabilities::run(&root(), check),
         "invariants" => invariants::run(&root()),
         "scene-verify" => scene_verify::run(&root()),
+        "android-preflight" => android_preflight(),
         "gif-diff" => gif_diff::run(&root(), &args[1..]),
         "help" | "-h" | "--help" => {
             print!("{USAGE}");
@@ -146,6 +148,120 @@ fn run_cargo(root: &Path, args: &[&str]) -> bool {
 }
 
 // ---------------------------------------------------------------- verify
+
+/// Android 出包前置检查。
+///
+/// 出包链最容易把人卡住的不是 Rust 代码，而是「少装了一个东西」——NDK 路径没配、
+/// JAVA_HOME 空着、cargo-ndk 没装、target 没加。这四样任一缺失，`cargo ndk` 的报错
+/// 都长得像编译错误。这里一次性列全，并直接给安装命令。
+///
+/// 不做「自动安装」：NDK / JDK 动辄几百 MB，自动拉取会把门禁变成下载器。
+fn android_preflight() -> i32 {
+    let root = root();
+    let mut missing: Vec<String> = Vec::new();
+
+    // 1) NDK：优先 ANDROID_NDK_HOME，其次 ANDROID_HOME/ndk/<版本>。
+    let ndk_home = std::env::var("ANDROID_NDK_HOME").ok().map(PathBuf::from);
+    let sdk_home = std::env::var("ANDROID_HOME")
+        .ok()
+        .or_else(|| std::env::var("ANDROID_SDK_ROOT").ok())
+        .map(PathBuf::from);
+    let ndk_ok = ndk_home.as_ref().is_some_and(|p| p.is_dir())
+        || sdk_home.as_ref().is_some_and(|sdk| {
+            fs::read_dir(sdk.join("ndk"))
+                .map(|mut it| it.next().is_some())
+                .unwrap_or(false)
+        });
+    report(
+        "NDK",
+        ndk_ok,
+        || "设置 ANDROID_NDK_HOME 指向 NDK r27（或把 NDK 装进 ANDROID_HOME/ndk/）".into(),
+        &mut missing,
+    );
+
+    // 2) SDK：只需要 platforms/android-35 能解析到。
+    report(
+        "Android SDK",
+        sdk_home.as_ref().is_some_and(|p| p.is_dir()),
+        || "设置 ANDROID_HOME 指向 SDK 根目录（含 platforms/android-35 与 build-tools）".into(),
+        &mut missing,
+    );
+
+    // 3) JDK：AGP 8.x 要求 17+；只验「能起来」，版本细节交给 Gradle 报。
+    let java_ok = Command::new("java")
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    report(
+        "JDK",
+        java_ok,
+        || "安装 JDK 17+ 并把 JAVA_HOME/bin 加进 PATH".into(),
+        &mut missing,
+    );
+
+    // 4) cargo-ndk：负责给交叉编译注入 CC/AR/linker 环境。
+    let ndk_tool_ok = Command::new("cargo")
+        .args(["ndk", "--version"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    report(
+        "cargo-ndk",
+        ndk_tool_ok,
+        || "cargo install cargo-ndk --locked".into(),
+        &mut missing,
+    );
+
+    // 5) Rust target。
+    let target_ok = Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).contains("aarch64-linux-android"))
+        .unwrap_or(false);
+    report(
+        "rust target",
+        target_ok,
+        || "rustup target add aarch64-linux-android".into(),
+        &mut missing,
+    );
+
+    // 6) 工程完好：Gradle 壳与 Manifest 缺了说明仓库不完整，而不是环境问题。
+    let shell_ok = root.join("android/app/build.gradle.kts").is_file()
+        && root
+            .join("android/app/src/main/AndroidManifest.xml")
+            .is_file();
+    report(
+        "android/ 工程",
+        shell_ok,
+        || "仓库缺少 android/ 工程（Gradle 壳 / Manifest）".into(),
+        &mut missing,
+    );
+
+    if missing.is_empty() {
+        println!("[android-preflight] ok：可以执行 scripts/build-apk.ps1 出包");
+        0
+    } else {
+        println!("[android-preflight] 缺 {} 项：", missing.len());
+        for item in missing {
+            println!("  - {item}");
+        }
+        1
+    }
+}
+
+fn report(name: &str, ok: bool, hint: impl FnOnce() -> String, missing: &mut Vec<String>) {
+    if ok {
+        println!("[android-preflight] ok      {name}");
+    } else {
+        println!("[android-preflight] missing {name}");
+        missing.push(format!("{name}: {}", hint()));
+    }
+}
 
 fn verify() -> i32 {
     let root = root();

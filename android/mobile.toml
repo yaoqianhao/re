@@ -1,0 +1,20 @@
+# Android 包内配置（由 scripts/build-apk.ps1 复制到 APK 的 assets/mobile.toml）。
+#
+# 字段口径见 crates/r3e-runtime/src/mobile.rs 的 MobileConfig：
+#   scene / script  相对「项目根」（解压后的 filesDir/r3e）的路径
+#   backends        wgpu 后端候选，逗号分隔（vulkan 优先，gl 兜底）
+#   render_scale    0.3~1.0，帧率不够时先降这个
+#   audio           设备打开失败会自动降级静音，不会阻塞启动
+#   skus            内购 SKU；留空 = 关掉内购入口
+
+[project]
+scene = "assets/scene.json"
+script = "scripts/main.rhai"
+
+[gfx]
+backends = "vulkan,gl"
+render_scale = 0.85
+
+[store]
+audio = true
+skus = []

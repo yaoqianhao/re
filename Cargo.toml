@@ -58,7 +58,9 @@ rodio = { version = "0.23", default-features = false, features = [
 
 # 图形
 wgpu = "30.0"
-winit = "0.30"
+# Android 目标需要显式打开 winit 的 NativeActivity 后端（桌面平台不受影响，
+# feature 只在 `cfg(target_os = "android")` 下真正启用 `android-activity`）。
+winit = { version = "0.30", features = ["android-native-activity"] }
 pollster = "0.4"
 bytemuck = { version = "1.21", features = ["derive"] }
 

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  r3e 的 Android 清单。
+
+  要点：
+  * Activity 继承 `NativeActivity`，由 framework 加载 `libr3e_app.so` 并调用
+    Rust 侧的 `android_main`（`android.app.lib_name` 必须与 `[lib] name` 一致）。
+  * `configChanges` 全给：旋转/分屏不重建 Activity，改走 `Resized` → `Renderer::resize`。
+    真正的 surface 销毁由 `suspended` 处理（见 r3e-runtime/src/app_eventloop.rs）。
+  * `hasCode="true"`：资产解压与内购入口在 Java（MainActivity / R3eStore）。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <uses-feature android:glEsVersion="0x00030001" android:required="true" />
+
+    <application
+        android:allowBackup="false"
+        android:hasCode="true"
+        android:label="r3e"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="r3e_app" />
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

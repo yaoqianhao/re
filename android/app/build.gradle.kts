@@ -1,0 +1,47 @@
+// r3e 的 Android 壳：不含任何业务 Java 代码，只有「解压资产 + 内购入口」两件事。
+//
+// .so 由 `scripts/build-apk.ps1` 调 cargo-ndk 输出到 src/main/jniLibs/<abi>/，
+// 脚本同时把仓库的 assets/ 与 scripts/ 复制到 src/main/assets/（保持相对路径，
+// Java 侧按同样结构解压到 filesDir/r3e，Rust 侧就能继续用 std::fs）。
+plugins {
+    id("com.android.application")
+}
+
+android {
+    namespace = "com.r3e.app"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.r3e.app"
+        minSdk = 26
+        targetSdk = 35
+        // 由打包脚本注入：-Pr3eVersionCode=… -Pr3eVersionName=…
+        versionCode = (project.findProperty("r3eVersionCode") as String?)?.toInt() ?: 1
+        versionName = (project.findProperty("r3eVersionName") as String?) ?: "0.1.0"
+        ndk {
+            // 先只出 64 位；要兼容老机时在这里加 "armeabi-v7a"。
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    buildTypes {
+        release {
+            // 没有 Java 业务代码，暂时不混淆；接 SDK 后如需混淆再加规则。
+            isMinifyEnabled = false
+            // P0：先用 debug 签名把链路跑通。正式发版必须在 CI 注入 release keystore。
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    sourceSets["main"].assets.srcDirs("src/main/assets")
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
