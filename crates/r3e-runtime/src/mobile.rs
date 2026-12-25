@@ -33,7 +33,10 @@ impl Default for MobileConfig {
         Self {
             scene: "assets/scene.json".to_string(),
             script: "scripts/main.rhai".to_string(),
-            backends: "vulkan,gl".to_string(),
+            // Android 只钉 Vulkan：wgpu 的 GLES 后端在 Android 上建不出可用的
+            // swapchain（Surface::configure 直接报 Invalid surface），实测模拟器与
+            // 真机都一样；Vulkan 是 Android 唯一稳定的呈现路径。
+            backends: "vulkan".to_string(),
             render_scale: 1.0,
             audio: true,
             skus: Vec::new(),
@@ -202,14 +205,22 @@ mod android {
                 return;
             }
         };
-        // 图形后端候选：与桌面的 `R3E_WGPU_BACKENDS` 同一语义，只是来源换成配置。
-        std::env::set_var("R3E_WGPU_BACKENDS", &cfg.backends);
+        // 图形后端：必须用 `WGPU_BACKEND`（`r3e_render::gpu_caps::BACKEND_ENV` 读的就是它）。
+        // 早期写成 `R3E_WGPU_BACKENDS`，配置静默失效，Android 回落 GL —— 而 wgpu 的
+        // GL 后端在 Android 上没有可用的 surface 呈现通道，`Surface::configure`
+        // 会直接 abort（"Invalid surface"）。
+        std::env::set_var("WGPU_BACKEND", &cfg.backends);
 
         let mut parsed = crate::cli::parse(Vec::new(), root.clone());
         parsed.scene_path = cfg.scene_path(&root);
         parsed.script_path = cfg.script_path(&root);
         log::info!("场景: {}", parsed.scene_path.display());
         log::info!("脚本: {}", parsed.script_path.display());
+
+        // 关键一步：winit 在 Android 上不允许 `EventLoop::new()`，必须把
+        // `android_main` 收到的句柄交给 builder，否则直接 abort：
+        // "An `AndroidApp` as passed to android_main() is required to create an `EventLoop`"。
+        super::set_android_app(app);
 
         if let Err(e) = crate::run(parsed, None) {
             log::error!("运行结束: {e}");
@@ -219,6 +230,29 @@ mod android {
 
 #[cfg(target_os = "android")]
 pub use android::{android_main, AndroidApp};
+
+// `android_main` 收到的 `AndroidApp` 要先交给 `winit`，但 `run()` 在另一个模块里
+// 创建事件循环。用线程局部做一次交接：`android_main` 与 `run()` 同线程，
+// `set` 之后 `run()` 立刻 `take`，不存在跨线程或多实例问题。
+//
+// 不用函数参数一层层传，是因为 `run()` 是桌面与 Android 共用的入口，为它加一个
+// 只有 Android 才有的参数会把桌面签名也污染掉。
+#[cfg(target_os = "android")]
+thread_local! {
+    static ANDROID_APP: std::cell::RefCell<Option<AndroidApp>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn set_android_app(app: AndroidApp) {
+    ANDROID_APP.with(|slot| *slot.borrow_mut() = Some(app));
+}
+
+/// 取走 `android_main` 交接的句柄；`run()` 里的 Android 分支只调用一次。
+#[cfg(target_os = "android")]
+pub(crate) fn take_android_app() -> Option<AndroidApp> {
+    ANDROID_APP.with(|slot| slot.borrow_mut().take())
+}
 
 #[cfg(test)]
 mod tests {

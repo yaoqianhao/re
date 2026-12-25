@@ -355,10 +355,24 @@ RPC over `adb forward` 做手机端调试（`r3e-cli` 直连，复用现有 106 
 
 | 产物 | 体积 | 说明 |
 |---|---|---|
-| `android/app/build/outputs/apk/release/app-release.apk` | **388.7 MB** | 全量资源 + strip 后 `.so`（17.9 MB），debug 签名 |
+| `android/app/build/outputs/apk/release/app-release.apk` | **413.5 MB** | 全量资源 + 双 ABI（arm64 19.8 MB / x86_64 22.9 MB，strip 后），debug 签名 |
 | `android/app/build/outputs/apk/debug/app-debug.apk` | 601 MB | 未 strip 符号；仅供本机调试，不要分发 |
 
-`cargo ndk` 首次全量交叉编译约 8 分钟（release 4m26s），增量约 40 秒。
+`cargo ndk` 首次全量交叉编译约 8 分钟（release 4m26s），增量约 40 秒；
+x86_64 首次需额外 4m17s（所有依赖重新编译）。
+
+模拟器验证（Pixel 10 AVD，x86_64）：
+
+```powershell
+adb install -r android\app\build\outputs\apk\release\app-release.apk
+adb shell pm clear com.r3e.app        # 改了 assets/mobile.toml 后必须清，否则版本戳跳过解压
+adb shell am start -n com.r3e.app/.MainActivity
+adb logcat -s r3e
+```
+
+> `pm clear` 是必需的：资产解压用 `versionCode` 做幂等戳，只改 `mobile.toml` 而
+> `versionCode` 不变时不会重新解压，配置会静默沿用旧值（第一版 `vulkan,gl` 就因此
+> 多踩了一轮）。后续应在构建时递增 `versionCode`，或把配置内容哈希进版本戳。
 
 无连接设备（`adb devices` 为空），**真机安装与触屏验收仍待做**：
 
@@ -366,6 +380,31 @@ RPC over `adb forward` 做手机端调试（`r3e-cli` 直连，复用现有 106 
 adb install -r android\app\build\outputs\apk\release\app-release.apk
 adb logcat -s r3e
 ```
+
+### 真机/模拟器验证（2026-12-25，Pixel 10 AVD · Android 37 · x86_64）
+
+首次安装后闪退，逐层排查修掉 4 个问题，最终**画面正常渲染、触屏手势生效**：
+
+| # | 现象 | 根因 | 修复 |
+|---|---|---|---|
+| 1 | 启动即 SIGABRT | `run()` 用 `EventLoop::new()`，Android 必须把 `android_main` 的句柄交给 builder | `mobile::set_android_app` 线程局部交接 + `lib.rs` 按 `cfg(target_os)` 分叉 |
+| 2 | `Surface::configure → Invalid surface` | 图形后端变量名写错：代码写 `R3E_WGPU_BACKENDS`，`gpu_caps` 读的是 `WGPU_BACKEND`，配置静默失效后回落到 GL；而 wgpu 的 GLES 后端在 Android 上建不出可用 swapchain（`create_window_surface: BadAlloc`） | 变量名改为 `WGPU_BACKEND`；`mobile.toml` 与默认值都只钉 `vulkan` |
+| 3 | 虚拟摇杆画到屏幕外 | 触摸坐标除以了 `scale_factor`，而 `screen_size()` / 鼠标 / `UiInteraction` 全是物理像素 | `handle_touch` 直接透传物理像素 |
+| 4 | 边框元素完全透明 | `UiKind::Border` 的 `border_width` 默认 0（`<= 0` 不画） | `touch_rect` 显式给 `border_width = max(size*0.06, 2.0)` |
+
+**已验证**：进程稳定存活、Vulkan 设备为 `Goldfish GFXStream (VirtualGpu)`、
+横屏 3D 场景（地面/圆柱/立方体/球体/阴影）正常上屏、`input swipe` 能拖动视角。
+
+**已知遗留**（与触屏代码无关，是渲染器 2D 通道在 Android 上的问题）：
+
+1. **UI 通道整体不可见**：`app_probes` 显示 `节点 7 / 绘制元素 7 / draw call 2`，
+   CPU 侧已提交，但画面上连场景自带的 UI 元素（`assets/ui/icon.png` 回退块）也看不到——
+   UI pass 在 Vulkan/Android 上的顶点换算或管线状态需单独排查。虚拟摇杆的**逻辑**是好的
+   （触摸事件、死区、夹取、归属都有单测），只是看不见。
+2. **文本不绘制**：`r3e_render::text` 的字体路径全是桌面硬编码
+   （`C:/Windows/Fonts/*`、`/System/Library/Fonts/*`），Android 上一个都不存在。
+   需要把字体作为资产打进 APK 并从 `filesDir` 加载。
+3. 手柄子系统在 Android 上初始化失败（gilrs 不支持该平台），已降级为警告，不影响启动。
 
 ### 踩过的坑（按发生顺序，均已修）
 

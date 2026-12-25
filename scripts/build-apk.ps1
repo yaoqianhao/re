@@ -12,7 +12,10 @@
 # 无关的语法错误。
 
 param(
-    [string]$Abi = "arm64-v8a",
+    # 逗号分隔。默认两个：arm64-v8a 给真机，x86_64 给模拟器（Pixel 系 AVD 是 x86_64，
+    # 只带 arm64 会走 libndk_translation 转译，GPU 路径不可靠）。只出真机包时传
+    # -Abi "arm64-v8a" 可省一半编译时间。
+    [string]$Abi = "arm64-v8a,x86_64",
     [switch]$Release,
     [string]$VersionCode = "1",
     [string]$VersionName = "0.1.0",
@@ -75,10 +78,14 @@ if (-not $SkipAssets) {
 Write-Host "[build-apk] cargo ndk -t $Abi"
 Push-Location $repo
 try {
+    $abiList = @($Abi -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($abiList.Count -eq 0) { throw "-Abi 不能为空" }
     # `--platform 26` 必须与 minSdk 对齐：cpal 的 Android 后端链 `-laaudio`，而
     # AAudio 只有 API 26+ 的 sysroot 分层目录里才有 libaaudio.so；cargo-ndk 默认
     # 按 API 21 找，会报 "unable to find library -laaudio"。
-    $buildArgs = @("ndk", "-t", $Abi, "--platform", "26", "-o", $jniDst, "build", "--lib", "-p", "r3e-app")
+    $buildArgs = @("ndk")
+    foreach ($one in $abiList) { $buildArgs += @("-t", $one) }
+    $buildArgs += @("--platform", "26", "-o", $jniDst, "build", "--lib", "-p", "r3e-app")
     if ($Release) { $buildArgs += "--release" }
     Invoke-Native "cargo ndk" { & cargo @buildArgs }
 } finally {

@@ -26,8 +26,10 @@ android {
         versionCode = (project.findProperty("r3eVersionCode") as String?)?.toInt() ?: 1
         versionName = (project.findProperty("r3eVersionName") as String?) ?: "0.1.0"
         ndk {
-            // 先只出 64 位；要兼容老机时在这里加 "armeabi-v7a"。
-            abiFilters += listOf("arm64-v8a")
+            // arm64-v8a：真机；x86_64：模拟器（Pixel 系 AVD 主 ABI）。
+            // 只带 arm64 时模拟器靠 libndk_translation 转译，能起进程但 GPU 路径不可靠，
+            // 所以模拟器验证必须用原生 x86_64。
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 

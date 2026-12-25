@@ -372,24 +372,25 @@ fn touch_rect(key: &str, x: f32, y: f32, size: f32, color: [f32; 4], kind: UiKin
     el.offset = [UiValue::px(x), UiValue::px(y)];
     el.size = [UiValue::px(size), UiValue::px(size)];
     el.color = color;
+    // 边框粗细默认 0（`<= 0` 不画），不显式给值的话 Border 元素等于透明。
+    el.border_width = if kind == UiKind::Border {
+        (size * 0.06).max(2.0)
+    } else {
+        0.0
+    };
     el.layer = 900;
     el
 }
 
 impl EngineApp {
-    /// 触屏事件入口：物理像素 → 逻辑像素 → 手势路由 → 与鼠标同语义的动作。
+    /// 触屏事件入口：与鼠标、`UiInteraction`、`screen_size()` 统一用**物理像素**。
     ///
-    /// 换算必须在这里做：winit 的 `Touch::location` 是物理像素，而 `screen_size()`、
-    /// `UiInteraction` 都是逻辑像素。少了这一步，高 DPI 手机上按钮会整体偏移。
+    /// 早先这里把 `Touch::location` 除以了 `scale_factor`，而 `screen_size()` 与鼠标
+    /// 坐标都是物理像素——坐标系一混，虚拟摇杆就被画到屏幕外，按钮也点不中。
+    /// winit 的 `Touch::location` 本身就是物理像素，直接透传即可。
     pub(crate) fn handle_touch(&mut self, touch: winit::event::Touch) {
-        let scale = self
-            .window
-            .as_ref()
-            .map(|w| w.scale_factor() as f32)
-            .unwrap_or(1.0)
-            .max(1e-4);
-        let x = touch.location.x as f32 / scale;
-        let y = touch.location.y as f32 / scale;
+        let x = touch.location.x as f32;
+        let y = touch.location.y as f32;
         let (w, h) = self.screen_size();
         self.touch.set_screen(w, h);
 

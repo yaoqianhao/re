@@ -12,7 +12,9 @@ scene = "assets/scene.json"
 script = "scripts/main.rhai"
 
 [gfx]
-backends = "vulkan,gl"
+# 只写 vulkan：wgpu 的 GLES 后端在 Android 上建不出可用 swapchain，
+# 混入 gl 会让 adapter 选择落到 GL 并直接 abort。
+backends = "vulkan"
 render_scale = 0.85
 
 [store]
