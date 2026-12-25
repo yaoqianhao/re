@@ -23,3 +23,5 @@ serde_json.workspace = true
 # 内嵌实时预览：场景装配与渲染直接复用引擎（同一 wgpu 30 设备）。
 r3e-runtime = { path = "../r3e-runtime" }
 r3e-render = { path = "../r3e-render" }
+# 平台适配层：打开文件 / 目录、子进程脱离控制台等外壳命令的唯一实现处。
+r3e-platform = { path = "../r3e-platform" }

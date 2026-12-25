@@ -255,20 +255,21 @@ impl EngineApp {
         let scene_mtime = std::fs::metadata(&scene_path)
             .ok()
             .and_then(|m| m.modified().ok());
-        // Android 没有 gilrs 后端（`Gilrs::new()` 必返回 "does not support current platform"），
-        // 手柄输入改走 `gamepad_android` 的 Java InputDevice 桥接，这里不再尝试 gilrs，
-        // 避免一条必然出现、且会让桥接被误判为不可用的 warn。
-        #[cfg(target_os = "android")]
-        let gilrs: Option<gilrs::Gilrs> = None;
-        #[cfg(not(target_os = "android"))]
-        let gilrs = match gilrs::Gilrs::new() {
-            Ok(g) => {
-                log::info!("手柄子系统就绪 (gamepad ready)");
-                Some(g)
-            }
-            Err(e) => {
-                log::warn!("手柄子系统初始化失败（{e}），手柄输入不可用");
-                None
+        // 手柄来源由平台层决定：Android 走 JNI 原生事件桥（gilrs 没有该平台后端，
+        // `Gilrs::new()` 必然返回 "does not support current platform"），那边不再尝试
+        // gilrs，也不产出「手柄输入不可用」这句会误导人的 warn。
+        let gilrs = if r3e_platform::has_native_gamepad() {
+            None
+        } else {
+            match gilrs::Gilrs::new() {
+                Ok(g) => {
+                    log::info!("手柄子系统就绪 (gamepad ready)");
+                    Some(g)
+                }
+                Err(e) => {
+                    log::warn!("手柄子系统初始化失败（{e}），手柄输入不可用");
+                    None
+                }
             }
         };
         let now = Instant::now();

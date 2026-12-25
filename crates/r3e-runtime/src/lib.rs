@@ -41,8 +41,6 @@ mod asset_uv_anim;
 mod asset_visibility_anim;
 pub mod capture;
 pub mod cli;
-#[cfg(any(target_os = "android", test))]
-mod gamepad_android;
 pub mod mobile;
 pub mod nav_ops;
 pub mod particle;
@@ -204,19 +202,9 @@ pub fn run(parsed: cli::Parsed, editor: Option<Box<dyn EditorService>>) -> anyho
         return Ok(());
     }
 
-    // Android 必须把 `android_main` 收到的句柄交给 builder（`EventLoop::new()` 会
-    // 直接 abort）。桌面照旧用 `EventLoop::new()`，两条路在这里分叉。
-    #[cfg(target_os = "android")]
-    let event_loop = {
-        use winit::platform::android::EventLoopBuilderExtAndroid;
-        let app_handle = mobile::take_android_app()
-            .ok_or_else(|| anyhow::anyhow!("Android 入口未提供 AndroidApp"))?;
-        winit::event_loop::EventLoop::builder()
-            .with_android_app(app_handle)
-            .build()?
-    };
-    #[cfg(not(target_os = "android"))]
-    let event_loop = winit::event_loop::EventLoop::new()?;
+    // 事件循环的构建是平台差异最大的一处（Android 必须把 `android_main` 收到的句柄
+    // 交给 winit 的 builder，否则直接 abort），统一收在 `r3e-platform` 里。
+    let event_loop = r3e_platform::eventloop::create().map_err(anyhow::Error::msg)?;
     // Poll 而不是 Wait：引擎按帧推进，等事件会让「没有输入就没有帧」，
     // 脚本与物理就停在那儿了。
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);

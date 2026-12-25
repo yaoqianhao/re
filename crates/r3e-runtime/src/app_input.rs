@@ -119,11 +119,11 @@ impl EngineApp {
             }
         }
 
-        // Android：gilrs 没有 Android 后端（`Gilrs::new()` 直接失败），改读 Java 侧
-        // InputDevice 事件桥接来的快照，下游的边沿与暂停/重载触发逻辑完全复用。
-        #[cfg(target_os = "android")]
+        // 原生手柄通道：Android 由平台层经 JNI 转发（gilrs 没有该平台后端）；
+        // 桌面恒返回 None（手柄仍由上面的 gilrs 读）。下游的边沿、暂停与脚本重载
+        // 触发逻辑因此完全复用，不必按平台分叉。
         if snapshot.is_none() {
-            snapshot = crate::gamepad_android::snapshot();
+            snapshot = r3e_platform::gamepad::snapshot();
         }
 
         let input = self.input.clone();

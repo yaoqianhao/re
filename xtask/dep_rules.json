@@ -2,6 +2,7 @@
  "_comment": "依赖方向规则表（对照 AI_ROADMAP.md §2.2 映射到当前 crate 集）。allow=引擎 crate 白名单，未列入者即违规；forbid_all_engine=除 allow 外一律禁止。v0 报告态已于 M0-S5 转硬门禁：白名单外违规、债务新增、债务残留都红，存量债见 xtask/dep_debt.json（只减不增）。note 写的是当下生效的规则；若写的是目标态，必须同时指出现存债在哪儿，避免把目标态读成现状。M0-S5 起 r3e-protocol 独立成 crate（allow 空），r3e-editor 只依赖它。",
  "forbid_engine_all": [
   "r3e-core",
+  "r3e-platform",
   "r3e-doc",
   "r3e-render",
   "r3e-physics",
@@ -26,6 +27,12 @@
    "allow": [],
    "note": "内核零引擎依赖：纯数据与算法"
   },
+  "r3e-platform": {
+   "allow": [
+    "r3e-core"
+   ],
+   "note": "平台适配层（PAL）：全仓操作系统差异的唯一收口处（事件循环、Android 入口句柄 / 项目根 / 包内字体 / 原生手柄桥、外壳命令、子进程脱离）。只许依赖 core 的常量与类型，不得依赖 runtime / render / launcher 等任何上层，也不得反向被 require；任何层都可依赖它，反向一条都不许（它是叶子）"
+  },
   "r3e-doc": {
    "allow": [
     "r3e-core"
@@ -34,9 +41,10 @@
   },
   "r3e-render": {
    "allow": [
-    "r3e-core"
+    "r3e-core",
+    "r3e-platform"
    ],
-   "note": "渲染只许向下依赖 core，禁止依赖 asset/physics/audio/script"
+   "note": "渲染只许向下依赖 core + 平台适配层（`GfxPlatform::current()` 的平台判定来自 r3e-platform），禁止依赖 asset/physics/audio/script"
   },
   "r3e-asset": {
    "allow": [
@@ -81,6 +89,7 @@
   "r3e-runtime": {
    "allow": [
     "r3e-core",
+    "r3e-platform",
     "r3e-doc",
     "r3e-render",
     "r3e-physics",
@@ -158,7 +167,8 @@
   "r3e-launcher": {
    "allow": [
     "r3e-runtime",
-    "r3e-render"
+    "r3e-render",
+    "r3e-platform"
    ],
    "note": "GUI 启动器（eframe 0.38 / egui-wgpu 0.38 → wgpu 30，与引擎同源）。2026-12-23 P4 修订：内嵌实时预览改为同进程——场景由 r3e-runtime::PreviewHost 装配、r3e-render 用 eframe 的 wgpu 设备渲到原生纹理，再注册给 egui 显示。因此放开 runtime + render 两个叶子依赖（与 r3e-app 同为前端壳），不直接依赖 core/asset/physics 等下层；抓图 / 启动引擎窗口 / RPC 调参仍走子进程"
   }

@@ -13,6 +13,9 @@ rapier = ["r3e-physics/rapier"]
 
 [dependencies]
 r3e-core.workspace = true
+# 平台适配层：事件循环构建、Android 入口句柄 / 项目根 / 包内字体、原生手柄桥。
+# 运行时因此不再出现 `cfg(target_os = ...)`。
+r3e-platform.workspace = true
 r3e-doc.workspace = true
 r3e-asset.workspace = true
 r3e-audio.workspace = true
@@ -42,8 +45,3 @@ particle-core = { path = "../../../Particle/crates/particle-core" }
 particle-runtime = { path = "../../../Particle/crates/particle-runtime", features = ["wgpu-backend"] }
 # 移动端入口（`mobile::android_main`）与桌面共用同一套日志初始化。
 env_logger.workspace = true
-
-# Android 专属：`mobile::android_main` 通过 JNI 调 Java 层拿项目根（资产解压结果）。
-# 其它平台不编译这一节，桌面构建不会因此多出任何依赖。
-[target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"

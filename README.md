@@ -54,6 +54,7 @@ D:\rust3d-engine
 │   └─ local_shadow_demo.rhai # 局部光源阴影演示（点光绕圈 + 聚光摆头，0.5s 打印投影盏数）
 ├─ crates/
 │   ├─ r3e-core/              # 数学 / 节点 / 场景 / 相机 / 光照（零引擎依赖）
+│   ├─ r3e-platform/          # 平台适配层（PAL）：事件循环 / Android 入口与 JNI / 原生手柄桥 / 外壳命令（只依赖 core）
 │   ├─ r3e-render/            # wgpu 渲染器、程序化网格、WGSL 着色器
 │   ├─ r3e-asset/             # 外部资产（FBX）导入层：静态网格 + 材质/贴图元数据，不依赖 wgpu
 │   ├─ r3e-physics/           # 物理（PhysicsBackend trait + Null / Builtin 实现 + 开关）
@@ -82,10 +83,11 @@ D:\rust3d-engine
     └─ 未完成/                # 27 篇：待办方案与进行中计划（glTF 剩余未接入项 / morph 能力完整化方案 / morph 自建夹具清单 / 渲染对齐路线图 / B8 / M2_PLAN / M2_F_PLAN / 能力槽位提案 等）
 ```
 
-workspace 共 **16 个引擎 crate** + 1 个 `xtask` 工具 crate，依赖单向：
+workspace 共 **20 个引擎 crate** + 1 个 `xtask` 工具 crate，依赖单向：
 `app → editor-host → (editor, runtime) → render / script / physics / audio / asset → core`，核心层不认识 wgpu；
-旁挂三条：`doc → core`（文档层，场景写入口与哈希）、`replay → core + doc`（回放器）、
-`nav → core + physics`（导航烘焙只吃 `&Scene`，工具链 / 编辑器 / 运行时共用同一份）。
+旁挂四条：`doc → core`（文档层，场景写入口与哈希）、`replay → core + doc`（回放器）、
+`nav → core + physics`（导航烘焙只吃 `&Scene`，工具链 / 编辑器 / 运行时共用同一份）、
+`platform → core`（平台适配层：操作系统差异的唯一收口处，render / runtime / launcher 都可依赖它，反向禁止）。
 `r3e-app` 已收敛成 30 行薄壳，`cargo xtask dep-check` 每次 verify 都会按 `xtask/dep_rules.json` 重算这条线。
 
 ---

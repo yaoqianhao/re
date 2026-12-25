@@ -7,6 +7,8 @@ license.workspace = true
 
 [dependencies]
 r3e-core.workspace = true
+# 平台适配层：`GfxPlatform::current()` 的平台判定由它提供（全仓只在那里认 cfg(target_os)）。
+r3e-platform.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 glam.workspace = true

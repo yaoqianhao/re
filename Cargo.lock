@@ -3802,6 +3802,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "image",
+ "r3e-platform",
  "r3e-render",
  "r3e-runtime",
  "serde",
@@ -3826,6 +3827,16 @@ dependencies = [
  "log",
  "r3e-core",
  "rapier3d",
+]
+
+[[package]]
+name = "r3e-platform"
+version = "0.1.0"
+dependencies = [
+ "jni 0.21.1",
+ "log",
+ "r3e-core",
+ "winit",
 ]
 
 [[package]]
@@ -3856,6 +3867,7 @@ dependencies = [
  "particle-runtime",
  "pollster 0.4.0",
  "r3e-core",
+ "r3e-platform",
  "wgpu",
  "winit",
 ]
@@ -3876,7 +3888,6 @@ dependencies = [
  "env_logger",
  "gilrs",
  "glam 0.34.1",
- "jni 0.21.1",
  "log",
  "particle-core",
  "particle-runtime",
@@ -3888,6 +3899,7 @@ dependencies = [
  "r3e-doc",
  "r3e-nav",
  "r3e-physics",
+ "r3e-platform",
  "r3e-render",
  "r3e-script",
  "r3e-terrain",

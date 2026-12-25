@@ -4,8 +4,9 @@
 //! 资源根由 Java 层解压后回传（见 `android/` 工程）。两条入口最后汇到同一个
 //! [`crate::run`]，所以**主循环、时间步、渲染、脚本都不认识「手机」这件事**。
 //!
-//! 本模块的非 Android 部分（配置解析、路径拼接）在任何平台都编译、都可单测；
-//! 只有 `android` 子模块是 `cfg(target_os = "android")` 隔离的，桌面构建不解析它。
+//! 本模块只做**编排**（读配置 → 覆盖 CLI → 调 `run`）；所有平台原语
+//! （JNI 取项目根、切工作目录、扫包内字体、建事件循环、原生手柄桥）
+//! 都在 `r3e_platform::android`，这里不出现任何平台细节。
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,7 @@ pub struct MobileConfig {
     pub scene: String,
     /// 相对项目根的脚本文件。
     pub script: String,
-    /// wgpu 后端候选（逗号分隔），写进 `R3E_WGPU_BACKENDS` 同款语义。
+    /// wgpu 后端候选（逗号分隔），写进 `WGPU_BACKEND` 同款语义。
     pub backends: String,
     /// 分辨率缩放（0.5~1.0）：帧率不够时先降这个，而不是降画质项。
     pub render_scale: f32,
@@ -141,172 +142,69 @@ fn parse_str_array(value: &str, idx: usize) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Android 真正的入口：拿 Java 层回传的项目根 → 读配置 → 走同一条 `run`。
+/// Android 入口（由 `r3e-app` 的 `#[no_mangle] android_main` 转调）。
 ///
 /// Java 侧（`android/app/src/main/java/.../MainActivity.java`）在 `onCreate` 里把 APK
-/// 内的 `assets/` 解压到 `filesDir/r3e`，再通过静态方法 `projectRoot()` 把路径交给这里。
+/// 内的 `assets/` 解压到 `filesDir/r3e`，再通过静态方法 `projectRoot()` 把路径交回来。
 /// 解压放在 Java 是刻意的：`AssetManager` 只有 Java 侧用起来最省事，Rust 侧继续用
 /// `std::fs`，与桌面路径完全一致。
 #[cfg(target_os = "android")]
-mod android {
-    use std::path::PathBuf;
+pub fn android_main(app: r3e_platform::android::AndroidApp) {
+    use r3e_platform::android;
 
-    pub use winit::platform::android::activity::AndroidApp;
+    // 日志：Android 把 stderr 收进 logcat，先沿用桌面同一套；release 可换 android_logger。
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .try_init();
 
-    use super::MobileConfig;
-
-    /// 调 Java 静态方法 `MainActivity.projectRoot()`。
-    fn java_project_root(app: &AndroidApp) -> Result<PathBuf, String> {
-        use jni::objects::{JObject, JString};
-
-        // SAFETY: 指针由 `android-activity` 保证在 `android_main` 期间有效。
-        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }
-            .map_err(|e| format!("取 JavaVM 失败: {e}"))?;
-        let mut env = vm
-            .attach_current_thread()
-            .map_err(|e| format!("attach 到 JVM 失败: {e}"))?;
-        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-        let class = env
-            .get_object_class(&activity)
-            .map_err(|e| format!("取 Activity 类失败: {e}"))?;
-        let value = env
-            .call_static_method(class, "projectRoot", "()Ljava/lang/String;", &[])
-            .map_err(|e| format!("调用 projectRoot() 失败: {e}"))?;
-        let text: JString = value
-            .l()
-            .map_err(|e| format!("projectRoot() 返回值不是字符串: {e}"))?
-            .into();
-        let root: String = env
-            .get_string(&text)
-            .map_err(|e| format!("读 projectRoot() 字符串失败: {e}"))?
-            .into();
-        Ok(PathBuf::from(root))
-    }
-
-    /// APK 里自带的字体：`assets/fonts/*.{ttf,otf,ttc}`，解压后就在项目根下。
-    ///
-    /// 一个都没有是正常状态（回落到 `r3e_render::text` 的系统中文字体），所以这里
-    /// 不报错、不告警 —— 只是「打包方放了字体就优先用包的」。
-    fn bundled_fonts(root: &std::path::Path) -> Vec<PathBuf> {
-        let Ok(entries) = std::fs::read_dir(root.join("assets/fonts")) else {
-            return Vec::new();
-        };
-        let mut out: Vec<PathBuf> = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_file()
-                    && path
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .map(|ext| {
-                            matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc")
-                        })
-                        .unwrap_or(false)
-            })
-            .collect();
-        // 排序保证「同一份包在任何设备上字体顺序一致」，字形匹配不会因目录遍历顺序漂移。
-        out.sort();
-        if out.is_empty() {
-            return out;
+    let root = match android::project_root(&app) {
+        Ok(root) => root,
+        Err(e) => {
+            log::error!("{e}");
+            return;
         }
-        // 包内通常只放 CJK 字体（如 Droid Sans Fallback 只有汉字，没有拉丁），
-        // 拉丁字形从系统字体补齐：这两条自 Android 5.0 起一直存在，且都是 TrueType
-        // 轮廓 —— 系统 Noto CJK 是 CFF 轮廓，fontdue 栅格化不出位图（实测 0 字形）。
-        for latin in [
-            "/system/fonts/DroidSans.ttf",
-            "/system/fonts/Roboto-Regular.ttf",
-        ] {
-            let path = PathBuf::from(latin);
-            if path.is_file() {
-                out.push(path);
-            }
+    };
+    log::info!("Android 项目根: {}", root.display());
+
+    // 资源加载约定「相对路径相对项目根」，但 Android 进程 cwd 是 `/`（部分设备 `/sdcard`）。
+    // 切到项目根后，音频 / UI 图片 / 场景资源全链路沿用桌面同一条 `std::fs` 代码。
+    android::enter_project_root(&root);
+
+    let cfg = match MobileConfig::load(&root) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            log::error!("移动端配置非法: {e}");
+            return;
         }
-        out
-    }
+    };
+    // 图形后端：必须用 `WGPU_BACKEND`（`r3e_render::gpu_caps::BACKEND_ENV` 读的就是它）。
+    // 早期写成 `R3E_WGPU_BACKENDS`，配置静默失效，Android 回落 GL —— 而 wgpu 的
+    // GL 后端在 Android 上没有可用的 surface 呈现通道，`Surface::configure`
+    // 会直接 abort（"Invalid surface"）。
+    std::env::set_var("WGPU_BACKEND", &cfg.backends);
 
-    /// Android 入口（由 `r3e-app` 的 `#[no_mangle] android_main` 转调）。
-    pub fn android_main(app: AndroidApp) {
-        // 日志：Android 把 stderr 收进 logcat，先沿用桌面同一套；release 可换 android_logger。
-        let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-            .try_init();
+    let mut parsed = crate::cli::parse(Vec::new(), root.clone());
+    parsed.scene_path = cfg.scene_path(&root);
+    parsed.script_path = cfg.script_path(&root);
+    // 字体资产化：包里的 `assets/fonts/*` 优先，一个都没有时由文本通道回落到
+    // 系统字体（见 `r3e_core::text::system_font_candidates`）。
+    parsed.cli.fonts = android::bundled_fonts(&root);
+    log::info!("场景: {}", parsed.scene_path.display());
+    log::info!("脚本: {}", parsed.script_path.display());
+    log::info!("包内字体: {} 个", parsed.cli.fonts.len());
 
-        let root = match java_project_root(&app) {
-            Ok(root) => root,
-            Err(e) => {
-                log::error!("{e}");
-                return;
-            }
-        };
-        log::info!("Android 项目根: {}", root.display());
+    // 关键一步：把入口句柄交给平台层，`run()` 建事件循环时取走（winit 在 Android 上
+    // 不允许 `EventLoop::new()`，否则直接 abort）。
+    android::set_app(app);
 
-        // 资源加载约定「相对路径相对项目根」，但 Android 进程的 cwd 是 `/`（部分设备是
-        // `/sdcard`），与桌面不同 —— 这正是 UI 图片退成纯色块、音频 `No such file` 的共同根因。
-        // 显式切到项目根，让音频 / UI 图片 / 场景资源全链路沿用桌面同一条 std::fs 代码，
-        // 不必给每个加载点单独塞一个根路径。
-        if let Err(e) = std::env::set_current_dir(&root) {
-            log::warn!("切换工作目录到项目根失败（{e}），相对路径资源将依赖显式项目根兜底");
-        }
-
-        let cfg = match MobileConfig::load(&root) {
-            Ok(cfg) => cfg,
-            Err(e) => {
-                log::error!("移动端配置非法: {e}");
-                return;
-            }
-        };
-        // 图形后端：必须用 `WGPU_BACKEND`（`r3e_render::gpu_caps::BACKEND_ENV` 读的就是它）。
-        // 早期写成 `R3E_WGPU_BACKENDS`，配置静默失效，Android 回落 GL —— 而 wgpu 的
-        // GL 后端在 Android 上没有可用的 surface 呈现通道，`Surface::configure`
-        // 会直接 abort（"Invalid surface"）。
-        std::env::set_var("WGPU_BACKEND", &cfg.backends);
-
-        let mut parsed = crate::cli::parse(Vec::new(), root.clone());
-        parsed.scene_path = cfg.scene_path(&root);
-        parsed.script_path = cfg.script_path(&root);
-        // 字体资产化：包里的 `assets/fonts/*` 优先，一个都没有时由文本通道回落到
-        // Android 系统 Noto CJK（见 `r3e_core::text::system_font_candidates`）。
-        parsed.cli.fonts = bundled_fonts(&root);
-        log::info!("场景: {}", parsed.scene_path.display());
-        log::info!("脚本: {}", parsed.script_path.display());
-        log::info!("包内字体: {} 个", parsed.cli.fonts.len());
-
-        // 关键一步：winit 在 Android 上不允许 `EventLoop::new()`，必须把
-        // `android_main` 收到的句柄交给 builder，否则直接 abort：
-        // "An `AndroidApp` as passed to android_main() is required to create an `EventLoop`"。
-        super::set_android_app(app);
-
-        if let Err(e) = crate::run(parsed, None) {
-            log::error!("运行结束: {e}");
-        }
+    if let Err(e) = crate::run(parsed, None) {
+        log::error!("运行结束: {e}");
     }
 }
 
+/// Android 入口句柄：`r3e-app` 的 `android_main` 与运行时共用同一个类型，
+/// 由平台层导出，避免两处各自写一遍 `winit::platform::android::...` 路径。
 #[cfg(target_os = "android")]
-pub use android::{android_main, AndroidApp};
-
-// `android_main` 收到的 `AndroidApp` 要先交给 `winit`，但 `run()` 在另一个模块里
-// 创建事件循环。用线程局部做一次交接：`android_main` 与 `run()` 同线程，
-// `set` 之后 `run()` 立刻 `take`，不存在跨线程或多实例问题。
-//
-// 不用函数参数一层层传，是因为 `run()` 是桌面与 Android 共用的入口，为它加一个
-// 只有 Android 才有的参数会把桌面签名也污染掉。
-#[cfg(target_os = "android")]
-thread_local! {
-    static ANDROID_APP: std::cell::RefCell<Option<AndroidApp>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(target_os = "android")]
-pub(crate) fn set_android_app(app: AndroidApp) {
-    ANDROID_APP.with(|slot| *slot.borrow_mut() = Some(app));
-}
-
-/// 取走 `android_main` 交接的句柄；`run()` 里的 Android 分支只调用一次。
-#[cfg(target_os = "android")]
-pub(crate) fn take_android_app() -> Option<AndroidApp> {
-    ANDROID_APP.with(|slot| slot.borrow_mut().take())
-}
+pub use r3e_platform::android::AndroidApp;
 
 #[cfg(test)]
 mod tests {

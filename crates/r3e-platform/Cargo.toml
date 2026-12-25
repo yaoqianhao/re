@@ -1,0 +1,20 @@
+[package]
+name = "r3e-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "平台适配层：操作系统差异（入口句柄、事件循环、外壳命令、原生手柄）的唯一收口处"
+
+[dependencies]
+# 事件循环是平台差异最大的部分，统一在本层构建，上层只拿到一个 `EventLoop`。
+winit.workspace = true
+log.workspace = true
+# 手柄快照沿用 core 的按钮 / 轴数量常量，避免本层再定义一套口径。
+r3e-core.workspace = true
+
+# Android 专属：入口句柄转交、项目根查询、手柄事件桥都走 JNI。
+# 其它平台不编译这一节，桌面构建不会因此多出任何依赖。
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

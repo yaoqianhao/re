@@ -437,12 +437,48 @@ adb logcat -s r3e
 | 相机输入抽层 | `crates/r3e-runtime/src/app_input.rs` | `apply_look` / `apply_pan` / `apply_zoom`：鼠标与触屏共用同一灵敏度与轴向 |
 | 移动轴 | `crates/r3e-runtime/src/app_touch.rs` | 摇杆轴由 `TouchRouter` 持有，`apply_camera_input` 与手柄左摇杆同点位叠加；core 的 `InputState` 零改动，脚本 API 不变 |
 | 资源相对路径 | `crates/r3e-runtime/src/mobile.rs` + `app.rs` | `android_main` 用 `set_current_dir(project_root)` 让音频/UI 图片沿用桌面 `std::fs` 链路；`FsUiImageProvider` 持 `project_root` 兜底 |
-| Android 手柄桥接 | `crates/r3e-runtime/src/gamepad_android.rs` + `MainActivity.java` | Java `dispatchKeyEvent`/`dispatchGenericMotionEvent` → JNI → 全局快照 → `poll_gamepad`；gilrs 在 Android 直接跳过，3 条映射单测 |
+| Android 手柄桥接 | `crates/r3e-platform/src/os/android/gamepad.rs` + `MainActivity.java` | Java `dispatchKeyEvent`/`dispatchGenericMotionEvent` → JNI → 全局快照 → `poll_gamepad`；gilrs 在 Android 直接跳过，3 条映射单测 |
 | 事件接入 | `crates/r3e-runtime/src/app_eventloop.rs` | `WindowEvent::Touch` 分支；`scale_factor` 换算在入口统一做 |
 | 虚拟控件绘制 | `scene.ui` 的 `touch.*` 节点 | 首次触摸后才出现；带缓存比较，不变就不写场景 |
 | 2D UI 贴图上传 | `crates/r3e-render/src/ui_texture.rs` | `UiTexture::create` 建纹理后 `write_texture` 写像素；零初始化纹理曾让整条 UI 通道 alpha 恒 0 |
 | UI 边缘抗锯齿 | `crates/r3e-render/src/ui.wgsl` | 片元阶段按局部像素坐标求 SDF（顶点插值会让覆盖率恒 0.5） |
-| 字体资产化 | `crates/r3e-runtime/src/mobile.rs` + `crates/r3e-core/src/text.rs` | 包内 `assets/fonts/*` 由 `bundled_fonts()` 转成 `--font`；无包内字体时回落 Android 系统 Noto CJK |
+| 字体资产化 | `crates/r3e-platform/src/os/android.rs` + `crates/r3e-core/src/text.rs` | 包内 `assets/fonts/*` 由 `bundled_fonts()` 转成 `--font`；无包内字体时回落系统字体表 |
+
+### 平台适配层（`crates/r3e-platform`）
+
+所有「操作系统差异」收在这一个 crate 里，上层（runtime / render / launcher）**不再出现**
+`cfg(target_os = ...)`：需要平台行为就调它，需要平台身份就用 `Platform::current()`。
+
+```
+crates/r3e-platform/src/
+├── lib.rs            Platform 枚举（android / ios / macos / windows / linux / web / other）
+│                     + current() / from_name() / is_mobile() / is_desktop()
+├── eventloop.rs      create()：桌面 EventLoop::new()，Android 走 with_android_app
+├── shell.rs          open_with_system / open_directory / detach_process
+└── os/
+    ├── mod.rs        cfg 只在这里出现；每个平台文件必须实现同一组函数，少一个就编译失败
+    ├── android.rs    AndroidApp 交接、JNI 项目根、切工作目录、包内字体、事件循环
+    ├── android/gamepad.rs  KEYCODE_BUTTON_* / AXIS_* → 引擎按钮与轴（纯函数 + 3 条单测）
+    ├── ios.rs        占位：签名齐全、显式返回「未支持」，文件头列出接入缺口
+    ├── windows.rs    cmd /c start、explorer、DETACHED_PROCESS
+    ├── macos.rs      open
+    ├── linux.rs      xdg-open
+    └── other.rs      兜底：不支持的能力一律显式失败，不静默降级
+```
+
+**新增一个平台**：`os/` 加一个文件（实现同名函数）→ `os/mod.rs` 的 cfg 表加一行 →
+`Platform` 加一个变体（`current()` / `name()` 各一行）。上层零改动。
+
+**刻意留在原处的两处**（都不是 OS API，是纯数据/策略）：
+
+- 字体候选**路径表**：真源仍在 `r3e_core::text_fonts`（纯路径数据，被无 OS 依赖的 CPU 排版直接用）；
+  平台层只负责「APK 解压目录里有哪些字体」这类需要文件系统的部分。
+- 图形后端**偏好表**：`r3e_render::GfxPlatform` 是渲染策略（哪套图形 API），
+  它只把平台判定委托给 `r3e_platform::Platform`，自己的偏好表不外移。
+
+依赖方向：`r3e-platform` 只依赖 `r3e-core`（用它的按钮/轴常量），是叶子；
+`r3e-render` / `r3e-runtime` / `r3e-launcher` 都可依赖它，反向一条都不许
+（`xtask/dep_rules.json` 已登记，`dep-check` 守着）。
 
 ### 本机未能验证（设备侧，非代码问题）
 

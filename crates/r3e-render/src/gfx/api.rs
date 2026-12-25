@@ -73,19 +73,20 @@ pub enum GfxPlatform {
 
 impl GfxPlatform {
     /// 编译目标所在平台。
+    ///
+    /// 平台判定本身收在 `r3e_platform`（PAL）：全仓只有它认 `cfg(target_os)`。
+    /// 这里只做「平台身份 → 图形家族维度」的映射——iOS 尚未在图形偏好表里单列，
+    /// 先按 `Other`（= 默认偏好）走，真要区分时在 [`PLATFORM_PREFERENCE`] 加一行即可。
     pub const fn current() -> Self {
-        if cfg!(target_arch = "wasm32") {
-            Self::Web
-        } else if cfg!(target_os = "windows") {
-            Self::Windows
-        } else if cfg!(target_os = "macos") {
-            Self::MacOs
-        } else if cfg!(target_os = "android") {
-            Self::Android
-        } else if cfg!(target_os = "linux") {
-            Self::Linux
-        } else {
-            Self::Other
+        match r3e_platform::Platform::current() {
+            r3e_platform::Platform::Windows => Self::Windows,
+            r3e_platform::Platform::Linux => Self::Linux,
+            r3e_platform::Platform::MacOs => Self::MacOs,
+            r3e_platform::Platform::Android => Self::Android,
+            r3e_platform::Platform::Web => Self::Web,
+            // `Platform` 是 `#[non_exhaustive]`（新增平台不应让渲染层编译失败），
+            // 因此这里必须留兜底分支：未知平台按默认偏好走。
+            _ => Self::Other,
         }
     }
 

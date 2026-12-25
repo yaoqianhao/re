@@ -584,64 +584,20 @@ fn spawn_engine(request: &JobRequest, scene: Option<&Path>) -> Result<(), String
             .arg("--rpc-token")
             .arg(&request.rpc_token);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // 脱离启动器控制台，启动器退出后交互引擎仍继续运行。
-        command.creation_flags(0x0000_0008 | 0x0000_0200);
-    }
+    // 脱离启动器控制台（启动器退出后交互引擎仍继续运行）：平台差异收在
+    // `r3e_platform::shell`，Windows 走 DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP，
+    // 其它平台是空实现。
+    r3e_platform::shell::detach_process(&mut command);
     command
         .spawn()
         .map_err(|error| format!("启动引擎 {} 失败：{error}", executable.display()))?;
     Ok(())
 }
 
-pub fn open_with_system(path: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        Command::new("cmd")
-            .arg("/c")
-            .arg("start")
-            .arg("")
-            .arg(path)
-            .spawn()
-            .map_err(|error| format!("调用系统打开 {} 失败：{error}", path.display()))?;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        Command::new("xdg-open")
-            .arg(path)
-            .spawn()
-            .map_err(|error| format!("调用系统打开 {} 失败：{error}", path.display()))?;
-        Ok(())
-    }
-}
-
-/// 用系统文件管理器打开一个**目录**（不存在就先建）。
+/// 用系统默认程序打开文件 / 用文件管理器打开目录（不存在就先建）。
 ///
-/// 与 [`open_with_system`] 分开是有原因的：那条走 `cmd /c start`，适合「用默认
-/// 程序打开文件」，可它把路径拼进 shell 命令行——目录不存在、路径被策略拦截、
-/// 或 `cmd` 被安全软件挡住时，错误只落在弹出的控制台里，UI 侧只拿到 spawn 成功，
-/// 用户看到的就是「什么也没发生 / 蹦一个报错窗口」。
-///
-/// 目录改用 `explorer.exe <path>` 直接拉起，不经过 shell；只有它启不来时才退回
-/// shell 那条。`explorer` 无论成功失败都返回退出码 1，所以这里只看 spawn。
-pub fn open_directory(path: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(path)
-        .map_err(|error| format!("创建目录 {} 失败：{error}", path.display()))?;
-    #[cfg(windows)]
-    {
-        match Command::new("explorer").arg(path).spawn() {
-            Ok(_) => Ok(()),
-            // 退回 shell：至少把 explorer 的具体错误带出去，而不是静默失败。
-            Err(error) => open_with_system(path).map_err(|fallback| {
-                format!("打开目录 {} 失败：{error}；{fallback}", path.display())
-            }),
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        open_with_system(path)
-    }
-}
+/// 实现搬到 `r3e_platform::shell`：那里按平台给 `cmd /c start`、`explorer`、`open`、
+/// `xdg-open`，并保留「目录优先 explorer 直连、失败再退回 shell」这条约定
+/// （`cmd /c start` 把路径拼进命令行，目录不存在时错误只落在弹出的控制台里，
+/// UI 侧只拿到 spawn 成功，用户看到的就是「什么也没发生」）。
+pub use r3e_platform::shell::{open_directory, open_with_system};
