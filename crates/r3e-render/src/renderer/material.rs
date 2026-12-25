@@ -20,7 +20,7 @@ mod material_ext_maps;
 pub(crate) mod material_wrap;
 use material_wrap::WrapState;
 
-/// G3：各向异性过滤 clamp。wgpu 30 的 `wgpu_types::Features::ANISOTROPIC_FILTERING`
+/// G3：各向异性过滤 clamp。wgpu 31 的 `wgpu_types::Features::ANISOTROPIC_FILTERING`
 /// 注释明确"all backends and all devices support"，实现允许忽略该值。
 ///
 /// 取 16 对齐参考 glTF-Sample-Renderer（`webgl.js` 直接设

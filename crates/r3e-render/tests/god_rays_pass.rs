@@ -42,6 +42,7 @@ fn make_targets(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::TextureView, wg
         format: r3e_render::postfx::HDR_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let depth = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("probe-depth"),
@@ -56,6 +57,7 @@ fn make_targets(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::TextureView, wg
         format: wgpu::TextureFormat::Depth32Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     (
         hdr.create_view(&wgpu::TextureViewDescriptor::default()),

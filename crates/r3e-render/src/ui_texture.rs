@@ -52,6 +52,7 @@ impl UiTexture {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         // 必须真的写入像素：wgpu 纹理默认零初始化，采样回来 (0,0,0,0) 乘上颜色后
         // alpha 恒为 0 —— 四边形都画了，整条 UI 通道却什么都看不见。

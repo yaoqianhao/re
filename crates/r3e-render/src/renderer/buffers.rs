@@ -22,6 +22,7 @@ pub(crate) fn create_flat_normal_texture(
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -67,6 +68,7 @@ pub(crate) fn create_white_texture(
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -113,6 +115,7 @@ pub(crate) fn create_solid_rgba16_texture(
         format: wgpu::TextureFormat::Rgba16Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let bytes: Vec<u8> = value
         .iter()
@@ -164,6 +167,7 @@ pub(crate) fn create_white_array_texture(
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
     });
     for layer in 0..layers {
         queue.write_texture(
@@ -218,6 +222,7 @@ pub(crate) fn create_black_cube_texture(
         format: wgpu::TextureFormat::Rgba16Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::Cube),
     });
     for face in 0..6u32 {
         queue.write_texture(
@@ -317,6 +322,7 @@ pub(crate) fn upload_texture(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     for (level, src) in levels.iter().enumerate() {
         queue.write_texture(
@@ -426,6 +432,7 @@ pub(crate) fn create_shadow_array(
         format: DEPTH_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
     });
     let array_view = texture.create_view(&wgpu::TextureViewDescriptor {
         label: Some(array_label),
@@ -534,6 +541,7 @@ pub(crate) fn create_depth_placeholder(device: &wgpu::Device) -> wgpu::TextureVi
         format: wgpu::TextureFormat::Depth32Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
@@ -570,6 +578,7 @@ pub(crate) fn create_msaa_targets(
         format: crate::postfx::HDR_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
     let depth = device.create_texture(&wgpu::TextureDescriptor {
@@ -581,6 +590,7 @@ pub(crate) fn create_msaa_targets(
         format: DEPTH_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
     (color, color_view, depth, depth_view)
@@ -608,6 +618,7 @@ pub(crate) fn create_unlit_mask_target(
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
@@ -640,6 +651,7 @@ pub(crate) fn create_depth_target(
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
@@ -664,6 +676,7 @@ pub(crate) fn create_black_cube_array_texture(
         format: wgpu::TextureFormat::Rgba16Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::CubeArray),
     });
     let zeros = [0u8; 8];
     for face in 0..6u32 {

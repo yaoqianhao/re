@@ -37,6 +37,7 @@ impl Renderer {
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::Cube),
         });
         for upload in envprobe::encode_faces(prefiltered) {
             // 预滤波层数可能多于纹理层数（配置被收敛过），多出来的层直接丢弃
@@ -146,6 +147,7 @@ impl Renderer {
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::STORAGE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::CubeArray),
         });
         for (layer, pf) in prefiltered.iter().enumerate().take(layers as usize) {
             for upload in envprobe::encode_faces(pf) {
@@ -288,6 +290,7 @@ impl Renderer {
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         // 逐行写：`write_texture` 的 bytes_per_row 必须是 256 的整数倍，
         // 1024 个 Rgba16 纹素 = 8192 字节，天然满足。
@@ -348,6 +351,7 @@ impl Renderer {
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::Cube),
         });
         for upload in envprobe::encode_lambertian(prefiltered) {
             self.queue.write_texture(
@@ -409,6 +413,7 @@ impl Renderer {
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::Cube),
         });
         for upload in envprobe::encode_sheen(prefiltered) {
             if upload.mip >= mip_levels {

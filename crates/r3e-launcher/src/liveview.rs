@@ -1,12 +1,12 @@
-//! 内嵌实时预览（wgpu 30 统一版）：引擎与启动器共用**同一个 wgpu 设备**，
+//! 内嵌实时预览（wgpu 31 统一版）：引擎与启动器共用**同一个 wgpu 设备**，
 //! 画面渲进一张原生纹理，再由 egui-wgpu 注册成 `TextureId` 直接贴到界面上。
 //!
 //! 与旧方案（子进程渲染 → CPU 读回 → 回环 TCP）的差别是本质性的：
 //! * 帧不离开 GPU——没有每帧几 MB 的读回与管道拷贝，也没有同步等待；
 //! * 没有第二个进程，场景在启动器里装配（`r3e_runtime::PreviewHost`），
 //!   相机改动就是一次普通的场景写入；
-//! * 启动器与引擎的 wgpu 版本必须同源，这正是 eframe 0.38（egui-wgpu 0.38 →
-//!   wgpu 30）与 workspace `wgpu = "30.0"` 对齐后才能走的路。
+//! * 启动器与引擎的 wgpu 版本必须同源：根 `[patch.crates-io]` 把 egui-wgpu 0.38.1
+//!   换成 vendored 副本并升到 wgpu 31，与 workspace `wgpu = "31.0"` 对齐。
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -222,6 +222,7 @@ impl LivePanel {
             // RENDER_ATTACHMENT 给引擎画，TEXTURE_BINDING 给 egui 采样。
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let texture_id = gpu.renderer.write().register_native_texture(

@@ -198,6 +198,7 @@ fn froxel_3d_texture_bind_and_sample_is_supported() {
         format: wgpu::TextureFormat::R32Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&Default::default());
 

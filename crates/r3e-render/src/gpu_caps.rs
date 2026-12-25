@@ -23,7 +23,7 @@ pub const BACKEND_ENV: &str = "WGPU_BACKEND";
 
 /// 逐个后端探测用的「名字 → 位」表。顺序即日志顺序。
 ///
-/// 只列**本仓库可能编进来的**后端：wgpu 30 的后端集合里 `Empty` / `Noop` 不参与协商。
+/// 只列**本仓库可能编进来的**后端：wgpu 31 的后端集合里 `Empty` / `Noop` 不参与协商。
 pub const KNOWN_BACKENDS: &[(&str, wgpu::Backends)] = &[
     ("vulkan", wgpu::Backends::VULKAN),
     ("dx12", wgpu::Backends::DX12),

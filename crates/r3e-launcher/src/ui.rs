@@ -97,7 +97,7 @@ pub struct LauncherApp {
     rpc_port: u16,
     rpc_token: String,
     log_lines: Vec<String>,
-    /// 内嵌实时预览（wgpu 30 同进程）：引擎渲进原生纹理，画面贴在中间栏。
+    /// 内嵌实时预览（wgpu 31 同进程）：引擎渲进原生纹理，画面贴在中间栏。
     live: LivePanel,
     /// `--live-autostart`：第一帧自动进入内嵌预览（真机验收入口）。
     autostart_live: Option<PathBuf>,
@@ -136,7 +136,7 @@ impl LauncherApp {
         };
         let output_dir = default_output_dir(&root).to_string_lossy().into_owned();
         let profile_list = list_profiles(&root);
-        // 内嵌预览用 eframe 的 wgpu 设备（wgpu 30，与引擎同源），不是另开一份。
+        // 内嵌预览用 eframe 的 wgpu 设备（wgpu 31，与引擎同源），不是另开一份。
         let mut live = LivePanel::default();
         live.set_gpu(context.wgpu_render_state.clone());
         // 场景清单启动时扫一次（IO 只发生在这里 / 刷新 / 任务结束）。

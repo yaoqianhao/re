@@ -136,6 +136,7 @@ impl PlanarReflectionPass {
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
         });
         let array_view = array_texture.create_view(&wgpu::TextureViewDescriptor {
             label: Some("r3e-planar-reflection-array-view"),
@@ -184,6 +185,7 @@ impl PlanarReflectionPass {
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {

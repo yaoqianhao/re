@@ -138,6 +138,7 @@ pub(crate) fn upload_blocks(
         format: gpu_format(format, space),
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     for (level, (width, height, blocks)) in image.levels().into_iter().enumerate() {
         let row_bytes = format.row_bytes(width);

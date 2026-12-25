@@ -59,7 +59,7 @@ rodio = { version = "0.23", default-features = false, features = [
 ] }
 
 # 图形
-wgpu = "30.0"
+wgpu = "31.0"
 # Android 目标需要显式打开 winit 的 NativeActivity 后端（桌面平台不受影响，
 # feature 只在 `cfg(target_os = "android")` 下真正启用 `android-activity`）。
 winit = { version = "0.30", features = ["android-native-activity"] }
@@ -94,6 +94,12 @@ log = "0.4"
 env_logger = "0.11"
 anyhow = "1.0"
 thiserror = "2.0"
+
+# 启动器（eframe 0.38 / egui-wgpu 0.38.1）与引擎共用同一个 wgpu 设备，
+# 两者必须同源。egui-wgpu 上游仍锁 wgpu 30，这里用 vendored 副本把它升到 31，
+# 使 `eframe::wgpu` 与 workspace 的 `wgpu = "31.0"` 是同一个 crate 实例。
+[patch.crates-io]
+egui-wgpu = { path = "vendor/egui-wgpu" }
 
 [profile.dev]
 opt-level = 1

@@ -171,7 +171,7 @@
     "r3e-render",
     "r3e-platform"
    ],
-   "note": "GUI 启动器（eframe 0.38 / egui-wgpu 0.38 → wgpu 30，与引擎同源）。2026-12-23 P4 修订：内嵌实时预览改为同进程——场景由 r3e-runtime::PreviewHost 装配、r3e-render 用 eframe 的 wgpu 设备渲到原生纹理，再注册给 egui 显示。因此放开 runtime + render 两个叶子依赖（与 r3e-app 同为前端壳），不直接依赖 core/asset/physics 等下层；抓图 / 启动引擎窗口 / RPC 调参仍走子进程"
+   "note": "GUI 启动器（eframe 0.38 / vendored egui-wgpu 0.38.1 → wgpu 31，由根 [patch.crates-io] 与引擎同源）。2026-12-23 P4 修订：内嵌实时预览改为同进程——场景由 r3e-runtime::PreviewHost 装配、r3e-render 用 eframe 的 wgpu 设备渲到原生纹理，再注册给 egui 显示。因此放开 runtime + render 两个叶子依赖（与 r3e-app 同为前端壳），不直接依赖 core/asset/physics 等下层；抓图 / 启动引擎窗口 / RPC 调参仍走子进程"
   }
  }
 }

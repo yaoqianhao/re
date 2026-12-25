@@ -12,7 +12,8 @@ name = "r3e-launcher"
 path = "src/main.rs"
 
 [dependencies]
-# 0.38 起 egui-wgpu 依赖 wgpu 30，与引擎的 workspace `wgpu = "30.0"` 同源：
+# 0.38 起 egui-wgpu 依赖 wgpu 30，由根 Cargo.toml 的 `[patch.crates-io]`
+# 换成 vendored 副本升级到 wgpu 31，与引擎的 workspace `wgpu = "31.0"` 同源：
 # 启动器与引擎因此可以共享同一个 wgpu::Device，画面按 GPU 纹理直接内嵌，
 # 不再需要「子进程渲染 → CPU 读回 → 回环 TCP」那条折中路。
 eframe = "0.38"
@@ -20,7 +21,7 @@ eframe = "0.38"
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 serde.workspace = true
 serde_json.workspace = true
-# 内嵌实时预览：场景装配与渲染直接复用引擎（同一 wgpu 30 设备）。
+# 内嵌实时预览：场景装配与渲染直接复用引擎（同一 wgpu 31 设备）。
 r3e-runtime = { path = "../r3e-runtime" }
 r3e-render = { path = "../r3e-render" }
 # 平台适配层：打开文件 / 目录、子进程脱离控制台等外壳命令的唯一实现处。

@@ -58,6 +58,7 @@ pub(crate) fn create_scene_snapshot(
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::STORAGE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let pass = SnapshotMipPass::new(device, &texture, size);
@@ -202,6 +203,7 @@ impl SnapshotMipPass {
                     usage: wgpu::TextureUsages::STORAGE_BINDING
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 });
                 let v = t.create_view(&wgpu::TextureViewDescriptor::default());
                 (t, v)

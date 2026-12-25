@@ -119,6 +119,7 @@ impl ProbeCapturePass {
             format: crate::postfx::HDR_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
         });
         let src_views = (0..envprobe::CUBE_FACES)
             .map(|face| {
@@ -148,6 +149,7 @@ impl ProbeCapturePass {
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
 

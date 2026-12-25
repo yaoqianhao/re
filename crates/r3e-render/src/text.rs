@@ -422,8 +422,7 @@ impl TextPass {
 
     /// 让图集页纹理数量跟上 CPU 侧页数（页满后才会新增）。
     fn sync_pages(&mut self, device: &wgpu::Device) {
-        let wanted = self.atlas.page_count();
-        let size = self.atlas.page_size();
+        let (wanted, size) = (self.atlas.page_count(), self.atlas.page_size());
         while self.pages.len() < wanted {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("r3e-text-atlas"),
@@ -439,6 +438,7 @@ impl TextPass {
                 format: wgpu::TextureFormat::R8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {

@@ -528,6 +528,7 @@ impl PostFxPass {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let bind_group = make_source_bind_group(
@@ -546,8 +547,7 @@ impl PostFxPass {
                 source: SourceBinding { bind_group },
             });
         }
-        // composite 的副输入固定是「最终累积」的泛光一级（1/2 分辨率）。
-        // 泛光关闭时 shader 走不到 t_aux，绑什么都不影响结果，因此不必随开关重建。
+        // 副输入固定为泛光一级；泛光关闭时 shader 走不到 t_aux，无需随开关重建。
         let (hdr_view, bloom_view) = (&self.hdr_view, &self.levels[0].view);
         let ao_view = self.ao_bound.as_ref().unwrap_or(&self.ao_placeholder_view);
         let unlit_view = self
@@ -599,6 +599,7 @@ fn create_hdr_target(
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
@@ -664,6 +665,7 @@ fn create_unlit_mask_placeholder(
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     // 必须真的写 0：纹理内容未定义，多数后端给 0，但不能赌。
     queue.write_texture(
@@ -708,6 +710,7 @@ fn create_ao_placeholder(
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     // 必须真的写进去：纹理创建后内容是未定义的，多数后端给 0。
     // 少了这一笔，AO 关闭时 composite 把整帧乘成黑色 —— 背景清除色也一起消失。

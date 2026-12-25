@@ -35,7 +35,7 @@ impl Renderer {
 
     /// 用**宿主已有的 wgpu 设备**构造渲染器（无窗口、无 swapchain）。
     ///
-    /// P4 内嵌实时预览走这条路：启动器（eframe 0.38 → egui-wgpu 0.38 → wgpu 30）
+    /// P4 内嵌实时预览走这条路：启动器（eframe 0.38 → vendored egui-wgpu → wgpu 31）
     /// 与引擎共用同一个 `Device`/`Queue`，画面直接渲进宿主给的纹理视图，
     /// 不再需要「子进程渲染 → CPU 读回 → 管道传帧」的折中。
     ///
@@ -59,7 +59,7 @@ impl Renderer {
             desired_maximum_frame_latency: 2,
             alpha_mode: wgpu::CompositeAlphaMode::Opaque,
             view_formats: vec![],
-            // wgpu 30 的色彩空间字段；离屏预览与窗口一致走 sRGB。
+            // wgpu 31 的色彩空间字段；离屏预览与窗口一致走 sRGB。
             color_space: wgpu::SurfaceColorSpace::Srgb,
         };
         Self::build(device, queue, gfx_info, None, config, size)

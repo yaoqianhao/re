@@ -214,7 +214,7 @@ pub(crate) fn open(selection: &GfxSelection, window: Arc<Window>) -> Result<GfxC
         .get_default_config(&adapter, width, height)
         .ok_or_else(|| "当前适配器不支持该窗口 surface".to_string())?;
     // 优先使用 sRGB 目标，避免颜色发灰。
-    if let Some(fmt) = caps.formats.iter().copied().find(|f| f.is_srgb()) {
+    if let Some(fmt) = caps.formats.iter().copied().find(|f| f.has_srgb_suffix()) {
         config.format = fmt;
     }
     surface.configure(&device, &config);

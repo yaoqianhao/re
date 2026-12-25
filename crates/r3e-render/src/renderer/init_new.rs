@@ -272,9 +272,9 @@ impl Renderer {
             format: wgpu::TextureFormat::Rg16Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
-        let backface_depth_view =
-            backface_depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let backface_depth_view = backface_depth_texture.create_view(&Default::default());
         // 优化2：backface 深度测试附件（Greater 保留最近背面）。
         let backface_test_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("r3e-backface-test-depth"),
@@ -289,9 +289,9 @@ impl Renderer {
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
-        let backface_test_view =
-            backface_test_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let backface_test_view = backface_test_texture.create_view(&Default::default());
         // backface pass 专用
         let backface_placeholder = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("r3e-backface-placeholder"),
@@ -306,9 +306,9 @@ impl Renderer {
             format: wgpu::TextureFormat::Rg16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
-        let backface_placeholder_view =
-            backface_placeholder.create_view(&wgpu::TextureViewDescriptor::default());
+        let backface_placeholder_view = backface_placeholder.create_view(&Default::default());
         let backface_shadow_bind_group = create_shadow_bind_group(
             &device,
             &shadow_layout,

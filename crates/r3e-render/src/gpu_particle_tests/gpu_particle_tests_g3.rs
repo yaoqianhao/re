@@ -114,6 +114,7 @@ fn dissolve_thresholds_shrink_and_dim_particles_progressively() {
         format: crate::postfx::HDR_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let msaa_color_view = msaa_color.create_view(&Default::default());
     let resolve = device.create_texture(&wgpu::TextureDescriptor {
@@ -129,6 +130,7 @@ fn dissolve_thresholds_shrink_and_dim_particles_progressively() {
         format: crate::postfx::HDR_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let resolve_view = resolve.create_view(&Default::default());
     let msaa_depth = device.create_texture(&wgpu::TextureDescriptor {
@@ -144,6 +146,7 @@ fn dissolve_thresholds_shrink_and_dim_particles_progressively() {
         format: crate::renderer::DEPTH_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let msaa_depth_view = msaa_depth.create_view(&Default::default());
 

@@ -50,6 +50,7 @@ fn make_hdr_view(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
             format: r3e_render::postfx::HDR_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&wgpu::TextureViewDescriptor::default())
 }
@@ -69,6 +70,7 @@ fn make_depth_view(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&wgpu::TextureViewDescriptor::default())
 }

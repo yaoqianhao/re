@@ -245,6 +245,7 @@ impl ScatterPass {
             format: crate::postfx::HDR_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let msaa_view = msaa.create_view(&wgpu::TextureViewDescriptor::default());
         let resolve = device.create_texture(&wgpu::TextureDescriptor {
@@ -256,6 +257,7 @@ impl ScatterPass {
             format: crate::postfx::HDR_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let resolve_view = resolve.create_view(&wgpu::TextureViewDescriptor::default());
         (msaa, msaa_view, resolve, resolve_view)
@@ -278,6 +280,7 @@ impl ScatterPass {
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         (texture, view)

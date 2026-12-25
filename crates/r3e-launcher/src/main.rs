@@ -129,7 +129,7 @@ fn main() -> eframe::Result<()> {
         .and_then(|index| arguments.get(index + 1))
         .and_then(|raw| parse_live_anim(raw));
     let options = eframe::NativeOptions {
-        // 与引擎统一走 wgpu 30（egui-wgpu 0.38 的 wgpu 版本与 workspace 一致）。
+        // 与引擎统一走 wgpu 31（vendored egui-wgpu 与 workspace 版本同源）。
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1500.0, 900.0])
