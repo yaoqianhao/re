@@ -96,10 +96,11 @@ anyhow = "1.0"
 thiserror = "2.0"
 
 # 启动器（eframe 0.38 / egui-wgpu 0.38.1）与引擎共用同一个 wgpu 设备，
-# 两者必须同源。egui-wgpu 上游仍锁 wgpu 30，这里用 vendored 副本把它升到 31，
-# 使 `eframe::wgpu` 与 workspace 的 `wgpu = "31.0"` 是同一个 crate 实例。
+# 两者必须同源。上游 egui-wgpu 与 eframe 的 wasm 目标依赖仍锁 wgpu 30，
+# 这里用 vendored 副本统一升到 31，使全仓（含 wasm 目标）只解析出一份 wgpu。
 [patch.crates-io]
 egui-wgpu = { path = "vendor/egui-wgpu" }
+eframe = { path = "vendor/eframe" }
 
 [profile.dev]
 opt-level = 1
