@@ -73,19 +73,30 @@ rust3d-engine/
 ├─ xtask/                      # 工程门禁：verify / lint-size / check-tests / doc-gate / dep-check（不进引擎依赖图）
 └─ crates/
    ├─ r3e-core/                # 内核：数学、变换、节点、场景图、相机、光照（零引擎依赖）
+   ├─ r3e-platform/            # 平台适配层（PAL）：事件循环、Android 入口驱动/句柄/项目根/包内字体/手柄桥、外壳命令（只依赖 core）
    ├─ r3e-render/              # 渲染：wgpu 设备、管线、程序化网格、WGSL
-   ├─ r3e-physics/             # 物理：后端契约 + Null / 内置最简 / Rapier（可选 feature）
+   ├─ r3e-physics/             # 物理：后端契约 + Null / Rapier（可选 feature）
    ├─ r3e-nav/                 # 导航：场景几何 → 体素导航网格（烘焙 / 连通块 / A* / 可达诊断）
    ├─ r3e-script/              # 脚本：Rhai 宿主 + 引擎 API 绑定（含 audio_*）
    ├─ r3e-audio/               # 音频：Audio 门面 + rodio / silent 后端 + 空间化覆盖层
    ├─ r3e-asset/               # 资产：FBX / glTF / GLB 导入，统一输出 AIR
-   ├─ r3e-protocol/           # 协议数据层：消息 / Patch / EngineApi trait / dispatch / 能力清单 DTO（仅 serde）
-   ├─ r3e-editor/             # 协议传输层：TCP + NDJSON 分帧 + 连接上限（`pub use r3e_protocol::*`）
+   ├─ r3e-doc/                 # 文档层：Scene 唯一真值 + 写入口 + 事务 / 撤销 / 哈希
+   ├─ r3e-replay/              # 无窗口确定性回放器（只依赖 core + doc）
+   ├─ r3e-protocol/            # 协议数据层：消息 / Patch / EngineApi trait / dispatch / 能力清单 DTO（仅 serde）
+   ├─ r3e-editor/              # 协议传输层：TCP + NDJSON 分帧 + 连接上限（`pub use r3e_protocol::*`）
    ├─ r3e-plugin/              # 插件：原生 exe + NDJSON over stdio（进程外工具）
    ├─ r3e-runtime/             # 运行时：窗口、主循环、时间步、headless；不认编辑器协议
    ├─ r3e-editor-host/         # 编辑器宿主：把 RPC 服务端接进帧循环的唯一黏合层
-   └─ r3e-app/                 # 薄壳入口：初始化日志 + argv 交运行时 + 按需挂编辑器桥（30 行）
+   ├─ r3e-cli/                 # 命令行：一条命令一次 RPC，双通道输出（文本 / --json），稳定退出码
+   ├─ r3e-launcher/            # 桌面启动器（eframe / egui-wgpu，内嵌实时预览）
+   ├─ r3e-terrain/             # 地形派生层：LOD 采样、分块网格、程序化生成（只依赖 core）
+   ├─ r3e-character/           # 角色控制器（只依赖 core + physics 端口）
+   └─ r3e-app/                 # 薄壳入口：桌面 bin + Android cdylib 入口符号
 ```
+
+完整 crate 清单（20 个引擎 crate）与依赖方向以 `xtask/dep_rules.json` 为准（`cargo xtask dep-check`
+每次 verify 重算）；平台差异只允许出现在 `r3e-platform`，`r3e-app` 的 `android_main` 入口符号是
+唯一例外（由 `crates/r3e-platform/tests/platform_cfg_guard.rs` 看守）。
 
 音频演示资产在 `assets/audio/`：`blip.wav`（0.18s 短音效）与 `ambience.wav`（2.0s 循环环境音），
 均为脚本合成的正弦波，非第三方版权素材。

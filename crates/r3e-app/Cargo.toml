@@ -31,6 +31,9 @@ rapier = ["r3e-runtime/rapier"]
 # 依赖方向由 xtask dep-check 守住（薄壳约束）。
 r3e-runtime.workspace = true
 r3e-editor-host.workspace = true
+# 平台适配层（叶子依赖）：`android_main` 入口符号需要 `AndroidApp` 类型，句柄 / 项目根 /
+# 包内字体 / 事件循环由平台层 `run_entry` 处置。薄壳约束见 dep_rules 的 r3e-app 条目。
+r3e-platform.workspace = true
 anyhow.workspace = true
 env_logger.workspace = true
 

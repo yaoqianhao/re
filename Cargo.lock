@@ -3696,6 +3696,7 @@ dependencies = [
  "env_logger",
  "r3e-asset",
  "r3e-editor-host",
+ "r3e-platform",
  "r3e-render",
  "r3e-runtime",
 ]

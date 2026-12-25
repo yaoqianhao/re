@@ -43,5 +43,5 @@ anyhow.workspace = true
 # 粒子（FX-21A）：外部 `Particle` 工作区的 CPU 后端与 wgpu 后端。
 particle-core = { path = "../../../Particle/crates/particle-core" }
 particle-runtime = { path = "../../../Particle/crates/particle-runtime", features = ["wgpu-backend"] }
-# 移动端入口（`mobile::android_main`）与桌面共用同一套日志初始化。
+# 移动端启动（`mobile::launch`）与桌面共用同一套日志初始化。
 env_logger.workspace = true

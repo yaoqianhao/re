@@ -2,8 +2,9 @@
 //!
 //! # 入口链
 //! `MainActivity extends NativeActivity` → `android.app.lib_name = r3e_app`
-//! → `libr3e_app.so` 的 `android_main` → `r3e_runtime::mobile::android_main` → [`set_app`]
-//! → `r3e_runtime::run` 里 [`create_event_loop`] 取走句柄并交给 winit。
+//! → `libr3e_app.so` 的 `android_main` → [`run_entry`]（取项目根 / 切 cwd / 扫包内字体 /
+//! [`set_app`]）→ 回调 `r3e_runtime::mobile::launch` → `r3e_runtime::run` 里
+//! [`create_event_loop`] 取走句柄并交给 winit。
 //!
 //! 句柄必须经 `EventLoop::builder().with_android_app(app)` 传入：winit 在 Android 上
 //! 不允许 `EventLoop::new()`，否则直接 abort
@@ -116,6 +117,33 @@ pub fn bundled_fonts(root: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// Android 入口驱动：做完平台专属准备，再把资源根与包内字体交给上层启动。
+///
+/// 顺序：问 Java 层要项目根 → 切 cwd → 扫包内字体 → 交接事件循环句柄 → 调 `launch`。
+/// 回调由最终产物 crate 传入（`r3e-app` 的 `android_main` 传 `r3e_runtime::mobile::launch`），
+/// 本层不认识 runtime，只通过回调把平台事实交出去。
+pub fn run_entry<F>(app: AndroidApp, launch: F)
+where
+    F: FnOnce(PathBuf, Vec<PathBuf>),
+{
+    let root = match project_root(&app) {
+        Ok(root) => root,
+        Err(e) => {
+            log::error!("{e}");
+            return;
+        }
+    };
+    log::info!("Android 项目根: {}", root.display());
+
+    // 资源加载约定「相对路径相对项目根」，但 Android 进程 cwd 是 `/`（部分设备 `/sdcard`）。
+    // 切到项目根后，音频 / UI 图片 / 场景资源全链路沿用桌面同一条 `std::fs` 代码。
+    enter_project_root(&root);
+    let fonts = bundled_fonts(&root);
+    // 句柄必须在 `run()` 建事件循环之前放好：winit 在 Android 上只认 `with_android_app`。
+    set_app(app);
+    launch(root, fonts);
 }
 
 /// 建事件循环：取 `android_main` 交接的句柄，交给 winit 的 Android 构建器。

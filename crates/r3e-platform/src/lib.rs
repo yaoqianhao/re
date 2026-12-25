@@ -7,10 +7,14 @@
 //! 上层（`r3e-runtime` / `r3e-render` / `r3e-launcher`）因此**不再出现**
 //! `cfg(target_os = ...)`：需要平台行为就调本层，需要平台身份就用 [`Platform`]。
 //!
+//! 唯一例外是 `r3e-app/src/lib.rs` 的 `android_main`：它是 Android OS 的入口符号，
+//! 只能由最终产物 crate 导出，那一行 `#[cfg(target_os = "android")]` 不属于平台行为
+//! 分叉。这条边界由 `crates/r3e-platform/tests/platform_cfg_guard.rs` 扫描源码看守。
+//!
 //! # 平台清单
 //! | 平台 | 文件 | 状态 |
 //! |---|---|---|
-//! | Android | [`os::android`] | 完整：NativeActivity 句柄交接 + JNI 项目根 + 手柄事件桥 |
+//! | Android | [`os::android`] | 完整：`run_entry` 入口驱动 + NativeActivity 句柄交接 + JNI 项目根 + 包内字体 + 手柄事件桥 |
 //! | iOS | [`os::ios`] | 占位：签名齐全，实现显式返回「未支持」并写明缺口 |
 //! | macOS | [`os::macos`] | 完整 |
 //! | Windows | [`os::windows`] | 完整 |
@@ -26,9 +30,10 @@
 //! **认识平台的只有本 crate**。
 //!
 //! # 刻意不放在这里的
-//! - 字体候选路径表：那是纯数据（没有 OS API 调用），真源在 `r3e_core::text_fonts`，
-//!   被纯 CPU 的文本排版直接使用；本层只负责「APK 解压目录里有哪些字体」这类
-//!   需要文件系统与平台约定的部分（见 [`os::android::bundled_fonts`]）。
+//! - 字体候选路径表：那是纯路径数据（没有 OS API 调用），真源在 `r3e_core::text_fonts`，
+//!   是一张**全平台合并**的候选表——不存在的路径由调用方 `exists()` 跳过，所以表里
+//!   没有 `cfg`；本层只负责需要文件系统与平台约定的部分（APK 解压目录里的字体 +
+//!   系统拉丁兜底，见 [`os::android::bundled_fonts`]）。
 //! - 图形后端偏好：那是渲染策略（`r3e_render::GfxPlatform`），本层只提供
 //!   [`Platform`] 这一份平台身份，渲染层自行映射。
 

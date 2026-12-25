@@ -1,5 +1,5 @@
 {
-  "_comment": "单文件行数债务白名单（limit=800）。base 为该文件登记时的实测行数；只许下降不许上涨——文件长大即门禁失败。拆到 ≤800 行后请把该条删掉，让阈值直接管住它。2026-12-09 清理：6 个已拆到 ≤800 的条目删除。2026-12-21 登记：12-16~12-21 批次把 9 个文件推过 800 行（gltf_import / buffers / frame / init_new / instancing / material / shader_variants / shader_variants_tests / asset_scene），另有 4 条既有债务上涨，按实测登记为待拆分项；此后只许下降，拆分到 ≤800 行时删条。",
+  "_comment": "单文件行数债务白名单（limit=800）。base 为该文件登记时的实测行数；只许下降不许上涨——文件长大即门禁失败。拆到 ≤800 行后请把该条删掉，让阈值直接管住它。2026-12-09 清理：6 个已拆到 ≤800 的条目删除。2026-12-21 登记：12-16~12-21 批次把 9 个文件推过 800 行（gltf_import / buffers / frame / init_new / instancing / material / shader_variants / shader_variants_tests / asset_scene），另有 4 条既有债务上涨，按实测登记为待拆分项；此后只许下降，拆分到 ≤800 行时删条。2026-12-25 P0 刷新：text.rs 1111→1095、render/ui.rs 1112→1055 按实测回写；buffers.rs（777）已 ≤800，删条（白名单 24→23 项）。",
   "limit": 800,
   "files": {
     "crates/r3e-asset/src/air_import.rs": 1159,
@@ -13,9 +13,8 @@
     "crates/r3e-core/src/light.rs": 1686,
     "crates/r3e-core/src/morph.rs": 1663,
     "crates/r3e-core/src/occlusion.rs": 1147,
-    "crates/r3e-core/src/text.rs": 1111,
+    "crates/r3e-core/src/text.rs": 1095,
     "crates/r3e-core/src/ui.rs": 1652,
-    "crates/r3e-render/src/renderer/buffers.rs": 777,
     "crates/r3e-render/src/renderer/frame.rs": 893,
     "crates/r3e-render/src/renderer/init_new.rs": 890,
     "crates/r3e-render/src/renderer/instancing.rs": 870,
@@ -23,7 +22,7 @@
     "crates/r3e-render/src/shader_variants.rs": 872,
     "crates/r3e-render/src/shader_variants_tests.rs": 825,
     "crates/r3e-render/src/text.rs": 869,
-    "crates/r3e-render/src/ui.rs": 1112,
+    "crates/r3e-render/src/ui.rs": 1055,
     "crates/r3e-physics/src/rapier_backend.rs": 860,
     "crates/r3e-runtime/src/asset_scene.rs": 810
   }

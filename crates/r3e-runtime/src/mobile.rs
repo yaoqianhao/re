@@ -1,12 +1,13 @@
-//! 移动端入口与配置。
+//! 移动端配置与共用启动编排。
 //!
-//! 桌面走 `parse(argv)`；Android 没有 `argv`，配置来自 APK 内 `assets/mobile.toml`，
-//! 资源根由 Java 层解压后回传（见 `android/` 工程）。两条入口最后汇到同一个
-//! [`crate::run`]，所以**主循环、时间步、渲染、脚本都不认识「手机」这件事**。
+//! 桌面走 `parse(argv)`；移动端没有 `argv`，配置来自包内 `mobile.toml`，资源根与包内
+//! 字体由平台层在入口准备阶段交给 [`launch`]（Android 见 `r3e_platform::android::run_entry`）。
+//! 两条入口最后汇到同一个 [`crate::run`]，所以**主循环、时间步、渲染、脚本都不认识
+//! 「手机」这件事**。
 //!
 //! 本模块只做**编排**（读配置 → 覆盖 CLI → 调 `run`）；所有平台原语
 //! （JNI 取项目根、切工作目录、扫包内字体、建事件循环、原生手柄桥）
-//! 都在 `r3e_platform::android`，这里不出现任何平台细节。
+//! 都在 `r3e_platform`，这里不出现任何 `cfg(target_os)` 或平台细节。
 
 use std::path::{Path, PathBuf};
 
@@ -142,32 +143,17 @@ fn parse_str_array(value: &str, idx: usize) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Android 入口（由 `r3e-app` 的 `#[no_mangle] android_main` 转调）。
+/// 移动端共用启动：平台层已备好项目根与包内字体，这里做编排后进 [`crate::run`]。
 ///
-/// Java 侧（`android/app/src/main/java/.../MainActivity.java`）在 `onCreate` 里把 APK
-/// 内的 `assets/` 解压到 `filesDir/r3e`，再通过静态方法 `projectRoot()` 把路径交回来。
-/// 解压放在 Java 是刻意的：`AssetManager` 只有 Java 侧用起来最省事，Rust 侧继续用
-/// `std::fs`，与桌面路径完全一致。
-#[cfg(target_os = "android")]
-pub fn android_main(app: r3e_platform::android::AndroidApp) {
-    use r3e_platform::android;
-
-    // 日志：Android 把 stderr 收进 logcat，先沿用桌面同一套；release 可换 android_logger。
+/// `root` 是资源根（相对路径资源都相对它解析）；`fonts` 是包内字体列表，空表示由
+/// 文本通道回落到 `r3e_core::text::system_font_candidates` 的系统字体。
+///
+/// 调用链：`r3e-app` 的 `#[no_mangle] android_main` → `r3e_platform::android::run_entry`
+/// （取项目根 / 切 cwd / 扫包内字体 / 交接事件循环句柄）→ 本函数。
+pub fn launch(root: PathBuf, fonts: Vec<PathBuf>) {
+    // 日志：入口壳已初始化时这里是 no-op；直接调用本函数时也能自己兜底。
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .try_init();
-
-    let root = match android::project_root(&app) {
-        Ok(root) => root,
-        Err(e) => {
-            log::error!("{e}");
-            return;
-        }
-    };
-    log::info!("Android 项目根: {}", root.display());
-
-    // 资源加载约定「相对路径相对项目根」，但 Android 进程 cwd 是 `/`（部分设备 `/sdcard`）。
-    // 切到项目根后，音频 / UI 图片 / 场景资源全链路沿用桌面同一条 `std::fs` 代码。
-    android::enter_project_root(&root);
 
     let cfg = match MobileConfig::load(&root) {
         Ok(cfg) => cfg,
@@ -185,26 +171,16 @@ pub fn android_main(app: r3e_platform::android::AndroidApp) {
     let mut parsed = crate::cli::parse(Vec::new(), root.clone());
     parsed.scene_path = cfg.scene_path(&root);
     parsed.script_path = cfg.script_path(&root);
-    // 字体资产化：包里的 `assets/fonts/*` 优先，一个都没有时由文本通道回落到
-    // 系统字体（见 `r3e_core::text::system_font_candidates`）。
-    parsed.cli.fonts = android::bundled_fonts(&root);
+    // 字体资产化：包里的 `assets/fonts/*` 优先，一个都没有时由文本通道回落到系统字体。
+    parsed.cli.fonts = fonts;
     log::info!("场景: {}", parsed.scene_path.display());
     log::info!("脚本: {}", parsed.script_path.display());
     log::info!("包内字体: {} 个", parsed.cli.fonts.len());
-
-    // 关键一步：把入口句柄交给平台层，`run()` 建事件循环时取走（winit 在 Android 上
-    // 不允许 `EventLoop::new()`，否则直接 abort）。
-    android::set_app(app);
 
     if let Err(e) = crate::run(parsed, None) {
         log::error!("运行结束: {e}");
     }
 }
-
-/// Android 入口句柄：`r3e-app` 的 `android_main` 与运行时共用同一个类型，
-/// 由平台层导出，避免两处各自写一遍 `winit::platform::android::...` 路径。
-#[cfg(target_os = "android")]
-pub use r3e_platform::android::AndroidApp;
 
 #[cfg(test)]
 mod tests {

@@ -425,9 +425,9 @@ adb logcat -s r3e
 
 | 项 | 位置 | 说明 |
 |---|---|---|
-| 移动端配置与入口 | `crates/r3e-runtime/src/mobile.rs` | `MobileConfig`（手写 TOML 子集，拼错即报行号）+ `android_main`；非 Android 部分带 4 条单测 |
+| 移动端配置与入口 | `crates/r3e-runtime/src/mobile.rs` | `MobileConfig`（手写 TOML 子集，拼错即报行号）+ 平台无关的 `launch(root, fonts)`；无任何 `cfg(target_os)`，4 条单测 |
 | 生命周期 | `crates/r3e-runtime/src/app_eventloop.rs` | 新增 `suspended()`：先 drop renderer 再 drop window，回前台由 `resumed` 重建 |
-| 入口壳 | `crates/r3e-app/src/lib.rs` + `Cargo.toml` | `[lib] crate-type=["rlib","cdylib"]`，`#[no_mangle] android_main` 转调运行时 |
+| 入口壳 | `crates/r3e-app/src/lib.rs` + `Cargo.toml` | `[lib] crate-type=["rlib","cdylib"]`，`#[no_mangle] android_main` 初始化日志后交 `r3e_platform::android::run_entry` → `mobile::launch`；这一行 cfg 是入口符号例外 |
 | winit 后端 | 根 `Cargo.toml` | 打开 `android-native-activity` feature（桌面不受影响） |
 | 内购契约 | `crates/r3e-core/src/store.rs` | `StoreApi` / `PurchaseUpdate` / `StoreError` + `NoopStore`（桌面明确拒绝，3 条单测） |
 | Android 工程 | `android/` | `settings/build.gradle.kts`、Manifest、`MainActivity`（资产解压 + `projectRoot()`）、`R3eStore`（Noop 实现 + 替换点） |
@@ -436,7 +436,7 @@ adb logcat -s r3e
 | **触屏交互（P1）** | `crates/r3e-runtime/src/app_touch.rs` | 手势路由（单指视角 / 双指平移与捏合 / 摇杆 / 按钮 / 轻点）+ 虚拟控件生成，9 条单测 |
 | 相机输入抽层 | `crates/r3e-runtime/src/app_input.rs` | `apply_look` / `apply_pan` / `apply_zoom`：鼠标与触屏共用同一灵敏度与轴向 |
 | 移动轴 | `crates/r3e-runtime/src/app_touch.rs` | 摇杆轴由 `TouchRouter` 持有，`apply_camera_input` 与手柄左摇杆同点位叠加；core 的 `InputState` 零改动，脚本 API 不变 |
-| 资源相对路径 | `crates/r3e-runtime/src/mobile.rs` + `app.rs` | `android_main` 用 `set_current_dir(project_root)` 让音频/UI 图片沿用桌面 `std::fs` 链路；`FsUiImageProvider` 持 `project_root` 兜底 |
+| 资源相对路径 | `crates/r3e-platform/src/os/android.rs` + `app.rs` | 平台层 `run_entry` 里 `enter_project_root`（`set_current_dir(project_root)`）让音频/UI 图片沿用桌面 `std::fs` 链路；`FsUiImageProvider` 持 `project_root` 兜底 |
 | Android 手柄桥接 | `crates/r3e-platform/src/os/android/gamepad.rs` + `MainActivity.java` | Java `dispatchKeyEvent`/`dispatchGenericMotionEvent` → JNI → 全局快照 → `poll_gamepad`；gilrs 在 Android 直接跳过，3 条映射单测 |
 | 事件接入 | `crates/r3e-runtime/src/app_eventloop.rs` | `WindowEvent::Touch` 分支；`scale_factor` 换算在入口统一做 |
 | 虚拟控件绘制 | `scene.ui` 的 `touch.*` 节点 | 首次触摸后才出现；带缓存比较，不变就不写场景 |
@@ -457,7 +457,7 @@ crates/r3e-platform/src/
 ├── shell.rs          open_with_system / open_directory / detach_process
 └── os/
     ├── mod.rs        cfg 只在这里出现；每个平台文件必须实现同一组函数，少一个就编译失败
-    ├── android.rs    AndroidApp 交接、JNI 项目根、切工作目录、包内字体、事件循环
+    ├── android.rs    run_entry 入口驱动（项目根 / 切 cwd / 包内字体 / 句柄交接 / 回调启动）、事件循环
     ├── android/gamepad.rs  KEYCODE_BUTTON_* / AXIS_* → 引擎按钮与轴（纯函数 + 3 条单测）
     ├── ios.rs        占位：签名齐全、显式返回「未支持」，文件头列出接入缺口
     ├── windows.rs    cmd /c start、explorer、DETACHED_PROCESS
@@ -471,13 +471,17 @@ crates/r3e-platform/src/
 
 **刻意留在原处的两处**（都不是 OS API，是纯数据/策略）：
 
-- 字体候选**路径表**：真源仍在 `r3e_core::text_fonts`（纯路径数据，被无 OS 依赖的 CPU 排版直接用）；
-  平台层只负责「APK 解压目录里有哪些字体」这类需要文件系统的部分。
+- 字体候选**路径表**：真源仍在 `r3e_core::text_fonts`（全平台合并一张候选表，不存在的路径由
+  调用方 `exists()` 跳过，所以表里没有 `cfg`）；平台层只负责「APK 解压目录里有哪些字体」
+  这类需要文件系统的部分。
 - 图形后端**偏好表**：`r3e_render::GfxPlatform` 是渲染策略（哪套图形 API），
   它只把平台判定委托给 `r3e_platform::Platform`，自己的偏好表不外移。
 
+**cfg 边界**：全仓唯一的平台 cfg 例外是 `r3e-app/src/lib.rs` 的 `android_main`（OS 入口符号
+只能由最终产物 crate 导出），由 `crates/r3e-platform/tests/platform_cfg_guard.rs` 扫描源码看守。
+
 依赖方向：`r3e-platform` 只依赖 `r3e-core`（用它的按钮/轴常量），是叶子；
-`r3e-render` / `r3e-runtime` / `r3e-launcher` 都可依赖它，反向一条都不许
+`r3e-render` / `r3e-runtime` / `r3e-launcher` / `r3e-app` 都可依赖它，反向一条都不许
 （`xtask/dep_rules.json` 已登记，`dep-check` 守着）。
 
 ### 本机未能验证（设备侧，非代码问题）

@@ -123,9 +123,10 @@
   "r3e-app": {
    "allow": [
     "r3e-runtime",
-    "r3e-editor-host"
+    "r3e-editor-host",
+    "r3e-platform"
    ],
-   "note": "薄壳：只许 runtime + editor-host，不得直接依赖 wgpu/winit/gilrs 或子系统"
+   "note": "薄壳：只许 runtime + editor-host + 平台层（叶子），不得直接依赖 wgpu/winit/gilrs 或子系统。2026-12-25 放行 r3e-platform：Android 的 `android_main` 入口符号只能由最终产物 crate 导出，句柄 / 项目根 / 包内字体 / 事件循环统一走平台层 `android::run_entry`，薄壳不写平台逻辑"
   },
   "xtask": {
    "allow": [],
