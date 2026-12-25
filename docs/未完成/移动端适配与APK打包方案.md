@@ -391,19 +391,21 @@ adb logcat -s r3e
 | 2 | `Surface::configure → Invalid surface` | 图形后端变量名写错：代码写 `R3E_WGPU_BACKENDS`，`gpu_caps` 读的是 `WGPU_BACKEND`，配置静默失效后回落到 GL；而 wgpu 的 GLES 后端在 Android 上建不出可用 swapchain（`create_window_surface: BadAlloc`） | 变量名改为 `WGPU_BACKEND`；`mobile.toml` 与默认值都只钉 `vulkan` |
 | 3 | 虚拟摇杆画到屏幕外 | 触摸坐标除以了 `scale_factor`，而 `screen_size()` / 鼠标 / `UiInteraction` 全是物理像素 | `handle_touch` 直接透传物理像素 |
 | 4 | 边框元素完全透明 | `UiKind::Border` 的 `border_width` 默认 0（`<= 0` 不画） | `touch_rect` 显式给 `border_width = max(size*0.06, 2.0)` |
+| 5 | **整个 2D UI 通道不可见**（摇杆 / 按钮 / 场景自带 UI 全没有） | `UiPass` 建纹理后**从未上传像素**：wgpu 纹理默认零初始化，采样回来是 `(0,0,0,0)`，乘上元素颜色后 alpha 恒 0。与 Android 无关，桌面同样看不见 | 拆出 `crates/r3e-render/src/ui_texture.rs`，`UiTexture::create` 里补 `queue.write_texture`（顺带把 1112 行的 `ui.rs` 降到 970 行） |
+| 6 | UI 元素「设 alpha=1 仍半透明」 | 边缘抗锯齿的 SDF 距离按**顶点**插值：矩形四角 sd 全为 0，插值后恒 0，覆盖率恒 0.5 | 改为顶点传局部像素坐标，片元阶段用同一份 `edge_sd_rounded_box` 求距离（`edge_common_contract` 同步更新调用点断言） |
 
 **已验证**：进程稳定存活、Vulkan 设备为 `Goldfish GFXStream (VirtualGpu)`、
-横屏 3D 场景（地面/圆柱/立方体/球体/阴影）正常上屏、`input swipe` 能拖动视角。
+横屏 3D 场景（地面/圆柱/立方体/球体/阴影）正常上屏、`input swipe` 能拖动视角；
+截图可见左下摇杆底盘+摇杆头、右下跳跃/暂停按钮、场景自带 UI（顶栏、图标回退块、底部边框条）。
 
-**已知遗留**（与触屏代码无关，是渲染器 2D 通道在 Android 上的问题）：
+**已知遗留**：
 
-1. **UI 通道整体不可见**：`app_probes` 显示 `节点 7 / 绘制元素 7 / draw call 2`，
-   CPU 侧已提交，但画面上连场景自带的 UI 元素（`assets/ui/icon.png` 回退块）也看不到——
-   UI pass 在 Vulkan/Android 上的顶点换算或管线状态需单独排查。虚拟摇杆的**逻辑**是好的
-   （触摸事件、死区、夹取、归属都有单测），只是看不见。
-2. **文本不绘制**：`r3e_render::text` 的字体路径全是桌面硬编码
-   （`C:/Windows/Fonts/*`、`/System/Library/Fonts/*`），Android 上一个都不存在。
-   需要把字体作为资产打进 APK 并从 `filesDir` 加载。
+1. **字体**：已随包携带 `assets/fonts/DroidSansFallbackFull.ttf`（AOSP，Apache-2.0，3.9 MB，
+   只有汉字与符号，没有拉丁）；拉丁字形由入口层追加的系统 `/system/fonts/DroidSans.ttf`
+   补齐。**不能**直接用系统 `/system/fonts/NotoSansCJK-Regular.ttc`：它是 CFF 轮廓，
+   fontdue 栅格化不出位图（实测 `字形 0 / 缺字 0 / 占用 0.0%`，桌面用同一份 TTC 复现）。
+2. UI 图片（`assets/ui/icon.png`）在 Android 上仍回退成纯色块：`FsUiImageProvider` 按
+   工作目录解析相对路径，而 Android 的 cwd 是 `/`。需要把项目根一并传进 provider。
 3. 手柄子系统在 Android 上初始化失败（gilrs 不支持该平台），已降级为警告，不影响启动。
 
 ### 踩过的坑（按发生顺序，均已修）
@@ -434,14 +436,15 @@ adb logcat -s r3e
 | 移动轴 | `crates/r3e-runtime/src/app_touch.rs` | 摇杆轴由 `TouchRouter` 持有，`apply_camera_input` 与手柄左摇杆同点位叠加；core 的 `InputState` 零改动，脚本 API 不变 |
 | 事件接入 | `crates/r3e-runtime/src/app_eventloop.rs` | `WindowEvent::Touch` 分支；`scale_factor` 换算在入口统一做 |
 | 虚拟控件绘制 | `scene.ui` 的 `touch.*` 节点 | 首次触摸后才出现；带缓存比较，不变就不写场景 |
+| 2D UI 贴图上传 | `crates/r3e-render/src/ui_texture.rs` | `UiTexture::create` 建纹理后 `write_texture` 写像素；零初始化纹理曾让整条 UI 通道 alpha 恒 0 |
+| UI 边缘抗锯齿 | `crates/r3e-render/src/ui.wgsl` | 片元阶段按局部像素坐标求 SDF（顶点插值会让覆盖率恒 0.5） |
+| 字体资产化 | `crates/r3e-runtime/src/mobile.rs` + `crates/r3e-core/src/text.rs` | 包内 `assets/fonts/*` 由 `bundled_fonts()` 转成 `--font`；无包内字体时回落 Android 系统 Noto CJK |
 
-### 本机未能验证（缺工具链，非代码问题）
+### 本机未能验证（设备侧，非代码问题）
 
-`cargo xtask android-preflight` 当前输出：NDK、Android SDK、JDK、cargo-ndk、
-`aarch64-linux-android` target 五项缺失（`android/` 工程本身通过）。因此：
+本机工具链已装齐（见 §10 的表），出包与模拟器安装均已跑通；仍未验证的是**设备手感类**项：
 
-- **.so 交叉编译**与 **Gradle 打包**尚未在本机跑过，APK 产物需装齐五项后执行
-  `.\scripts\build-apk.ps1` 生成；
+- **.so 交叉编译**与 **Gradle 打包**已在本机跑通（`.\scripts\build-apk.ps1 -Release`）；
 - **真机安装/旋转/切后台**仍需设备验证（方案 §8 P0 的四条验收）；
 - **触屏**：手势与归属逻辑已由 9 条单测覆盖（`app_touch::tests`），但「手感、热区大小、
   高 DPI 命中」只有真机能判，属 P1 的剩余验收项；

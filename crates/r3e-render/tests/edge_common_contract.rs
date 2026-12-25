@@ -114,12 +114,13 @@ fn ui_embedded_primitives_match_common() {
 #[test]
 fn ui_calls_common_primitives() {
     // 调用点也必须改过来，否则函数虽在但没被使用，零变化不成立。
+    // 距离在片元阶段按局部像素坐标求（四角 sd 恒 0，按顶点插值会让整条通道恒半透明）。
     assert!(
         UI.contains("edge_sd_rounded_box(p, half_size, 0.0)"),
-        "ui.wgsl 顶点阶段未调用 edge_sd_rounded_box"
+        "ui.wgsl 片元阶段未调用 edge_sd_rounded_box"
     );
     assert!(
-        UI.contains("edge_coverage(in.dist, aa)"),
+        UI.contains("edge_coverage(dist, aa)"),
         "ui.wgsl 片元阶段未调用 edge_coverage"
     );
     // 旧的 rounded_box 定义与内联 smoothstep 必须彻底消失。

@@ -17,9 +17,11 @@ struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
-    // 到矩形边缘的有符号距离（像素，内部为负）：用来做 1px 抗锯齿边缘。
-    // 现在圆角恒为 0，将来加圆角只需要在下面 sdf 里改 radius。
-    @location(2) dist: f32,
+    // 到矩形边缘的有符号距离**不能**按顶点插值：矩形四角的 sd 都等于 0，插值出来
+    // 恒为 0，覆盖率恒 0.5（所有元素无端变成半透明）。所以改传局部像素坐标与尺寸，
+    // 在片元阶段用同一份 sdf 原语求距离，内部为负 → 覆盖率 1，边缘 1px 过渡。
+    @location(2) local: vec2<f32>,
+    @location(3) quad_size: vec2<f32>,
 };
 
 @group(0) @binding(0) var tex: texture_2d<f32>;
@@ -64,10 +66,8 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     out.clip = vec4<f32>(ndc, 0.0, 1.0);
     out.uv = mix(inst.uv_min, inst.uv_max, corner);
     out.color = inst.color;
-
-    let half_size = inst.size * 0.5;
-    let p = (corner - vec2<f32>(0.5, 0.5)) * inst.size;
-    out.dist = edge_sd_rounded_box(p, half_size, 0.0);
+    out.local = local;
+    out.quad_size = inst.size;
     return out;
 }
 
@@ -77,8 +77,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let tint = in.color * texel;
 
     // 边缘 1px 过渡：内部 dist < 0 → alpha 1，外部 → 0
+    let half_size = in.quad_size * 0.5;
+    let p = in.local - half_size;
+    let dist = edge_sd_rounded_box(p, half_size, 0.0);
     let aa = 0.75;
-    let coverage = edge_coverage(in.dist, aa);
+    let coverage = edge_coverage(dist, aa);
     let alpha = clamp(tint.a * coverage, 0.0, 1.0);
     return vec4<f32>(tint.rgb, alpha);
 }

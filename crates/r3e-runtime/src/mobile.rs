@@ -183,6 +183,48 @@ mod android {
         Ok(PathBuf::from(root))
     }
 
+    /// APK 里自带的字体：`assets/fonts/*.{ttf,otf,ttc}`，解压后就在项目根下。
+    ///
+    /// 一个都没有是正常状态（回落到 `r3e_render::text` 的系统中文字体），所以这里
+    /// 不报错、不告警 —— 只是「打包方放了字体就优先用包的」。
+    fn bundled_fonts(root: &std::path::Path) -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(root.join("assets/fonts")) else {
+            return Vec::new();
+        };
+        let mut out: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.is_file()
+                    && path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .map(|ext| {
+                            matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc")
+                        })
+                        .unwrap_or(false)
+            })
+            .collect();
+        // 排序保证「同一份包在任何设备上字体顺序一致」，字形匹配不会因目录遍历顺序漂移。
+        out.sort();
+        if out.is_empty() {
+            return out;
+        }
+        // 包内通常只放 CJK 字体（如 Droid Sans Fallback 只有汉字，没有拉丁），
+        // 拉丁字形从系统字体补齐：这两条自 Android 5.0 起一直存在，且都是 TrueType
+        // 轮廓 —— 系统 Noto CJK 是 CFF 轮廓，fontdue 栅格化不出位图（实测 0 字形）。
+        for latin in [
+            "/system/fonts/DroidSans.ttf",
+            "/system/fonts/Roboto-Regular.ttf",
+        ] {
+            let path = PathBuf::from(latin);
+            if path.is_file() {
+                out.push(path);
+            }
+        }
+        out
+    }
+
     /// Android 入口（由 `r3e-app` 的 `#[no_mangle] android_main` 转调）。
     pub fn android_main(app: AndroidApp) {
         // 日志：Android 把 stderr 收进 logcat，先沿用桌面同一套；release 可换 android_logger。
@@ -214,8 +256,12 @@ mod android {
         let mut parsed = crate::cli::parse(Vec::new(), root.clone());
         parsed.scene_path = cfg.scene_path(&root);
         parsed.script_path = cfg.script_path(&root);
+        // 字体资产化：包里的 `assets/fonts/*` 优先，一个都没有时由文本通道回落到
+        // Android 系统 Noto CJK（见 `r3e_core::text::system_font_candidates`）。
+        parsed.cli.fonts = bundled_fonts(&root);
         log::info!("场景: {}", parsed.scene_path.display());
         log::info!("脚本: {}", parsed.script_path.display());
+        log::info!("包内字体: {} 个", parsed.cli.fonts.len());
 
         // 关键一步：winit 在 Android 上不允许 `EventLoop::new()`，必须把
         // `android_main` 收到的句柄交给 builder，否则直接 abort：

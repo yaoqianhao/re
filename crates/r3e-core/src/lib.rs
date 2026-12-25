@@ -71,6 +71,7 @@ pub mod store;
 pub mod tangent;
 pub mod terrain;
 pub mod text;
+pub(crate) mod text_fonts;
 pub mod texture_blocks;
 pub mod texture_filter;
 pub mod texture_image;

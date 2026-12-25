@@ -1,0 +1,7 @@
+DroidSansFallbackFull.ttf
+来源：AOSP platform/frameworks/base（android10-release 分支 data/fonts/DroidSansFallbackFull.ttf）
+许可：Apache License 2.0（与 Android 系统字体同源）
+用途：Android 端的中文/日文/韩文字形来源（TrueType 轮廓）。
+注意：fontdue 不支持 CFF 轮廓，系统 /system/fonts/NotoSansCJK-Regular.ttc 无法栅格化，
+      因此这里必须随包携带一份 TrueType 中日韩字体。
+拉丁字形不在此文件内，由入口层追加系统 /system/fonts/DroidSans.ttf、Roboto-Regular.ttf 补齐。

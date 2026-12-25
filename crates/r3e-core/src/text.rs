@@ -749,26 +749,10 @@ fn clamp_i16(value: i32) -> i16 {
 }
 
 /// 各平台常见的中文系统字体（按「好看程度」排序）。
+///
+/// 表本身在 [`crate::text_fonts::candidates`]：这里只留一行转调，表格改动不碰排版实现。
 pub fn system_font_candidates() -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-    for path in [
-        "C:/Windows/Fonts/msyh.ttc",
-        "C:/Windows/Fonts/msyh.ttf",
-        "C:/Windows/Fonts/msyhbd.ttc",
-        "C:/Windows/Fonts/simhei.ttf",
-        "C:/Windows/Fonts/msyhl.ttc",
-        "C:/Windows/Fonts/Deng.ttf",
-        "C:/Windows/Fonts/simsun.ttc",
-        "C:/Windows/Fonts/segoeui.ttf",
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/STHeiti Light.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    ] {
-        out.push(PathBuf::from(path));
-    }
-    out
+    crate::text_fonts::candidates()
 }
 
 #[cfg(test)]

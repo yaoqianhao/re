@@ -24,6 +24,8 @@ use bytemuck::{Pod, Zeroable};
 use r3e_core::mesh::TextureImage;
 use r3e_core::ui::{resolve_rect, sorted_for_draw, UiElement, UiKind, UiRect};
 
+use crate::ui_texture::UiTexture;
+
 /// UI 图片贴图来源。由应用层实现（复用 asset 层的 `image` 依赖解码 png 等格式），
 /// 渲染层只负责上传与绘制，保持「render 不做文件 IO」的现有分层。
 pub trait UiImageProvider: Send + Sync {
@@ -313,13 +315,6 @@ pub struct UiStats {
     pub skipped: u32,
 }
 
-/// 一个已上传的 UI 纹理。
-struct UiTexture {
-    bind_group: wgpu::BindGroup,
-    _texture: wgpu::Texture,
-    _view: wgpu::TextureView,
-}
-
 /// GPU 侧 UI 通道。
 pub struct UiPass {
     pipeline: wgpu::RenderPipeline,
@@ -340,7 +335,7 @@ pub struct UiPass {
 
 impl UiPass {
     /// 建管线（一个 pipeline 覆盖矩形 / 边框 / 图片）。
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("r3e-ui-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("ui.wgsl").into()),
@@ -448,8 +443,9 @@ impl UiPass {
             ..Default::default()
         });
 
-        let white = Self::create_texture(
+        let white = UiTexture::create(
             device,
+            queue,
             &texture_layout,
             &sampler,
             &TextureImage::new(1, 1, vec![255, 255, 255, 255]),
@@ -504,60 +500,6 @@ impl UiPass {
         self.failed.clear();
     }
 
-    fn create_texture(
-        device: &wgpu::Device,
-        layout: &wgpu::BindGroupLayout,
-        sampler: &wgpu::Sampler,
-        image: &TextureImage,
-    ) -> Option<UiTexture> {
-        if !image.is_valid() || image.width == 0 || image.height == 0 {
-            return None;
-        }
-        if image.width > MAX_UI_TEXTURE_DIM || image.height > MAX_UI_TEXTURE_DIM {
-            log::warn!(
-                "UI 图片 {}x{} 超过上限 {MAX_UI_TEXTURE_DIM}，按加载失败处理",
-                image.width,
-                image.height
-            );
-            return None;
-        }
-        let size = wgpu::Extent3d {
-            width: image.width,
-            height: image.height,
-            depth_or_array_layers: 1,
-        };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("r3e-ui-texture"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("r3e-ui-texture-bg"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        });
-        Some(UiTexture {
-            bind_group,
-            _texture: texture,
-            _view: view,
-        })
-    }
-
     /// 设置图片提供者（应用层注入，通常复用 asset 层的解码能力）。
     pub fn set_image_provider(&mut self, provider: Arc<dyn UiImageProvider>) {
         self.provider = Some(provider);
@@ -575,7 +517,7 @@ impl UiPass {
     }
 
     /// 确保某个路径的图片已上传。失败只记录一次，返回 `false` 让调用方回退。
-    fn ensure_image(&mut self, device: &wgpu::Device, path: &str) -> bool {
+    fn ensure_image(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, path: &str) -> bool {
         if self.textures.contains_key(path) {
             return true;
         }
@@ -589,7 +531,8 @@ impl UiPass {
         };
         match provider.load_ui_image(path) {
             Ok(image) => {
-                match Self::create_texture(device, &self.texture_layout, &self.sampler, &image) {
+                match UiTexture::create(device, queue, &self.texture_layout, &self.sampler, &image)
+                {
                     Some(tex) => {
                         self.textures.insert(path.to_string(), tex);
                         true
@@ -664,7 +607,7 @@ impl UiPass {
         // 元素自己的颜色仍然生效，所以「png 加载失败 → 纯色块」是可预期的降级行为
         let candidates = images_to_load(&build.images, &self.cached_paths(), &self.failed);
         for path in &candidates {
-            self.ensure_image(device, path);
+            self.ensure_image(device, queue, path);
         }
         let missing_images = build
             .images

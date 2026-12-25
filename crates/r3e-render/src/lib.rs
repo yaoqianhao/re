@@ -30,6 +30,7 @@ pub mod text;
 pub mod trail_ribbon;
 pub mod transparency;
 pub mod ui;
+pub(crate) mod ui_texture;
 pub mod upload_staging;
 pub mod volfog;
 

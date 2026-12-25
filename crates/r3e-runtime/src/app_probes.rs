@@ -461,8 +461,17 @@ impl EngineApp {
         // 文本探针：glyphs > 0 说明字形真的排版并提交了；missing > 0 说明有字符
         // 当前字体集合里找不到（中文变方框的主因），据此可判断字体是否加载成功。
         let text_nodes = self.scene.borrow().texts.len();
+        // 「节点有、字形 0」的三种成因要靠这两项分开：没有字体（has_font=false）/
+        // 文本通道被关（enabled=false）/ 节点全空或全隐藏（非空可见 = 0）。
+        let (text_filled, text_visible) = {
+            let scene = self.scene.borrow();
+            (
+                scene.texts.iter().filter(|t| !t.content.is_empty()).count(),
+                scene.texts.iter().filter(|t| t.visible).count(),
+            )
+        };
         log::info!(
-            "[{tag}] 文本通道：节点 {text_nodes} / 字形 {} / draw call {} / 缺字 {} / 图集 {} 页 占用 {:.1}% / 开关 {}",
+            "[{tag}] 文本通道：节点 {text_nodes}（非空 {text_filled} / 可见 {text_visible}）/ 字形 {} / draw call {} / 缺字 {} / 图集 {} 页 占用 {:.1}% / 开关 {}",
             stats.text_glyphs,
             stats.text_draws,
             stats.text_missing,
