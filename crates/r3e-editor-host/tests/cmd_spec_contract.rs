@@ -1,4 +1,5 @@
-//! 契约：宿主侧 `impl EngineApi` / `NavApi` / `PrefabApi` / `AnimApi` 的 90 个方法 ↔ 命令表 RPC 条目。
+//! 契约：宿主侧 `impl EngineApi` / `NavApi` / `PrefabApi` / `AnimApi` / `AssetApi` /
+//! `ParticleApi` 的全部方法 ↔ 命令表 RPC 条目。
 //!
 //! 前三处契约管的是「脚本注册 ↔ 表」和「dispatch ↔ 表」；这里管第三边：宿主到底把
 //! 哪些 RPC 方法实出来了。少实现一个方法，线上就是 `unsupported`；多实现一个没人认的
@@ -54,6 +55,7 @@ fn host_methods() -> Vec<&'static str> {
     methods.extend(block_methods("impl PrefabApi"));
     methods.extend(block_methods("impl AnimApi"));
     methods.extend(block_methods("impl AssetApi"));
+    methods.extend(block_methods("impl ParticleApi"));
     methods
 }
 
@@ -97,6 +99,8 @@ fn rpc_of(method: &str) -> Option<String> {
                 "anim_",
                 // `asset_*` 折成 `asset.*`（资产预览：运行期导入 glb / fbx）。
                 "asset_",
+                // `particle_*` 折成 `particle.*`（粒子控制六条）。
+                "particle_",
             ] {
                 if let Some(tail) = method.strip_prefix(prefix) {
                     let ns = match prefix {
@@ -116,6 +120,7 @@ fn rpc_of(method: &str) -> Option<String> {
                         "prefab_" => "prefab",
                         "anim_" => "anim",
                         "asset_" => "asset",
+                        "particle_" => "particle",
                         _ => unreachable!(),
                     };
                     return Some(format!("{ns}.{}", flat(tail)));
@@ -132,8 +137,8 @@ fn 宿主实现的每个方法都能在表里找到rpc() {
     let methods = host_methods();
     assert_eq!(
         methods.len(),
-        100,
-        "宿主实现方法数应为 100（M1-S1-D 起 `scene.snapshot` / `mesh.stats` / `scene.validate` / `physics.simulate` 也在内；M2-B01 加 `character.*` 六条；M2-C06 加 `terrain.*` 八条；M2-D04 加 `nav.*` 七条；M2-E04 加 `prefab.spawn` / `prefab.info` 两条，另四条只有脚本侧入口；M2-F05 加 `anim.events` / `anim.ik` 两条，另四条动画诊断命令只有脚本侧入口；M4 加 `character_mode` / `character_hover` / `character_flight` 三条，带 RPC；MDEX-D6 加 scene.material.dynamics / scene.material.setbudget 两条；资产预览加 asset.import 一条；动画播放控制加 `anim.info` / `anim.play` / `anim.stop` / `anim.setclip` / `anim.settime` / `anim.setspeed` / `anim.setlooping` 七条，复用既有命令条目），实际 {}",
+        106,
+        "宿主实现方法数应为 106（M1-S1-D 起 `scene.snapshot` / `mesh.stats` / `scene.validate` / `physics.simulate` 也在内；M2-B01 加 `character.*` 六条；M2-C06 加 `terrain.*` 八条；M2-D04 加 `nav.*` 七条；M2-E04 加 `prefab.spawn` / `prefab.info` 两条，另四条只有脚本侧入口；M2-F05 加 `anim.events` / `anim.ik` 两条，另四条动画诊断命令只有脚本侧入口；M4 加 `character_mode` / `character_hover` / `character_flight` 三条，带 RPC；MDEX-D6 加 scene.material.dynamics / scene.material.setbudget 两条；资产预览加 asset.import 一条；动画播放控制加 `anim.info` / `anim.play` / `anim.stop` / `anim.setclip` / `anim.settime` / `anim.setspeed` / `anim.setlooping` 七条，复用既有命令条目；FX-RPC 加 `particle.*` 六条），实际 {}",
         methods.len()
     );
 

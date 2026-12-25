@@ -71,6 +71,8 @@ impl Harness {
             meshes: None,
             assets: None,
             renderer: None,
+            // headless：没有粒子系统，`particle.*` 与本测试无关。
+            particles: None,
             frame_ms: FrameTimeStats {
                 samples: 2,
                 last_ms: 16.0,

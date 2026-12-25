@@ -48,10 +48,10 @@ impl EngineApp {
     }
 
     /// 按序号（0 基，创建顺序）取内部实例 id；越界即脚本错误。
+    ///
+    /// 换算与错误文案在 [`ParticleSystem::id_by_index`]，RPC `particle.*` 走同一条。
     fn particle_id_by_index(&self, index: u32) -> Result<ParticleInstanceId, String> {
-        self.particles
-            .id_at(index)
-            .ok_or_else(|| format!("particle index {index} out of range"))
+        self.particles.id_by_index(index)
     }
 
     /// 停止指定序号实例的发射（存量粒子自然消亡）。
@@ -110,12 +110,8 @@ impl EngineApp {
                     return Err(format!("particle effect `{}` not found", path.display()));
                 }
                 let backend = match backend.as_deref() {
-                    None | Some("") | Some("cpu") => ParticleBackend::Cpu,
-                    Some("wgpu") => ParticleBackend::Wgpu,
-                    Some("mixed") => ParticleBackend::Mixed,
-                    Some(other) => {
-                        return Err(format!("unknown particle backend '{other}'"));
-                    }
+                    None => ParticleBackend::Cpu,
+                    Some(name) => ParticleBackend::parse(name)?,
                 };
                 let id = self.spawn_particle_with_backend(&path, node.as_deref(), backend)?;
                 Ok(format!(

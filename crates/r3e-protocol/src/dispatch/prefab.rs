@@ -76,6 +76,6 @@ pub(super) fn dispatch_prefab(
                 Err(f) => Response::fail(id, f),
             }
         }
-        other => inspect::dispatch_inspect(api, id, params, other, raw),
+        other => particle::dispatch_particle(api, id, params, other, raw),
     }
 }

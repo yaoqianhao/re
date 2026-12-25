@@ -105,6 +105,9 @@ impl EngineApp {
                 assets: Some(&self.assets),
                 scripts: &mut self.scripts,
                 renderer: self.renderer.as_mut(),
+                // 粒子实例表给的是**同一份**：编辑器 spawn 的实例下一帧就由主循环
+                // 推进、由渲染器画出来，不存在第二套实例表。
+                particles: Some(&mut self.particles),
                 frame_ms: self.frame_times.snapshot(),
                 capture_dir: capture_dir.clone(),
                 scene_label: self.scene_path.display().to_string(),

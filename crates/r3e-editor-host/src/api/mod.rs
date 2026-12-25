@@ -36,11 +36,11 @@ use r3e_editor::{
     CharacterTeleportQuery, EngineApi, EngineInfo, EnvironmentMapPatch, EnvironmentPatch,
     LightPatch, ListenerPatch, MaterialPatch, MaterialUpsert, MeshStatsQuery, NavApi,
     NavBakeOptions, NavFileTarget, NavNearestQuery, NavPathQuery, NavPointQuery, NavReachQuery,
-    NavSmoothQuery, NodeBrief, OverlapQuery, PhysicsInfo, PostFxPatch, QuerySpec, RayQuery,
-    RpcFailure, ShadowPatch, SimulateQuery, SnapshotQuery, SsaoPatch, TerrainBlocksQuery,
+    NavSmoothQuery, NodeBrief, OverlapQuery, ParticleApi, PhysicsInfo, PostFxPatch, QuerySpec,
+    RayQuery, RpcFailure, ShadowPatch, SimulateQuery, SnapshotQuery, SsaoPatch, TerrainBlocksQuery,
     TerrainCreateQuery, TerrainGenQuery, TerrainMeshQuery, TerrainNameQuery, TerrainResampleQuery,
-    TerrainSampleQuery, TransformPatch, UiPatch, ValidateQuery, VerifyQuery, PROTOCOL_VERSION,
-    SERVER_BUSY,
+    TerrainSampleQuery, TransformPatch, UiPatch, ValidateQuery, VerifyQuery, ENGINE_ERROR,
+    PROTOCOL_VERSION, SERVER_BUSY,
 };
 use r3e_editor::{PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
 use r3e_nav::Nav;
@@ -53,6 +53,7 @@ use serde_json::{json, Value};
 const ENGINE_NAME: &str = "r3e";
 
 use r3e_runtime::capture::{absolute_path, capture_to_file, default_capture_name};
+use r3e_runtime::particle::ParticleSystem;
 use r3e_runtime::time::FrameTimeStats;
 
 /// 主线程上的 [`EngineApi`] 实现。
@@ -97,6 +98,10 @@ pub struct LocalEngineApi<'a> {
     /// 渲染器：`engine.stats` 读它的 `RenderStats`，`capture.frame` 用它离屏出图。
     /// 窗口 / GPU 未就绪时为 `None`，此时两个方法都明确回报「不可用」而不是编数字。
     pub renderer: Option<&'a mut Renderer>,
+    /// 粒子实例表（`particle.*` 六条，阶段 3 T2b）：与主循环推进、渲染器绘制的是
+    /// **同一份**。`None` = 宿主没挂粒子系统（headless 测试），六条一律回
+    /// `ENGINE_ERROR` 说明「未接入」，绝不假装 spawn 成功。
+    pub particles: Option<&'a mut ParticleSystem>,
     /// 最近的帧时间分布（由主循环的 [`FrameTimeWindow`] 算好后传进来）。
     pub frame_ms: FrameTimeStats,
     /// 截图默认落盘目录（`capture.frame` 不传 path 时用）。
@@ -122,6 +127,7 @@ mod inspect;
 mod light;
 mod material;
 mod nav;
+mod particle;
 mod physics;
 mod postfx;
 mod prefab;
@@ -550,6 +556,44 @@ impl AnimApi for LocalEngineApi<'_> {
     }
     fn anim_set_looping(&mut self, instance: &str, looping: bool) -> Result<Value, RpcFailure> {
         anim::anim_control(self, anim::AnimOp::SetLooping { instance, looping })
+    }
+}
+
+/// 粒子六条（阶段 3 T2b）：`particle.spawn` / `stop` / `destroy` /
+/// `setintensity` / `setdissolve` / `setpaused`。
+///
+/// 与 [`NavApi`] / [`AnimApi`] 同样单独成块，理由同样是分层对齐：协议层是
+/// `EngineApi: ParticleApi` 子 trait，缺省实现回 `METHOD_NOT_FOUND`；宿主这边一句
+/// 委托，序号寻址与错误整形（`INVALID_PARAMS` vs `ENGINE_ERROR`）全在
+/// `api::particle` 子模块，实例表本身仍在 `r3e-runtime` 的 `ParticleSystem` 里。
+impl ParticleApi for LocalEngineApi<'_> {
+    fn particle_spawn(
+        &mut self,
+        effect: &str,
+        node: Option<&str>,
+        backend: Option<&str>,
+    ) -> Result<Value, RpcFailure> {
+        particle::particle_spawn(self, effect, node, backend)
+    }
+    fn particle_stop(&mut self, index: u32) -> Result<Value, RpcFailure> {
+        particle::particle_stop(self, index)
+    }
+    fn particle_destroy(&mut self, index: u32) -> Result<Value, RpcFailure> {
+        particle::particle_destroy(self, index)
+    }
+    fn particle_set_intensity(&mut self, index: u32, value: f32) -> Result<Value, RpcFailure> {
+        particle::particle_set_intensity(self, index, value)
+    }
+    fn particle_set_dissolve(
+        &mut self,
+        index: u32,
+        amount: f32,
+        edge: Option<f32>,
+    ) -> Result<Value, RpcFailure> {
+        particle::particle_set_dissolve(self, index, amount, edge)
+    }
+    fn particle_set_paused(&mut self, index: u32, paused: bool) -> Result<Value, RpcFailure> {
+        particle::particle_set_paused(self, index, paused)
     }
 }
 

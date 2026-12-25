@@ -19,6 +19,7 @@ mod env;
 mod input;
 mod light;
 mod meta;
+mod particle;
 mod prefab;
 mod render;
 mod scene;
@@ -66,6 +67,8 @@ pub enum Domain {
     Pick,
     /// 地形：建块 / 采样 / 块划分 / 网格统计（M2-C06，原 `api/terrain.rs`）。
     Terrain,
+    /// 粒子实例控制（阶段 3 T2b，原 `api/particle.rs`）。
+    Particle,
     /// 只有 RPC、没有脚本函数：引擎信息 / 截图 / 脚本执行 / 只读装配。
     Meta,
 }
@@ -132,6 +135,7 @@ pub fn all() -> impl Iterator<Item = &'static CommandSpec> {
         input::ALL,
         light::ALL,
         meta::ALL,
+        particle::ALL,
         prefab::ALL,
         render::ALL,
         scene::ALL,
@@ -197,8 +201,8 @@ mod tests {
         );
         assert_eq!(
             rpc,
-            rpc_only + 50,
-            "100 个 RPC 方法里 50 个能对到脚本命令（含 M2-B01 的 character 六条、M2-C06 的 terrain 七条、M2-E04 的 prefab 两条、M2-F05 的 anim 两条、M4 的 character_mode/hover/flight 三条、动画播放控制七条），其余 50 个只有 RPC（Meta 域：tx.* / query.* / physics.* / nav.* 十条 / material / verify / M1-S1-D 四条 / M2-C06 的 terrain.mesh）"
+            rpc_only + 56,
+            "106 个 RPC 方法里 56 个能对到脚本命令（含 M2-B01 的 character 六条、M2-C06 的 terrain 七条、M2-E04 的 prefab 两条、M2-F05 的 anim 两条、M4 的 character_mode/hover/flight 三条、动画播放控制七条、粒子六条），其余 50 个只有 RPC（Meta 域：tx.* / query.* / physics.* / nav.* 十条 / material / verify / M1-S1-D 四条 / M2-C06 的 terrain.mesh）"
         );
     }
 

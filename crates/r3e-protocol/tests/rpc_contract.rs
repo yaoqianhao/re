@@ -25,6 +25,7 @@ macro_rules! bare_stub {
         impl PrefabApi for BareStub {}
         impl AnimApi for BareStub {}
         impl AssetApi for BareStub {}
+        impl ParticleApi for BareStub {}
     };
 }
 
@@ -53,6 +54,7 @@ mod save_rpc_tests {
     impl PrefabApi for SaveStub {}
     impl AnimApi for SaveStub {}
     impl AssetApi for SaveStub {}
+    impl ParticleApi for SaveStub {}
 
     // 什么都没实现的宿主：验证 trait 缺省实现拒绝 `scene.save`。
     bare_stub!();
@@ -164,6 +166,7 @@ mod scene_stack_rpc_tests {
     impl PrefabApi for StackStub {}
     impl AnimApi for StackStub {}
     impl AssetApi for StackStub {}
+    impl ParticleApi for StackStub {}
 
     // 什么都没实现的宿主：验证缺省实现一律拒绝。
     bare_stub!();
@@ -345,6 +348,7 @@ mod audio_spatial_rpc_tests {
     impl PrefabApi for SpatialStub {}
     impl AnimApi for SpatialStub {}
     impl AssetApi for SpatialStub {}
+    impl ParticleApi for SpatialStub {}
 
     bare_stub!();
 
@@ -590,6 +594,7 @@ mod stats_capture_rpc_tests {
     impl PrefabApi for FeedbackStub {}
     impl AnimApi for FeedbackStub {}
     impl AssetApi for FeedbackStub {}
+    impl ParticleApi for FeedbackStub {}
 
     // 什么都没实现的宿主：验证 trait 缺省实现拒绝这两个新方法。
     bare_stub!();
@@ -723,6 +728,7 @@ fn collect_dispatch_arms() -> Vec<String> {
         include_str!("../src/dispatch/character.rs"),
         include_str!("../src/dispatch/terrain.rs"),
         include_str!("../src/dispatch/prefab.rs"),
+        include_str!("../src/dispatch/particle.rs"),
         include_str!("../src/dispatch/inspect.rs"),
     ];
 

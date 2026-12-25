@@ -99,6 +99,8 @@
 > **2026-11-22 修订（C 阶段拍板 CD-1 档 A）**：C 阶段 `rpc` 预算由 `+3` 改为 **`+8`**——8 条 `terrain.*` / `terrain.mesh` 命令中 7 条脚本可见、1 条入 `Meta`（共 8 条带 rpc）才不破坏守恒规则 4（`script_only` 330 不增）；若只给 3 条 rpc，`script_only` 会涨到 335，与「三者同时成立」矛盾。全局目标随之 `80` → **`85`**（+18 → +23）。理由与三档取舍见 `M2_C_PLAN.md` §12 CD-1。
 >
 > **2026-11-24 修订（D 阶段拍板 DD-4 档 A）**：D 阶段 `rpc` 预算由 `+2` 改为 **`+7`**——7 条 `nav.*` 命令全部带 rpc，`nav.export` / `nav.import` / `nav.stats` 才能被 `r3e-cli` 与脚本直调（`DD-6` 的「CLI 一键复现」正依赖这条；只留 2 条 rpc 时复现链断在 `export` / `stats`）。`script_only` 保持 **330**。全局目标随之 `85` → **`90`**（+23 → +28）。注意：`M2_PLAN` §4 原计划（7 条中 2 条带 rpc）本身自洽可达 433/85，档 A 是以多 5 条 rpc 换取「全命令面可脚本化」的更优解，不是唯一解——口径详见 `M2_D_PLAN.md` §10 DD-4 与 `M2_DECISIONS.md` D19。
+>
+> **2026-12-24 追加（粒子 RPC 补齐，非 M2 卡）**：`commands` 446 → **456**、`rpc` 100 → **106**、`script_only` 346 → **350**、`domains` 18 → **19**——新增 `particle` 域 7 条（6 条带 `particle.*`，`set_particle_dissolve_with_edge` 是脚本别名、rpc 为 `None`）+ `sim.rs` 追加仿真推进三条（`pause_simulation` / `resume_simulation` / `step_frame`，纯脚本）。这三条此前在脚本侧注册却没有命令表条目，属登记缺口，本次一并补齐。`domains` 19 与本节目标一致、未突破预算，`invariants` 48 不变；口径见 `crates/r3e-core/src/cmd_spec/particle.rs` 头注释与 `gen_capabilities.rs` 的 `EXPECTED_COMMANDS` 注释。
 
 ### 3.1 A 阶段：清障与准备（6 卡）
 

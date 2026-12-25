@@ -7,8 +7,8 @@
 //! 判定——传输层不认识 `r3e_core` 的任何类型，所以这里不测名字。
 
 use r3e_editor::{
-    dispatch, AnimApi, AssetApi, EngineApi, EngineInfo, NavApi, PhysicsInfo, PostFxPatch,
-    PrefabApi, Request, Response, INVALID_PARAMS,
+    dispatch, AnimApi, AssetApi, EngineApi, EngineInfo, NavApi, ParticleApi, PhysicsInfo,
+    PostFxPatch, PrefabApi, Request, Response, INVALID_PARAMS,
 };
 use serde_json::{json, Value};
 
@@ -51,6 +51,7 @@ impl NavApi for Mock {}
 impl PrefabApi for Mock {}
 impl AnimApi for Mock {}
 impl AssetApi for Mock {}
+impl ParticleApi for Mock {}
 
 fn call(api: &mut Mock, method: &str, params: Value) -> Response {
     let req = Request {

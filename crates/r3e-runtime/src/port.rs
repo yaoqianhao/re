@@ -21,6 +21,7 @@ use r3e_physics::Physics;
 use r3e_render::Renderer;
 use r3e_script::ScriptHost;
 
+use crate::particle::ParticleSystem;
 use crate::time::FrameTimeStats;
 
 /// 一次编辑器请求可见的宿主状态。
@@ -52,6 +53,13 @@ pub struct EngineAccess<'a> {
     pub assets: Option<&'a Rc<RefCell<Arc<r3e_asset::AssetLibrary>>>>,
     /// 窗口 / GPU 未就绪时为 `None`，此时依赖渲染器的请求应明确回报「不可用」。
     pub renderer: Option<&'a mut Renderer>,
+    /// 粒子系统（`particle.*` 六条）：与主循环每帧推进、渲染器绘制的是**同一个**
+    /// 实例表，因此编辑器 spawn 出来的实例下一帧就在画面里。
+    ///
+    /// 为什么给 `&mut` 借用而不是槽位：粒子实例表本身就要被 spawn / stop / 销毁
+    /// 改动，快照没有意义；`None` = 该宿主没挂粒子系统（headless 测试），六条一律
+    /// 明确回报「不可用」，绝不假装 spawn 成功。
+    pub particles: Option<&'a mut ParticleSystem>,
     pub frame_ms: FrameTimeStats,
     /// 截图默认落盘目录（`capture.frame` 不传 path 时用）。
     pub capture_dir: PathBuf,

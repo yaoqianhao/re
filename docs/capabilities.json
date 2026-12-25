@@ -4,10 +4,10 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 446,
-    "rpc": 100,
-    "script_only": 346,
-    "domains": 18,
+    "commands": 456,
+    "rpc": 106,
+    "script_only": 350,
+    "domains": 19,
     "invariants": 48
   },
   "domains": [
@@ -28,6 +28,7 @@
     "query",
     "pick",
     "terrain",
+    "particle",
     "meta"
   ],
   "commands": [
@@ -1531,6 +1532,18 @@
       "since": "D-1b"
     },
     {
+      "name": "destroy_particle",
+      "domain": "particle",
+      "rpc": "particle.destroy",
+      "params": [
+        "i64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "FX-RPC"
+    },
+    {
       "name": "detach_body",
       "domain": "physics",
       "rpc": null,
@@ -2698,6 +2711,16 @@
       "since": "M0-backfill"
     },
     {
+      "name": "pause_simulation",
+      "domain": "input",
+      "rpc": null,
+      "params": [],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "FX-RPC"
+    },
+    {
       "name": "physics.bind",
       "domain": "meta",
       "rpc": "physics.bind",
@@ -3261,6 +3284,16 @@
       "reversible": false,
       "cost": "cheap",
       "since": "PBR-G6"
+    },
+    {
+      "name": "resume_simulation",
+      "domain": "input",
+      "rpc": null,
+      "params": [],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "FX-RPC"
     },
     {
       "name": "rotate",
@@ -4210,6 +4243,59 @@
       "since": "M0-backfill"
     },
     {
+      "name": "set_particle_dissolve",
+      "domain": "particle",
+      "rpc": "particle.setdissolve",
+      "params": [
+        "i64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "FX-RPC"
+    },
+    {
+      "name": "set_particle_dissolve_with_edge",
+      "domain": "particle",
+      "rpc": null,
+      "params": [
+        "i64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "FX-RPC"
+    },
+    {
+      "name": "set_particle_intensity",
+      "domain": "particle",
+      "rpc": "particle.setintensity",
+      "params": [
+        "i64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "FX-RPC"
+    },
+    {
+      "name": "set_particle_paused",
+      "domain": "particle",
+      "rpc": "particle.setpaused",
+      "params": [
+        "i64",
+        "bool"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "FX-RPC"
+    },
+    {
       "name": "set_pos",
       "domain": "scene",
       "rpc": null,
@@ -4567,6 +4653,22 @@
       "since": "M0-backfill"
     },
     {
+      "name": "spawn_particle_effect",
+      "domain": "particle",
+      "rpc": "particle.spawn",
+      "params": [
+        "&str",
+        "&str",
+        "&str",
+        "|",
+        "&str"
+      ],
+      "returns": "bool/bool",
+      "reversible": true,
+      "cost": "linear",
+      "since": "FX-RPC"
+    },
+    {
       "name": "ssao_bias",
       "domain": "render",
       "rpc": null,
@@ -4617,6 +4719,16 @@
       "since": "M0-backfill"
     },
     {
+      "name": "step_frame",
+      "domain": "input",
+      "rpc": null,
+      "params": [],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "FX-RPC"
+    },
+    {
       "name": "stop_anim",
       "domain": "anim",
       "rpc": "anim.stop",
@@ -4627,6 +4739,18 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "stop_particle",
+      "domain": "particle",
+      "rpc": "particle.stop",
+      "params": [
+        "i64"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "FX-RPC"
     },
     {
       "name": "terrain.mesh",

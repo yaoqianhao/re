@@ -67,6 +67,7 @@ impl NavApi for TxStub {}
 impl PrefabApi for TxStub {}
 impl AnimApi for TxStub {}
 impl AssetApi for TxStub {}
+impl ParticleApi for TxStub {}
 
 /// 什么都没实现的宿主：验证 trait 缺省实现拒答 `tx.*`。
 struct BareStub;
@@ -81,6 +82,7 @@ impl NavApi for BareStub {}
 impl PrefabApi for BareStub {}
 impl AnimApi for BareStub {}
 impl AssetApi for BareStub {}
+impl ParticleApi for BareStub {}
 
 fn request(method: &str, params: Value) -> Request {
     Request {

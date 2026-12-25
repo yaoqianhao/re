@@ -1,5 +1,4 @@
-//! [`EngineApi`]：宿主要实现的引擎操作集合，全部在**主线程**调用，缺省返回「未实现」。
-//! 导航 / prefab / anim 拆到同名子 trait，`EngineApi` 继承，调用方零改动。
+//! [`EngineApi`]：宿主要实现的引擎操作集合（主线程调用，缺省返回「未实现」）；导航 / prefab / anim / particle 等拆到同名子 trait，`EngineApi` 继承，调用方零改动。
 use serde_json::Value;
 
 use crate::character::{
@@ -17,18 +16,19 @@ use crate::terrain::{
     TerrainResampleQuery, TerrainSampleQuery,
 };
 use crate::verify::VerifyQuery;
-
 mod anim;
 mod asset;
 mod nav;
+mod particle;
 mod prefab;
 pub use anim::AnimApi;
 pub use asset::AssetApi;
 pub use nav::NavApi;
+pub use particle::ParticleApi;
 pub use prefab::{PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
 /// 宿主要实现的引擎操作集合。缺省返回「未实现」，宿主只点亮本期需要的方法。
-/// 继承 [`NavApi`] / [`PrefabApi`] / [`AnimApi`] / [`AssetApi`]，调用方一律通过 `EngineApi` 访问。
-pub trait EngineApi: NavApi + PrefabApi + AnimApi + AssetApi {
+/// 继承 [`NavApi`] / [`PrefabApi`] / [`AnimApi`] / [`AssetApi`] / [`ParticleApi`]，调用方一律通过 `EngineApi` 访问。
+pub trait EngineApi: NavApi + PrefabApi + AnimApi + AssetApi + ParticleApi {
     fn info(&mut self) -> EngineInfo;
 
     fn scene_list(

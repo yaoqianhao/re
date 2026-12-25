@@ -58,7 +58,8 @@ pub use self::client::*;
 pub use self::dispatch::{canonical_method, dispatch};
 pub use self::terrain::*;
 pub use api::{
-    AnimApi, AssetApi, EngineApi, NavApi, PrefabApi, PrefabInfoRequest, PrefabSpawnRequest,
+    AnimApi, AssetApi, EngineApi, NavApi, ParticleApi, PrefabApi, PrefabInfoRequest,
+    PrefabSpawnRequest,
 };
 pub use inspect::*;
 pub use material::*;
@@ -169,6 +170,15 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// 名字按归一化规则写成 `setclip` / `settime` 这类**去下划线**形态，与
 /// `scene.settransform` 同族。
 ///
+/// 粒子控制增 6 条（100 → 106）：`particle.spawn` / `particle.stop` /
+/// `particle.destroy` / `particle.setintensity` / `particle.setdissolve` /
+/// `particle.setpaused`。此前这六件事只有脚本侧 `register_fn`，进程外改不动运行中的
+/// 粒子实例（连「现在有几个实例」都得靠猜序号）。六条**1:1 复用既有脚本能力**：
+/// `cmd_spec` 里新登记的粒子域七条中六条挂 `rpc`，故 `commands` +7、`rpc` +6，
+/// `script_only` +1（`set_particle_dissolve_with_edge` 是脚本侧别名，边缘参数由
+/// `particle.setdissolve` 的可选 `edge` 覆盖）。名字按归一化规则去掉下划线，写成
+/// `setintensity` / `setdissolve` 这类形态，与 `scene.settransform` 同族。
+///
 /// 命名铁律：本表里的名字必须是 `dispatch::canonical_method()` 归一后的形态——只含小写
 /// 字母、数字和点，**不能带下划线**（归一化会把下划线直接删掉，`tx.apply_intent`
 /// 会被请求端归一成 `tx.applyintent` 而永远匹配不上；`cmd_spec` 的
@@ -219,6 +229,12 @@ pub const RPC_METHODS: &[&str] = &[
     "nav.reachability",
     "nav.smooth",
     "nav.stats",
+    "particle.destroy",
+    "particle.setdissolve",
+    "particle.setintensity",
+    "particle.setpaused",
+    "particle.spawn",
+    "particle.stop",
     "physics.bind",
     "physics.cast",
     "physics.overlap",

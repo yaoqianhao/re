@@ -31,6 +31,8 @@ const CHARACTER_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/charac
 const TERRAIN_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/terrain.rs");
 /// `prefab.*` 两条（M2-E04）：`nav` 之后、`inspect` 之前那一段。
 const PREFAB_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/prefab.rs");
+/// `particle.*` 六条（FX-RPC）：`prefab` 之后、`inspect` 之前那一段。
+const PARTICLE_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/particle.rs");
 /// 检视四条（M1-S1-D）：`scene.snapshot` / `mesh.stats` / `scene.validate` /
 /// `physics.simulate`，兜底链的最后一环。
 const INSPECT_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/inspect.rs");
@@ -81,6 +83,7 @@ fn dispatch_keys() -> Vec<&'static str> {
     out.extend(scan_branches(CHARACTER_SRC, "fn dispatch_character("));
     out.extend(scan_branches(TERRAIN_SRC, "fn dispatch_terrain("));
     out.extend(scan_branches(PREFAB_SRC, "fn dispatch_prefab("));
+    out.extend(scan_branches(PARTICLE_SRC, "fn dispatch_particle("));
     out
 }
 
@@ -105,9 +108,10 @@ fn quoted_parts(s: &str) -> Vec<&str> {
 fn dispatch的每个点分方法都在命令表里() {
     let keys = dispatch_keys();
     assert!(
-        keys.len() >= 78,
-        "只扫到 {} 个分支，扫描逻辑可能失效（期望 78 个即：39 基础 + 5 事务 + 3 查询 + 1 意图 \
-         + 8 物理导航材质 + 1 体检 + 1 装配 + 4 检视 + 6 角色 + 8 地形 + 2 prefab + 2 MDEX-D6 编辑器数据面）",
+        keys.len() >= 84,
+        "只扫到 {} 个分支，扫描逻辑可能失效（期望 84 个即：39 基础 + 5 事务 + 3 查询 + 1 意图 \
+         + 8 物理导航材质 + 1 体检 + 1 装配 + 4 检视 + 6 角色 + 8 地形 + 2 prefab + 6 粒子 \
+         + 2 MDEX-D6 编辑器数据面）",
         keys.len()
     );
 

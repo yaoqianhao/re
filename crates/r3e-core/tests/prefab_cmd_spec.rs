@@ -8,10 +8,11 @@
 //!
 //! 四条判据的口径（`M2_E_PLAN` §7.3）：
 //!
-//! 1. `commands == 436`（E03 的 413 + prefab 六条 + M2-F05 动画诊断六条 + M4 三条
-//!    + M2-F09 的 `anim_ik_sole`），且六条 prefab 的 `since` 均为 `M2-E`。
-//! 2. 六条**全部归 `Domain::Scene`**：prefab 改的是场景装配结果，不新增域，
-//!    `domains` 计数保持 18。
+//! 1. `commands == 456`（E03 的 413 + prefab 六条 + M2-F05 动画诊断六条 + M4 三条，
+//!    M2-F09 的 `anim_ik_sole`，FX-RPC 的 particle 域七条与仿真推进三条），且六条
+//!    prefab 的 `since` 均为 `M2-E`。
+//! 2. 六条**全部归 `Domain::Scene`**：prefab 改的是场景装配结果，不新增域；
+//!    `domains` 计数为 19（第 19 个是 FX-RPC 的 `Domain::Particle`，与 prefab 无关）。
 //! 3. `rpc` 恰为 `prefab.spawn` + `prefab.info` 两条（`P5` = B），`prefab.define`
 //!    的 `rpc` 必须为空——它只走脚本与宿主本地调用。
 //! 4. 六条名字都能在脚本绑定里签出 `register_fn`（无死条目）。
@@ -41,13 +42,13 @@ fn prefab_specs() -> Vec<&'static CommandSpec> {
 
 /// 判据 ①：总量配平 + 六条齐全 + 归属里程碑正确。
 #[test]
-fn commands_are_446_and_prefab_has_six_entries() {
+fn commands_are_456_and_prefab_has_six_entries() {
     assert_eq!(
         cmd_spec::all().count(),
-        446,
-        "commands 应为 446（…此前累计 443 + Morph-B1 的 morph_clips / set_morph_clip，\
-         资产预览再 +1 条 asset.import）；改本数等于改门禁口径，须同步 xtask 的 \
-         EXPECTED_COMMANDS 与 docs/未完成/morph能力完整化方案.md §15.10"
+        456,
+        "commands 应为 456（…此前累计 446 + FX-RPC 的 particle 域七条 + 仿真推进三条）；\
+         改本数等于改门禁口径，须同步 xtask 的 EXPECTED_COMMANDS 与 \
+         docs/未完成/M2_PLAN.md 的计数"
     );
 
     let specs = prefab_specs();
@@ -62,7 +63,7 @@ fn commands_are_446_and_prefab_has_six_entries() {
     }
 }
 
-/// 判据 ②：六条全归 `Domain::Scene`，且全域计数仍为 18。
+/// 判据 ②：六条全归 `Domain::Scene`，且全域计数为 19（含 FX-RPC 新增的 particle 域）。
 #[test]
 fn prefab_commands_live_in_scene_domain_without_new_domain() {
     for spec in prefab_specs() {
@@ -77,8 +78,9 @@ fn prefab_commands_live_in_scene_domain_without_new_domain() {
     let domains: HashSet<Domain> = cmd_spec::all().map(|spec| spec.domain).collect();
     assert_eq!(
         domains.len(),
-        18,
-        "domains 应保持 18：prefab 六条复用 Scene，不新增 Domain 变体"
+        19,
+        "domains 应为 19：prefab 六条复用 Scene 未新增变体；第 19 个域是 FX-RPC 的 \
+         Domain::Particle（与 M2 的 domains 目标 19 对齐）"
     );
 }
 

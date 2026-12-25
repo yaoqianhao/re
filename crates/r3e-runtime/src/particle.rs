@@ -27,6 +27,24 @@ pub enum ParticleBackend {
     Mixed,
 }
 
+impl ParticleBackend {
+    /// 解析后端名（`cpu` / `wgpu` / `mixed`；空串 = 引擎缺省 `cpu`）。
+    ///
+    /// 脚本 `spawn_particle_effect`、命令行 `--particle-backend` 与 RPC
+    /// `particle.spawn` 共用这一条：三条入口各写一份，迟早出现「同一个词在 CLI
+    /// 认、在 RPC 不认」的静默失配。
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name {
+            "" | "cpu" => Ok(Self::Cpu),
+            "wgpu" => Ok(Self::Wgpu),
+            "mixed" => Ok(Self::Mixed),
+            other => Err(format!(
+                "unknown particle backend '{other}'（可选 cpu / wgpu / mixed）"
+            )),
+        }
+    }
+}
+
 struct Instance {
     effect: Arc<EffectAsset>,
     world: CpuParticleWorld,
@@ -358,6 +376,15 @@ impl ParticleSystem {
             .keys()
             .nth(usize::try_from(index).ok()?)
             .copied()
+    }
+
+    /// 按序号取实例 id，越界即调用错误（脚本命令槽与 RPC 六条共用的寻址口径）。
+    ///
+    /// 两边各写一份「序号 → id」的换算，迟早有一边漏改而把命令落到别的实例上；
+    /// 序号越界的错误文案也在这里统一，日志里一眼能看出是哪条入口报的。
+    pub fn id_by_index(&self, index: u32) -> Result<ParticleInstanceId, String> {
+        self.id_at(index)
+            .ok_or_else(|| format!("particle index {index} out of range"))
     }
 
     /// 内部实例 id → 序号（创建顺序）；未知 id 返回 `None`。

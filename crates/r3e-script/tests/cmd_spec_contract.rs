@@ -26,6 +26,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("graph", include_str!("../src/api/graph.rs")),
     ("input", include_str!("../src/api/input.rs")),
     ("light", include_str!("../src/api/light.rs")),
+    ("particle", include_str!("../src/api/particle.rs")),
     ("physics", include_str!("../src/api/physics.rs")),
     ("pick", include_str!("../src/api/pick.rs")),
     ("postfx", include_str!("../src/api/postfx.rs")),
@@ -110,23 +111,25 @@ fn 统计与测绘口径一致() {
     // `pick_select_at` 两条并入 `pick` 域（+2 唯一名 / +2 次注册）。B8-D2 起 `graph_select` /
     // `graph_hover` 两条自成 `graph` 域文件（+2 唯一名 / +2 次注册，域挂 `Domain::Scene`）。
     // Morph-B1 起 `morph_clips` / `set_morph_clip` 两条并入 `anim` 域（+2 唯一名 /
-    // +2 次注册，均为纯脚本无 rpc）。
+    // +2 次注册，均为纯脚本无 rpc）。FX-RPC 起 `particle` 域并入（+10 唯一名 /
+    // +11 次注册，`spawn_particle_effect` 自带一处重载；六条粒子控制挂 rpc，
+    // `set_particle_dissolve_with_edge` 是脚本别名，仿真推进三条登记在 `sim.rs`）。
     // 数字变了说明有人加了命令却没更新
     // `docs/已完成/M0S2_API_SPLIT.md` 的口径表。
     assert_eq!(
         counts.len(),
-        396,
-        "唯一命令数应为 396（…此前累计 394 + Morph-B1 的 morph_clips / set_morph_clip）"
+        406,
+        "唯一命令数应为 406（此前累计 396 + FX-RPC 的 particle 域 10 条）"
     );
     assert_eq!(
-        total, 409,
-        "注册次数应为 409（含 12 处重载 + PBR-G6 五条 + B8-D3 两条 + B8-D2 两条 \
+        total, 420,
+        "注册次数应为 420（含 13 处重载 + PBR-G6 五条 + B8-D3 两条 + B8-D2 两条 \
          + D-1b 物理关节脚本四条注册：create_joint 两条重载 / destroy_joint / joint_count \
-         + Morph-B1 两条：morph_clips / set_morph_clip）"
+         + Morph-B1 两条：morph_clips / set_morph_clip + FX-RPC 的 particle 域 11 次注册）"
     );
     assert_eq!(
         cmd_spec::script_names().count(),
-        396,
+        406,
         "命令表脚本条目数应与注册唯一名一致"
     );
 }

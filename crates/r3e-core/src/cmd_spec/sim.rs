@@ -282,4 +282,40 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Linear,
         since: "D-1b",
     },
+    // ---- 仿真推进三件套（纯脚本，无 RPC）----
+    //
+    // 注册点在 `r3e-script/src/api/particle.rs`（逐帧观察粒子时先暂停、再手推一帧），
+    // 但语义是**时间轴**而不是粒子：挂 `Domain::Input`，与「时间采样」同域。
+    // 不进 RPC：这三条要求调用方与主循环同步节拍，跨进程发只会变成「推得太快/太慢」，
+    // 想要定格的编辑器该用 `capture.frame`。
+    CommandSpec {
+        name: "pause_simulation",
+        rpc: None,
+        domain: Domain::Input,
+        params: &[],
+        returns: "bool",
+        reversible: true,
+        cost: Cost::Cheap,
+        since: "FX-RPC",
+    },
+    CommandSpec {
+        name: "resume_simulation",
+        rpc: None,
+        domain: Domain::Input,
+        params: &[],
+        returns: "bool",
+        reversible: true,
+        cost: Cost::Cheap,
+        since: "FX-RPC",
+    },
+    CommandSpec {
+        name: "step_frame",
+        rpc: None,
+        domain: Domain::Input,
+        params: &[],
+        returns: "bool",
+        reversible: false,
+        cost: Cost::Cheap,
+        since: "FX-RPC",
+    },
 ];

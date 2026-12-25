@@ -7,8 +7,8 @@
 //! 任何类型，遮罩串与模式名在这里也只是字符串。
 
 use r3e_editor::{
-    dispatch, AnimApi, AnimLayerPatch, AssetApi, EngineApi, EngineInfo, NavApi, PhysicsInfo,
-    PrefabApi, Request, Response, INVALID_PARAMS,
+    dispatch, AnimApi, AnimLayerPatch, AssetApi, EngineApi, EngineInfo, NavApi, ParticleApi,
+    PhysicsInfo, PrefabApi, Request, Response, INVALID_PARAMS,
 };
 use serde_json::{json, Value};
 
@@ -64,6 +64,7 @@ impl NavApi for Mock {}
 impl PrefabApi for Mock {}
 impl AnimApi for Mock {}
 impl AssetApi for Mock {}
+impl ParticleApi for Mock {}
 
 fn call(api: &mut Mock, method: &str, params: Value) -> Response {
     let req = Request {

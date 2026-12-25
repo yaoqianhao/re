@@ -5,8 +5,8 @@
 //! 在 `r3e-core` 的 `EnvironmentSettings::sanitized` 里，由 `env_probe` 用例覆盖。
 
 use r3e_editor::{
-    dispatch, AnimApi, AssetApi, EngineApi, EngineInfo, EnvironmentPatch, NavApi, PhysicsInfo,
-    PrefabApi, Request, Response, INVALID_PARAMS,
+    dispatch, AnimApi, AssetApi, EngineApi, EngineInfo, EnvironmentPatch, NavApi, ParticleApi,
+    PhysicsInfo, PrefabApi, Request, Response, INVALID_PARAMS,
 };
 use serde_json::{json, Value};
 
@@ -52,6 +52,7 @@ impl NavApi for Mock {}
 impl PrefabApi for Mock {}
 impl AnimApi for Mock {}
 impl AssetApi for Mock {}
+impl ParticleApi for Mock {}
 
 fn call(api: &mut Mock, method: &str, params: Value) -> Response {
     let req = Request {

@@ -106,6 +106,9 @@ fn api_with_nav<'a>(
         assets: None,
         // 单元测试没有窗口 / GPU：渲染器缺席正是「headless 也得给出可解释结果」的场景。
         renderer: None,
+        // 单元测试没有粒子系统：六条 `particle.*` 应回 `ENGINE_ERROR` 说明「未接入」，
+        // 而不是假装 spawn 成功。
+        particles: None,
         frame_ms: FrameTimeStats {
             samples: 4,
             last_ms: 16.0,

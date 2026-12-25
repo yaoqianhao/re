@@ -11,6 +11,8 @@
 //!                                 └─ terrain::dispatch_terrain terrain.*（M2-C06）
 //!                                      └─ nav::dispatch_nav nav.*（M1-S4-D）
 //!                                           └─ prefab::dispatch_prefab prefab.*（M2-E04）
+//!                                                └─ prefab::dispatch_prefab prefab.*（M2-E04）
+//!                                                └─ particle::dispatch_particle particle.*（FX-RPC）
 //!                                                └─ inspect::dispatch_inspect scene.snapshot / mesh.stats
 //!                                                / scene.validate / physics.simulate（M1-S1-D）
 //!                                                └─ 未知方法 → METHOD_NOT_FOUND
@@ -18,7 +20,6 @@
 //!
 //! 参数解码辅助（`param` / `opt_f32*` / `with_node` …）也在这里，子模块通过
 //! `use super::*` 取用。
-
 use serde_json::{json, Value};
 
 use crate::api::EngineApi;
@@ -36,6 +37,7 @@ mod character;
 mod inspect;
 mod media;
 mod nav;
+mod particle;
 mod physics;
 mod prefab;
 mod query;

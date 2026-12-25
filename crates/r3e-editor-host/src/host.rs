@@ -125,6 +125,8 @@ impl EditorService for RpcHost {
             // 资产库槽位：`asset.import` 换库用，与主循环下一帧取到的网格来源是同一个槽位。
             assets: access.assets,
             renderer: access.renderer,
+            // 粒子表与主循环共用同一份：编辑器 spawn 的实例下一帧就在画面里。
+            particles: access.particles,
             frame_ms: access.frame_ms,
             capture_dir: access.capture_dir,
             scene_label: access.scene_label,

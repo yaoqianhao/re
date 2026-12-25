@@ -74,7 +74,11 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// `set_anim_time` / `set_anim_speed` / `set_anim_looping` 七条**复用既有命令条目**，
 /// 只把 `rpc` 从 `None` 换成 `Some`：RPC 93 → 100，`script_only` 353 → 346，域数不变）。
 /// 这不是「新增能力」，而是把脚本侧早就有的播放控制补上跨进程入口。
-const EXPECTED_COMMANDS: usize = 446;
+/// 粒子 RPC：446 → 456（`particle` 域 7 条：6 条挂 `particle.*`、`set_particle_dissolve_with_edge`
+/// 是脚本别名；另 3 条仿真推进 `pause_simulation` / `resume_simulation` / `step_frame`
+/// 登记在 `sim.rs` 的 `Domain::Input`，纯脚本无 RPC。RPC 100 → 106，`script_only`
+/// 346 → 350，域数 18 → 19——与 `M2_PLAN` 的 domains 目标 19 恰好对齐）。
+const EXPECTED_COMMANDS: usize = 456;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[
@@ -95,6 +99,7 @@ const DOMAIN_ORDER: &[&str] = &[
     "query",
     "pick",
     "terrain",
+    "particle",
     "meta",
 ];
 
@@ -308,6 +313,7 @@ fn domain_name(domain: Domain) -> &'static str {
         Domain::Query => "query",
         Domain::Pick => "pick",
         Domain::Terrain => "terrain",
+        Domain::Particle => "particle",
         Domain::Meta => "meta",
     }
 }
