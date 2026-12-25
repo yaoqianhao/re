@@ -23,6 +23,9 @@ impl EngineApp {
             }
         }
         self.poll_gamepad();
+        // 触屏虚拟控件：摇杆头回中 / 首次触摸后出现控件都在这里同步（带缓存比较，
+        // 没变就不写场景，避免每帧触发 UI 重传）。
+        self.sync_touch_overlay();
         if self.quality_capture.is_some() && self.input.borrow().pad.connected {
             self.fail_quality("a gamepad is connected");
             return;

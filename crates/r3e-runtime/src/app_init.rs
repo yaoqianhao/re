@@ -291,6 +291,8 @@ impl EngineApp {
             time: 0.0,
             frame_index: 0,
             paused: false,
+            touch: app_touch::TouchRouter::default(),
+            touch_overlay_cache: Vec::new(),
             last_dt_ms: 0.0,
             frame_times: FrameTimeWindow::new(FRAME_TIME_WINDOW),
             console: spawn_console(),

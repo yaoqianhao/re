@@ -295,6 +295,9 @@ pub struct EngineApp {
     time: f64,
     frame_index: u64,
     paused: bool,
+    /// 触屏手势路由与虚拟控件缓存（无触摸时不产生任何 UI 节点）。
+    touch: app_touch::TouchRouter,
+    touch_overlay_cache: Vec<r3e_core::ui::UiElement>,
     last_dt_ms: f32,
     /// P0-4：最近若干帧的帧时间环形缓冲（`engine.stats` 的分位从此而来）。
     frame_times: FrameTimeWindow,
@@ -707,3 +710,6 @@ mod app_frame;
 
 #[path = "app_eventloop.rs"]
 mod app_eventloop;
+
+#[path = "app_touch.rs"]
+mod app_touch;

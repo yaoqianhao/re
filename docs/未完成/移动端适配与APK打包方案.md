@@ -344,6 +344,11 @@ RPC over `adb forward` 做手机端调试（`r3e-cli` 直连，复用现有 106 
 | Android 工程 | `android/` | `settings/build.gradle.kts`、Manifest、`MainActivity`（资产解压 + `projectRoot()`）、`R3eStore`（Noop 实现 + 替换点） |
 | 出包脚本 | `scripts/build-apk.ps1` | 预检 → 复制资源 → `cargo ndk` → Gradle，一条命令 |
 | 前置检查 | `cargo xtask android-preflight` | NDK / SDK / JDK / cargo-ndk / rust target / 工程完整性，缺什么列什么并给安装命令 |
+| **触屏交互（P1）** | `crates/r3e-runtime/src/app_touch.rs` | 手势路由（单指视角 / 双指平移与捏合 / 摇杆 / 按钮 / 轻点）+ 虚拟控件生成，9 条单测 |
+| 相机输入抽层 | `crates/r3e-runtime/src/app_input.rs` | `apply_look` / `apply_pan` / `apply_zoom`：鼠标与触屏共用同一灵敏度与轴向 |
+| 移动轴 | `crates/r3e-runtime/src/app_touch.rs` | 摇杆轴由 `TouchRouter` 持有，`apply_camera_input` 与手柄左摇杆同点位叠加；core 的 `InputState` 零改动，脚本 API 不变 |
+| 事件接入 | `crates/r3e-runtime/src/app_eventloop.rs` | `WindowEvent::Touch` 分支；`scale_factor` 换算在入口统一做 |
+| 虚拟控件绘制 | `scene.ui` 的 `touch.*` 节点 | 首次触摸后才出现；带缓存比较，不变就不写场景 |
 
 ### 本机未能验证（缺工具链，非代码问题）
 
@@ -352,7 +357,10 @@ RPC over `adb forward` 做手机端调试（`r3e-cli` 直连，复用现有 106 
 
 - **.so 交叉编译**与 **Gradle 打包**尚未在本机跑过，APK 产物需装齐五项后执行
   `.\scripts\build-apk.ps1` 生成；
-- **真机安装/触屏/旋转/切后台**属于 P1，需设备验证（方案 §8 P0 的四条验收）。
+- **真机安装/旋转/切后台**仍需设备验证（方案 §8 P0 的四条验收）；
+- **触屏**：手势与归属逻辑已由 9 条单测覆盖（`app_touch::tests`），但「手感、热区大小、
+  高 DPI 命中」只有真机能判，属 P1 的剩余验收项；
+- **内购**：仍只有契约与 Noop 实现，真实 Billing / TapPay 待工具链与商店后台。
 
 ### 与本文方案的差异（已按实际收敛）
 
@@ -363,4 +371,11 @@ RPC over `adb forward` 做手机端调试（`r3e-cli` 直连，复用现有 106 
    与 §4.1 的方案 A 一致，但把 `AssetManager` 的复杂度留在最擅长它的语言里。
 3. **内购只落契约与 Noop 实现**：真实 Billing / TapPay 需要联网下载 AAR、且要验签与
    服务端回调，属 P1；`R3eStore.init` 是唯一替换点，Rust 侧不用改。
+4. **虚拟控件默认不画**：`TouchRouter` 收到第一次触摸才生成 `touch.*` UI 节点，桌面
+   纯鼠标/手柄时画面与之前逐位一致。控件先用 `UiKind::Border` + `Rect` 画边框与摇杆头，
+   后续换美术贴图只改 `overlay()`，命中逻辑不动。
+5. **摇杆走「移动轴」而不是注入 WASD**：摇杆轴存 `TouchRouter`（core 的 `InputState`
+   一个字段都不加——它已是 lint-size 白名单里的超大文件，不能再涨），与手柄左摇杆在
+   `apply_camera_input` 的同一处叠加，保留推杆幅度（模拟量），不会退化成八方向数字量；
+   脚本侧的 `key_down` 读法不变。
 

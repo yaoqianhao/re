@@ -25,8 +25,16 @@ impl EngineApp {
                 },
             )
         };
+        // 触屏虚拟摇杆：状态在 TouchRouter 里（core 的 InputState 不加字段）。
+        let touch_move = self.touch.move_axis();
         let pad_move = pad_connected && (lx != 0.0 || ly != 0.0);
-        if keys.is_empty() && !pad_move && zoom == 0.0 && rx == 0.0 && ry == 0.0 {
+        if keys.is_empty()
+            && !pad_move
+            && zoom == 0.0
+            && rx == 0.0
+            && ry == 0.0
+            && touch_move == (0.0, 0.0)
+        {
             return;
         }
 
@@ -68,8 +76,12 @@ impl EngineApp {
                 delta -= Vec3::Y;
             }
 
-            // 左摇杆：模拟量直接叠加（不归一化，保留推杆幅度）
-            let move_vec = delta.normalize_or_zero() + right * lx + forward * ly;
+            // 左摇杆与触屏虚拟摇杆：模拟量直接叠加（不归一化，保留推杆幅度）
+            let move_vec = delta.normalize_or_zero()
+                + right * lx
+                + forward * ly
+                + right * touch_move.0
+                + forward * touch_move.1;
             if move_vec.length_squared() > 1e-6 {
                 let mag = move_vec.length().min(1.0);
                 let step = move_vec.normalize() * MOVE_SPEED * mag * dt;
@@ -242,22 +254,56 @@ impl EngineApp {
             return;
         }
 
+        if left {
+            self.apply_look(dx, dy);
+        }
+        if right {
+            self.apply_pan(dx, dy);
+        }
+    }
+
+    /// 视角环绕：鼠标左键拖与触屏单指拖共用（向右拖 → 视角向右转）。
+    ///
+    /// 抽出来的原因：触屏没有「左键」，只有位移；共用同一入口才能保证
+    /// 两种输入源的灵敏度、轴向、反转规则完全一致。
+    pub(crate) fn apply_look(&mut self, dx: f32, dy: f32) {
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
+        self.scene.borrow_mut().write(|scene| {
+            scene
+                .camera
+                .orbit(-dx * MOUSE_ORBIT_SENS, dy * MOUSE_ORBIT_SENS);
+        });
+    }
+
+    /// 抓取式平移：鼠标右键拖与触屏双指拖共用（画面跟随光标）。
+    pub(crate) fn apply_pan(&mut self, dx: f32, dy: f32) {
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
         self.scene.borrow_mut().write(|scene| {
             let cam = &mut scene.camera;
-            if left {
-                // 向右拖 -> 视角向右转
-                cam.orbit(-dx * MOUSE_ORBIT_SENS, dy * MOUSE_ORBIT_SENS);
-            }
-            if right {
-                // 抓取式平移：画面跟随光标
-                let forward = (cam.target - cam.position).normalize_or_zero();
-                let right_v = forward.cross(Vec3::Y).normalize_or_zero();
-                let up_v = right_v.cross(forward).normalize_or_zero();
-                let k = (cam.position - cam.target).length().max(0.5) * MOUSE_PAN_SENS;
-                let offset = -right_v * dx * k + up_v * dy * k;
-                cam.position += offset;
-                cam.target += offset;
-            }
+            let forward = (cam.target - cam.position).normalize_or_zero();
+            let right_v = forward.cross(Vec3::Y).normalize_or_zero();
+            let up_v = right_v.cross(forward).normalize_or_zero();
+            let k = (cam.position - cam.target).length().max(0.5) * MOUSE_PAN_SENS;
+            let offset = -right_v * dx * k + up_v * dy * k;
+            cam.position += offset;
+            cam.target += offset;
+        });
+    }
+
+    /// 相机推拉：滚轮与双指捏合共用（正值拉近，距离夹取 0.8~80）。
+    pub(crate) fn apply_zoom(&mut self, amount: f32) {
+        if amount == 0.0 {
+            return;
+        }
+        self.scene.borrow_mut().write(|scene| {
+            let cam = &mut scene.camera;
+            let offset = cam.position - cam.target;
+            let len = (offset.length() - amount * 0.6).clamp(0.8, 80.0);
+            cam.position = cam.target + offset.normalize_or_zero() * len;
         });
     }
 

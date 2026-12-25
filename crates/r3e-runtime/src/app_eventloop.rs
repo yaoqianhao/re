@@ -162,6 +162,8 @@ impl ApplicationHandler for EngineApp {
                 // 失焦后收不到松开事件，主动清掉鼠标 / 键盘 / 手柄的持续按下状态，
                 // 避免按住键切窗口后卡键（键盘的边沿也一并清掉，不会补发一次"抬起"）
                 self.input.borrow_mut().reset_held();
+                // 触屏同理：摇杆与手势归属一并清掉，否则「按住摇杆切后台」会让角色一直走。
+                self.touch.reset();
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let amount = match delta {
@@ -169,12 +171,11 @@ impl ApplicationHandler for EngineApp {
                     MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 60.0,
                 };
                 self.input.borrow_mut().scroll += amount;
-                self.scene.borrow_mut().write(|scene| {
-                    let cam = &mut scene.camera;
-                    let offset = cam.position - cam.target;
-                    let len = (offset.length() - amount * 0.6).clamp(0.8, 80.0);
-                    cam.position = cam.target + offset.normalize_or_zero() * len;
-                });
+                self.apply_zoom(amount);
+            }
+            WindowEvent::Touch(touch) => {
+                // 触屏：物理像素换算与手势归属都在 handle_touch 里，相机/移动与鼠标同路。
+                self.handle_touch(touch);
             }
             WindowEvent::RedrawRequested => {
                 // 预览流由 `about_to_wait` 节拍驱动（隐藏窗口没有可靠的重绘事件），
