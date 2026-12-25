@@ -139,4 +139,64 @@ public class MainActivity extends NativeActivity {
             Log.w(TAG, "写版本戳失败: " + file, e);
         }
     }
+
+    // ------------------------------------------------------------------
+    // 手柄桥接：gilrs 没有 Android 后端，摇杆（MotionEvent.AXIS_*）与按钮
+    // （KeyEvent.KEYCODE_BUTTON_*）在这里拦截，经 JNI 转给 Rust 的全局快照。
+    // 事件在 super.onCreate 加载 .so 之后才会派发，native 方法届时可用。
+    // ------------------------------------------------------------------
+
+    private static native void nativeGamepadButton(int keycode, boolean down);
+    private static native void nativeGamepadAxis(int axis, float value);
+    private static native void nativeGamepadConnected(boolean connected, String name);
+
+    private static boolean isPadButton(int code) {
+        switch (code) {
+            case 96: case 97: case 99: case 100:      // A B X Y
+            case 102: case 103:                        // L1 R1
+            case 106: case 107:                        // THUMBL THUMBR
+            case 108: case 109: case 110:              // START SELECT MODE
+            case 19: case 20: case 21: case 22:        // DPAD
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static String deviceName(android.view.InputEvent event) {
+        android.view.InputDevice device = event.getDevice();
+        return device != null ? device.getName() : "";
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        int code = event.getKeyCode();
+        if (isPadButton(code)) {
+            nativeGamepadConnected(true, deviceName(event));
+            int action = event.getAction();
+            if (action == android.view.KeyEvent.ACTION_DOWN) {
+                nativeGamepadButton(code, true);
+            } else if (action == android.view.KeyEvent.ACTION_UP) {
+                nativeGamepadButton(code, false);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        if ((event.getSource() & android.view.InputDevice.SOURCE_JOYSTICK)
+                == android.view.InputDevice.SOURCE_JOYSTICK) {
+            nativeGamepadConnected(true, deviceName(event));
+            nativeGamepadAxis(0, event.getAxisValue(android.view.MotionEvent.AXIS_X));
+            nativeGamepadAxis(1, event.getAxisValue(android.view.MotionEvent.AXIS_Y));
+            nativeGamepadAxis(11, event.getAxisValue(android.view.MotionEvent.AXIS_Z));
+            nativeGamepadAxis(14, event.getAxisValue(android.view.MotionEvent.AXIS_RZ));
+            nativeGamepadAxis(17, event.getAxisValue(android.view.MotionEvent.AXIS_LTRIGGER));
+            nativeGamepadAxis(18, event.getAxisValue(android.view.MotionEvent.AXIS_RTRIGGER));
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
 }

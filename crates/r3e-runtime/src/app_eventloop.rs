@@ -61,7 +61,9 @@ impl ApplicationHandler for EngineApp {
                     );
                 }
                 // UI 图片：应用层提供解码器，渲染层只消费 TextureImage
-                renderer.set_ui_image_provider(Arc::new(FsUiImageProvider));
+                renderer.set_ui_image_provider(Arc::new(FsUiImageProvider {
+                    root: self.project_root.clone(),
+                }));
                 // --font：显式指定字体（不指定时 TextPass 已自动加载系统中文字体）
                 if !self.cli_fonts.is_empty() {
                     match renderer.load_text_fonts(&self.cli_fonts) {

@@ -255,6 +255,12 @@ impl EngineApp {
         let scene_mtime = std::fs::metadata(&scene_path)
             .ok()
             .and_then(|m| m.modified().ok());
+        // Android 没有 gilrs 后端（`Gilrs::new()` 必返回 "does not support current platform"），
+        // 手柄输入改走 `gamepad_android` 的 Java InputDevice 桥接，这里不再尝试 gilrs，
+        // 避免一条必然出现、且会让桥接被误判为不可用的 warn。
+        #[cfg(target_os = "android")]
+        let gilrs: Option<gilrs::Gilrs> = None;
+        #[cfg(not(target_os = "android"))]
         let gilrs = match gilrs::Gilrs::new() {
             Ok(g) => {
                 log::info!("手柄子系统就绪 (gamepad ready)");
@@ -303,6 +309,8 @@ impl EngineApp {
             cli_assets: cli.assets.clone(),
             cli_fonts: cli.fonts.clone(),
             assets_root: cli.assets_root.clone(),
+            // 桌面用 cwd/exe 推导；Android 由 run() 用 parsed.root 覆盖（那边 cwd 是 `/`）。
+            project_root: crate::cli::find_project_root(),
             asset_nodes,
             run_seconds: cli.run_seconds,
             run_elapsed: 0.0,

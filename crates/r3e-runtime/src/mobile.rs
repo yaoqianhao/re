@@ -240,6 +240,14 @@ mod android {
         };
         log::info!("Android 项目根: {}", root.display());
 
+        // 资源加载约定「相对路径相对项目根」，但 Android 进程的 cwd 是 `/`（部分设备是
+        // `/sdcard`），与桌面不同 —— 这正是 UI 图片退成纯色块、音频 `No such file` 的共同根因。
+        // 显式切到项目根，让音频 / UI 图片 / 场景资源全链路沿用桌面同一条 std::fs 代码，
+        // 不必给每个加载点单独塞一个根路径。
+        if let Err(e) = std::env::set_current_dir(&root) {
+            log::warn!("切换工作目录到项目根失败（{e}），相对路径资源将依赖显式项目根兜底");
+        }
+
         let cfg = match MobileConfig::load(&root) {
             Ok(cfg) => cfg,
             Err(e) => {

@@ -41,6 +41,8 @@ mod asset_uv_anim;
 mod asset_visibility_anim;
 pub mod capture;
 pub mod cli;
+#[cfg(any(target_os = "android", test))]
+mod gamepad_android;
 pub mod mobile;
 pub mod nav_ops;
 pub mod particle;
@@ -171,6 +173,8 @@ pub fn run(parsed: cli::Parsed, editor: Option<Box<dyn EditorService>>) -> anyho
         None
     };
     let mut app = EngineApp::new(parsed.scene_path, parsed.script_path, parsed.cli, editor);
+    // 项目根以解析结果为准（Android 的 cwd 是 `/`，find_project_root 在那里推不出来）。
+    app.project_root = parsed.root.clone();
     if let Some(path) = particle_effect {
         for _ in 0..instance_count {
             app.spawn_particle_with_backend(&path, particle_node.as_deref(), particle_backend)

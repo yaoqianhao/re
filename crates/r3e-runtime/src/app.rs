@@ -50,14 +50,20 @@ mod preview_stream;
 /// UI 图片加载器：把「按路径取图」接到 r3e-asset 的解码链路（png / jpg / tga / bmp）。
 ///
 /// 渲染层不碰文件 IO，所有解码都发生在 CPU 侧，失败只记一次（见 `UiPass`）。
-struct FsUiImageProvider;
+struct FsUiImageProvider {
+    /// 项目根：Android 的 cwd 是 `/`，场景里的相对图片路径必须按项目根解析，
+    /// 否则会全部 miss 退成纯色块。桌面 cwd 通常就是项目根，此字段只是兜底。
+    root: PathBuf,
+}
 
 impl UiImageProvider for FsUiImageProvider {
     fn load_ui_image(&self, path: &str) -> Result<TextureImage, String> {
-        // 相对路径按工作目录解析；找不到再退到可执行文件同目录（便于发布包分发）。
+        // 相对路径依次尝试：工作目录（桌面）→ 项目根（Android）→ 可执行文件同目录。
         let candidate = Path::new(path);
         let resolved = if candidate.is_absolute() || candidate.exists() {
             candidate.to_path_buf()
+        } else if self.root.join(path).exists() {
+            self.root.join(path)
         } else {
             match std::env::current_exe()
                 .ok()
@@ -260,6 +266,9 @@ pub struct CliOptions {
 pub struct EngineApp {
     scene_path: PathBuf,
     script_path: PathBuf,
+    /// 项目根（`Parsed.root`）：UI 图片等「项目根相对」路径的解析锚点。
+    /// Android 的 cwd 是 `/`，必须显式持有，不能依赖工作目录。
+    pub(crate) project_root: PathBuf,
 
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,

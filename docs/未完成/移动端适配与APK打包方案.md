@@ -393,10 +393,13 @@ adb logcat -s r3e
 | 4 | 边框元素完全透明 | `UiKind::Border` 的 `border_width` 默认 0（`<= 0` 不画） | `touch_rect` 显式给 `border_width = max(size*0.06, 2.0)` |
 | 5 | **整个 2D UI 通道不可见**（摇杆 / 按钮 / 场景自带 UI 全没有） | `UiPass` 建纹理后**从未上传像素**：wgpu 纹理默认零初始化，采样回来是 `(0,0,0,0)`，乘上元素颜色后 alpha 恒 0。与 Android 无关，桌面同样看不见 | 拆出 `crates/r3e-render/src/ui_texture.rs`，`UiTexture::create` 里补 `queue.write_texture`（顺带把 1112 行的 `ui.rs` 降到 970 行） |
 | 6 | UI 元素「设 alpha=1 仍半透明」 | 边缘抗锯齿的 SDF 距离按**顶点**插值：矩形四角 sd 全为 0，插值后恒 0，覆盖率恒 0.5 | 改为顶点传局部像素坐标，片元阶段用同一份 `edge_sd_rounded_box` 求距离（`edge_common_contract` 同步更新调用点断言） |
+| 7 | **UI 图片退成纯色块 + 音频 `No such file`**（同一根因） | 引擎的资源加载约定「相对路径相对项目根」，桌面 cwd 恰是项目根所以从未暴露；Android 进程 cwd 是 `/`（部分设备 `/sdcard`），`FsUiImageProvider` 与 `Audio::play` 的相对路径全部 miss | 根本修复：`android_main` 里 `std::env::set_current_dir(project_root)`，全链路沿用桌面同一条 `std::fs` 代码；`FsUiImageProvider` 另加 `project_root` 字段作显式兜底（`EngineApp.project_root` 由 `Parsed.root` 注入）。修后 icon 正常、音频 `在播 1 / 错误 0` |
+| 8 | 手柄在 Android 初始化失败 | gilrs 只有 Windows/Linux/macOS 后端，`Gilrs::new()` 在 Android 直接返回错误 | 新增 `gamepad_android.rs`：Java 侧 `dispatchKeyEvent`/`dispatchGenericMotionEvent` 拦截 `KEYCODE_BUTTON_*`/`AXIS_*`，经 JNI 写入全局快照；`poll_gamepad` 的 Android 分支读成与 gilrs 同构的 snapshot，下游边沿与暂停/重载逻辑复用。映射为纯函数，3 条桌面单测 |
 
 **已验证**：进程稳定存活、Vulkan 设备为 `Goldfish GFXStream (VirtualGpu)`、
 横屏 3D 场景（地面/圆柱/立方体/球体/阴影）正常上屏、`input swipe` 能拖动视角；
-截图可见左下摇杆底盘+摇杆头、右下跳跃/暂停按钮、场景自带 UI（顶栏、图标回退块、底部边框条）。
+截图可见左下摇杆底盘+摇杆头、右下跳跃/暂停按钮、场景自带 UI（顶栏、真实图标、底部边框条）；
+中文/英文文本正常、音频在播。
 
 **已知遗留**：
 
@@ -404,9 +407,8 @@ adb logcat -s r3e
    只有汉字与符号，没有拉丁）；拉丁字形由入口层追加的系统 `/system/fonts/DroidSans.ttf`
    补齐。**不能**直接用系统 `/system/fonts/NotoSansCJK-Regular.ttc`：它是 CFF 轮廓，
    fontdue 栅格化不出位图（实测 `字形 0 / 缺字 0 / 占用 0.0%`，桌面用同一份 TTC 复现）。
-2. UI 图片（`assets/ui/icon.png`）在 Android 上仍回退成纯色块：`FsUiImageProvider` 按
-   工作目录解析相对路径，而 Android 的 cwd 是 `/`。需要把项目根一并传进 provider。
-3. 手柄子系统在 Android 上初始化失败（gilrs 不支持该平台），已降级为警告，不影响启动。
+2. **手柄需真机验证**：桥接代码已落地并通过桌面单测，但 AVD 不模拟手柄
+   （`adb shell input` 只支持触摸/键鼠），摇杆方向与扳机行程要在实体手柄上确认。
 
 ### 踩过的坑（按发生顺序，均已修）
 
@@ -434,6 +436,8 @@ adb logcat -s r3e
 | **触屏交互（P1）** | `crates/r3e-runtime/src/app_touch.rs` | 手势路由（单指视角 / 双指平移与捏合 / 摇杆 / 按钮 / 轻点）+ 虚拟控件生成，9 条单测 |
 | 相机输入抽层 | `crates/r3e-runtime/src/app_input.rs` | `apply_look` / `apply_pan` / `apply_zoom`：鼠标与触屏共用同一灵敏度与轴向 |
 | 移动轴 | `crates/r3e-runtime/src/app_touch.rs` | 摇杆轴由 `TouchRouter` 持有，`apply_camera_input` 与手柄左摇杆同点位叠加；core 的 `InputState` 零改动，脚本 API 不变 |
+| 资源相对路径 | `crates/r3e-runtime/src/mobile.rs` + `app.rs` | `android_main` 用 `set_current_dir(project_root)` 让音频/UI 图片沿用桌面 `std::fs` 链路；`FsUiImageProvider` 持 `project_root` 兜底 |
+| Android 手柄桥接 | `crates/r3e-runtime/src/gamepad_android.rs` + `MainActivity.java` | Java `dispatchKeyEvent`/`dispatchGenericMotionEvent` → JNI → 全局快照 → `poll_gamepad`；gilrs 在 Android 直接跳过，3 条映射单测 |
 | 事件接入 | `crates/r3e-runtime/src/app_eventloop.rs` | `WindowEvent::Touch` 分支；`scale_factor` 换算在入口统一做 |
 | 虚拟控件绘制 | `scene.ui` 的 `touch.*` 节点 | 首次触摸后才出现；带缓存比较，不变就不写场景 |
 | 2D UI 贴图上传 | `crates/r3e-render/src/ui_texture.rs` | `UiTexture::create` 建纹理后 `write_texture` 写像素；零初始化纹理曾让整条 UI 通道 alpha 恒 0 |

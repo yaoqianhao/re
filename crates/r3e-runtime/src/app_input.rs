@@ -119,6 +119,13 @@ impl EngineApp {
             }
         }
 
+        // Android：gilrs 没有 Android 后端（`Gilrs::new()` 直接失败），改读 Java 侧
+        // InputDevice 事件桥接来的快照，下游的边沿与暂停/重载触发逻辑完全复用。
+        #[cfg(target_os = "android")]
+        if snapshot.is_none() {
+            snapshot = crate::gamepad_android::snapshot();
+        }
+
         let input = self.input.clone();
         let mut toggle_pause = false;
         let mut reload_script = false;
