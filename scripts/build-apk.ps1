@@ -1,4 +1,4 @@
-# 一键出 APK：预检 → 复制资源 → cargo-ndk 编 .so → Gradle 打包。
+﻿# 一键出 APK：预检 → 复制资源 → cargo-ndk 编 .so → Gradle 打包。
 #
 # 用法：
 #   .\scripts\build-apk.ps1                       # debug 包，arm64-v8a
@@ -6,6 +6,10 @@
 #   .\scripts\build-apk.ps1 -SkipAssets           # 资源没变，跳过复制（assets/ 很大时省时间）
 #
 # 前置：cargo xtask android-preflight 全绿。
+#
+# 注意：本文件必须保存为 **UTF-8 with BOM**。PowerShell 5 会按 ANSI 解析无 BOM 的
+# UTF-8 脚本，中文注释的字节会被误读，报「Unexpected token '}'」这种与真实原因
+# 无关的语法错误。
 
 param(
     [string]$Abi = "arm64-v8a",
@@ -22,13 +26,30 @@ $android = Join-Path $repo "android"
 $assetsDst = Join-Path $android "app/src/main/assets"
 $jniDst = Join-Path $android "app/src/main/jniLibs"
 
+# 原生命令（cargo / gradle）的正常进度信息写 stderr。`$ErrorActionPreference = "Stop"`
+# 会把任何 stderr 输出升级成终止错误，于是「编译成功但正在打印 Compiling…」也会失败。
+# 这里临时切成 Continue，只按退出码判定成败。
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][scriptblock]$Body
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Body 2>&1 | Out-Host
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Label 失败（exit $LASTEXITCODE）"
+    }
+}
+
 if (-not $SkipPreflight) {
     Push-Location $repo
     try {
-        cargo xtask android-preflight
-        if ($LASTEXITCODE -ne 0) {
-            throw "android-preflight 未通过：先按上面提示补齐工具链"
-        }
+        Invoke-Native "android-preflight" { & cargo xtask android-preflight }
     } finally {
         Pop-Location
     }
@@ -54,10 +75,12 @@ if (-not $SkipAssets) {
 Write-Host "[build-apk] cargo ndk -t $Abi"
 Push-Location $repo
 try {
-    $buildArgs = @("ndk", "-t", $Abi, "-o", $jniDst, "build", "--lib", "-p", "r3e-app")
+    # `--platform 26` 必须与 minSdk 对齐：cpal 的 Android 后端链 `-laaudio`，而
+    # AAudio 只有 API 26+ 的 sysroot 分层目录里才有 libaaudio.so；cargo-ndk 默认
+    # 按 API 21 找，会报 "unable to find library -laaudio"。
+    $buildArgs = @("ndk", "-t", $Abi, "--platform", "26", "-o", $jniDst, "build", "--lib", "-p", "r3e-app")
     if ($Release) { $buildArgs += "--release" }
-    cargo @buildArgs
-    if ($LASTEXITCODE -ne 0) { throw "cargo ndk 失败" }
+    Invoke-Native "cargo ndk" { & cargo @buildArgs }
 } finally {
     Pop-Location
 }
@@ -68,11 +91,10 @@ Push-Location $android
 try {
     $gradleArgs = @($task, "-Pr3eVersionCode=$VersionCode", "-Pr3eVersionName=$VersionName")
     if (Test-Path (Join-Path $android "gradlew.bat")) {
-        & (Join-Path $android "gradlew.bat") @gradleArgs
+        Invoke-Native "Gradle" { & (Join-Path $android "gradlew.bat") @gradleArgs }
     } else {
-        gradle @gradleArgs
+        Invoke-Native "Gradle" { & gradle @gradleArgs }
     }
-    if ($LASTEXITCODE -ne 0) { throw "Gradle 打包失败" }
 } finally {
     Pop-Location
 }

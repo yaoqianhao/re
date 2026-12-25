@@ -10,6 +10,13 @@ plugins {
 android {
     namespace = "com.r3e.app"
     compileSdk = 35
+    // AGP 8.5 的默认 build-tools 是 34.0.0；本机只装了 35.0.0，显式钉住避免
+    // 「Failed to find Build Tools revision 34.0.0」。
+    buildToolsVersion = "35.0.0"
+    // 与 cargo-ndk 的 `--platform 26` / ANDROID_NDK_HOME 保持一致：
+    // 明确 ndkVersion 后 AGP 才能用 NDK 的 llvm-strip 剥符号，否则会把
+    // 未 strip 的 libr3e_app.so 原样打进包（debug 包曾有 600MB）。
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.r3e.app"

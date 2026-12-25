@@ -171,7 +171,8 @@ mod android {
             .map_err(|e| format!("调用 projectRoot() 失败: {e}"))?;
         let text: JString = value
             .l()
-            .map_err(|e| format!("projectRoot() 返回值不是字符串: {e}"))?;
+            .map_err(|e| format!("projectRoot() 返回值不是字符串: {e}"))?
+            .into();
         let root: String = env
             .get_string(&text)
             .map_err(|e| format!("读 projectRoot() 字符串失败: {e}"))?
@@ -204,13 +205,7 @@ mod android {
         // 图形后端候选：与桌面的 `R3E_WGPU_BACKENDS` 同一语义，只是来源换成配置。
         std::env::set_var("R3E_WGPU_BACKENDS", &cfg.backends);
 
-        let mut parsed = match crate::cli::parse(Vec::new(), root.clone()) {
-            Ok(parsed) => parsed,
-            Err(e) => {
-                log::error!("参数初始化失败: {e}");
-                return;
-            }
-        };
+        let mut parsed = crate::cli::parse(Vec::new(), root.clone());
         parsed.scene_path = cfg.scene_path(&root);
         parsed.script_path = cfg.script_path(&root);
         log::info!("场景: {}", parsed.scene_path.display());

@@ -34,3 +34,14 @@ glTF-Test-Assets-Interactivity/
 
 # 参考材料与探针输出（本地实验，不入库）
 _ref/
+
+# Android 构建产物：assets/jniLibs 是 scripts/build-apk.ps1 从仓库根复制/编译出来的
+# 副本（原始资源在 assets/ 与 target/aarch64-linux-android/），Gradle 的中间产物
+# 同理，都不入版本库。
+android/app/src/main/assets/
+android/app/src/main/jniLibs/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/

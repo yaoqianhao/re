@@ -330,6 +330,52 @@ RPC over `adb forward` 做手机端调试（`r3e-cli` 直连，复用现有 106 
 - **脚本 API**：不新增、不改名；`move_axis` 是 `InputState` 的字段，脚本侧读法由既有 `input` 绑定透出（若脚本绑定未覆盖，P1 补一条只读访问器，仍不新增命令）。
 - **replay / scene-verify**：不受影响（都不建窗口）。
 
+### 本机工具链（已装齐，全部在 D 盘 / 系统目录）
+
+| 组件 | 版本 | 路径 |
+|---|---|---|
+| Android SDK | — | `D:\Android\Sdk` |
+| platform | android-35 | `D:\Android\Sdk\platforms\android-35` |
+| build-tools | 35.0.0 | `D:\Android\Sdk\build-tools\35.0.0` |
+| **NDK** | r27c（27.2.12479018） | `D:\Android\Sdk\ndk\27.2.12479018` |
+| cmdline-tools | latest | `D:\Android\Sdk\cmdline-tools\latest` |
+| platform-tools / adb | 1.0.41 | `D:\Android\Sdk\platform-tools\adb.exe` |
+| **Gradle** | 8.9 | `D:\Android\Gradle\gradle-8.9` |
+| JDK | 21.0.13.1 LTS | `C:\Program Files\Microsoft\jdk-21.0.13.103-hotspot` |
+| cargo-ndk | 4.1.2 | `C:\Users\Nero\.cargo\bin\cargo-ndk.exe` |
+| rust targets | 4 个 android target | `aarch64 / armv7 / i686 / x86_64-linux-android` |
+
+环境变量（用户级，持久化）：`ANDROID_HOME` / `ANDROID_SDK_ROOT` = `D:\Android\Sdk`；
+`ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` = `D:\Android\Sdk\ndk\27.2.12479018`；
+`Path` 追加 `%JAVA_HOME%\bin`、`platform-tools`、`cmdline-tools\latest\bin`、`D:\Android\Gradle\gradle-8.9\bin`。
+
+> SDK 原在 `D:\android sdk`（带空格）。NDK 对空格路径敏感，已迁到 `D:\Android\Sdk`。
+
+### 出包实测（2026-12-25）
+
+| 产物 | 体积 | 说明 |
+|---|---|---|
+| `android/app/build/outputs/apk/release/app-release.apk` | **388.7 MB** | 全量资源 + strip 后 `.so`（17.9 MB），debug 签名 |
+| `android/app/build/outputs/apk/debug/app-debug.apk` | 601 MB | 未 strip 符号；仅供本机调试，不要分发 |
+
+`cargo ndk` 首次全量交叉编译约 8 分钟（release 4m26s），增量约 40 秒。
+
+无连接设备（`adb devices` 为空），**真机安装与触屏验收仍待做**：
+
+```powershell
+adb install -r android\app\build\outputs\apk\release\app-release.apk
+adb logcat -s r3e
+```
+
+### 踩过的坑（按发生顺序，均已修）
+
+1. **PowerShell 5 读无 BOM 的 UTF-8 脚本**：中文注释被按 ANSI 解析，报「Unexpected token '}'」——与真实原因无关。`build-apk.ps1` 必须存 UTF-8 with BOM。
+2. **`$ErrorActionPreference = "Stop"` + 原生命令**：cargo/Gradle 的进度写 stderr，被当成终止错误，编到一半就「失败」。用 `Invoke-Native` 临时切 `Continue`、只按退出码判定。
+3. **`-laaudio` 链接失败**：cpal 的 Android 后端链 AAudio，而 NDK 只在 `sysroot/usr/lib/<arch>/26+` 放 `libaaudio.so`；cargo-ndk 默认按 API 21 找。加 `--platform 26` 与 `minSdk 26` 对齐。
+4. **AGP 找不到 build-tools 34**：AGP 8.5 默认 34.0.0，本机只有 35.0.0。显式 `buildToolsVersion = "35.0.0"`。
+5. **AGP 不知道 NDK 版本 → 不 strip**：`libr3e_app.so` 601MB 原样进包。显式 `ndkVersion = "27.2.12479018"` 后降到 17.9MB。
+6. **Android 专属代码只有交叉编译才检查**：`cfg(target_os = "android")` 在桌面上被整体跳过，JNI 两处类型错误直到 `cargo ndk` 才暴露——这正是 `verify-android` 应该进 CI 的理由。
+
 ## 11. 实施状态（仓库现状，2026-12-25）
 
 ### 已落地（可编译、桌面门禁全绿）
