@@ -152,6 +152,7 @@ fn validate_model(m: &AttributeModel, errs: &mut Vec<String>) {
         ("accel_from_strength_mass", m.accel_from_strength_mass),
         ("decel_from_mass", m.decel_from_mass),
         ("jump_from_strength", m.jump_from_strength),
+        ("jump_from_mass", m.jump_from_mass),
         ("knockback_from_mass", m.knockback_from_mass),
         ("outgoing_from_strength", m.outgoing_from_strength),
     ] {

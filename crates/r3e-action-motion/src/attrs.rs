@@ -8,12 +8,11 @@ use r3e_core::CharacterAttributes;
 use crate::spec::AttributeModel;
 use crate::types::AttributesEff;
 
-/// 本帧属性缩放结果（含不对外暴露的 decel / jump 系数）。
+/// 本帧属性缩放结果（含不对外暴露的 decel 系数；jump 系数见 `eff.jump_scale`）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AttrScales {
     pub eff: AttributesEff,
     pub decel_scale: f32,
-    pub jump_scale: f32,
     pub enabled: bool,
 }
 
@@ -22,7 +21,6 @@ impl AttrScales {
         Self {
             eff: AttributesEff::one(),
             decel_scale: 1.0,
-            jump_scale: 1.0,
             enabled: false,
         }
     }
@@ -66,15 +64,18 @@ pub fn compute(
     let knockback_scale = clamp_scale(model, powf(mass, -model.knockback_from_mass));
     let outgoing_scale = clamp_scale(model, powf(strength, model.outgoing_from_strength));
     let decel_scale = clamp_scale(model, powf(mass, model.decel_from_mass));
-    let jump_scale = clamp_scale(model, powf(strength, model.jump_from_strength));
+    let jump_scale = clamp_scale(
+        model,
+        powf(strength, model.jump_from_strength) * powf(mass, -model.jump_from_mass),
+    );
     AttrScales {
         eff: AttributesEff {
             accel_scale,
             knockback_scale,
             outgoing_scale,
+            jump_scale,
         },
         decel_scale,
-        jump_scale,
         enabled: true,
     }
 }

@@ -268,6 +268,8 @@ pub struct AttributeModel {
     pub decel_from_mass: f32,
     #[serde(default)]
     pub jump_from_strength: f32,
+    #[serde(default)]
+    pub jump_from_mass: f32,
     #[serde(default = "one")]
     pub knockback_from_mass: f32,
     #[serde(default = "one")]
@@ -294,6 +296,7 @@ impl Default for AttributeModel {
             accel_from_strength_mass: 1.0,
             decel_from_mass: 0.0,
             jump_from_strength: 0.0,
+            jump_from_mass: 0.0,
             knockback_from_mass: 1.0,
             outgoing_from_strength: 1.0,
             min_scale: 0.25,

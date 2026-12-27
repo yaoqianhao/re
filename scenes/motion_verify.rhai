@@ -422,6 +422,7 @@ fn on_update(dt) {
     s5 += "  缩放 accel=" + eff.accel_scale.to_string();
     s5 += " knockback=" + eff.knockback_scale.to_string();
     s5 += " outgoing=" + eff.outgoing_scale.to_string();
+    s5 += " jump=" + eff.jump_scale.to_string();
     s5 += "  | steps=" + st_all.steps.to_string();
     s5 += " blocked=" + st_all.blocked.to_string();
     s5 += " step_ups=" + st_all.step_ups.to_string();

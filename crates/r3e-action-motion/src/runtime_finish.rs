@@ -66,7 +66,7 @@ impl MotionRuntime {
             * finite_nonneg(action_gravity_scale, 1.0)
             * finite_nonneg(frame.accum.gravity_scale, 1.0);
         let gravity_this = (self.spec.jump.gravity * gravity_scale).min(0.0);
-        let jump_speed_this = jump_base_speed(&self.spec) * frame.scales.jump_scale;
+        let jump_speed_this = jump_base_speed(&self.spec) * frame.scales.eff.jump_scale;
         let expected_vy = (frame.prev_vy + gravity_this * dt).max(self.spec.jump.terminal_speed);
         let jump_requested = cmd.jump && self.char_state.grounded && frame.filter_supported;
 

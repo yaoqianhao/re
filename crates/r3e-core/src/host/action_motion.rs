@@ -115,6 +115,8 @@ pub struct AttributesEffDto {
     pub knockback_scale: f64,
     /// 输出力系数。
     pub outgoing_scale: f64,
+    /// 跳跃初速度系数（起跳高度按 `jump_scale²` 缩放）。
+    pub jump_scale: f64,
 }
 
 impl Default for AttributesEffDto {
@@ -123,6 +125,7 @@ impl Default for AttributesEffDto {
             accel_scale: 1.0,
             knockback_scale: 1.0,
             outgoing_scale: 1.0,
+            jump_scale: 1.0,
         }
     }
 }

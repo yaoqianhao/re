@@ -372,7 +372,7 @@ fn update_hud(o, st_all, active_idx, view_idx, attr_idx, tier, anim_code, ev_tex
     s_attr += "  =>  accel_scale=" + eff.accel_scale.to_string();
     s_attr += "  knockback_scale=" + eff.knockback_scale.to_string();
     s_attr += "  outgoing_scale=" + eff.outgoing_scale.to_string();
-    s_attr += "  (速度上限随 accel_scale 缩放)";
+    s_attr += "  jump_scale=" + eff.jump_scale.to_string() + " (跳高=jump_scale²)";
     text_set("gv_attr", s_attr);
 
     let s_state = "位置=(" + feet[0].to_string() + ", " + feet[1].to_string() + ", " + feet[2].to_string() + ")";

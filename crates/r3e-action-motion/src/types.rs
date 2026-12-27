@@ -140,6 +140,8 @@ pub struct AttributesEff {
     pub accel_scale: f32,
     pub knockback_scale: f32,
     pub outgoing_scale: f32,
+    /// 跳跃初速度系数（起跳高度按 `jump_scale²` 缩放）。
+    pub jump_scale: f32,
 }
 
 impl AttributesEff {
@@ -148,6 +150,7 @@ impl AttributesEff {
             accel_scale: 1.0,
             knockback_scale: 1.0,
             outgoing_scale: 1.0,
+            jump_scale: 1.0,
         }
     }
 }

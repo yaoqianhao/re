@@ -204,6 +204,8 @@ fn attributes_scaling_ignore_and_knockback() {
     approx(out.attributes_eff.knockback_scale, 0.5, 1e-5);
     approx(out.attributes_eff.outgoing_scale, 4.0, 1e-5);
     assert_eq!(out.speed, out.velocity_xz.length());
+    // 默认 jump_from_strength/jump_from_mass 均为 0 → 跳跃系数恒 1.0
+    approx(out.attributes_eff.jump_scale, 1.0, 1e-5);
 
     // ignore_attributes 覆盖 → 缩放失效
     let mut rt2 = MotionRuntime::new(spec.clone(), Vec3::ZERO, 0.0).unwrap();
@@ -254,6 +256,70 @@ fn attributes_scaling_ignore_and_knockback() {
     let out = rt4.step(&cmd(1.0 / 60.0), &world);
     approx(out.attributes_eff.accel_scale, 1.0, 1e-5);
     approx(out.attributes_eff.knockback_scale, 1.0, 1e-5);
+}
+
+#[test]
+fn jump_scales_with_strength_and_mass_attributes() {
+    let world = FakeWorld::new();
+    let mut spec = test_spec();
+    spec.attribute_model.enabled = true;
+    spec.attribute_model.jump_from_strength = 0.5;
+    spec.attribute_model.jump_from_mass = 0.5;
+    spec.attribute_model.min_scale = 0.5;
+    spec.attribute_model.max_scale = 2.0;
+    spec.attributes = CharacterAttributes {
+        mass: 1.0,
+        strength: 4.0,
+        ..Default::default()
+    };
+    let mut jump_cmd = cmd(1.0 / 60.0);
+    jump_cmd.jump = true;
+
+    // jump_scale = 4^0.5 * 1^-0.5 = 2.0；基础起跳速度 sqrt(2*20*0.9)=6 → 12
+    let mut rt = MotionRuntime::new(spec.clone(), Vec3::ZERO, 0.0).unwrap();
+    for _ in 0..3 {
+        rt.step(&cmd(1.0 / 60.0), &world);
+    }
+    let out = rt.step(&jump_cmd, &world);
+    approx(out.attributes_eff.jump_scale, 2.0, 1e-5);
+    approx(out.vertical_speed, 12.0, 1e-3);
+    assert_eq!(out.jump.phase, r3e_action_motion::JumpPhase::Ascent);
+    let mut max_h = out.jump.max_height;
+    for _ in 0..120 {
+        let o = rt.step(&cmd(1.0 / 60.0), &world);
+        max_h = max_h.max(o.jump.max_height);
+        if o.grounded {
+            break;
+        }
+    }
+    // 起跳高度按 jump_scale² 缩放：0.9 * 2² = 3.6
+    assert!((3.4..=3.8).contains(&max_h), "scaled max height {max_h}");
+
+    // 质量项：重装（strength 1 / mass 4）→ jump_scale = 4^-0.5 = 0.5
+    let mut heavy = spec.clone();
+    heavy.attributes = CharacterAttributes {
+        mass: 4.0,
+        strength: 1.0,
+        ..Default::default()
+    };
+    let mut rt_h = MotionRuntime::new(heavy, Vec3::ZERO, 0.0).unwrap();
+    for _ in 0..3 {
+        rt_h.step(&cmd(1.0 / 60.0), &world);
+    }
+    let out_h = rt_h.step(&jump_cmd, &world);
+    approx(out_h.attributes_eff.jump_scale, 0.5, 1e-5);
+    approx(out_h.vertical_speed, 3.0, 1e-3);
+
+    // 属性模型关闭时即使配置了指数也不缩放
+    let mut off = spec;
+    off.attribute_model.enabled = false;
+    let mut rt_off = MotionRuntime::new(off, Vec3::ZERO, 0.0).unwrap();
+    for _ in 0..3 {
+        rt_off.step(&cmd(1.0 / 60.0), &world);
+    }
+    let out_off = rt_off.step(&jump_cmd, &world);
+    approx(out_off.attributes_eff.jump_scale, 1.0, 1e-5);
+    approx(out_off.vertical_speed, 6.0, 1e-3);
 }
 
 #[test]
