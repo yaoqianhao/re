@@ -58,6 +58,7 @@ fn config_of(spec: &CharacterSpec) -> CharacterConfig {
         max_slope_deg: spec.slope_limit_deg,
         step_height: spec.step_height,
         snap_distance: spec.snap_distance,
+        max_penetration: spec.max_penetration,
         ..CharacterConfig::default()
     }
     .with_skin_ratio(SKIN_RATIO)
@@ -205,7 +206,7 @@ impl CharacterRuntime {
 
     /// 按节点配置建立/刷新控制器。返回是否成功建立。
     fn bind(&self, node: &Node) -> bool {
-        let Some(spec) = node.character else {
+        let Some(spec) = node.character.clone() else {
             return false;
         };
         // 非法配置不建控制器：宁可在编辑器里看到「建不起来」，
@@ -217,15 +218,15 @@ impl CharacterRuntime {
         match inner.ctrls.get_mut(&node.name) {
             // 幂等：重复 bind 只刷新配置，位置与速度不动。
             Some(ctrl) => {
-                ctrl.spec = spec;
                 ctrl.config = config_of(&spec);
+                ctrl.spec = spec;
             }
             None => {
                 inner.ctrls.insert(
                     node.name.clone(),
                     Ctrl {
-                        spec,
                         config: config_of(&spec),
+                        spec,
                         // 初始脚底取节点的世界位置（缓存没刷新时回退本地位置，
                         // 理由见 [`feet_of`]）。
                         state: CharacterState::new(feet_of(node)),
@@ -251,10 +252,10 @@ impl CharacterRuntime {
             let ctrl = inner.ctrls.get_mut(&node.name)?;
 
             // 配置漂移：以场景为准刷新，保留运行态。
-            if let Some(spec) = node.character {
+            if let Some(spec) = node.character.clone() {
                 if spec != ctrl.spec && spec.validate().is_ok() {
-                    ctrl.spec = spec;
                     ctrl.config = config_of(&spec);
+                    ctrl.spec = spec;
                 }
             }
 
@@ -262,6 +263,7 @@ impl CharacterRuntime {
                 wish_dir: Vec3::new(wish[0] as f32, 0.0, wish[1] as f32),
                 jump,
                 external,
+                ..Default::default()
             };
             let port: &dyn PhysicsQueryPort = &*self.physics;
             // TEMP-DIAG（定位真窗口不贴地，定位后删除）
@@ -390,6 +392,9 @@ impl CharacterRuntime {
                     ground_normal: if grounded { normal } else { Vec3::ZERO },
                     blocked: blocked_any,
                     step_up: step_up_any,
+                    contacts: [r3e_physics::port::ContactHit::default(); 4],
+                    contact_count: 0,
+                    filter_unsupported: false,
                 },
             );
             (Inner::snapshot(ctrl), blocked_any, step_up_any)

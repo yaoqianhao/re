@@ -6,7 +6,55 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::SurfaceMaterial;
+use crate::{CharacterSpec, SurfaceMaterial};
+
+/// 碰撞门类（C19）：描述对象在角色/运动查询中的碰撞语义。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CollisionClass {
+    /// 永远不可碰撞：任何 actor / 频道 / filter 都不参与碰撞 / 地面 / 旋转 / 感知；仍可渲染。
+    #[default]
+    None,
+    /// 永远可碰撞不可移动：硬约束，忽略频道与 filter，永远阻挡/支撑，不可穿过。
+    Solid,
+    /// 按频道条件碰撞：仅 `channels ∩ active_channels ≠ ∅` 且 filter 允许时碰撞/支撑；
+    /// `body:"kinematic"` 时为运动学承载/推挤。
+    Channel,
+    /// 可穿过能感知：恒不阻挡不支撑；仅同频道且 filter 感知允许时上报/进出事件。
+    Sensor,
+}
+
+impl CollisionClass {
+    /// 按 `body` 推导缺省门类：`static`/`dynamic` → `Solid`，`kinematic` → `Channel`。
+    pub fn derive_for_body(body: &str) -> Self {
+        if body.trim().eq_ignore_ascii_case("kinematic") {
+            Self::Channel
+        } else {
+            Self::Solid
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Self::None),
+            "solid" => Some(Self::Solid),
+            "channel" => Some(Self::Channel),
+            "sensor" => Some(Self::Sensor),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Solid => "solid",
+            Self::Channel => "channel",
+            Self::Sensor => "sensor",
+        }
+    }
+}
 
 /// 单个物件在场景文件 / 脚本 `spawn` 中的描述。
 #[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
@@ -57,6 +105,14 @@ pub struct ObjectDesc {
     /// 单标签截到 [`crate::NODE_TAG_MAX_LEN`] 个字符、总量截到 [`crate::MAX_NODE_TAGS`] 条。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    /// 频道列表（C20）：缺省 `["default"]`（不序列化）；`"*"` = 全频道共享。
+    ///
+    /// 写入前经 [`crate::channel::normalize_channels`] 收敛；空列表回退 `["default"]`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<Vec<String>>,
+    /// 角色控制器配置（含基础属性 `base_attributes`）；省略表示非角色。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<CharacterSpec>,
     /// 可交互半径（世界单位）；省略表示该物件不可交互。
     ///
     /// 非有限值与 `<= 0` 一律按「不声明」处理（经 [`crate::normalize_interact_radius`]）。
@@ -92,12 +148,24 @@ pub struct PhysicsDesc {
     /// 后端不申报 `ccd` 能力时该字段无效。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ccd: Option<bool>,
+    /// 碰撞门类（C19）：省略按 `body` 推导（static/dynamic → solid，kinematic → channel）。
+    /// 旧场景不写该字段，序列化结果不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision: Option<CollisionClass>,
     /// 关节（D-1b）：把这个刚体约束到对端刚体上。
     ///
     /// 写在**子节点**（声明约束的一方）的 `physics` 段里；对端按名字寻址。
     /// 后端不申报 `joints` 能力时该字段无效（装配记 skipped）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joint: Option<JointDesc>,
+}
+
+impl PhysicsDesc {
+    /// 生效的碰撞门类：显式 `collision` 优先，缺省按 `body` 推导。
+    pub fn collision_class(&self) -> CollisionClass {
+        self.collision
+            .unwrap_or_else(|| CollisionClass::derive_for_body(&self.body))
+    }
 }
 
 /// 关节描述（D-1b）：类型 + 锁定轴 + 限位。

@@ -29,7 +29,7 @@ pub fn find_project_root() -> PathBuf {
     // 2) 退化到可执行文件所在目录的上级
     if let Ok(exe) = std::env::current_exe() {
         let mut dir = exe.parent().map(Path::to_path_buf);
-        for _ in 0..3 {
+        for _ in 0..5 {
             if let Some(d) = dir.clone() {
                 if d.join("assets").is_dir() {
                     return d;
@@ -38,8 +38,18 @@ pub fn find_project_root() -> PathBuf {
             }
         }
     }
-    // 3) 编译期路径兜底
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    // 3) 编译期路径兜底（测试从 crate 目录启动时需向上一级找到仓库根）
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut dir = Some(manifest.clone());
+    for _ in 0..4 {
+        if let Some(d) = dir.clone() {
+            if d.join("assets").is_dir() {
+                return d;
+            }
+            dir = d.parent().map(Path::to_path_buf);
+        }
+    }
+    manifest
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."))
@@ -111,6 +121,10 @@ r3e —— Rust 3D Engine
 文本选项（M1 文字渲染）:
   --font PATH               指定文本字体（.ttf/.otf/.ttc，可重复，先给的优先）；不指定则自动找系统中文字体
 
+动作运动模板选项（P2）:
+  --motion-writeback MODE   写回模式: script（默认，脚本写节点）| host（运行时写节点）
+  --motion-contact-rotation [on|off]  开启接触旋转（默认 off，C8；省略取值 = on）
+
 编辑器桥选项（r3e-editor 的 JSON-RPC 2.0 over TCP + NDJSON）:
   --rpc-port PORT           监听端口，0 = 由系统分配；不指定则不启动桥
   --rpc-token TOKEN         握手令牌，客户端须原样带回（不指定则不校验）
@@ -152,6 +166,35 @@ pub fn parse(argv: Vec<String>, root: PathBuf) -> Parsed {
                         Some(b) => cli.physics = Some(b),
                         None => log::error!("--physics 取值应为 on/off，收到 `{v}`"),
                     }
+                }
+                continue;
+            }
+            "--motion-writeback" => {
+                if let Some(v) = take_value("--motion-writeback", &mut i) {
+                    match v.trim().to_ascii_lowercase().as_str() {
+                        "script" | "host" => {
+                            cli.motion_writeback = Some(v.trim().to_ascii_lowercase())
+                        }
+                        _ => log::error!("--motion-writeback 取值应为 script|host，收到 `{v}`"),
+                    }
+                }
+                continue;
+            }
+            "--motion-contact-rotation" => {
+                if let Some((_, v)) = arg.split_once('=') {
+                    match parse_bool(v) {
+                        Some(b) => cli.motion_contact_rotation = Some(b),
+                        None => {
+                            log::error!("--motion-contact-rotation 取值应为 on/off，收到 `{v}`")
+                        }
+                    }
+                    i += 1;
+                } else if i + 1 < argv.len() && parse_bool(&argv[i + 1]).is_some() {
+                    cli.motion_contact_rotation = parse_bool(&argv[i + 1]);
+                    i += 2;
+                } else {
+                    cli.motion_contact_rotation = Some(true);
+                    i += 1;
                 }
                 continue;
             }

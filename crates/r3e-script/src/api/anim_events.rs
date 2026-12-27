@@ -6,8 +6,9 @@
 //!
 //! - 事件侧三个命令全是只读（`c.doc.borrow()`）：读不消费、不清空，脚本每帧读同一个
 //!   快照不会让别的消费者漏事件；队列的帧内清空仍只由 `update_animations` 负责。
-//! - IK 侧四条命令里只有 `anim_ik_set_chain` / `anim_ik_clear` 是写（`c.write`），且
-//!   只改声明表，不解算、不碰姿态——几何一律留在 `r3e_core::scene::anim_ik`。
+//! - IK 侧命令里只有 `anim_ik_set_chain` / `anim_ik_clear` / `anim_ik_set_enabled` 是写
+//!   （`c.write`），且只改声明表与运行期开关，不解算、不碰姿态——IK 本体在独立 crate
+//!   `r3e-anim-ik`，场景绑定在 `r3e_core::scene::anim_ik`。
 //!
 //! 实例名一律沿用 [`r3e_core::AnimInstance::name`]（`<资产名>/<片段名>`）；实例不存在
 //! 时读命令给空 / 全零，写命令给 `false`，脚本据此判断该不该先建实例。
@@ -82,6 +83,18 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         c.write(|s| s.anim_ik_clear(inst))
     });
 
+    // 读 IK 总开关（实例不存在给 false）。
+    let c = ctx.clone();
+    engine.register_fn("anim_ik_enabled", move |inst: &str| -> bool {
+        c.doc.borrow().anim_ik_enabled(inst)
+    });
+
+    // 写 IK 总开关：关闭后下一帧起不再解算，并把上一帧写回前的姿态还原一次；计数保留。
+    let c = ctx.clone();
+    engine.register_fn("anim_ik_set_enabled", move |inst: &str, on: bool| -> bool {
+        c.write(|s| s.anim_ik_set_enabled(inst, on))
+    });
+
     // 读计数：一次摊平十个字段，省得脚本连调十次访问器。
     let c = ctx.clone();
     engine.register_fn("anim_ik_stats", move |inst: &str| -> Map {
@@ -107,7 +120,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
 ///
 /// `payload` 缺失时给空串：脚本侧判空即可，不必再区分「没有载荷」与「载荷为空」。
 /// `mode` 同理：空串即「这条事件不切模式」，非空时脚本可以自己
-/// `character_mode(node, e.mode)` 落地，A 轨与 C 轨共用同一个词表。
+/// 由低层 `CharacterHost`（保留的 legacy 边界）消费，词表见 `r3e_core::character`。
 fn event_map(e: &FiredEvent) -> Dynamic {
     let mut out = Map::new();
     out.insert("instance".into(), Dynamic::from(e.instance.clone()));
@@ -166,6 +179,11 @@ fn stats_map(stats: &IkStats) -> Map {
         Dynamic::from(stats.rejected_nonfinite as i64),
     );
     out.insert("last_error".into(), Dynamic::from(stats.last_error as f64));
+    out.insert("max_error".into(), Dynamic::from(stats.max_error as f64));
+    out.insert(
+        "foot_error_over_limit".into(),
+        Dynamic::from(stats.foot_error_over_limit as i64),
+    );
     out.insert("last_reach".into(), Dynamic::from(stats.last_reach as f64));
     out
 }

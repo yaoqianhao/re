@@ -197,6 +197,16 @@ impl ParticleSystem {
     /// - 返回值第二项：自发光叠加（`blend_mode == "additive"`）——能量丝/火花
     ///   等 HDR 发光体，相邻 sprite 光晕相互融合成连续介质并把亮度送进 bloom。
     pub fn sprites(&self, scene: &Scene) -> (Vec<ParticleSprite>, Vec<ParticleSprite>) {
+        let view = r3e_render::ViewFilter::for_scene(scene, r3e_core::ChannelMask::DEFAULT);
+        self.sprites_in_view(scene, &view)
+    }
+
+    /// 按视图频道收集 CPU 粒子 sprite（C21）：节点不可见或频道不相交则跳过。
+    pub fn sprites_in_view(
+        &self,
+        scene: &Scene,
+        view: &r3e_render::ViewFilter,
+    ) -> (Vec<ParticleSprite>, Vec<ParticleSprite>) {
         let mut sprites = Vec::new();
         let mut additive_sprites = Vec::new();
         for instance in self.instances.values() {
@@ -206,12 +216,19 @@ impl ParticleSystem {
             let transform = match &instance.node {
                 Some((id, name)) => match scene.get(*id) {
                     Some(node) if node.name == *name && node.world.is_finite() => {
+                        if !view.node_visible(node) {
+                            continue;
+                        }
                         node.world * instance.transform
                     }
-                    None => continue,
-                    Some(_) => continue,
+                    _ => continue,
                 },
-                None => instance.transform,
+                None => {
+                    if !view.channels_visible(&r3e_core::default_channels()) {
+                        continue;
+                    }
+                    instance.transform
+                }
             };
             let scale = transform
                 .x_axis
@@ -311,6 +328,15 @@ impl ParticleSystem {
     /// 与 `sprites()` 互斥：带贴图的 renderer 已在该方法里跳过；两者并集
     /// 恰为旧 `sprites()` 的全集，因此无贴图资产逐位不变。
     pub fn textured_sprite_groups(&self, scene: &Scene) -> Vec<TexturedSpriteGroup> {
+        let view = r3e_render::ViewFilter::for_scene(scene, r3e_core::ChannelMask::DEFAULT);
+        self.textured_sprite_groups_in_view(scene, &view)
+    }
+
+    pub fn textured_sprite_groups_in_view(
+        &self,
+        scene: &Scene,
+        view: &r3e_render::ViewFilter,
+    ) -> Vec<TexturedSpriteGroup> {
         let mut groups: BTreeMap<String, TexturedSpriteGroup> = BTreeMap::new();
         for instance in self.instances.values() {
             if instance.backend == ParticleBackend::Wgpu {
@@ -319,11 +345,19 @@ impl ParticleSystem {
             let transform = match &instance.node {
                 Some((id, name)) => match scene.get(*id) {
                     Some(node) if node.name == *name && node.world.is_finite() => {
+                        if !view.node_visible(node) {
+                            continue;
+                        }
                         node.world * instance.transform
                     }
                     _ => continue,
                 },
-                None => instance.transform,
+                None => {
+                    if !view.channels_visible(&r3e_core::default_channels()) {
+                        continue;
+                    }
+                    instance.transform
+                }
             };
             let scale = transform
                 .x_axis
@@ -384,15 +418,28 @@ impl ParticleSystem {
     /// 世界位置已经过实例 transform（与 sprite 路径同口径）。缺省无 ribbon
     /// 时返回空集合——渲染侧不建 pass、不 draw，零迁移。
     pub fn ribbon_meshes(&self, scene: &Scene) -> (Vec<RibbonVertex>, Vec<u32>) {
+        let view = r3e_render::ViewFilter::for_scene(scene, r3e_core::ChannelMask::DEFAULT);
+        self.ribbon_meshes_in_view(scene, &view)
+    }
+
+    pub fn ribbon_meshes_in_view(
+        &self,
+        scene: &Scene,
+        view: &r3e_render::ViewFilter,
+    ) -> (Vec<RibbonVertex>, Vec<u32>) {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
         for instance in self.instances.values() {
             let transform = match &instance.node {
                 Some((node_id, name)) => scene
                     .get(*node_id)
-                    .filter(|node| node.name == *name && node.world.is_finite())
+                    .filter(|node| {
+                        node.name == *name && node.world.is_finite() && view.node_visible(node)
+                    })
                     .map(|node| node.world),
-                None => Some(Mat4::IDENTITY),
+                None => view
+                    .channels_visible(&r3e_core::default_channels())
+                    .then_some(Mat4::IDENTITY),
             };
             let Some(transform) = transform else {
                 continue;
@@ -461,12 +508,15 @@ impl ParticleSystem {
                 {
                     return None;
                 }
-                let node_transform = match &instance.node {
-                    Some((node_id, name)) => scene
+                let (node_transform, node_channels, node_visible) = match &instance.node {
+                    Some((node_id, name)) => match scene
                         .get(*node_id)
                         .filter(|node| node.name == *name && node.world.is_finite())
-                        .map(|node| node.world),
-                    None => Some(Mat4::IDENTITY),
+                    {
+                        Some(node) => (Some(node.world), node.channels.clone(), node.visible),
+                        None => (None, Vec::new(), false),
+                    },
+                    None => (Some(Mat4::IDENTITY), r3e_core::default_channels(), true),
                 };
                 // 只为 GPU track 的 emitter 构造 schedule：混合 effect 里
                 // CPU emitter 的索引不能进 schedule，否则 GPU config 构建会
@@ -489,6 +539,7 @@ impl ParticleSystem {
                     })
                     .collect();
                 Some(r3e_render::gpu_particle::GpuParticleFrame {
+                    channels: node_channels.clone(),
                     id: id.0,
                     generation: instance.generation,
                     effect: Arc::clone(&instance.effect),
@@ -496,7 +547,7 @@ impl ParticleSystem {
                     dt: instance.gpu_step.take(),
                     time: scene.time,
                     transform: node_transform.unwrap_or(Mat4::IDENTITY) * instance.transform,
-                    visible: node_transform.is_some(),
+                    visible: node_visible && node_transform.is_some(),
                 })
             })
             .collect()

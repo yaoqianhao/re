@@ -22,6 +22,14 @@ output/
 # 引用关系见 docs/ASSETS.md §18（资产层）与 §28.3（特效现状）
 assets/Animation/
 assets/fx/
+# assets/anim：本机动作包素材源（GreatSword 等 FBX / T3D / .air.bin，约 579 MB）
+# assets/Rodents：本机 FBX 样本素材源（约 381 MB）
+assets/anim/
+assets/Rodents/
+# 本机零散模型素材源（只作本地验证，不入版本库）
+assets/morph_mk1.glb
+assets/morph-with-weight-gain.fbx
+assets/vertexcolor_-_morphing_floor.glb
 
 # glTF 示例资产（本地素材源，不入版本库）
 glTF-Sample-Assets/
@@ -34,6 +42,19 @@ glTF-Test-Assets-Interactivity/
 
 # 参考材料与探针输出（本地实验，不入库）
 _ref/
+
+# 本机临时产物（截图 / 导出 / 缓存 / 工具工作目录，不入库）
+.trae/
+_tmp_glsl2wgsl/
+ex_model/
+out/
+scripts/__pycache__/
+**/__pycache__/
+*.pyc
+_rec_old_new.png
+android-screen.png
+screen[0-9]*.png
+对比re项目与gltf渲染器技术流水线.miora
 
 # Android 构建产物：assets/jniLibs 是 scripts/build-apk.ps1 从仓库根复制/编译出来的
 # 副本（原始资源在 assets/ 与 target/aarch64-linux-android/），Gradle 的中间产物

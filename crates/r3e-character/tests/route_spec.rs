@@ -164,6 +164,8 @@ fn step_once(
             wish_dir: wish,
             jump: false,
             external: Vec3::ZERO,
+            filter: Default::default(),
+            wish_speed: None,
         },
         FIXED_DT,
         port,

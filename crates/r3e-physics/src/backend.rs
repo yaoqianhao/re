@@ -308,6 +308,55 @@ pub trait PhysicsBackend {
     fn sample_ground(&self, _x: f32, _z: f32) -> Option<GroundSample> {
         None
     }
+
+    /// 可选：设置频道注册表（C20），用于把 `BodyDesc::channels` 编译为掩码。
+    fn set_channel_registry(&mut self, _registry: r3e_core::ChannelRegistry) {}
+
+    /// 可选：带过滤条件的胶囊重叠（只返回阻挡类对象）。
+    fn overlap_capsule_filtered(&self, capsule: Capsule, _filter: &QueryFilter) -> Vec<PortHit> {
+        self.overlap_capsule(capsule)
+    }
+
+    /// 可选：带过滤条件的胶囊扫掠（只考虑阻挡类对象）。
+    fn sweep_capsule_filtered(
+        &self,
+        capsule: Capsule,
+        dir: Vec3,
+        max_distance: f32,
+        _filter: &QueryFilter,
+    ) -> Option<PortHit> {
+        self.sweep_capsule(capsule, dir, max_distance)
+    }
+
+    /// 可选：穿透查询（返回阻挡类对象的穿透深度与推出法线）。
+    fn capsule_penetration(&self, _capsule: Capsule, _filter: &QueryFilter) -> Vec<PenetrationHit> {
+        Vec::new()
+    }
+
+    /// 可选：传感器 / 额外感知重叠查询。
+    fn sensor_overlap(&self, _capsule: Capsule, _filter: &QueryFilter) -> Vec<PortHit> {
+        Vec::new()
+    }
+
+    /// 可选：带过滤条件的地表采样。
+    fn sample_ground_filtered(
+        &self,
+        x: f32,
+        z: f32,
+        _filter: &QueryFilter,
+    ) -> Option<GroundSample> {
+        self.sample_ground(x, z)
+    }
+
+    /// 可选：带过滤条件的射线查询。
+    fn raycast_filtered(&self, _ray: &CastRay, _filter: &QueryFilter) -> Option<PortHit> {
+        None
+    }
+
+    /// 可选：某刚体的表面速度（米/秒）；默认 `ZERO`。
+    fn surface_velocity(&self, _handle: BodyHandle) -> Vec3 {
+        Vec3::ZERO
+    }
 }
 
 /// 扫掠候选的择优规则，两个后端共用同一套，保证换后端不换「谁更近」的判定：

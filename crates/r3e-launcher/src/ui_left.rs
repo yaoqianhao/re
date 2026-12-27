@@ -52,6 +52,7 @@ impl LauncherApp {
                         self.open_models_picker(PickKind::ModelFile);
                     }
                 });
+                self.show_motion_panel(ui);
                 ui.separator();
                 ui.add(
                     egui::TextEdit::singleline(&mut self.filter)

@@ -20,6 +20,7 @@
 //! | `half_weight_blends_pose_between_rest_and_ground` | 权重 0.5 落在「原姿态」与「贴地姿态」之间 |
 //! | `ik_is_idempotent_across_frames_without_anim_tracks` | 无轨道输入时第 2 帧起姿态逐位不动（写回不得回灌） |
 //! | `quat_from_matrix_strips_uniform_scale` | 世界→局部：父链带等比缩放时提取的旋转与换算后的局部旋转都必须成立 |
+//! | `ik_switch_off_skips_solve_and_restores_pre_ik_pose` | 总开关：关闭后不解算、姿态还原到 IK 前；重开恢复 |
 //!
 //! F09 的脚底口径判据（脚掌厚度 / 实测优先 / 脏绑定护栏）已拆到 `tests/anim_ik_sole.rs`，
 //! 避免本文件越过 800 行 lint-size 阈值。
@@ -629,5 +630,70 @@ fn quat_from_matrix_strips_uniform_scale() {
     assert!(
         (dot - 1.0).abs() < 1e-5,
         "带缩放父链算出的局部旋转偏离声明值：dot={dot}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// IK 总开关：关掉后不解算、还原上一帧写回前的原样；重新打开恢复
+// ---------------------------------------------------------------------------
+
+/// 开关（`GSC-IK`）：`anim_ik_set_enabled(false)` 后不再解算 / 计帧，姿态逐位回到声明前；
+/// 重新打开恢复贴地；未知实例读写按 `false` 处理。
+#[test]
+fn ik_switch_off_skips_solve_and_restores_pre_ik_pose() {
+    let mut rig = Rig::new(
+        0.0,
+        vec![flat("ground", 0.0)],
+        Some(both_legs()),
+        vec![],
+        None,
+    );
+    let before = pose_bits(&rig);
+    for _ in 0..30 {
+        rig.step();
+    }
+    assert_eq!(60, rig.ik().solved(), "开着时 2 条链 × 30 帧");
+    assert_eq!(30, rig.ik().frames());
+    assert_ne!(before, pose_bits(&rig), "IK 应已改动腿部姿态");
+
+    assert!(
+        rig.scene.anim_ik_set_enabled("stand", false),
+        "实例存在时写开关返回 true"
+    );
+    assert!(!rig.scene.anim_ik_enabled("stand"));
+    let solved_before = rig.ik().solved();
+    for _ in 0..60 {
+        rig.step();
+    }
+    assert_eq!(
+        solved_before,
+        rig.ik().solved(),
+        "关闭后不得再解算任何一条腿"
+    );
+    assert_eq!(30, rig.ik().frames(), "关闭后不再计帧");
+    assert_eq!(
+        before,
+        pose_bits(&rig),
+        "关闭后姿态应逐位还原到 IK 之前的原样"
+    );
+
+    assert!(rig.scene.anim_ik_set_enabled("stand", true));
+    for _ in 0..10 {
+        rig.step();
+    }
+    assert!(
+        rig.ik().solved() > solved_before,
+        "重新打开后应恢复解算，实际 {}",
+        rig.ik().solved()
+    );
+    assert_eq!(40, rig.ik().frames(), "重新打开后继续计帧");
+
+    assert!(
+        !rig.scene.anim_ik_enabled("ghost"),
+        "未知实例读开关给 false"
+    );
+    assert!(
+        !rig.scene.anim_ik_set_enabled("ghost", true),
+        "未知实例写开关给 false"
     );
 }

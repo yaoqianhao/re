@@ -60,7 +60,7 @@ impl Renderer {
         scene: &Scene,
         groups: &[DrawGroup],
         bounds: Option<Aabb>,
-        light: Light,
+        light: &Light,
         camera: &r3e_core::Camera,
         caster_bounds: &[Aabb],
         caster_nodes: &[r3e_core::NodeId],
@@ -432,9 +432,13 @@ impl Renderer {
     ///
     /// 返回空 vec 表示「本帧没有任何灯投影」：渲染层据此整段跳过深度 pass，
     /// 与 `cast_shadow == false` 的旧场景完全等价（开销为零）。
-    pub(crate) fn prepare_local_shadow(&mut self, scene: &Scene) -> (Vec<u32>, u32) {
+    pub(crate) fn prepare_local_shadow(
+        &mut self,
+        scene: &Scene,
+        view: &crate::view::ViewFilter,
+    ) -> (Vec<u32>, u32) {
         let enabled = scene.lights_enabled && !scene.lights.is_empty();
-        let uniform = LocalShadowUniform::from_lights(&scene.lights, enabled);
+        let uniform = LocalShadowUniform::from_lights_filtered(&scene.lights, enabled, view);
         let layers = uniform.layers();
         let casters = uniform.params[0].max(0.0) as u32;
         self.queue

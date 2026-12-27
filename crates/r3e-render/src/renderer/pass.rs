@@ -40,8 +40,13 @@ impl Renderer {
     ///
     /// 每帧都传（而不是像球谐那样缓存）：灯可以被脚本逐帧移动，判等成本反而更高。
     /// 总开关关闭时计数写 0，GPU 侧整个循环跳过——数据仍留在场景里，打开即恢复。
-    pub(crate) fn prepare_local_lights(&mut self, scene: &Scene) -> u32 {
-        let uniform = LightsUniform::from_lights(&scene.lights, scene.lights_enabled);
+    pub(crate) fn prepare_local_lights(
+        &mut self,
+        scene: &Scene,
+        view: &crate::view::ViewFilter,
+    ) -> u32 {
+        let uniform =
+            LightsUniform::from_lights_filtered(&scene.lights, scene.lights_enabled, view);
         let count = uniform.count[0] as u32;
         self.queue
             .write_buffer(&self.lights_buffer, 0, bytemuck::bytes_of(&uniform));

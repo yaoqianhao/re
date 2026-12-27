@@ -31,6 +31,8 @@ impl LauncherApp {
         self.models_root = models_root_text(&self.root, &path);
         let settings = LauncherSettings {
             models_root: self.models_root.clone(),
+            motion_writeback: self.motion.writeback,
+            motion_contact_rotation: self.motion.contact_rotation,
         };
         if let Err(error) = save_settings(&self.root, &settings) {
             self.notice = Some(error);

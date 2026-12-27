@@ -86,6 +86,31 @@ impl ScriptHost {
         character: Rc<dyn CharacterHost>,
         terrain: Rc<dyn crate::host::TerrainHost>,
     ) -> Self {
+        Self::new_with_motion(
+            doc,
+            physics,
+            input,
+            audio,
+            character,
+            terrain,
+            Rc::new(host::NullActionMotionHost::new()),
+        )
+    }
+
+    /// 底层构造：五个能力面都显式给出（P2 起 `action_motion` 也走注入）。
+    ///
+    /// `action_motion` 用 [`host::NullActionMotionHost`](crate::host::NullActionMotionHost)
+    /// 时，`motion_*` 全部回「没有绑定 / 空输出 `ok = false`」，不 panic、不中断脚本。
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_motion(
+        doc: Rc<RefCell<Document>>,
+        physics: Rc<dyn PhysicsHost>,
+        input: Rc<RefCell<InputState>>,
+        audio: Rc<dyn AudioHost>,
+        character: Rc<dyn CharacterHost>,
+        terrain: Rc<dyn crate::host::TerrainHost>,
+        action_motion: Rc<dyn host::ActionMotionHost>,
+    ) -> Self {
         let clock = Rc::new(RefCell::new(Clock::default()));
         let ui_interaction = Rc::new(RefCell::new(UiInteraction::new()));
         // 场景栈与命令槽在构造时就建好：它们会被 `bind_all` 的闭包捕获，
@@ -100,6 +125,7 @@ impl ScriptHost {
             input: input.clone(),
             audio: audio.clone(),
             character: character.clone(),
+            action_motion: action_motion.clone(),
             terrain: terrain.clone(),
             clock: clock.clone(),
             rng: Rc::new(std::cell::Cell::new(0x2545F4914F6CDD1D)),
@@ -132,6 +158,7 @@ impl ScriptHost {
             scene_stack,
             scene_cmd,
             pick_bounds,
+            action_motion,
             ast: None,
             scope: Scope::new(),
             script_path: None,

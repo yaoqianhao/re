@@ -93,7 +93,8 @@ impl EngineApp {
                 }
             }
 
-            // 2) 键盘驱动的相机移动
+            // 2) 键盘驱动的相机移动（FP5-B：场景声明 `input.camera = "script"` 时
+            //    `apply_camera_input` 内部整段让路，脚本通过 `camera(...)` 独占相机）
             self.apply_camera_input(dt);
 
             {
@@ -171,15 +172,19 @@ impl EngineApp {
         let mut quality_render_error = None;
         let mut render_call_ms = 0.0;
         if let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.window.as_ref()) {
-            let (sprites, additive_sprites) = self.particles.sprites(&self.scene.borrow());
+            // P2：单视图光学频道同步——主视角 actor 的生效视野频道交给 render（默认频道无 actor）。
+            renderer.set_view_channels(crate::motion_host::render_view_mask(&*self.motion));
+            let scene = self.scene.borrow();
+            let view = r3e_render::ViewFilter::for_scene(&scene, renderer.view_channels());
+            let (sprites, additive_sprites) = self.particles.sprites_in_view(&scene, &view);
             renderer.set_particle_sprites(sprites);
             renderer.set_particle_additive_sprites(additive_sprites);
-            let textured_groups = self.particles.textured_sprite_groups(&self.scene.borrow());
+            let textured_groups = self.particles.textured_sprite_groups_in_view(&scene, &view);
             renderer.set_textured_particle_sprites(textured_groups);
             let (ribbon_vertices, ribbon_indices) =
-                self.particles.ribbon_meshes(&self.scene.borrow());
+                self.particles.ribbon_meshes_in_view(&scene, &view);
             renderer.set_trail_ribbons(ribbon_vertices, ribbon_indices);
-            let gpu_frames = self.particles.gpu_frames(&self.scene.borrow());
+            let gpu_frames = self.particles.gpu_frames(&scene);
             for (id, error) in renderer.set_gpu_particle_frames(gpu_frames) {
                 self.particles.report_gpu_error(id, &error);
                 quality_render_error = Some(format!("GPU particle setup failed: {error}"));
@@ -188,13 +193,13 @@ impl EngineApp {
             // 预览流：画面走离屏目标 → stdout，不碰 swapchain（窗口是隐藏的）；
             // 普通窗口运行仍是原来的上屏路径，两者共用 `render_to_view`，逐像素同源。
             let rendered = if let Some(preview) = self.preview.as_mut() {
-                let ok = preview_stream::emit_frame(preview, &self.scene.borrow(), renderer);
+                let ok = preview_stream::emit_frame(preview, &scene, renderer);
                 if !ok {
                     self.exit_pending = true;
                 }
                 ok
             } else {
-                renderer.render_report(&self.scene.borrow())
+                renderer.render_report(&scene)
             };
             if let Some(start) = render_start {
                 render_call_ms = start.elapsed().as_secs_f64() * 1000.0;

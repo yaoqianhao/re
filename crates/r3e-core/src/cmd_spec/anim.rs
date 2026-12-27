@@ -559,4 +559,26 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Cheap,
         since: "M2-F09",
     },
+    // GSC-IK：IK 系统独立成 `r3e-anim-ik` 时补的运行期总开关（纯脚本无 RPC；写命令只改
+    // 实例上的运行期开关，不碰场景节点、不落盘）。
+    CommandSpec {
+        name: "anim_ik_enabled",
+        rpc: None,
+        domain: Domain::Anim,
+        params: &["&str"],
+        returns: "bool",
+        reversible: true,
+        cost: Cost::Cheap,
+        since: "GSC-IK",
+    },
+    CommandSpec {
+        name: "anim_ik_set_enabled",
+        rpc: None,
+        domain: Domain::Anim,
+        params: &["&str", "bool"],
+        returns: "bool",
+        reversible: false,
+        cost: Cost::Cheap,
+        since: "GSC-IK",
+    },
 ];

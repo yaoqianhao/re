@@ -38,6 +38,11 @@ pub struct CharacterConfig {
     pub step_height: f32,
     /// 落地吸附距离（米）。下楼梯 / 走下缓坡时向下补探的最大距离。
     pub snap_distance: f32,
+    /// 可接受的脚底穿地量（米，F12）：与 [`Self::snap_distance`] 解耦的独立参数。
+    ///
+    /// 吸附行程负责「大步下坡别一格一格弹」，穿地量负责「静默容忍脚陷进地里多少」。
+    /// 默认 2 cm（肉眼难辨量级），必须大于 0 且不超过胶囊半径。
+    pub max_penetration: f32,
     /// 碰撞皮肤宽度（米）：**查询胶囊比几何尺寸横向收缩**这么多。
     ///
     /// 方案 §18.5.3 的口径是「约为碰撞半径的 10%」，用途是让贴墙 / 沿墙滑行时
@@ -85,6 +90,7 @@ impl Default for CharacterConfig {
             max_slope_deg: 45.0,
             step_height: 0.35,
             snap_distance: 0.4,
+            max_penetration: 0.02,
             skin_width: 0.0,
             move_speed: 4.5,
             jump_speed: 6.0,
@@ -113,6 +119,8 @@ pub enum ConfigError {
     GravityNotDownward { value: f32 },
     /// 皮肤宽度不小于半径：查询胶囊会退化成零半径。
     SkinTooLarge { value: f32, radius: f32 },
+    /// 最大可接受穿地量不在 `(0, 半径]`：0 / 负值 / NaN / 超过半径一律拒绝。
+    MaxPenetration { value: f32, radius: f32 },
     /// 悬停窗口非法：上下界颠倒、目标高度落在窗口外，或容差 / 刚度 / 速率非正。
     HoverWindow {
         target: f32,
@@ -143,6 +151,10 @@ impl fmt::Display for ConfigError {
                 f,
                 "角色皮肤宽度 {value} 必须小于胶囊半径 {radius}（否则查询胶囊退化）"
             ),
+            Self::MaxPenetration { value, radius } => write!(
+                f,
+                "最大可接受穿地量 {value} 必须大于 0 且不超过胶囊半径 {radius}"
+            ),
             Self::HoverWindow {
                 target,
                 min,
@@ -169,6 +181,7 @@ impl CharacterConfig {
             ("max_slope_deg", self.max_slope_deg),
             ("step_height", self.step_height),
             ("snap_distance", self.snap_distance),
+            ("max_penetration", self.max_penetration),
             ("skin_width", self.skin_width),
             ("move_speed", self.move_speed),
             ("jump_speed", self.jump_speed),
@@ -210,6 +223,12 @@ impl CharacterConfig {
         if self.skin_width >= self.radius {
             return Err(ConfigError::SkinTooLarge {
                 value: self.skin_width,
+                radius: self.radius,
+            });
+        }
+        if self.max_penetration <= 0.0 || self.max_penetration > self.radius {
+            return Err(ConfigError::MaxPenetration {
+                value: self.max_penetration,
                 radius: self.radius,
             });
         }

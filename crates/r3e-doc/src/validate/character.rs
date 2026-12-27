@@ -7,8 +7,8 @@
 //!    合法性契约写在 [`r3e_core::CharacterSpec::validate`] 上，所以校验器要把关：
 //!    非法配置留到步进时才炸，排查只能靠猜。
 //! 2. `character.ground.penetration` —— 角色脚底（约定在节点世界位置处）低于支撑面
-//!    超过 `snap_distance`。吸附的作用是把「走下缓坡时的毫米级悬空」拉回地面，
-//!    超出吸附距离的埋深拉不回来，运行态会表现为「卡在地里、跳不出去」。
+//!    超过 `max_penetration`。F12 起穿地量与吸附距离解耦：吸附负责下坡平滑，
+//!    穿地量是独立的静默容忍上限（默认 2 cm），不再拿 0.1~0.4 m 的吸附行程兜底。
 //!
 //! **为什么这两条进 [`super::validate`] 而不进几何初筛**：它们不是「空间关系可疑」的
 //! AABB 近似，而是拿角色自己的配置 + 场景显式位置/地形高度对账，结论确定。
@@ -18,7 +18,10 @@
 //!
 //! 超量克制：同一份场景里角色数量天然有限（人工声明），不做上报上限。
 
-use r3e_core::{Aabb, Node, Scene};
+use std::collections::BTreeSet;
+
+use r3e_core::channel::{is_valid_channel_name, ALL_CHANNEL_NAME, MAX_CHANNELS};
+use r3e_core::{Aabb, CollisionClass, Node, Scene};
 
 use super::{geom, Issue};
 
@@ -29,6 +32,7 @@ use super::{geom, Issue};
 const SUPPORT_CONTACT_TOL: f32 = 1e-3;
 
 pub(crate) fn check(scene: &Scene, out: &mut Vec<Issue>) {
+    check_collision_and_channels(scene, out);
     let bodies: Vec<(&Node, Aabb)> = scene
         .iter()
         .filter(|n| !geom::is_dynamic(n))
@@ -37,7 +41,7 @@ pub(crate) fn check(scene: &Scene, out: &mut Vec<Issue>) {
         .collect();
 
     for node in scene.iter() {
-        let Some(spec) = node.character else {
+        let Some(spec) = &node.character else {
             continue;
         };
         let p = node.world_position();
@@ -60,14 +64,14 @@ pub(crate) fn check(scene: &Scene, out: &mut Vec<Issue>) {
 
         let support = support_under(scene, node, &bodies, p.x, p.z, p.y);
         let depth = support - p.y;
-        if depth > spec.snap_distance {
+        if depth > spec.max_penetration {
             out.push(
                 Issue::error(
                     "character.ground.penetration",
                     format!("nodes[{}]", node.id),
                     format!(
-                        "角色「{}」脚底 y={:.3} 埋进支撑面 y={:.3} 共 {:.3} 米，超出吸附距离 {:.3} 米（吸附拉不回）",
-                        node.name, p.y, support, depth, spec.snap_distance
+                        "角色「{}」脚底 y={:.3} 埋进支撑面 y={:.3} 共 {:.3} 米，超出最大可接受穿地量 {:.3} 米",
+                        node.name, p.y, support, depth, spec.max_penetration
                     ),
                 )
                 .with_target(node.name.clone())
@@ -75,6 +79,87 @@ pub(crate) fn check(scene: &Scene, out: &mut Vec<Issue>) {
                 .with_hint("把节点抬回支撑面上；这里若是坑，就不该把物件声明成角色"),
             );
         }
+    }
+}
+
+/// 频道 / 碰撞门类校验（C19/C20）：非法频道名、节点超 64 频道、场景频道表超 64、
+/// `Solid + body:"kinematic"` 冲突。
+fn check_collision_and_channels(scene: &Scene, out: &mut Vec<Issue>) {
+    let mut registry: BTreeSet<String> = BTreeSet::new();
+    registry.insert("default".to_string());
+    for node in scene.iter() {
+        let loc = node.world_position();
+        let at = [loc.x, loc.y, loc.z];
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for name in &node.channels {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed == ALL_CHANNEL_NAME {
+                continue;
+            }
+            if !is_valid_channel_name(trimmed) || trimmed != name {
+                out.push(
+                    Issue::error(
+                        "channels.invalid",
+                        format!("nodes[{}].channels", node.id),
+                        format!("物件「{}」声明了非法频道名 `{name}`", node.name),
+                    )
+                    .with_target(node.name.clone())
+                    .at(at)
+                    .with_hint("频道名不能为空、不能含空白/控制字符，且不超过 32 个字符"),
+                );
+                continue;
+            }
+            if seen.insert(trimmed) {
+                registry.insert(trimmed.to_string());
+            }
+        }
+        if seen.len() > MAX_CHANNELS {
+            out.push(
+                Issue::error(
+                    "channels.too_many",
+                    format!("nodes[{}].channels", node.id),
+                    format!(
+                        "物件「{}」声明了 {} 个频道，超过上限 {MAX_CHANNELS}",
+                        node.name,
+                        seen.len()
+                    ),
+                )
+                .with_target(node.name.clone())
+                .at(at),
+            );
+        }
+        if let Some(physics) = &node.physics {
+            if physics.collision == Some(CollisionClass::Solid)
+                && physics.body.trim().eq_ignore_ascii_case("kinematic")
+            {
+                out.push(
+                    Issue::error(
+                        "physics.collision.solid_kinematic",
+                        format!("nodes[{}].physics", node.id),
+                        format!(
+                            "物件「{}」声明 collision:\"solid\" 与 body:\"kinematic\" 互斥",
+                            node.name
+                        ),
+                    )
+                    .with_target(node.name.clone())
+                    .at(at)
+                    .with_hint("运动学承载请用 collision:\"channel\" + body:\"kinematic\""),
+                );
+            }
+        }
+    }
+    if registry.len() > MAX_CHANNELS {
+        out.push(Issue::error(
+            "channels.registry_overflow",
+            "channels",
+            format!(
+                "场景频道表共 {} 个命名频道，超过上限 {MAX_CHANNELS}",
+                registry.len()
+            ),
+        ));
     }
 }
 
@@ -162,9 +247,21 @@ mod tests {
     }
 
     #[test]
-    fn shallow_sink_is_absorbed_by_snap() {
+    fn shallow_sink_within_max_penetration_is_quiet() {
+        let s = scene_with_character("hero", [0.0, -0.01, 0.0], CharacterSpec::new());
+        assert!(
+            run(&s).is_empty(),
+            "2cm 穿地容忍量以内的下沉属于正常踩地抖动"
+        );
+    }
+
+    #[test]
+    fn sink_over_max_penetration_is_reported() {
+        // 0.05 m 在旧口径的 snap_distance=0.1 内，现在超过 max_penetration=0.02 必须报错。
         let s = scene_with_character("hero", [0.0, -0.05, 0.0], CharacterSpec::new());
-        assert!(run(&s).is_empty(), "吸附距离内的下沉属于正常踩地抖动");
+        let issues = run(&s);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "character.ground.penetration");
     }
 
     #[test]

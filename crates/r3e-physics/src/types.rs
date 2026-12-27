@@ -3,6 +3,7 @@
 //! 只放数据与纯函数，不含后端实现，也不含门面逻辑。
 
 use super::*;
+use r3e_core::CollisionClass;
 
 /// 碰撞事件类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +95,12 @@ pub struct BodyDesc {
     /// 三态而非 `bool`，是为了让「场景没写」与「场景写 false」区分开：
     /// 前者应当听全局，后者必须能真正退出 CCD。
     pub continuous: Option<bool>,
+    /// 碰撞门类（C19）：缺省 `Solid`（旧场景 static/dynamic 的推导结果）。
+    pub collision: CollisionClass,
+    /// 频道名列表（C20）：创建时按后端持有的 `ChannelRegistry` 编译为掩码。
+    pub channels: Vec<String>,
+    /// 语义标签：供 `collide_tags` / `pass_tags` / `sense_tags` 过滤。
+    pub tags: Vec<String>,
 }
 
 impl Default for BodyDesc {
@@ -109,6 +116,9 @@ impl Default for BodyDesc {
             rotation: glam::Quat::IDENTITY,
             scale: Vec3::ONE,
             continuous: None,
+            collision: CollisionClass::Solid,
+            channels: vec![r3e_core::DEFAULT_CHANNEL_NAME.to_string()],
+            tags: Vec::new(),
         }
     }
 }
@@ -134,6 +144,13 @@ impl BodyDesc {
             position: node.world_position(),
             rotation: node.transform.rotation,
             scale,
+            collision: node
+                .physics
+                .as_ref()
+                .map(|p| p.collision_class())
+                .unwrap_or(CollisionClass::Solid),
+            channels: node.channels.clone(),
+            tags: node.tags.clone(),
             ..Default::default()
         }
     }

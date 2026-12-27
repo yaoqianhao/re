@@ -18,6 +18,8 @@ pub struct GpuParticleFrame {
     pub time: f32,
     pub transform: glam::Mat4,
     pub visible: bool,
+    /// 光学可见性频道（C21）：缺省 `["default"]`，`"*"` = 全频道共享。
+    pub channels: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -492,6 +494,7 @@ impl GpuParticlePass {
         encoder: &mut wgpu::CommandEncoder,
         camera: &Camera,
         depth_view: &wgpu::TextureView,
+        view: &crate::view::ViewFilter,
     ) -> Vec<(u64, String)> {
         let mut errors = Vec::new();
         let inverse = camera.view().inverse();
@@ -505,12 +508,9 @@ impl GpuParticlePass {
                 continue;
             }
             if let Some(dt) = instance.frame.dt.take() {
-                // 阶段 2 透明排序首版：把相机视深行传给模拟层，
-                // render 索引按「远在前」分桶重排。排序 shader 在粒子库仓库：
-                // Particle/crates/particle-runtime/src/shaders/particle_sort.wgsl，
-                // 由 encode_step_with_sort_view 编码，本 crate 不含该文件。
-                // view 矩阵第 3 行（glam 列主序：第 3 行 = [m2, m6, m10, m14]）。
-                // view_z = dot(pos, row.xyz) + row.w；右手系相机空间 -Z 朝前。
+                // 阶段 2 透明排序首版：把相机视深行传给模拟层，render 索引按「远在前」
+                // 分桶重排（排序 shader 在粒子库仓库，由 encode_step_with_sort_view 编码）。
+                // view 矩阵第 3 行（glam 列主序：[m2, m6, m10, m14]），右手系 -Z 朝前。
                 let view = camera.view();
                 let view_cols = view.to_cols_array();
                 let sort_camera = particle_runtime::gpu::SortCamera {
@@ -531,7 +531,7 @@ impl GpuParticlePass {
                     continue;
                 }
             }
-            if !instance.frame.visible {
+            if !instance.frame.visible || !view.channels_visible(&instance.frame.channels) {
                 continue;
             }
             let transform = instance.frame.transform;
@@ -752,10 +752,17 @@ impl GpuParticlePass {
     /// B7f froxel 注入源：本帧所有可见 GPU 粒子实例的「当前」buffer 与实例变换。
     /// `ResidentSimulator` 双缓冲的 `current` 在 `encode` 末尾已切换，这里拿到的就是
     /// 本帧刚模拟完的结果；死粒子由 compute 侧按 alive 标记过滤。
-    pub(crate) fn froxel_sources(&self) -> Vec<crate::froxel::FroxelSource> {
+    pub(crate) fn froxel_sources(
+        &self,
+        view: &crate::view::ViewFilter,
+    ) -> Vec<crate::froxel::FroxelSource> {
         self.instances
             .values()
-            .filter(|instance| !instance.failed && instance.frame.visible)
+            .filter(|instance| {
+                !instance.failed
+                    && instance.frame.visible
+                    && view.channels_visible(&instance.frame.channels)
+            })
             .map(|instance| crate::froxel::FroxelSource {
                 buffer: instance.simulator.particle_buffer().clone(),
                 capacity: instance.simulator.particle_capacity(),

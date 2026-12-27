@@ -15,9 +15,9 @@ use crate::terrain::{TerrainDrawItem, TerrainLayersUniform, TerrainPass, FOG_TAI
 
 use super::{pack_fog_volumes, Renderer, DEPTH_FORMAT, MSAA_SAMPLE_COUNT};
 
-/// 把 scene 的场景雾 + 雾体积打包成地形相机 uniform 的尾部（16 vec4 = 64 f32）。
+/// 把 scene 的场景雾 + 雾体积 + 动态时间打包成地形相机 uniform 的尾部（17 vec4 = 68 f32）。
 ///
-/// 字段顺序与 `terrain.wgsl::Camera` 的 B7c 段逐字段一致，公式参数与主
+/// 字段顺序与 `terrain.wgsl::Camera` 的 B7c 段及尾部逐字段一致，公式参数与主
 /// `shader.wgsl::Camera` 同源：地形与主 pass 用同一份雾数据、同一套公式。
 /// 缺段 / mode=none 时 fog_color.w=0 → shader 整段跳过，旧场景逐像素不变。
 fn pack_fog_tail(scene: &Scene) -> [f32; FOG_TAIL_FLOATS] {
@@ -38,6 +38,8 @@ fn pack_fog_tail(scene: &Scene) -> [f32; FOG_TAIL_FLOATS] {
     for (i, v) in volumes.iter().enumerate() {
         tail[16 + i * 4..16 + i * 4 + 4].copy_from_slice(v);
     }
+    // 第 17 vec4：frame_time，x = scene.time（秒），yzw 保留。
+    tail[64] = scene.time.max(0.0);
     tail
 }
 
@@ -77,7 +79,7 @@ impl Renderer {
     ///
     /// 没有地形（也没收到脏数据）时**一次动作都不做** —— 不用地形的场景，
     /// 这段调用连一次 `write_buffer` 都不会产生。
-    pub(crate) fn prepare_terrain(&mut self, scene: &Scene) {
+    pub(crate) fn prepare_terrain(&mut self, scene: &Scene, light: &r3e_core::Light) {
         let dirty = self.terrain_dirty.take();
         if self.terrain.is_none() {
             let Some(item) = dirty else { return };
@@ -92,9 +94,8 @@ impl Renderer {
         }
 
         // 相机每帧都在动，uniform 必须每帧重写（32 个 f32 + 96 字节材质表，代价可忽略）
-        let mut camera = scene.camera;
-        camera.aspect = self.aspect();
-        let light = scene.light;
+        // 多视图：逐视图渲染期间取该视图相机与视口宽高比。
+        let camera = self.active_camera(scene);
         // 环境项取 `light.ambient` 的最亮分量：着色器只认一个标量，
         // 取最亮而不是平均，避免偏色环境（例如落日橙）把地形压成灰
         let ambient = light.ambient.x.max(light.ambient.y).max(light.ambient.z);

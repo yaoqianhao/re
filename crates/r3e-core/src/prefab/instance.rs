@@ -236,6 +236,8 @@ object_override! {
     "material" => material: SurfaceMaterial,
     "materialRef" => material_ref: String,
     "tags" => tags: Vec<String>,
+    "channels" => channels: Vec<String>,
+    "character" => character: crate::CharacterSpec,
     "interact_radius" => interact_radius: f32,
 }
 

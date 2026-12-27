@@ -93,9 +93,17 @@ fn walk_track(kind: PhysicsKind, frames: usize) -> Vec<[u32; 3]> {
         wish_dir: Vec3::ZERO,
         jump: false,
         external: Vec3::ZERO,
+        filter: Default::default(),
+        wish_speed: None,
     };
     for _ in 0..60 {
-        solver().step(&config(), &mut state, intent, FIXED_DT, port.as_ref());
+        solver().step(
+            &config(),
+            &mut state,
+            intent.clone(),
+            FIXED_DT,
+            port.as_ref(),
+        );
     }
     assert!(state.grounded, "{kind:?}：起步前没站稳");
 
@@ -104,9 +112,17 @@ fn walk_track(kind: PhysicsKind, frames: usize) -> Vec<[u32; 3]> {
         wish_dir: Vec3::X,
         jump: false,
         external: Vec3::ZERO,
+        filter: Default::default(),
+        wish_speed: None,
     };
     for _ in 0..frames {
-        solver().step(&config(), &mut state, forward, FIXED_DT, port.as_ref());
+        solver().step(
+            &config(),
+            &mut state,
+            forward.clone(),
+            FIXED_DT,
+            port.as_ref(),
+        );
         let f = state.feet;
         track.push([f.x.to_bits(), f.y.to_bits(), f.z.to_bits()]);
     }

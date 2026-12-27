@@ -1,0 +1,68 @@
+{
+  "$comment": "M2 §19 F11-F15 真资产回归样例：GreatSword（assets/anim/GreatSword）站在无地形的 0.5m 静态碰撞体顶面，验证 IK 非地形支撑、穿透检测与动画质量 HUD。",
+  "name": "anim_greatsword_quality",
+  "background": [0.08, 0.09, 0.12, 1.0],
+  "camera": {
+    "position": [0.0, 1.8, 4.0],
+    "target": [0.0, 0.9, 0.0],
+    "fov_y_deg": 40.0,
+    "near": 0.05,
+    "far": 200.0
+  },
+  "light": {
+    "direction": [-0.4, -1.0, -0.3],
+    "color": [1.0, 0.96, 0.9],
+    "intensity": 2.0
+  },
+  "terrain": [],
+  "spawns": [],
+  "objects": [
+    {
+      "name": "support_platform",
+      "mesh": "cube",
+      "position": [0.0, 0.25, 0.0],
+      "scale": [3.0, 0.5, 3.0],
+      "color": [0.4, 0.42, 0.46, 1.0],
+      "physics": {
+        "body": "static",
+        "collider": "box",
+        "half_extents": [1.5, 0.25, 1.5]
+      }
+    }
+  ],
+  "materials": [],
+  "assets": [
+    {
+      "path": "../../anim/GreatSword/Battle/Inplace/Move/GreatSword_Strafe_Walk_F.FBX",
+      "spawn": true,
+      "position": [0.0, 0.555, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "anim": {
+        "clip": "Unreal Take",
+        "speed": 0.35,
+        "looping": true,
+        "time": 0.0,
+        "play": true,
+        "fps": 74,
+        "ik": {
+          "chains": [
+            {
+              "hip": "root/pelvis/thigh_l",
+              "knee": "root/pelvis/thigh_l/calf_l",
+              "foot": "root/pelvis/thigh_l/calf_l/foot_l",
+              "ground_offset": 0.0,
+              "weight": 1.0
+            },
+            {
+              "hip": "root/pelvis/thigh_r",
+              "knee": "root/pelvis/thigh_r/calf_r",
+              "foot": "root/pelvis/thigh_r/calf_r/foot_r",
+              "ground_offset": 0.0,
+              "weight": 1.0
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

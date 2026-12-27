@@ -270,6 +270,7 @@ pub fn scene_body(
             ccd: None,
             // 关节装配（D-1b）走 bind_scene 的名字解析段，节点级映射暂不在此落
             joint: None,
+            collision: None,
         },
         notes,
     }

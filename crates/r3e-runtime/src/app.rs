@@ -261,6 +261,10 @@ pub struct CliOptions {
     pub preview_port: Option<u16>,
     /// `--preview-fps <n>`：预览流的目标帧率（缺省 30）。
     pub preview_fps: Option<u32>,
+    /// `--motion-writeback script|host`：动作运动模板写回模式（P2，默认 script）。
+    pub motion_writeback: Option<String>,
+    /// `--motion-contact-rotation [on|off]`：开启/关闭接触旋转（默认关，C8）。
+    pub motion_contact_rotation: Option<bool>,
 }
 
 pub struct EngineApp {
@@ -278,6 +282,8 @@ pub struct EngineApp {
     scene: Rc<RefCell<Document>>,
     physics: Rc<RefCell<Physics>>,
     scripts: ScriptHost,
+    /// 动作运动能力面句柄（P2）：每帧同步主视角 actor 的视野频道给 renderer。
+    motion: Rc<dyn r3e_core::host::ActionMotionHost>,
     script_load_error: Option<String>,
     /// 音频门面（非空间化）。无设备时内部已是静默后端，这里是同一份句柄的 app 侧引用，
     /// 主循环每帧驱动 `update()` 回收播完的实例。

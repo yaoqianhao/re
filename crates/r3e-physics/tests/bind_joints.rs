@@ -28,6 +28,7 @@ fn dynamic_with_joint(joint: Option<JointDesc>) -> PhysicsDesc {
         collider: Some("box".into()),
         half_extents: None,
         ccd: None,
+        collision: None,
         joint,
     }
 }

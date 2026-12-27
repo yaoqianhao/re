@@ -165,7 +165,7 @@ pub(super) fn write_character(
     let node = s
         .find_mut(name)
         .ok_or_else(|| DocError::NotFound(format!("节点 `{name}`")))?;
-    node.character = *spec;
+    node.character = spec.clone();
     Ok(())
 }
 
@@ -182,7 +182,8 @@ impl CommandKind {
         let old = s
             .find(name)
             .ok_or_else(|| DocError::NotFound(format!("节点 `{name}`")))?
-            .character;
+            .character
+            .clone();
         Ok(Self::SetNodeCharacter {
             name: name.to_string(),
             old,

@@ -31,6 +31,8 @@ r3e-nav.workspace = true
 # 本边是**能力面实现**的依赖，不是 RPC 依赖：runtime 仍然不懂 editor / protocol。
 # 之前这条只在 dev-dependencies（`tests/terrain_roam.rs` 驱动角色用），F08 起转生产依赖。
 r3e-character.workspace = true
+# P2：动作运动模板运行时，由本 crate 的 `motion_host` 注入脚本宿主（能力面实现依赖）。
+r3e-action-motion.workspace = true
 rhai.workspace = true
 serde_json.workspace = true
 winit.workspace = true

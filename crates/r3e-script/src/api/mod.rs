@@ -10,7 +10,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::host::{AudioHost, CharacterHost, CharacterStateDto, HitDto, PhysicsHost, TerrainHost};
+use crate::host::{ActionMotionHost, AudioHost, CharacterHost, HitDto, PhysicsHost, TerrainHost};
 
 use glam::{Vec3, Vec4};
 use r3e_core::input::{parse_key, parse_mouse_button, parse_pad_axis, parse_pad_button};
@@ -62,6 +62,9 @@ pub struct ScriptContext {
     /// 真实现由装配层注入（`ScriptHost::new_with_character` / 编辑器宿主）。
     /// 未注入时是 [`NullCharacterHost`](crate::host::NullCharacterHost)。
     pub character: Rc<dyn CharacterHost>,
+    /// 动作运动模板能力面（P2）：`motion_*` 统一运动入口；未注入时是
+    /// [`NullActionMotionHost`](crate::host::NullActionMotionHost)。
+    pub action_motion: Rc<dyn ActionMotionHost>,
     /// 地形派生几何能力面（M2-C06）：块划分 / 采样 / 重采样 / 生成都只在这里要结果，
     /// 算法本体在 `r3e-terrain`（`r3e-script` 的 allow 里没有它）。
     /// 未注入时是 [`NullTerrainHost`](crate::host::NullTerrainHost)——脚本拿不到数，
@@ -296,12 +299,13 @@ mod anim_morph;
 mod anim_sync;
 mod audio;
 mod basic;
-mod character;
 mod env;
 mod graph;
 mod input;
 mod light;
 mod material;
+mod motion;
+mod motion_map;
 mod particle;
 mod physics;
 mod pick;
@@ -330,7 +334,7 @@ pub fn bind_all(engine: &mut Engine, ctx: &ScriptContext) {
     shadow::register(engine, ctx);
     input::register(engine, ctx);
     physics::register(engine, ctx);
-    character::register(engine, ctx);
+    motion::register(engine, ctx);
     prefab::register(engine, ctx);
     terrain::register(engine, ctx);
     text::register(engine, ctx);

@@ -55,11 +55,15 @@ fn g4_p3_feedback_guard_and_usage_order() {
     assert!(FRAME.contains("self.prepare_planar_reflections(scene)"));
     assert!(
         FRAME.find("prepare_planar_reflections").unwrap()
-            < FRAME.find("self.prepare_instances(scene)").unwrap()
+            < FRAME
+                .find("self.prepare_instances(scene, &filter, &light)")
+                .unwrap()
     );
     assert!(
         FRAME.find("self.encode_planar_reflections").unwrap()
-            > FRAME.find("self.prepare_instances(scene)").unwrap()
+            > FRAME
+                .find("self.prepare_instances(scene, &filter, &light)")
+                .unwrap()
     );
     assert!(PASS.contains("set_planar_array(pass.array_view().clone())"));
 }

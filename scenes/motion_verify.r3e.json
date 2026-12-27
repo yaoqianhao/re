@@ -1,0 +1,132 @@
+{
+  "$comment": "M2 动作运动模板人眼验证样例场景（可选手柄/键盘操控）：包含台阶、实体墙（含手部骨骼接触探针）、红/蓝频道闸门、传感器区域；脚本 motion_verify.rhai 通过 motion_* API 驱动角色。",
+  "name": "motion_verify",
+  "background": [0.07, 0.08, 0.11, 1.0],
+  "camera": {
+    "position": [0.0, 10.0, -15.5],
+    "target": [0.5, 0.8, 0.5],
+    "fov_y_deg": 48.0,
+    "near": 0.05,
+    "far": 120.0
+  },
+  "light": {
+    "direction": [-0.4, -1.0, -0.3],
+    "color": [1.0, 0.96, 0.9],
+    "intensity": 2.0
+  },
+  "physics": {
+    "enabled": true,
+    "backend": "rapier"
+  },
+  "input": {
+    "camera": "script"
+  },
+  "terrain": [],
+  "spawns": [],
+  "objects": [
+    {
+      "name": "ground",
+      "mesh": "cube",
+      "position": [0.0, -0.25, 0.0],
+      "scale": [26.0, 0.5, 18.0],
+      "color": [0.16, 0.18, 0.21, 1.0],
+      "channels": ["*"],
+      "tags": ["terrain", "ground"],
+      "physics": { "body": "static", "collider": "box", "collision": "solid" }
+    },
+    {
+      "name": "step_box",
+      "mesh": "cube",
+      "position": [0.0, 0.125, -2.7],
+      "scale": [2.2, 0.25, 1.2],
+      "color": [0.32, 0.42, 0.32, 1.0],
+      "channels": ["*"],
+      "tags": ["step"],
+      "physics": { "body": "static", "collider": "box", "collision": "solid" }
+    },
+    {
+      "name": "block_wall",
+      "mesh": "cube",
+      "position": [0.0, 1.0, 1.05],
+      "scale": [1.4, 2.0, 0.5],
+      "color": [0.55, 0.55, 0.6, 1.0],
+      "channels": ["*"],
+      "tags": ["wall"],
+      "physics": { "body": "static", "collider": "box", "collision": "solid" }
+    },
+    {
+      "name": "red_gate",
+      "mesh": "cube",
+      "position": [4.8, 1.0, 1.0],
+      "scale": [0.4, 2.0, 3.0],
+      "color": [0.85, 0.2, 0.2, 1.0],
+      "channels": ["red"],
+      "tags": ["gate", "red"],
+      "physics": { "body": "static", "collider": "box", "collision": "channel" }
+    },
+    {
+      "name": "blue_gate",
+      "mesh": "cube",
+      "position": [4.8, 1.0, -2.5],
+      "scale": [0.4, 2.0, 3.0],
+      "color": [0.2, 0.45, 0.9, 1.0],
+      "channels": ["blue"],
+      "tags": ["gate", "blue"],
+      "physics": { "body": "static", "collider": "box", "collision": "channel" }
+    },
+    {
+      "name": "sensor_pad",
+      "mesh": "cube",
+      "position": [-3.2, 0.15, 1.0],
+      "scale": [2.2, 0.3, 2.2],
+      "color": [0.2, 0.75, 0.35, 1.0],
+      "channels": ["default"],
+      "tags": ["sensor"],
+      "physics": { "body": "static", "collider": "box", "collision": "sensor" }
+    },
+    {
+      "name": "hero",
+      "position": [0.0, 0.0, -4.5],
+      "rotation": [0.0, 0.0, 0.0],
+      "channels": ["*"],
+      "tags": ["player"]
+    },
+    {
+      "name": "hero_body",
+      "parent": "hero",
+      "mesh": "cube",
+      "position": [0.0, 0.9, 0.0],
+      "scale": [0.7, 1.8, 0.7],
+      "color": [0.85, 0.55, 0.2, 1.0],
+      "channels": ["*"],
+      "tags": ["character", "bone_body"]
+    },
+    {
+      "name": "arm_r",
+      "parent": "hero",
+      "position": [0.32, 1.35, 0.15],
+      "channels": ["*"],
+      "tags": ["bone_holder"]
+    },
+    {
+      "name": "hand_r",
+      "parent": "arm_r",
+      "mesh": "cube",
+      "position": [0.0, 0.0, 0.4],
+      "scale": [0.22, 0.22, 0.28],
+      "color": [1.0, 0.82, 0.25, 1.0],
+      "channels": ["*"],
+      "tags": ["bone_hand"]
+    },
+    {
+      "name": "sys_state",
+      "position": [0.0, -50.0, 0.0],
+      "visible": false
+    },
+    {
+      "name": "sys_timer",
+      "position": [0.0, -50.0, 0.0],
+      "visible": false
+    }
+  ]
+}

@@ -150,13 +150,40 @@ impl EngineApp {
         let audio = Rc::new(RefCell::new(Audio::open_default()));
         log::info!("音频: {}", audio.borrow_mut().status_line());
 
+        // P2：动作运动模板运行期开关（启动器经 CLI / 环境变量透传；默认 script / 关）。
+        let motion_writeback = cli
+            .motion_writeback
+            .clone()
+            .or_else(|| std::env::var("R3E_MOTION_WRITEBACK").ok())
+            .as_deref()
+            .and_then(r3e_core::host::WritebackModeDto::parse)
+            .unwrap_or_default();
+        let motion_contact_rotation = cli.motion_contact_rotation.unwrap_or_else(|| {
+            std::env::var("R3E_MOTION_CONTACT_ROTATION")
+                .ok()
+                .and_then(|s| match s.trim().to_ascii_lowercase().as_str() {
+                    "1" | "true" | "on" | "yes" => Some(true),
+                    "0" | "false" | "off" | "no" => Some(false),
+                    _ => None,
+                })
+                .unwrap_or(false)
+        });
+        log::info!(
+            "[motion] 写回模式 {} / 接触旋转 {}",
+            motion_writeback.as_str(),
+            if motion_contact_rotation { "on" } else { "off" }
+        );
+
         // 能力面注入（M2-A03b / M2-C06）：脚本只认 trait，真门面由装配层包成 host。
         let mut scripts = crate::terrain_host::script_host(
             scene.clone(),
             physics.clone(),
             input.clone(),
             audio.clone(),
+            motion_writeback,
+            motion_contact_rotation,
         );
+        let motion = scripts.action_motion_handle();
 
         // UI 指针交互与脚本宿主共用同一份状态：app 推进、脚本读。
         let ui_interaction = scripts.ui_interaction();
@@ -285,6 +312,7 @@ impl EngineApp {
             scene,
             physics,
             scripts,
+            motion,
             script_load_error,
             audio,
             input,

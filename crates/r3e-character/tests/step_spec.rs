@@ -72,6 +72,8 @@ fn step(
             wish_dir: wish,
             jump: false,
             external: Vec3::ZERO,
+            filter: Default::default(),
+            wish_speed: None,
         },
         dt,
         port,
@@ -321,6 +323,8 @@ fn zero_step_height_blocks(kind: PhysicsKind) {
                 wish_dir: Vec3::X,
                 jump: false,
                 external: Vec3::ZERO,
+                filter: Default::default(),
+                wish_speed: None,
             },
             FIXED_DT,
             &physics,
@@ -473,8 +477,8 @@ fn blocks_steep_ramp(kind: PhysicsKind) {
     );
     assert_eq!(w.step_up_max, 0.0, "{kind:?}：陡坡不是台阶，不许上报抬升");
     assert!(
-        !w.blocked,
-        "{kind:?}：挡住陡坡的是坡度不是墙，不该报 blocked"
+        w.blocked,
+        "{kind:?}：F14 起太陡必须报 blocked，让上层知道移动被坡度挡死"
     );
 }
 
@@ -486,6 +490,46 @@ fn blocks_steep_ramp_rapier() {
 #[test]
 fn blocks_steep_ramp_analytic() {
     blocks_steep_ramp(PhysicsKind::Rapier);
+}
+
+// ---------------------------------------------------------------- ⑦-B F14 斜向贴墙滑动
+
+#[test]
+fn slides_along_wall_when_moving_obliquely() {
+    let kind = PhysicsKind::Rapier;
+    if !usable(kind) {
+        return;
+    }
+    let top = beyond();
+    let physics = with_step(stand_on_floor(kind), LEDGE_X, top);
+    let diagonal = Vec3::new(1.0, 0.0, 1.0).normalize();
+    let (w, state) = walk(&physics, Vec3::new(0.0, DROP_FROM, 0.0), diagonal, 60);
+
+    assert!(w.blocked, "{kind:?}：贴墙斜走仍算被墙约束");
+    assert!(
+        state.feet.z > 1.0,
+        "{kind:?}：45° 斜向贴墙应沿切向滑出位移，实际 z={}",
+        state.feet.z
+    );
+    assert!(
+        state.feet.x <= LEDGE_X + EPS_Y,
+        "{kind:?}：滑动不得穿进墙里，实际 x={}",
+        state.feet.x
+    );
+
+    // 反向对照：正面撞墙切向分量为零，必须原地停住，不能被「滑行」成侧移。
+    let (frontal, front) = walk(&physics, Vec3::new(0.0, DROP_FROM, 0.0), Vec3::X, 60);
+    assert!(frontal.blocked, "{kind:?}：正面撞墙应报 blocked");
+    assert!(
+        front.feet.z.abs() < EPS_Y,
+        "{kind:?}：正面撞墙不应产生侧向滑移，实际 z={}",
+        front.feet.z
+    );
+    assert!(
+        front.feet.x <= LEDGE_X + EPS_Y,
+        "{kind:?}：正面撞墙应停在墙前，实际 x={}",
+        front.feet.x
+    );
 }
 
 // ---------------------------------------------------------------- ⑧ 斜坡：下坡不受坡度限制

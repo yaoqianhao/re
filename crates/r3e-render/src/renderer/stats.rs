@@ -104,6 +104,10 @@ pub struct StagingStats {
 pub struct RenderStats {
     pub draw_calls: u32,
     pub instances: u32,
+    /// 本帧生效的光学频道掩码（C21 调试/验收读数）。
+    pub view_channels: r3e_core::ChannelMask,
+    /// 通过 `visible && channels ∩ view_channels` 的节点数（剔除前；0 = 本视图空世界）。
+    pub visible_objects: u32,
     /// G4-P3：本帧平面反射 RTT 通道的 draw call / 实例数（性能验收用）。
     pub planar_draws: u32,
     pub planar_instances: u32,

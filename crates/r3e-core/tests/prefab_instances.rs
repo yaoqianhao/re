@@ -144,6 +144,7 @@ fn degenerate_full_snapshot_breaks_the_budget() {
             collider: Some("sphere".to_string()),
             half_extents: Some([0.2, 0.2, 0.2]),
             ccd: Some(true),
+            collision: None,
             joint: None,
         }),
         material: Some(SurfaceMaterial {
@@ -153,6 +154,8 @@ fn degenerate_full_snapshot_breaks_the_budget() {
         }),
         material_ref: Some("wood/wood_crate_inner".to_string()),
         tags: Some(vec!["prop".to_string(), "crate".to_string()]),
+        channels: None,
+        character: None,
         interact_radius: Some(2.5),
     };
 

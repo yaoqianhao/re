@@ -572,7 +572,7 @@ pub fn validate_doc(doc: &AirDoc) -> Result<(), AirLoadError> {
             }
         }
     }
-
+    crate::air_metadata::validate(doc)?;
     Ok(())
 }
 
@@ -588,15 +588,18 @@ pub fn to_asset_entry(
     source_path: &str,
     base_dir: Option<&Path>,
 ) -> AssetEntry {
+    // G1：单位 / 轴向自检与规范化（只读计划；AirDoc 原数据不改，只转产物）
+    let plan = crate::air_normalize::analyze(doc);
+    crate::air_normalize::log_report(source_path, &plan);
     let textures = convert_textures(doc, base_dir);
     let materials = convert_materials(doc, &textures);
-    let meshes = convert_meshes(doc);
-    let nodes = convert_nodes(doc);
-    let skins = convert_skins(doc, &nodes);
-    let animations = convert_animations(doc, &nodes);
+    let meshes = convert_meshes(doc, &plan);
+    let nodes = convert_nodes(doc, &plan);
+    let skins = convert_skins(doc, &nodes, &plan);
+    let animations = convert_animations(doc, &nodes, &plan);
     let morph_animations = convert_morph_animations(doc);
     let soft_chains = convert_soft_chains(doc);
-    let colliders = convert_colliders(doc);
+    let colliders = convert_colliders(doc, &plan);
     let garment_groups = convert_garment_groups(doc);
     let meta = convert_meta(doc);
 
@@ -629,7 +632,7 @@ pub fn to_asset_entry(
         garment_groups,
         meta,
         skins,
-        extensions: crate::AssetExtensions::default(),
+        extensions: crate::air_metadata::extensions(doc),
     }
 }
 
@@ -649,14 +652,17 @@ fn convert_soft_chains(doc: &AirDoc) -> Vec<SoftChain> {
         .collect()
 }
 
-fn convert_colliders(doc: &AirDoc) -> Vec<PhysicsCollider> {
+fn convert_colliders(
+    doc: &AirDoc,
+    plan: &crate::air_normalize::AirNormalizePlan,
+) -> Vec<PhysicsCollider> {
     doc.colliders
         .iter()
         .map(|collider| PhysicsCollider {
             bone: collider.bone,
             shape: collider.shape.clone(),
             radius: collider.radius,
-            tail: collider.tail,
+            tail: plan.collider_tail(collider.tail),
             group: collider.group.clone(),
         })
         .collect()
@@ -757,7 +763,7 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
     out
 }
 
-fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
+fn convert_meshes(doc: &AirDoc, plan: &crate::air_normalize::AirNormalizePlan) -> Vec<MeshAsset> {
     let mut out = Vec::with_capacity(doc.meshes.len());
     for (mi, mesh) in doc.meshes.iter().enumerate() {
         // 节点局部矩阵只是元数据（顶点已是世界空间，与 FBX / glTF 一致）：
@@ -768,15 +774,18 @@ fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
             .find(|node| node.mesh == Some(mi as u32))
             .or_else(|| doc.nodes.iter().find(|node| node.path == mesh.node));
         let node_local_matrix = owner
-            .map(node_trs)
+            .map(|node| plan.node_local_matrix(node))
             .unwrap_or(Mat4::IDENTITY)
             .to_cols_array_2d();
+
+        // G1：网格几何（顶点 / 法线 / AABB / morph）按校正计划转到引擎约定
+        let geo = plan.geometry(mesh);
 
         out.push(MeshAsset {
             name: mesh.name.clone(),
             node_path: mesh.node.clone(),
-            positions: mesh.positions.clone(),
-            normals: mesh.normals.clone(),
+            positions: geo.positions,
+            normals: geo.normals,
             uvs: mesh.uvs.clone(),
             // B3：AIR 文件格式暂无 TEXCOORD_1 / COLOR_0 通道，空数组即「没有」。
             uvs1: Vec::new(),
@@ -796,36 +805,15 @@ fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
                     variant_materials: Vec::new(),
                 })
                 .collect(),
-            aabb_min: mesh.aabb_min,
-            aabb_max: mesh.aabb_max,
+            aabb_min: geo.aabb_min,
+            aabb_max: geo.aabb_max,
             node_local_matrix,
             source_path: doc.source.path.clone(),
             joints: mesh.joints.clone(),
             weights: mesh.weights.clone(),
             skin: mesh.skin,
             // AIR v1 尚未定义形变目标字段：读取侧留空集，等 ai_ide 侧写出后再补。
-            morph: doc
-                .morph_sets
-                .iter()
-                .find(|set| set.mesh == mi as u32)
-                .map(|set| {
-                    r3e_core::morph::MorphSet::new(
-                        set.targets
-                            .iter()
-                            .map(|target| {
-                                let mut morph = r3e_core::morph::MorphTarget::new(
-                                    target.name.clone(),
-                                    target.positions.clone(),
-                                );
-                                if let Some(normals) = &target.normals {
-                                    morph = morph.with_normals(normals.clone());
-                                }
-                                morph
-                            })
-                            .collect(),
-                    )
-                })
-                .unwrap_or_default(),
+            morph: plan.morph_set(doc, mi),
             // AIR 的形变默认权重：`morph_sets` 里没有这一项定义（AIR v1/v2 只存形状增量），
             // 因此留空 = 全 0（与 glTF 侧缺省 `weights` 同口径）。
             morph_weights: Vec::new(),
@@ -840,32 +828,25 @@ fn convert_meshes(doc: &AirDoc) -> Vec<MeshAsset> {
     out
 }
 
-fn convert_nodes(doc: &AirDoc) -> Vec<NodeAsset> {
+fn convert_nodes(doc: &AirDoc, plan: &crate::air_normalize::AirNormalizePlan) -> Vec<NodeAsset> {
     doc.nodes
         .iter()
-        .map(|node| NodeAsset {
-            index: node.index,
-            name: node.name.clone(),
-            path: node.path.clone(),
-            parent: node.parent,
-            position: node.position,
-            rotation: node.rotation,
-            scale: node.scale,
-            mesh: node.mesh,
-            // AIR 没有可见性概念（`AssetEntry` 的默认值），一律可见。
-            visible: true,
+        .map(|node| {
+            let (position, rotation) = plan.node_parts(node);
+            NodeAsset {
+                index: node.index,
+                name: node.name.clone(),
+                path: node.path.clone(),
+                parent: node.parent,
+                position,
+                rotation,
+                scale: node.scale,
+                mesh: node.mesh,
+                // AIR 没有可见性概念（`AssetEntry` 的默认值），一律可见。
+                visible: true,
+            }
         })
         .collect()
-}
-
-/// 节点 TRS 组合成 4x4（列主序）。
-fn node_trs(node: &AirNode) -> Mat4 {
-    let rotation = sanitized_quat(node.rotation);
-    Mat4::from_scale_rotation_translation(
-        Vec3::from(node.scale),
-        rotation,
-        Vec3::from(node.position),
-    )
 }
 
 fn sanitized_quat(rotation: [f32; 4]) -> Quat {
@@ -877,7 +858,11 @@ fn sanitized_quat(rotation: [f32; 4]) -> Quat {
     }
 }
 
-fn convert_skins(doc: &AirDoc, nodes: &[NodeAsset]) -> Vec<SkinData> {
+fn convert_skins(
+    doc: &AirDoc,
+    nodes: &[NodeAsset],
+    plan: &crate::air_normalize::AirNormalizePlan,
+) -> Vec<SkinData> {
     let mut out = Vec::with_capacity(doc.skins.len());
     for (si, skin) in doc.skins.iter().enumerate() {
         let mut joints = Vec::with_capacity(skin.joints.len());
@@ -896,6 +881,8 @@ fn convert_skins(doc: &AirDoc, nodes: &[NodeAsset]) -> Vec<SkinData> {
                 );
                 Mat4::IDENTITY
             };
+            // G1：整包都在源空间时，bind 世界矩阵随骨架侧同乘相似变换
+            let bind_world = plan.bind_world(bind_world);
             joints.push(SkinJoint {
                 node_index: *node_index,
                 path: nodes
@@ -914,7 +901,11 @@ fn convert_skins(doc: &AirDoc, nodes: &[NodeAsset]) -> Vec<SkinData> {
     out
 }
 
-fn convert_animations(doc: &AirDoc, nodes: &[NodeAsset]) -> Vec<AnimClip> {
+fn convert_animations(
+    doc: &AirDoc,
+    nodes: &[NodeAsset],
+    plan: &crate::air_normalize::AirNormalizePlan,
+) -> Vec<AnimClip> {
     let mut out = Vec::with_capacity(doc.animations.len());
     for anim in &doc.animations {
         // node → (translation, rotation, scale) 三条轨道分组
@@ -950,15 +941,16 @@ fn convert_animations(doc: &AirDoc, nodes: &[NodeAsset]) -> Vec<AnimClip> {
 
             let mut keys = Vec::with_capacity(times.len());
             for time in times {
-                let position = group
-                    .translation
-                    .and_then(|track| sample_vec3(track, time))
-                    .unwrap_or(default_position);
-                let rotation = group
-                    .rotation
-                    .and_then(|track| sample_quat(track, time))
-                    .map(|q| [q.x, q.y, q.z, q.w])
-                    .unwrap_or(default_rotation);
+                // G1：整包源空间校正时局部平移 / 旋转随骨架侧同乘；缺轨用已转换的默认值
+                let (position, rotation) = plan.local_trs(
+                    group.translation.and_then(|track| sample_vec3(track, time)),
+                    group
+                        .rotation
+                        .and_then(|track| sample_quat(track, time))
+                        .map(|q| [q.x, q.y, q.z, q.w]),
+                    default_position,
+                    default_rotation,
+                );
                 let scale = group
                     .scale
                     .and_then(|track| sample_vec3(track, time))

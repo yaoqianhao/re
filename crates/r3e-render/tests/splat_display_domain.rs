@@ -253,12 +253,14 @@ fn going_through_composite_would_change_the_splat() {
 /// 「先 composite 再叠 splat」这个顺序本身才是不受曝光影响的前提。
 #[test]
 fn overlay_is_encoded_after_the_composite() {
-    let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/renderer/frame.rs"),
-    )
-    .expect("读 frame.rs");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/renderer");
+    let src = format!(
+        "{}\n{}",
+        std::fs::read_to_string(dir.join("frame.rs")).expect("读 frame.rs"),
+        std::fs::read_to_string(dir.join("post_overlays.rs")).expect("读 post_overlays.rs")
+    );
     let composite = src
-        .find("self.postfx.render(")
+        .find(".render(&self.device, &self.queue, encoder, view")
         .expect("frame.rs 里应有 composite");
     let splat = src
         .find("self.encode_splats(")

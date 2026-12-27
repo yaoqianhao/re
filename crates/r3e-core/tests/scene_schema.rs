@@ -388,6 +388,60 @@ fn json_type(instance: &Value) -> &'static str {
 }
 
 #[test]
+fn input_camera_enum_is_declared_in_schema() {
+    // FP5-B / 方案 §6.5：`input.camera` 只允许 engine（默认）/ script，schema 必须写明枚举。
+    let schema = scene_schema();
+    let defs = schema["$defs"].as_object().expect("$defs 应为对象");
+    let input = defs
+        .get("InputSettings")
+        .expect("schema 应含 InputSettings");
+    let camera = input
+        .get("properties")
+        .and_then(|p| p.get("camera"))
+        .expect("InputSettings 应含 camera 属性");
+    // schemars 对带 $ref 的字段可能包一层引用：两种形态都接受。
+    let target = camera
+        .get("$ref")
+        .and_then(Value::as_str)
+        .and_then(|r| r.strip_prefix("#/$defs/"))
+        .and_then(|name| defs.get(name))
+        .unwrap_or(camera);
+    // schemars 对单元枚举产 `oneOf: [{const}, ...]`（旧版是 enum 数组），两种形态都认。
+    let values: Vec<&str> = if let Some(options) = target.get("enum").and_then(Value::as_array) {
+        options.iter().filter_map(Value::as_str).collect()
+    } else {
+        target
+            .get("oneOf")
+            .and_then(Value::as_array)
+            .expect("camera 应声明 enum 或 oneOf")
+            .iter()
+            .filter_map(|branch| branch.get("const").and_then(Value::as_str))
+            .collect()
+    };
+    assert_eq!(
+        values,
+        vec!["engine", "script"],
+        "枚举值必须是 engine / script"
+    );
+
+    // 合法取值通过、非法取值被 schema 校验器拒绝。
+    let ok = serde_json::json!({ "input": { "camera": "script" } });
+    assert!(validate(&schema, &schema, &ok, "$", 0).is_empty());
+    let defaulted = serde_json::json!({ "input": {} });
+    assert!(validate(&schema, &schema, &defaulted, "$", 0).is_empty());
+    let bad = serde_json::json!({ "input": { "camera": "auto" } });
+    let errors = validate(&schema, &schema, &bad, "$", 0);
+    assert!(
+        errors.iter().any(|e| e.contains("input")
+            && (e.contains("oneOf")
+                || e.contains("anyOf")
+                || e.contains("enum")
+                || e.contains("不允许"))),
+        "非法 input.camera 应被拒：{errors:?}"
+    );
+}
+
+#[test]
 fn mdex_channel_wave_range_is_declared_in_schema() {
     // D3：ChannelDecl.wave 必须在 schema 里声明 0..=5，
     // 外部工具写越界值时能被 JSON Schema 校验拦住，而非静默回退。

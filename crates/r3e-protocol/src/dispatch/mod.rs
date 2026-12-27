@@ -7,9 +7,8 @@
 //!             └─ scene::dispatch_scene scene.* / anim.*
 //!                  └─ media::dispatch_media ui.* / light.* / audio.*
 //!                       └─ physics::dispatch_physics physics.*（M1-S4-D，只读）
-//!                            └─ character::dispatch_character character.*（M2-B01）
-//!                                 └─ terrain::dispatch_terrain terrain.*（M2-C06）
-//!                                      └─ nav::dispatch_nav nav.*（M1-S4-D）
+//!                            └─ terrain::dispatch_terrain terrain.*（M2-C06）
+//!                                 └─ nav::dispatch_nav nav.*（M1-S4-D）
 //!                                           └─ prefab::dispatch_prefab prefab.*（M2-E04）
 //!                                                └─ prefab::dispatch_prefab prefab.*（M2-E04）
 //!                                                └─ particle::dispatch_particle particle.*（FX-RPC）
@@ -33,7 +32,6 @@ use crate::patch::*;
 use crate::probe::{CastQuery, CastShapeSpec, OverlapQuery, RayQuery};
 use crate::{INTERNAL_ERROR, METHOD_NOT_FOUND, PROTOCOL_VERSION};
 
-mod character;
 mod inspect;
 mod media;
 mod nav;

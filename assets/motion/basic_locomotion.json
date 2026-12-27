@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "id": "basic_locomotion",
+  "character": {
+    "radius": 0.35,
+    "height": 1.8,
+    "slope_limit_deg": 45.0,
+    "step_height": 0.35,
+    "snap_distance": 0.4,
+    "max_penetration": 0.02
+  },
+  "move_speed_cap": 4.5,
+  "tiers": { "walk": 1.5, "run": 3.0, "sprint": 4.5 },
+  "accel": 20.0,
+  "decel": 30.0,
+  "turn_rate_deg": 720.0,
+  "jump": { "height": 0.9, "gravity": -20.0, "air_control": 0.5, "terminal_speed": -60.0 },
+  "knockback": { "decay": 4.0, "max_speed": 12.0 },
+  "base_channels": ["default"],
+  "attributes": { "mass": 1.0, "strength": 1.0 },
+  "attribute_model": { "enabled": false },
+  "actions": {
+    "dodge": {
+      "drive": { "kind": "velocity", "speed": 4.0, "ramp": 0.35 },
+      "base_speed": 4.0,
+      "lock_facing": false,
+      "gravity_scale": 1.0,
+      "cancel_policy": "decay",
+      "attribute_scale": "default"
+    },
+    "slide": {
+      "drive": {
+        "kind": "distance",
+        "total": [0.0, 0.0, 2.5],
+        "duration": 0.6,
+        "ease": "out_quad"
+      },
+      "base_speed": 4.2,
+      "lock_facing": true,
+      "gravity_scale": 0.2,
+      "cancel_policy": "complete",
+      "attribute_scale": "default"
+    }
+  },
+  "default_rule": {
+    "filter": {
+      "pass_all": false,
+      "collide_tags": [],
+      "pass_tags": [],
+      "sense_tags": [],
+      "ignore_sensors": false
+    },
+    "velocity_on_block": "clip",
+    "gravity_scale": 1.0,
+    "ignore_attributes": false,
+    "keep_action_progress_on_block": false,
+    "rotation": "off",
+    "overlap_resolve": "depenetrate_then_allow_exit"
+  },
+  "character_rules": [],
+  "notify_cues": {
+    "Attack01|hit": [
+      {
+        "id": "attack01_hit_push",
+        "kind": "accel",
+        "space": "entity_forward",
+        "vector": [0.0, 0.0, 8.0],
+        "angular": [0.0, 0.0, 0.0],
+        "duration": 0.12,
+        "scale": 1.0,
+        "use_strength": true,
+        "use_mass": false,
+        "repeat": "every_loop"
+      }
+    ]
+  },
+  "rotation": { "enabled": false }
+}

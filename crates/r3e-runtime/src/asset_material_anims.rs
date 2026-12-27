@@ -4,7 +4,6 @@
 //! 没有 TRS 片段，`spawn_asset_anim` 不会被调用。
 
 use r3e_core::{AnimDecl, Scene};
-use std::path::Path;
 
 /// 注册一条资产实例的全部材质动画轨道。
 pub(crate) fn register_material_anims(
@@ -16,11 +15,7 @@ pub(crate) fn register_material_anims(
 ) {
     let default_decl = AnimDecl::default();
     let decl = anim_decl.unwrap_or(&default_decl);
-    let prefix = Path::new(path_str)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("asset")
-        .to_string();
+    let prefix = crate::asset_stem::asset_display_stem(path_str);
     crate::asset_color_anim::register_color_anims(scene, entry, mesh_nodes, &prefix, decl);
     crate::asset_uv_anim::register_uv_anims(scene, entry.id, entry, &prefix, decl);
 }

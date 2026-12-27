@@ -25,7 +25,7 @@
 use glam::Vec3;
 use r3e_core::{Aabb, MeshData, Node, NodeId, PhysicsSceneDesc, Scene};
 
-use crate::port::{Capsule, CastRay, GroundSample, PortHit};
+use crate::port::{Capsule, CastRay, GroundSample, PenetrationHit, PortHit, QueryFilter};
 /// 契约类型（能力位、描述、事件、查询结果）。
 mod types;
 pub use types::*;
@@ -54,6 +54,8 @@ mod slope;
 
 /// 地形高度场：物理侧的**独立碰撞通道**（M2 · C04 / D13），不进 `ColliderShape`。
 pub mod heightfield;
+/// F13 几何穿透原语（点-三角面 / 点-盒实体），供角色穿模诊断使用。
+pub mod penetration;
 /// 端口层的地形合成（刚体候选 vs 地形候选择优）。
 mod port_terrain;
 /// 地形的解析查询（两套后端共用一份，换后端不换数值）。
@@ -119,6 +121,8 @@ pub struct Physics {
     /// 不会把句柄写回场景，若幂等只能靠 `Node::body` 判断，它每调一次就会重建一批
     /// 刚体——同一个场景两次校验得到两套句柄，验证结果也就跟着漂。
     last_bindings: Vec<(NodeId, u64)>,
+    /// 频道注册表（C20）：把命名频道编译为统一 bit 空间的掩码，bind_scene 从场景重建。
+    channel_registry: r3e_core::ChannelRegistry,
 }
 
 impl std::fmt::Debug for Physics {
@@ -153,6 +157,7 @@ impl Physics {
             ccd_default: true,
             generation: 1,
             last_bindings: Vec::new(),
+            channel_registry: r3e_core::ChannelRegistry::default(),
         }
     }
 
@@ -196,6 +201,7 @@ impl Physics {
             ccd_default: true,
             generation: 1,
             last_bindings: Vec::new(),
+            channel_registry: r3e_core::ChannelRegistry::default(),
         }
     }
 
@@ -331,6 +337,8 @@ impl Physics {
         self.backend.set_gravity(self.gravity);
         self.backend.set_ground(self.ground);
         self.backend.set_ccd_default(self.ccd_default);
+        self.backend
+            .set_channel_registry(self.channel_registry.clone());
         // 地形场是纯数据（`r3e-terrain` 派生物），切后端只需搬到新后端，
         // 不参与「旧句柄失效」那套：搬不动就退化成没有地形，不会留死句柄。
         if let Some(field) = terrain {
@@ -506,6 +514,126 @@ impl Physics {
             Some(field) => terrain_query::merge_ground(field, backend, x, z),
             None => backend,
         }
+    }
+
+    /// 当前频道注册表（C20）：外部编译 `QueryFilter.active_channels` 应与它同源。
+    pub fn channel_registry(&self) -> &r3e_core::ChannelRegistry {
+        &self.channel_registry
+    }
+
+    /// 设置频道注册表（装配层 / 测试用）；同步给后端，后续创建的刚体按它编译掩码。
+    pub fn set_channel_registry(&mut self, registry: r3e_core::ChannelRegistry) {
+        self.channel_registry = registry;
+        self.backend
+            .set_channel_registry(self.channel_registry.clone());
+    }
+
+    /// 带过滤条件的胶囊重叠（[`port::CapsulePort::capsule_overlap_filtered`] 门面版）。
+    pub fn overlap_capsule_filtered(&self, capsule: Capsule, filter: &QueryFilter) -> Vec<PortHit> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let mut hits = self.backend.overlap_capsule_filtered(capsule, filter);
+        if let Some(field) = self.backend.heightfield() {
+            // 地形隐式 Solid + channels ["*"] → 任何 filter 都阻挡。
+            hits.extend(terrain_query::capsule_overlap(field, &capsule));
+        }
+        hits
+    }
+
+    /// 带过滤条件的胶囊扫掠。
+    pub fn sweep_capsule_filtered(
+        &self,
+        capsule: Capsule,
+        dir: Vec3,
+        max_distance: f32,
+        filter: &QueryFilter,
+    ) -> Option<PortHit> {
+        if !self.enabled {
+            return None;
+        }
+        let solid = self
+            .backend
+            .sweep_capsule_filtered(capsule, dir, max_distance, filter);
+        let Some(field) = self.backend.heightfield() else {
+            return solid;
+        };
+        let terrain = terrain_query::capsule_sweep(field, &capsule, dir, max_distance);
+        nearer_port(solid, terrain)
+    }
+
+    /// 穿透查询：阻挡类对象的穿透深度与推出法线（含地形）。
+    pub fn capsule_penetration(
+        &self,
+        capsule: Capsule,
+        filter: &QueryFilter,
+    ) -> Vec<PenetrationHit> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let mut hits = self.backend.capsule_penetration(capsule, filter);
+        if let Some(field) = self.backend.heightfield() {
+            if let Some(hit) = terrain_query::capsule_penetration(field, &capsule) {
+                hits.push(hit);
+            }
+        }
+        hits.sort_by(|a, b| {
+            b.depth
+                .partial_cmp(&a.depth)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.node.cmp(&b.node))
+        });
+        hits
+    }
+
+    /// 传感器 / 额外感知重叠（地形不是 sensor）。
+    pub fn sensor_overlap(&self, capsule: Capsule, filter: &QueryFilter) -> Vec<PortHit> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        self.backend.sensor_overlap(capsule, filter)
+    }
+
+    /// 带过滤条件的地表采样。
+    pub fn sample_ground_filtered(
+        &self,
+        x: f32,
+        z: f32,
+        filter: &QueryFilter,
+    ) -> Option<GroundSample> {
+        if !self.enabled {
+            return None;
+        }
+        let backend = self.backend.sample_ground_filtered(x, z, filter);
+        match self.backend.heightfield() {
+            Some(field) => terrain_query::merge_ground(field, backend, x, z),
+            None => backend,
+        }
+    }
+
+    /// 带过滤条件的射线查询（门面已合并地形）。
+    pub(crate) fn cast_ray_filtered_raw(
+        &self,
+        ray: &CastRay,
+        filter: &QueryFilter,
+    ) -> Option<PortHit> {
+        if ray.is_degenerate() || !self.enabled {
+            return None;
+        }
+        let solid = self.backend.raycast_filtered(ray, filter);
+        let Some(field) = self.backend.heightfield() else {
+            return solid;
+        };
+        let terrain = terrain_query::raycast(field, ray);
+        nearer_port(solid, terrain)
+    }
+
+    /// 某刚体的表面速度（`Channel` + `body:"kinematic"` 返回其速度，其余零）。
+    pub fn body_surface_velocity(&self, body: u64) -> Vec3 {
+        if !self.enabled {
+            return Vec3::ZERO;
+        }
+        self.backend.surface_velocity(BodyHandle(body))
     }
 
     /// 创建刚体；物理关闭时返回 `None`，由调用方决定如何提示。

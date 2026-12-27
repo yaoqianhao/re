@@ -3719,6 +3719,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "r3e-action-motion"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.1",
+ "r3e-character",
+ "r3e-core",
+ "r3e-physics",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "r3e-anim-ik"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.1",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "r3e-app"
 version = "0.1.0"
 dependencies = [
@@ -3783,6 +3806,7 @@ dependencies = [
  "fontdue",
  "glam 0.34.1",
  "log",
+ "r3e-anim-ik",
  "schemars",
  "serde",
  "serde_json",
@@ -3814,7 +3838,6 @@ dependencies = [
  "log",
  "r3e-asset",
  "r3e-audio",
- "r3e-character",
  "r3e-core",
  "r3e-doc",
  "r3e-editor",
@@ -3923,6 +3946,7 @@ dependencies = [
  "particle-core",
  "particle-runtime",
  "pollster 0.4.0",
+ "r3e-action-motion",
  "r3e-asset",
  "r3e-audio",
  "r3e-character",
@@ -3946,10 +3970,12 @@ version = "0.1.0"
 dependencies = [
  "glam 0.34.1",
  "log",
+ "r3e-action-motion",
  "r3e-audio",
  "r3e-core",
  "r3e-doc",
  "r3e-physics",
+ "r3e-runtime",
  "rhai",
  "serde_json",
 ]

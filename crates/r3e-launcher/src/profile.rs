@@ -323,7 +323,28 @@ pub fn discover_repo_root() -> Result<PathBuf, String> {
         .ok_or_else(|| "未找到仓库根目录（需要 assets/ 子目录）".to_owned())
 }
 
-/// 启动器自己的设置（目前只有「模型库根目录」）。
+/// 动作运动模板写回模式（P2 契约 §8.1，C2：先 A 保留 B）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionWriteback {
+    /// 脚本写视觉根（默认，模板/宿主不写节点）。
+    #[default]
+    Script,
+    /// 运行时每帧 `step` 后写绑定节点 `Transform`（仅 yaw）。
+    Host,
+}
+
+impl MotionWriteback {
+    /// 传给引擎 `--motion-writeback` 的文本。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Script => "script",
+            Self::Host => "host",
+        }
+    }
+}
+
+/// 启动器自己的设置（模型库根目录 + P2 动作运动模板的两个开关）。
 ///
 /// 存 `<仓库根>/_ref/launcher_settings.json`：和 `launcher_profiles` 同域——都是
 /// 「本机习惯」而不是项目配置，所以跟着仓库根走、不进库。
@@ -333,6 +354,12 @@ pub struct LauncherSettings {
     /// [`default_models_root`]。
     #[serde(default)]
     pub models_root: String,
+    /// 动作运动模板写回模式（默认 script）。
+    #[serde(default)]
+    pub motion_writeback: MotionWriteback,
+    /// 是否开启接触旋转（默认关，C8）。
+    #[serde(default)]
+    pub motion_contact_rotation: bool,
 }
 
 pub fn settings_path(root: &Path) -> PathBuf {
@@ -683,6 +710,7 @@ mod tests {
             &root,
             &LauncherSettings {
                 models_root: text.clone(),
+                ..LauncherSettings::default()
             },
         )
         .expect("写设置失败");

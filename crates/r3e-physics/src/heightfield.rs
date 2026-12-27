@@ -215,6 +215,7 @@ impl HeightField {
             normal,
             body: None,
             node: None,
+            surface_velocity: Vec3::ZERO,
         })
     }
 

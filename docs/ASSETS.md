@@ -1269,6 +1269,84 @@ MeshRef ──▶ LayeredProvider ──┬─▶ AssetLibrary（外部资产，
 | 2 | `errors` 字段：插件写、引擎不读 | 引擎侧只能看到 `issues` |
 | 3 | `interpolation`：插件写、引擎不读 | 含 `step` 轨道的 AIR 在引擎侧表现为线性插值 |
 
+#### 28.1.8 单位/轴向与片段命名契约（2026-12-26 落地，G1–G3）
+
+> GreatSword 合并动作包实测：`units` 声明 `meters_per_unit=1.0 / +Y / +Z`，实际是源空间厘米 +Z-up；
+> 生成器把换算烘焙进了 node0（`scale=0.01` + 绕 X -90°），所以**节点层级、动画局部 TRS、逆绑定矩阵
+> 经节点链已是引擎约定（m / +Y up / +Z front），只有网格顶点 / 法线 / morph / AABB 仍停在源空间**。
+> 引擎不再假装 `units` 可信，由 `r3e-asset/src/air_normalize.rs` 自检 + 按需校正。
+
+**单位 / 轴向校正（`air_normalize::analyze` → `to_asset_entry` 按计划转换，`AirDoc` 原数据不改）**
+
+| 判定 | 规则 | 行为 |
+| --- | --- | --- |
+| 声明是否可信 | `units` 与包自带 `source.native_*` 自洽（尺度比在 0.1..10 且轴向一致） | 视为可信，**不做任何变换**（`NormalizeMode::None`） |
+| 声明冲突时的范围 | 看骨架绑定世界 AABB 与网格 AABB 各自最长轴：骨架 Y-up + 网格 Z-up → 只转网格；两侧都 Z-up → 两侧同乘变换；两侧都已 Y-up / 混杂 → 不猜 | `GeometryOnly` / `SkeletonAndGeometry` / `None + 告警` |
+| 变换内容 | 源 `+Z` up 取 `S:(x,y,z)→(x,z,-y)×native_unit_meters`；几何 = 顶点 / 法线 / 切线 / morph / AABB，骨架 = 节点 TRS / 动画平移与旋转 / IBM / collider tail | 校正后再校验网格与骨架 AABB 各轴尺寸比在 10 倍内，不自洽则放弃并告警 |
+| 缺元数据 / 不支持轴向 | `source.native_unit_meters` / `native_up_axis` 缺失或非 `+Y`/`+Z` | 保持原值 + `log::warn`，不阻塞加载 |
+| 加载期日志 | 判定错标并校正、或放弃校正时 | `log::warn!("AIR ... 单位/轴向 ...")` |
+
+- 校正**不按绝对身高裁定**（只看声明冲突 + 几何/骨架自身自洽），避免误伤大/小体型角色。
+- 校正后本包实测：身高 1.825 m、`thigh_l` 在 +X、`Common_Walk_Loop (2)` 根位移 +Z 2.217 m；
+  网格 AABB `x[-0.992,0.844] / y[-0.0004,2.299] / z[-0.911,0.282]`（含大剑网格），骨架 AABB `x±0.674 / y[0,1.655] / z[-0.119,0.096]`。
+
+**资源前缀（G2）**
+
+- 资产动画实例前缀统一走 `r3e-runtime/src/asset_stem.rs::asset_display_stem`：`Path::file_stem` 后再剥掉
+  AIR 容器残留的 `.air` 尾巴 → `assets/anim/GreatSword/WeaponMaster_GreatSword.air.bin` 的前缀是
+  `WeaponMaster_GreatSword`（不再是 `WeaponMaster_GreatSword.air`）。节点动画、材质 / 颜色 / UV / 可见性 /
+  强度 / 相机动画全部同口径；`.fbx` / `.glb` / 已干净的 `.air` 名字不受影响。
+
+**规范动作片段 ID（G3，`r3e-core/src/anim_canonical.rs`）**
+
+- 脚本 `set_anim_clip` / `find_anim_clip` 仍按 `<实例前缀>/<簇内片段名>` 查表，但簇内片段名支持三级解析：
+  1. 原始片段名忽略大小写精确匹配（`GreatSword_Common_Run_Loop`、`GreatSword_Walk (2)` 照旧直达）；
+  2. 规范名：候选剥掉末尾 ` (n)` 重复后缀与首个 `_` 前的动作集前缀（`GreatSword_Common_Run_Loop` → `Common_Run_Loop`），
+     与查询忽略大小写比较 → 脚本写 `Common_Run_Loop` / `Strafe_Walk_F` / `Equip` 即命中；
+  3. 后缀回退（仅多 token 查询）：候选以 `_<查询名>` 结尾，覆盖 `WeaponMaster_LongSword_Common_Run_Loop` 这类前缀含下划线的包。
+- 多候选消歧：查询自带 ` (n)` 先按同序号副本匹配；否则优先无 ` (n)` 的基础名；仍多义（多个基础名 / 多个同序号副本）返回 `None`——不猜。
+- 单 token 查询不做后缀回退，避免 `Idle` 误中 `Common_Idle`；`anim_clips(prefix)` 返回的仍是原始片段名列表。
+
+**审计工具（`cargo run -p r3e-asset --example air_pack_audit -- <file> [--strict] [--no-expected]`）**
+
+- 输出：单位判定与校正模式、网格/骨架 AABB、片段数（基础 / ` (n)` 副本 / Root 独占 / 根位移统计 / 根旋转数量）、
+  115 规范动作覆盖、骨架关键路径、问题清单（`air_pack::audit_doc`）。
+- `--strict`：单位声明错标未生效、覆盖缺失 / 超出、骨架关键路径缺失均以退出码 1 失败（CI 用）；
+  默认只报告，退出码 0。`--no-expected` 关闭 GreatSword 115 清单覆盖检查。
+- 本包基线：`192（115 + 77）`、覆盖 `115/115`、Root 独占 38、基础名带水平根位移 35、副本带水平根位移 64 /
+  水平零位移 13（完全静止 9）、根旋转非 0 片段 10、骨架关键路径 OK、单位错标（`GeometryOnly`，`0.01`，`ZUpToYUp`）。
+
+#### 28.1.9 动作元数据通道（`notifies[]` / `motions[]`，2026-12-26 落地，G4 / AIR-T01）
+
+> 预留通道：插件当前不写，旧包省略字段即空；引擎先把契约、校验与落点铺好，插件一旦写出
+> 直接生效。实现：`r3e-asset/src/air_metadata.rs`（校验 + 镜像）、`r3e-runtime/src/asset_air_events.rs`
+> （notify → 场景事件表）。
+
+**AIR 顶层可选数组（不进 `AirTrack`，沿用 §28.2.1 四条规则）**
+
+| 数组 | 字段 | 校验 |
+| --- | --- | --- |
+| `notifies[]` | `clip`（所属片段，原始名或 canonical）· `time`（秒）· `name`（事件名）· `payload?`（字符串） | `clip` 能解析到本包某个片段（多义不猜）；`time ∈ [0, 片段时长]`（容差 1 ms）；`name` 非空 |
+| `motions[]` | `clip` · `space`（`entity_forward` / `entity_world` / `root_local`）· `unit`（固定 `meter`）· `duration`（秒 >0）· `total?`（米）· `max_speed?`（米/秒）· `loop_safe?`（bool）· `cancel_policy?`（`freeze` / `complete` / `decay`）· `samples[{t, d:[x,y,z]}]` | `clip` 同上；枚举 / 单位合法；`total` / `max_speed` 有限非负；`samples` ≥2 点、`t` 严格递增且 ≤ `duration`、`d` 三分量有限 |
+
+**转换与运行期落点**
+
+- `AirDoc` 校验通过后，`to_asset_entry` 把两者镜像进 `AssetExtensions.anim_notifies` / `anim_motions`
+  （`AnimNotifyClip` / `AnimMotionClip`；`clip` 保留 AIR 原始片段名；其余扩展字段 `Default`）。
+  `motions` 只落数据、不驱动位移（位移执行留给 P3 / 消费方）。
+- `spawn_asset_anim` 生成实例事件表：手写 `assets[].anim.events` 优先，再追加 AIR notify
+  自动事件——**覆盖资产内全部片段**（事件 `clip` 锁原始片段名，后续 `set_anim_clip` 切片段照样响），
+  帧号 = `round(time × fps)`，`fps` 取 `assets[].anim.fps`（缺省 30，D21 FP2=A）；
+  同片段同帧同名不重复入表。`assets[].anim.clip` 也支持 canonical 动作 ID。
+- `air_pack_audit` 输出 `notify / motions` 计数；本包当前为 `0 / 0`。
+- 离线示例（P3，2026-12-26）：`r3e_asset::air_pack::derive_motions` 从 ` (2)` Root 副本的根平移轨
+  按资产单位/轴向（`source.native_unit_meters` / `native_up_axis`）换算为米 / Y-up，派生
+  `motions[]` 同 schema 的样例（`space = root_local`、`unit = meter`、`loop_safe = false`、
+  `cancel_policy = freeze`）；`air_pack_audit --motions-out <path>` 可写出 pretty JSON。
+  本包 77 条 ` (2)` 全部有根平移采样（示例：`GreatSword_Dodge_B (2)`，duration 1.350 s、
+  total 5.527 m、max_speed 8.15 m/s、82 采样点）。**只验证数据链路，不接运行时、不驱动位移**
+  （位移执行仍归消费方 / M3 位移执行层，遵守 F07）。
+
 ### 28.2 AIR 侧未来扩展 TODO
 
 #### 28.2.1 先定规则：v1 的能力位策略
@@ -1288,7 +1366,7 @@ MeshRef ──▶ LayeredProvider ──┬─▶ AssetLibrary（外部资产，
 
 | 编号 | 条目 | 方案要点 | 前置依赖 | 优先级 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| AIR-T01 | 动画事件 / notify | 顶层新增独立数组（`notifies`），按「片段名 + 时间 + 名称 + 载荷」登记；不进 `AirTrack`，避免破坏「一轨一属性」 | 28.2.1 四条规则 | P1 | 未做 |
+| AIR-T01 | 动画事件 / notify | 顶层新增独立数组（`notifies`），按「片段名 + 时间 + 名称 + 载荷」登记；不进 `AirTrack`，避免破坏「一轨一属性」 | 28.2.1 四条规则 | P1 | 已铺设（引擎读取 / 校验 / 镜像 / runtime 自动事件，见 §28.1.9）；插件写出待 ai_ide 跟进 |
 | AIR-T02 | 插值曲线 / 切线 | 要么给 `AirTrack` 加可选切线段，要么新增 `curves` 段；当前 `CUBICSPLINE` 在导入期被**丢弃并降级 `linear`** | AIR-T05 #3（`interpolation` 漂移先收敛） | P2 | 未做 |
 | AIR-T03 | 特效数据契约预留（`effects` 段） | 只定义**静态描述**的字段与版本规则（草案见 §28.4），不定义运行时；v1 消费方忽略该段 | Q3 拍板（§28.5） | P0（本章重点） | 未做 |
 | AIR-T04 | morph targets / blend shapes | **明确留给 v2**：当前引擎转换处显式 `MorphSet::default()` 留空，容器无字段 | `AIR_VERSION = 2` | P2 | 未做（有意不做） |

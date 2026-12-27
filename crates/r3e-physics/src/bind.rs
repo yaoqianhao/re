@@ -150,6 +150,9 @@ impl Physics {
         if !self.enabled {
             return BindReport::untouched(backend, false, caps);
         }
+        // 频道注册表从场景统一构建：所有刚体的频道掩码与外部查询掩码共享同一 bit 空间。
+        let registry = r3e_core::ChannelRegistry::from_scene(scene);
+        self.set_channel_registry(registry);
 
         let ids: Vec<NodeId> = scene
             .iter()
@@ -314,6 +317,9 @@ impl BodyDesc {
             rotation: node.transform.rotation,
             scale,
             continuous: p.ccd,
+            collision: p.collision_class(),
+            channels: node.channels.clone(),
+            tags: node.tags.clone(),
         })
     }
 }

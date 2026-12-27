@@ -44,7 +44,7 @@
 //! 现在多一个自由度只会让三套后端各写一遍四元数转换。
 
 use glam::Vec3;
-use r3e_core::NodeId;
+use r3e_core::{ChannelMask, CollisionClass, NodeId};
 
 /// 射线查询输入。
 ///
@@ -165,6 +165,9 @@ pub struct GroundSample {
     pub body: Option<u64>,
     /// 提供该表面的场景节点；平地（后端自带地面）为 `None`。
     pub node: Option<NodeId>,
+    /// 表面速度（米/秒）：`Channel` 且 `body:"kinematic"` 的运动学平台返回其速度；
+    /// 其余（静态地形/地面）为 [`Vec3::ZERO`]。
+    pub surface_velocity: Vec3,
 }
 
 impl GroundSample {
@@ -175,6 +178,7 @@ impl GroundSample {
             normal: Vec3::Y,
             body: None,
             node: None,
+            surface_velocity: Vec3::ZERO,
         }
     }
 
@@ -198,6 +202,14 @@ pub struct PortCaps {
     pub capsule: bool,
     /// 地表采样（[`GroundPort::sample_ground`]）。
     pub ground: bool,
+    /// 碰撞门类 + 标签过滤查询（`*_filtered`）。
+    pub collision_filter: bool,
+    /// 传感器重叠查询（[`CapsulePort::sensor_overlap`]）。
+    pub sensors: bool,
+    /// 穿透深度查询（[`CapsulePort::capsule_penetration`]）。
+    pub penetration: bool,
+    /// 频道掩码求值（[`QueryFilter::active_channels`]）。
+    pub channels: bool,
 }
 
 impl PortCaps {
@@ -206,18 +218,32 @@ impl PortCaps {
         raycast: false,
         capsule: false,
         ground: false,
+        collision_filter: false,
+        sensors: false,
+        penetration: false,
+        channels: false,
     };
 
-    /// 三组查询全开（内置后端与 Rapier 后端当前都落在这一档）。
+    /// 全部查询能力全开（Rapier 后端落在这一档）。
     pub const FULL: Self = Self {
         raycast: true,
         capsule: true,
         ground: true,
+        collision_filter: true,
+        sensors: true,
+        penetration: true,
+        channels: true,
     };
 
     /// 是否一个能力都没申报。
     pub fn is_empty(&self) -> bool {
-        !self.raycast && !self.capsule && !self.ground
+        !self.raycast
+            && !self.capsule
+            && !self.ground
+            && !self.collision_filter
+            && !self.sensors
+            && !self.penetration
+            && !self.channels
     }
 
     /// 能力键名（稳定标识，供日志与测试消费）。
@@ -231,6 +257,18 @@ impl PortCaps {
         }
         if self.ground {
             keys.push("ground");
+        }
+        if self.collision_filter {
+            keys.push("collision_filter");
+        }
+        if self.sensors {
+            keys.push("sensors");
+        }
+        if self.penetration {
+            keys.push("penetration");
+        }
+        if self.channels {
+            keys.push("channels");
         }
         keys
     }
@@ -251,6 +289,112 @@ impl PortCaps {
     }
 }
 
+/// 编译后的查询过滤条件（C19/C20）：由装配层按场景对象元数据把
+/// `CollisionFilter` + 角色当前生效频道编译而来。
+///
+/// 后端对每个候选按契约 §6.2 求值：`None` 忽略、`Solid` 恒阻挡、`Channel` 需频道
+/// 交集 + filter 允许、`Sensor` 需频道交集 + 感知允许。
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueryFilter {
+    /// 角色当前生效频道（默认 `["default"]`；`ALL` = `"*"`）。
+    pub active_channels: ChannelMask,
+    /// 穿过所有 `Channel` 类对象（不能穿 `Solid`）。
+    pub pass_all: bool,
+    /// 非空 = 仅白名单标签的 `Channel` 碰撞。
+    pub collide_tags: Vec<String>,
+    /// 穿过匹配标签的 `Channel`（优先于 `collide_tags`）。
+    pub pass_tags: Vec<String>,
+    /// 额外感知标签白名单（空 = 不额外感知普通穿过物；Sensor 为空 = 全部）。
+    pub sense_tags: Vec<String>,
+    /// 不报告任何 Sensor。
+    pub ignore_sensors: bool,
+}
+
+impl Default for QueryFilter {
+    fn default() -> Self {
+        Self {
+            active_channels: ChannelMask::DEFAULT,
+            pass_all: false,
+            collide_tags: Vec::new(),
+            pass_tags: Vec::new(),
+            sense_tags: Vec::new(),
+            ignore_sensors: false,
+        }
+    }
+}
+
+impl QueryFilter {
+    /// 是否就是缺省条件（默认频道 + 空 filter）。
+    pub fn is_default(&self) -> bool {
+        self.active_channels == ChannelMask::DEFAULT
+            && !self.pass_all
+            && self.collide_tags.is_empty()
+            && self.pass_tags.is_empty()
+            && self.sense_tags.is_empty()
+            && !self.ignore_sensors
+    }
+
+    fn has_tag(tags: &[String], list: &[String]) -> bool {
+        tags.iter().any(|t| list.iter().any(|want| want == t))
+    }
+
+    /// 该对象是否满足 Channel 门（频道有交集）。
+    fn channel_gate(&self, channels: ChannelMask) -> bool {
+        channels.contains_any(self.active_channels)
+    }
+
+    /// `Channel` 对象是否被 filter 放行（穿过）。调用前需已通过频道门。
+    fn channel_passed(&self, tags: &[String]) -> bool {
+        if self.pass_all || Self::has_tag(tags, &self.pass_tags) {
+            return true;
+        }
+        if !self.collide_tags.is_empty() && !Self::has_tag(tags, &self.collide_tags) {
+            return true;
+        }
+        false
+    }
+
+    /// 阻挡/支撑类查询（重叠、扫掠、地表、射线、穿透）是否命中该对象。
+    pub fn blocks(&self, class: CollisionClass, channels: ChannelMask, tags: &[String]) -> bool {
+        match class {
+            CollisionClass::None => false,
+            CollisionClass::Solid => true,
+            CollisionClass::Sensor => false,
+            CollisionClass::Channel => self.channel_gate(channels) && !self.channel_passed(tags),
+        }
+    }
+
+    /// 感知类查询（`sensor_overlap` / `SensorEnter`）是否上报该对象。
+    pub fn senses(&self, class: CollisionClass, channels: ChannelMask, tags: &[String]) -> bool {
+        if self.ignore_sensors || !self.channel_gate(channels) {
+            return false;
+        }
+        match class {
+            CollisionClass::Sensor => {
+                self.sense_tags.is_empty() || Self::has_tag(tags, &self.sense_tags)
+            }
+            CollisionClass::Channel => {
+                // 穿过对象的额外感知：必须被 filter 放行且命中 sense_tags（空 = 不额外）。
+                !self.sense_tags.is_empty()
+                    && self.channel_passed(tags)
+                    && Self::has_tag(tags, &self.sense_tags)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// 穿透命中：用于过滤收紧后的有界去穿（§6.4）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PenetrationHit {
+    pub body: u64,
+    pub node: NodeId,
+    /// 把查询体推离障碍的方向（指向查询体一侧，世界空间单位向量）。
+    pub normal: Vec3,
+    /// 穿透深度（米，`>= 0`）。
+    pub depth: f32,
+}
+
 /// 射线查询端口。
 pub trait RaycastPort {
     /// 从 `ray.origin` 沿 `ray.dir` 打一条射线，返回最近命中的刚体。
@@ -259,6 +403,14 @@ pub trait RaycastPort {
     fn cast_ray(&self, ray: &CastRay) -> Option<PortHit> {
         let _ = ray;
         None
+    }
+
+    /// 带频道 / 碰撞门类 / 标签过滤的射线查询。
+    ///
+    /// 默认实现回退未过滤版本（后端不支持 `collision_filter`/`channels` 时能力位为 false）。
+    fn cast_ray_filtered(&self, ray: &CastRay, filter: &QueryFilter) -> Option<PortHit> {
+        let _ = filter;
+        self.cast_ray(ray)
     }
 }
 
@@ -278,6 +430,38 @@ pub trait CapsulePort {
         let _ = (capsule, dir, max_distance);
         None
     }
+
+    /// 带过滤条件的胶囊重叠（只返回阻挡类对象：`Solid` + 允许碰撞的 `Channel`）。
+    fn capsule_overlap_filtered(&self, capsule: &Capsule, filter: &QueryFilter) -> Vec<PortHit> {
+        let _ = filter;
+        self.capsule_overlap(capsule)
+    }
+
+    /// 带过滤条件的胶囊扫掠（只考虑阻挡类对象）。
+    fn capsule_sweep_filtered(
+        &self,
+        capsule: &Capsule,
+        dir: Vec3,
+        max_distance: f32,
+        filter: &QueryFilter,
+    ) -> Option<PortHit> {
+        let _ = filter;
+        self.capsule_sweep(capsule, dir, max_distance)
+    }
+
+    /// 穿透查询：返回与胶囊相交的阻挡类对象的穿透深度与推出法线。
+    ///
+    /// 默认实现返回空表（能力位 `penetration` 为 false 时调用方走回退探测）。
+    fn capsule_penetration(&self, capsule: &Capsule, filter: &QueryFilter) -> Vec<PenetrationHit> {
+        let _ = (capsule, filter);
+        Vec::new()
+    }
+
+    /// 传感器 / 额外感知重叠查询：返回当前应上报的 Sensor 或命中 `sense_tags` 的穿过对象。
+    fn sensor_overlap(&self, capsule: &Capsule, filter: &QueryFilter) -> Vec<PortHit> {
+        let _ = (capsule, filter);
+        Vec::new()
+    }
 }
 
 /// 地表采样端口。
@@ -290,17 +474,43 @@ pub trait GroundPort {
         let _ = (x, z);
         None
     }
+
+    /// 带过滤条件的地表采样（`Solid` + 允许碰撞的 `Channel`；平地/地形恒为 `Solid`）。
+    fn sample_ground_filtered(&self, x: f32, z: f32, filter: &QueryFilter) -> Option<GroundSample> {
+        let _ = filter;
+        self.sample_ground(x, z)
+    }
 }
 
 /// 只读查询端口：三组 trait 的合集 + 能力申报。
 ///
-/// 上层拿 `&dyn PhysicsQueryPort` 就够了，不需要知道背后是 Builtin、Rapier 还是别的引擎；
+/// 上层拿 `&dyn PhysicsQueryPort` 就够了，不需要知道背后是 Rapier 还是别的引擎；
 /// 也不需要 `use r3e_physics::...`（这正是 A03 要买的东西）。
 pub trait PhysicsQueryPort: RaycastPort + CapsulePort + GroundPort {
     /// 如实申报本端口支持哪几组查询。
     fn port_caps(&self) -> PortCaps;
+
+    /// 某刚体的表面速度（米/秒）：`Channel` 且 `body:"kinematic"` 返回其运动速度，
+    /// 其余返回 [`Vec3::ZERO`]。默认不支持 → `ZERO`。
+    fn surface_velocity(&self, body: u64) -> Vec3 {
+        let _ = body;
+        Vec3::ZERO
+    }
+
+    /// 当前端口是否支持该过滤条件：缺省条件下恒 true；非缺省需要申报
+    /// `collision_filter` 且 `channels` 能力，否则调用方应报告 `filter_unsupported`。
+    fn supports_filter(&self, filter: &QueryFilter) -> bool {
+        if filter.is_default() {
+            return true;
+        }
+        let caps = self.port_caps();
+        caps.collision_filter && caps.channels
+    }
 }
 
 /// 角色移动端口：水平意图 + 竖直结算（M2 · B01，见 [`character`]）。
 mod character;
+mod character_trace;
 pub use character::*;
+// F13：几何穿透原语经查询端口对外暴露（`r3e-character` 只许依赖 `r3e_physics::port`）。
+pub use crate::penetration::{point_aabb_penetration, point_triangle_penetration};

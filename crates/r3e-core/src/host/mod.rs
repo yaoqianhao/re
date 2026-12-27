@@ -14,11 +14,20 @@
 //! * `impl<F: Fn(Req) -> Rsp> Host for F` 让「函数式适配器」成为字面意义：
 //!   测试里写一个闭包就是一套后端。
 
+mod action_motion;
+mod action_motion_null;
 mod audio;
 mod character;
 mod physics;
 mod terrain;
 
+pub use action_motion::{
+    ActionDto, ActionMotionHost, ActionMotionReq, ActionMotionRsp, AttributesEffDto,
+    CharacterAttributesDto, CollisionFilterDto, ContactDto, JumpDto, MotionCollisionDto,
+    MotionCommandDto, MotionEventDto, MotionNotifyDto, MotionOutputDto, MotionRuleDto,
+    MotionStateDto, MotionStatsDto, NullActionMotionHost, SensorDto, SkeletalContactDto,
+    WritebackModeDto,
+};
 pub use audio::{AudioHost, AudioReq, AudioRsp, NullAudioHost, SilentAudioHost};
 pub use character::{
     CharReq, CharRsp, CharacterFlightDto, CharacterHost, CharacterStateDto, CharacterStatsDto,

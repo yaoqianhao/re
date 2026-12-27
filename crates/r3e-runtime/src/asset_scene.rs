@@ -5,7 +5,6 @@
 //! 调用方必须处于 `Document::write` 闭包内，`cargo xtask doc-gate` 规则 2 白名单已登记。
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::sync::Arc;
 
 use r3e_asset::AssetLibrary;
@@ -492,11 +491,7 @@ pub(crate) fn spawn_asset_anim(
     show_bones: bool,
     mesh_nodes: &[NodeId],
 ) -> Option<SkeletonSpawn> {
-    let stem = Path::new(path_str)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("asset")
-        .to_string();
+    let stem = crate::asset_stem::asset_display_stem(path_str);
     // 同一 FBX 可能被声明多次（不同位移），骨架名字要能区分
     let prefix = {
         let mut p = stem.clone();
@@ -691,21 +686,8 @@ pub(crate) fn spawn_asset_anim(
         }
     }
 
-    // 选片段：声明里的 clip（大小写不敏感）优先，否则第一个
-    let clip = match decl
-        .clip
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(want) => entry
-            .animations
-            .iter()
-            .find(|a| a.name.eq_ignore_ascii_case(want))
-            .or_else(|| entry.default_animation()),
-        None => entry.default_animation(),
-    };
-    let Some(clip) = clip else {
+    // 选片段：声明里的 clip（原始名 / canonical）优先，否则第一个
+    let Some(clip) = crate::asset_air_events::pick_decl_clip(entry, decl.clip.as_deref()) else {
         // 只有蒙皮没有动画的资产：骨架已建好，回去绑蒙皮即可
         log::info!(
             "资产 `{path_str}` 无动画片段，仅建立骨架（{} 个节点）",
@@ -742,7 +724,8 @@ pub(crate) fn spawn_asset_anim(
     inst.time = decl.time.unwrap_or(0.0);
     inst.playing = decl.play.unwrap_or(true);
     // M2 F02：事件声明与帧率随实例走（运行期缓存，不进场景文件——真源仍是 `assets[].anim`）
-    inst.events = decl.events.clone();
+    // P1b：AIR notifies 按 decl.fps 转整数帧并入事件表（手写 events 优先）
+    inst.events = crate::asset_air_events::merge_events(&decl.events, entry, &clip.name, decl.fps);
     inst.event_fps = decl.fps;
     // M2：`assets[].anim.root_motion` **不再解析成运行期行为**（方案 v2.0 §0 / §4.2）。
     // 位置权威已收敛为实体，根平移在采样阶段恒置零；声明留着只为让旧场景能读进来。

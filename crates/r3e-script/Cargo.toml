@@ -15,6 +15,9 @@ log.workspace = true
 
 # 测试期才拿真实 physics/audio 门面（行为断言不能退化成 null 后端）。
 # 方向：bind -> script，prod 里没有反向边，所以这里只是 dev 环，不是架构回退。
+# P3：角色控制器用例注入真 `MotionHost`（r3e-runtime）+ 模板运行时，同样只是 dev 环。
 [dev-dependencies]
 r3e-physics.workspace = true
 r3e-audio.workspace = true
+r3e-runtime.workspace = true
+r3e-action-motion.workspace = true

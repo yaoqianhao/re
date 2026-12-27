@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+r3e-anim-ik.workspace = true
 glam.workspace = true
 bytemuck.workspace = true
 serde.workspace = true

@@ -161,6 +161,7 @@ fn real_sample_prefab_scene_is_silent() {
                     collider: Some("box".to_string()),
                     half_extents: Some([0.4, 0.4, 0.4]),
                     ccd: Some(false),
+                    collision: None,
                     joint: None,
                 }),
                 material: Some(r3e_core::SurfaceMaterial {
@@ -169,6 +170,8 @@ fn real_sample_prefab_scene_is_silent() {
                     emissive: [0.0, 0.0, 0.0],
                 }),
                 material_ref: None,
+                channels: None,
+                character: None,
                 tags: Some(vec![
                     "prop".to_string(),
                     "crate".to_string(),

@@ -77,9 +77,5 @@ pub(crate) fn register_intensity_anims(
 
 /// 实例名前缀：资产路径的 file stem（与材质动画 / 可见性动画同口径）。
 fn stem(path_str: &str) -> String {
-    std::path::Path::new(path_str)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("asset")
-        .to_string()
+    crate::asset_stem::asset_display_stem(path_str)
 }

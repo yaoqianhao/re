@@ -9,7 +9,7 @@
 
 use glam::Vec3;
 
-use crate::port::{Capsule, PhysicsQueryPort, SKIN};
+use crate::port::{Capsule, PhysicsQueryPort, QueryFilter, SKIN};
 
 /// 视为平地的法线阈值：`normal.y` 高于它就不走坡度分支。
 ///
@@ -59,11 +59,12 @@ pub(crate) fn slope_verdict<P: PhysicsQueryPort + ?Sized>(
     distance: f32,
     max_step: f32,
     min_up_dot: f32,
+    filter: &QueryFilter,
 ) -> SlopeVerdict {
     let center = capsule.center;
     // 采样点取脚前缘：中心还在坡前平地时，只看中心永远采到平地，坡就上不去。
     let toe = center + dir * capsule.radius.abs().max(SKIN);
-    let Some(ground) = port.sample_ground(toe.x, toe.z) else {
+    let Some(ground) = port.sample_ground_filtered(toe.x, toe.z, filter) else {
         return SlopeVerdict::Flat;
     };
     let n = ground.normal.normalize_or_zero();
@@ -89,7 +90,7 @@ pub(crate) fn slope_verdict<P: PhysicsQueryPort + ?Sized>(
             // 悬在平台顶上方 0.31 米）。
             let target = Vec3::new(toe.x, ground.height + foot + SLOPE_LIFT, toe.z);
             let probe = Capsule::new(target, capsule.half_height, capsule.radius);
-            if port.capsule_overlap(&probe).is_empty() {
+            if port.capsule_overlap_filtered(&probe, filter).is_empty() {
                 return SlopeVerdict::Climb(target, rise);
             }
         }
@@ -130,7 +131,7 @@ pub(crate) fn slope_verdict<P: PhysicsQueryPort + ?Sized>(
     );
     // 让出间隙后仍与几何相交，说明不是贴面误差，而是真卡进去了：不走坡度分支。
     let probe = Capsule::new(target, capsule.half_height, capsule.radius);
-    if !port.capsule_overlap(&probe).is_empty() {
+    if !port.capsule_overlap_filtered(&probe, filter).is_empty() {
         return SlopeVerdict::Flat;
     }
     SlopeVerdict::Climb(target, rise)

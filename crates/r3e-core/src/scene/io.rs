@@ -17,6 +17,7 @@ impl Scene {
         let mut scene = Scene::new();
         scene.name = file.name.unwrap_or_else(|| "untitled".to_string());
         scene.physics = file.physics.unwrap_or_default();
+        scene.input_settings = file.input.unwrap_or_default();
         scene.assets = file.assets;
 
         if let Some(bg) = file.background {
@@ -70,6 +71,9 @@ impl Scene {
             }
             if let Some(a) = l.ambient {
                 scene.light.ambient = Vec3::from(a);
+            }
+            if let Some(channels) = l.channels {
+                scene.light.channels = crate::channel::resolve_node_channels(Some(&channels));
             }
             if let Some(sd) = l.shadow {
                 let mut s = scene.light.shadow;
@@ -287,6 +291,9 @@ impl Scene {
             } else {
                 Some(self.physics.clone())
             },
+            // FP5-B：缺省（engine）不写段，旧场景 roundtrip 不长出 input 字段
+            input: (self.input_settings != InputSettings::default())
+                .then(|| self.input_settings.clone()),
             probes: self.probes.clone(),
             planar_reflections: self.planar_reflections.clone(),
             reflection_enhancements: if self.reflection_enhancements.is_neutral() {
@@ -374,6 +381,8 @@ impl Scene {
                     .then_some(shadow.cascade.caster_extend),
                 caster_cull: (!shadow.cascade.caster_cull).then_some(false),
             }),
+            channels: (!crate::channel::is_default_channels(&self.light.channels))
+                .then(|| self.light.channels.clone()),
         }
     }
 
@@ -404,6 +413,10 @@ impl Scene {
             material_ref: node.material_ref.clone(),
             // 空标签 / 不可交互不落盘：旧场景 roundtrip 不该凭空多出这两个字段
             tags: (!node.tags.is_empty()).then(|| node.tags.clone()),
+            // 缺省频道 ["default"] 不落盘：旧场景 roundtrip 字节不变
+            channels: (!crate::channel::is_default_channels(&node.channels))
+                .then(|| node.channels.clone()),
+            character: node.character.clone(),
             interact_radius: node.interact_radius,
         }
     }

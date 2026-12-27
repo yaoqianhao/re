@@ -1,9 +1,185 @@
 //! 从 app.rs 拆出的 `EngineApp` 方法组。
 
 use super::*;
+use r3e_core::CameraInputMode;
+
+/// 内置相机输入是否启用（FP5-B / 方案 §6.5）：场景声明 `input.camera = "script"` 时
+/// `apply_camera_input` / 鼠标环绕平移 / 滚轮缩放 / 触屏相机手势全部让路；输入快照
+/// （`mouse_x/y`、`mouse_dx/dy`、`scroll`、键盘与摇杆状态）仍照常写入供脚本读取。
+#[inline]
+fn builtin_camera_input_enabled(scene: &Scene) -> bool {
+    scene.input_settings.camera == CameraInputMode::Engine
+}
+
+/// 一帧内置相机输入快照（手柄摇杆 / 扳机 + 键盘 WASD / 方向键 / E/Q + 触屏虚拟摇杆轴）。
+///
+/// 只收集不判门控：门控在 [`apply_camera_frame`] / [`orbit_scene_camera`] 等写相机处统一判。
+#[derive(Debug, Clone, Copy, Default)]
+struct CameraInputFrame {
+    pad_connected: bool,
+    left_x: f32,
+    left_y: f32,
+    right_x: f32,
+    right_y: f32,
+    zoom: f32,
+    keys: MoveKeys,
+    touch_move: (f32, f32),
+}
+
+impl CameraInputFrame {
+    fn is_idle(&self) -> bool {
+        let pad_move = self.pad_connected && (self.left_x != 0.0 || self.left_y != 0.0);
+        self.keys.is_empty()
+            && !pad_move
+            && self.zoom == 0.0
+            && self.right_x == 0.0
+            && self.right_y == 0.0
+            && self.touch_move == (0.0, 0.0)
+    }
+}
+
+/// 按一帧快照推进内置相机；返回 `false` 表示被门控拦下（`camera = "script"`）。
+fn apply_camera_frame(scene: &mut Scene, frame: &CameraInputFrame, dt: f32) -> bool {
+    if !builtin_camera_input_enabled(scene) {
+        return false;
+    }
+    let camera = &mut scene.camera;
+
+    // 手柄右摇杆：环绕转视角
+    if frame.right_x != 0.0 || frame.right_y != 0.0 {
+        camera.orbit(
+            -frame.right_x * PAD_ORBIT_SPEED * dt,
+            frame.right_y * PAD_ORBIT_SPEED * dt,
+        );
+    }
+
+    // 手柄扳机：RT 拉近 / LT 推远
+    if frame.zoom != 0.0 {
+        let offset = camera.position - camera.target;
+        let len = (offset.length() * (1.0 - frame.zoom * PAD_ZOOM_SPEED * dt)).clamp(0.8, 80.0);
+        camera.position = camera.target + offset.normalize_or_zero() * len;
+    }
+
+    let forward = (camera.target - camera.position).normalize_or_zero();
+    let right = forward.cross(Vec3::Y).normalize_or_zero();
+    let mut delta = Vec3::ZERO;
+
+    if frame.keys.forward {
+        delta += forward;
+    }
+    if frame.keys.back {
+        delta -= forward;
+    }
+    if frame.keys.right {
+        delta += right;
+    }
+    if frame.keys.left {
+        delta -= right;
+    }
+    if frame.keys.up {
+        delta += Vec3::Y;
+    }
+    if frame.keys.down {
+        delta -= Vec3::Y;
+    }
+
+    // 左摇杆与触屏虚拟摇杆：模拟量直接叠加（不归一化，保留推杆幅度）
+    let move_vec = delta.normalize_or_zero()
+        + right * frame.left_x
+        + forward * frame.left_y
+        + right * frame.touch_move.0
+        + forward * frame.touch_move.1;
+    if move_vec.length_squared() > 1e-6 {
+        let mag = move_vec.length().min(1.0);
+        let step = move_vec.normalize() * MOVE_SPEED * mag * dt;
+        camera.position += step;
+        camera.target += step;
+    }
+    true
+}
+
+/// 鼠标移动快照推进（不判门控）：更新位置 / 累计位移并返回本帧 `(dx, dy)`。
+///
+/// `cursor_valid == false`（首个光标事件）位移记 0，避免从上个位置跳一大段。
+/// FP5-B 下快照必须照常进 `InputState`——脚本相机的 `mouse_dx/dy` 靠它。
+fn record_cursor_motion(input: &mut InputState, cursor_valid: bool, x: f64, y: f64) -> (f32, f32) {
+    let dx = if cursor_valid {
+        x as f32 - input.mouse_x
+    } else {
+        0.0
+    };
+    let dy = if cursor_valid {
+        y as f32 - input.mouse_y
+    } else {
+        0.0
+    };
+    input.mouse_x = x as f32;
+    input.mouse_y = y as f32;
+    input.mouse_dx += dx;
+    input.mouse_dy += dy;
+    (dx, dy)
+}
+
+/// 滚轮快照推进（不判门控）：`scroll()` 供脚本读；相机缩放在 [`zoom_scene_camera`]
+/// 里过门控。FP5-B 下滚轮仍写快照，但脚本相机可自行按它推拉距离。
+pub(super) fn record_scroll(input: &mut InputState, amount: f32) {
+    input.scroll += amount;
+}
+
+/// 鼠标拖拽环绕（已过门控）：向右拖 → 视角向右转。返回 `false` = `camera = "script"`。
+fn orbit_scene_camera(scene: &mut Scene, dx: f32, dy: f32) -> bool {
+    if dx == 0.0 && dy == 0.0 {
+        return false;
+    }
+    if !builtin_camera_input_enabled(scene) {
+        return false;
+    }
+    scene
+        .camera
+        .orbit(-dx * MOUSE_ORBIT_SENS, dy * MOUSE_ORBIT_SENS);
+    true
+}
+
+/// 抓取式平移（已过门控）：画面跟随光标。返回 `false` = 空位移或被门控拦下。
+fn pan_scene_camera(scene: &mut Scene, dx: f32, dy: f32) -> bool {
+    if dx == 0.0 && dy == 0.0 {
+        return false;
+    }
+    if !builtin_camera_input_enabled(scene) {
+        return false;
+    }
+    let cam = &mut scene.camera;
+    let forward = (cam.target - cam.position).normalize_or_zero();
+    let right_v = forward.cross(Vec3::Y).normalize_or_zero();
+    let up_v = right_v.cross(forward).normalize_or_zero();
+    let k = (cam.position - cam.target).length().max(0.5) * MOUSE_PAN_SENS;
+    let offset = -right_v * dx * k + up_v * dy * k;
+    cam.position += offset;
+    cam.target += offset;
+    true
+}
+
+/// 滚轮 / 捏合缩放（已过门控，正值拉近，距离夹取 0.8~80）。
+fn zoom_scene_camera(scene: &mut Scene, amount: f32) -> bool {
+    if amount == 0.0 {
+        return false;
+    }
+    if !builtin_camera_input_enabled(scene) {
+        return false;
+    }
+    let cam = &mut scene.camera;
+    let offset = cam.position - cam.target;
+    let len = (offset.length() - amount * 0.6).clamp(0.8, 80.0);
+    cam.position = cam.target + offset.normalize_or_zero() * len;
+    true
+}
 
 impl EngineApp {
     pub(crate) fn apply_camera_input(&mut self, dt: f32) {
+        // FP5-B：脚本独占相机时整段让路（输入快照仍由事件层照常写入，脚本可读）。
+        if !builtin_camera_input_enabled(&self.scene.borrow()) {
+            return;
+        }
         // 手柄摇杆 / 扳机 + 键盘方向键快照（死区在输入层生效）
         let (pad_connected, lx, ly, rx, ry, zoom, keys) = {
             let i = self.input.borrow();
@@ -26,68 +202,21 @@ impl EngineApp {
             )
         };
         // 触屏虚拟摇杆：状态在 TouchRouter 里（core 的 InputState 不加字段）。
-        let touch_move = self.touch.move_axis();
-        let pad_move = pad_connected && (lx != 0.0 || ly != 0.0);
-        if keys.is_empty()
-            && !pad_move
-            && zoom == 0.0
-            && rx == 0.0
-            && ry == 0.0
-            && touch_move == (0.0, 0.0)
-        {
+        let frame = CameraInputFrame {
+            pad_connected,
+            left_x: lx,
+            left_y: ly,
+            right_x: rx,
+            right_y: ry,
+            zoom,
+            keys,
+            touch_move: self.touch.move_axis(),
+        };
+        if frame.is_idle() {
             return;
         }
-
         self.scene.borrow_mut().write(|scene| {
-            let camera = &mut scene.camera;
-
-            // 手柄右摇杆：环绕转视角
-            if rx != 0.0 || ry != 0.0 {
-                camera.orbit(-rx * PAD_ORBIT_SPEED * dt, ry * PAD_ORBIT_SPEED * dt);
-            }
-
-            // 手柄扳机：RT 拉近 / LT 推远
-            if zoom != 0.0 {
-                let offset = camera.position - camera.target;
-                let len = (offset.length() * (1.0 - zoom * PAD_ZOOM_SPEED * dt)).clamp(0.8, 80.0);
-                camera.position = camera.target + offset.normalize_or_zero() * len;
-            }
-
-            let forward = (camera.target - camera.position).normalize_or_zero();
-            let right = forward.cross(Vec3::Y).normalize_or_zero();
-            let mut delta = Vec3::ZERO;
-
-            if keys.forward {
-                delta += forward;
-            }
-            if keys.back {
-                delta -= forward;
-            }
-            if keys.right {
-                delta += right;
-            }
-            if keys.left {
-                delta -= right;
-            }
-            if keys.up {
-                delta += Vec3::Y;
-            }
-            if keys.down {
-                delta -= Vec3::Y;
-            }
-
-            // 左摇杆与触屏虚拟摇杆：模拟量直接叠加（不归一化，保留推杆幅度）
-            let move_vec = delta.normalize_or_zero()
-                + right * lx
-                + forward * ly
-                + right * touch_move.0
-                + forward * touch_move.1;
-            if move_vec.length_squared() > 1e-6 {
-                let mag = move_vec.length().min(1.0);
-                let step = move_vec.normalize() * MOVE_SPEED * mag * dt;
-                camera.position += step;
-                camera.target += step;
-            }
+            apply_camera_frame(scene, &frame, dt);
         });
     }
 
@@ -228,23 +357,13 @@ impl EngineApp {
     }
 
     /// 鼠标移动：更新位置 / 位移快照，并直接驱动相机（左键转视角、右键平移）。
+    ///
+    /// FP5-B：`input.camera = "script"` 时快照照常更新，但 `apply_look` / `apply_pan`
+    /// 在内部被门控拦下，不再写相机（脚本自己读 `mouse_dx/dy` 转视角）。
     pub(crate) fn handle_cursor_moved(&mut self, x: f64, y: f64) {
         let (dx, dy, left, right) = {
             let mut i = self.input.borrow_mut();
-            let dx = if self.cursor_valid {
-                x as f32 - i.mouse_x
-            } else {
-                0.0
-            };
-            let dy = if self.cursor_valid {
-                y as f32 - i.mouse_y
-            } else {
-                0.0
-            };
-            i.mouse_x = x as f32;
-            i.mouse_y = y as f32;
-            i.mouse_dx += dx;
-            i.mouse_dy += dy;
+            let (dx, dy) = record_cursor_motion(&mut i, self.cursor_valid, x, y);
             (dx, dy, i.mouse_down(MOUSE_LEFT), i.mouse_down(MOUSE_RIGHT))
         };
         self.cursor_valid = true;
@@ -274,43 +393,31 @@ impl EngineApp {
     /// 抽出来的原因：触屏没有「左键」，只有位移；共用同一入口才能保证
     /// 两种输入源的灵敏度、轴向、反转规则完全一致。
     pub(crate) fn apply_look(&mut self, dx: f32, dy: f32) {
-        if dx == 0.0 && dy == 0.0 {
+        if (dx == 0.0 && dy == 0.0) || !builtin_camera_input_enabled(&self.scene.borrow()) {
             return;
         }
         self.scene.borrow_mut().write(|scene| {
-            scene
-                .camera
-                .orbit(-dx * MOUSE_ORBIT_SENS, dy * MOUSE_ORBIT_SENS);
+            orbit_scene_camera(scene, dx, dy);
         });
     }
 
     /// 抓取式平移：鼠标右键拖与触屏双指拖共用（画面跟随光标）。
     pub(crate) fn apply_pan(&mut self, dx: f32, dy: f32) {
-        if dx == 0.0 && dy == 0.0 {
+        if (dx == 0.0 && dy == 0.0) || !builtin_camera_input_enabled(&self.scene.borrow()) {
             return;
         }
         self.scene.borrow_mut().write(|scene| {
-            let cam = &mut scene.camera;
-            let forward = (cam.target - cam.position).normalize_or_zero();
-            let right_v = forward.cross(Vec3::Y).normalize_or_zero();
-            let up_v = right_v.cross(forward).normalize_or_zero();
-            let k = (cam.position - cam.target).length().max(0.5) * MOUSE_PAN_SENS;
-            let offset = -right_v * dx * k + up_v * dy * k;
-            cam.position += offset;
-            cam.target += offset;
+            pan_scene_camera(scene, dx, dy);
         });
     }
 
     /// 相机推拉：滚轮与双指捏合共用（正值拉近，距离夹取 0.8~80）。
     pub(crate) fn apply_zoom(&mut self, amount: f32) {
-        if amount == 0.0 {
+        if amount == 0.0 || !builtin_camera_input_enabled(&self.scene.borrow()) {
             return;
         }
         self.scene.borrow_mut().write(|scene| {
-            let cam = &mut scene.camera;
-            let offset = cam.position - cam.target;
-            let len = (offset.length() - amount * 0.6).clamp(0.8, 80.0);
-            cam.position = cam.target + offset.normalize_or_zero() * len;
+            zoom_scene_camera(scene, amount);
         });
     }
 
@@ -551,3 +658,7 @@ impl EngineApp {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "app/camera_input_tests.rs"]
+mod camera_input_tests;

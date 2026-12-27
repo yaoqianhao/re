@@ -224,6 +224,11 @@ pub struct Node {
     ///
     /// 写入前必须经过 [`normalize_tags`] 收敛：非空串、去重、保序、条数与长度有上限。
     pub tags: Vec<String>,
+    /// 频道列表（C20）：缺省 `["default"]`，`"*"` 表示全频道共享（ALL）。
+    ///
+    /// 同时描述逻辑频道（`Channel`/`Sensor` 碰撞与感知）与光学可见性频道；
+    /// 写入前必须经过 [`crate::channel::normalize_channels`] 收敛。
+    pub channels: Vec<String>,
     /// 可交互半径（世界单位）。`Some(r)` = 可交互，`None` = 不可交互。
     ///
     /// 写入前必须经过 [`normalize_interact_radius`] 收敛（非正值与非有限值视为不声明）。
@@ -261,6 +266,7 @@ impl Node {
             material: None,
             material_ref: None,
             tags: Vec::new(),
+            channels: vec![crate::channel::DEFAULT_CHANNEL_NAME.to_string()],
             interact_radius: None,
             character: None,
             world: Mat4::IDENTITY,

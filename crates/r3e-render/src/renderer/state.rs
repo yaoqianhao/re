@@ -34,6 +34,10 @@ pub struct Renderer {
     pub(crate) splat_pass: Option<crate::splat::SplatPass>,
     /// 本帧 splat 的收集读数（`prepare_splats` 填，`render` 抄进 `RenderStats`）。
     pub(crate) splat_stats: crate::splat::SplatStats,
+    /// 当前视图的光学频道掩码（C21）：缺省 `["default"]`；单视图默认路径使用。
+    pub(crate) view_channels: r3e_core::ChannelMask,
+    /// 多视图/分屏运行态：视图列表、逐视图相机/统计、离屏目标与合成通道。
+    pub(crate) multi_view: super::multi_view::MultiViewState,
     pub(crate) gpu_particle_pass: Option<crate::gpu_particle::GpuParticlePass>,
     pub(crate) gpu_particle_errors: Vec<(u64, String)>,
     pub(crate) particle_texture_provider: Option<std::sync::Arc<dyn UiImageProvider>>,
@@ -332,6 +336,68 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// 当前视图的光学频道掩码（C21）。缺省 `ChannelMask::DEFAULT`（`["default"]`）。
+    pub fn view_channels(&self) -> r3e_core::ChannelMask {
+        self.view_channels
+    }
+
+    /// 设置当前视图的光学频道；下一帧渲染收集生效（只改可见性，不改物理/碰撞）。
+    pub fn set_view_channels(&mut self, channels: r3e_core::ChannelMask) {
+        self.view_channels = channels;
+    }
+
+    /// 显式多视图/分屏列表（空 = 单视图默认路径）。
+    pub fn views(&self) -> &[crate::view::RenderView] {
+        &self.multi_view.views
+    }
+
+    /// 设置多视图/分屏：每个视图自带相机、频道掩码与归一化视口；下一帧渲染生效。
+    ///
+    /// 列表非空时渲染器逐视图独立收集/光照/阴影并合成到各自视口；传空列表回到
+    /// 单视图默认路径（`set_view_channels` + `scene.camera` + 全屏）。
+    pub fn set_views(&mut self, mut views: Vec<crate::view::RenderView>) {
+        for view in &mut views {
+            view.viewport = view.viewport.sanitized();
+        }
+        self.multi_view.views = views;
+        self.multi_view.stats.clear();
+    }
+
+    /// 清空显式视图列表，回到单视图默认路径。
+    pub fn clear_views(&mut self) {
+        self.multi_view.views.clear();
+        self.multi_view.stats.clear();
+    }
+
+    /// 最近一次多视图渲染的逐视图统计（单视图默认路径为空）。
+    pub fn view_stats(&self) -> &[RenderStats] {
+        &self.multi_view.stats
+    }
+
+    /// 本帧生效的视图列表：显式列表为空时按 `scene.camera` + `view_channels` + 全屏构造。
+    pub fn effective_views(&self, scene: &r3e_core::Scene) -> Vec<crate::view::RenderView> {
+        if self.multi_view.views.is_empty() {
+            vec![crate::view::RenderView::new(
+                scene.camera,
+                self.view_channels,
+            )]
+        } else {
+            self.multi_view.views.clone()
+        }
+    }
+
+    /// 当前渲染视图的生效宽高比（逐视图渲染期间取视口比例）。
+    pub(crate) fn active_aspect(&self) -> f32 {
+        self.multi_view.aspect.unwrap_or_else(|| self.aspect())
+    }
+
+    /// 当前渲染视图的生效相机（逐视图渲染期间为视图相机，否则 `scene.camera`）。
+    pub(crate) fn active_camera(&self, scene: &r3e_core::Scene) -> r3e_core::Camera {
+        let mut camera = self.multi_view.camera.unwrap_or(scene.camera);
+        camera.aspect = self.active_aspect();
+        camera
+    }
+
     pub fn set_particle_sprites(&mut self, sprites: Vec<crate::particle::ParticleSprite>) {
         self.particle_sprites = sprites;
     }

@@ -72,7 +72,8 @@ rust3d-engine/
 │  └─ ASSETS.md                # 资产管线：FBX / glTF 导入、AIR 统一格式、已知限制
 ├─ xtask/                      # 工程门禁：verify / lint-size / check-tests / doc-gate / dep-check（不进引擎依赖图）
 └─ crates/
-   ├─ r3e-core/                # 内核：数学、变换、节点、场景图、相机、光照（零引擎依赖）
+   ├─ r3e-core/                # 内核：数学、变换、节点、场景图、相机、光照（只依赖外部纯算法库 + 叶子 crate r3e-anim-ik）
+   ├─ r3e-anim-ik/             # 脚部两骨骼 IK 独立模块：声明 / 运行期状态与总开关 / 解析解 / 脚掌对齐 / 地面支撑采样（只依赖 glam + serde + schemars）
    ├─ r3e-platform/            # 平台适配层（PAL）：事件循环、Android 入口驱动/句柄/项目根/包内字体/手柄桥、外壳命令（只依赖 core）
    ├─ r3e-render/              # 渲染：wgpu 设备、管线、程序化网格、WGSL
    ├─ r3e-physics/             # 物理：后端契约 + Null / Rapier（可选 feature）
@@ -94,7 +95,7 @@ rust3d-engine/
    └─ r3e-app/                 # 薄壳入口：桌面 bin + Android cdylib 入口符号
 ```
 
-完整 crate 清单（20 个引擎 crate）与依赖方向以 `xtask/dep_rules.json` 为准（`cargo xtask dep-check`
+完整 crate 清单（21 个引擎 crate）与依赖方向以 `xtask/dep_rules.json` 为准（`cargo xtask dep-check`
 每次 verify 重算）；平台差异只允许出现在 `r3e-platform`，`r3e-app` 的 `android_main` 入口符号是
 唯一例外（由 `crates/r3e-platform/tests/platform_cfg_guard.rs` 看守）。
 
@@ -129,7 +130,7 @@ rust3d-engine/
 
 依赖约束及其意义：
 
-- `r3e-core` **不依赖任何图形 API、窗口库、脚本引擎或音频设备**，只依赖 `glam` + `serde`。因此它是可测试、可无头运行的真源层。
+- `r3e-core` **不依赖任何图形 API、窗口库、脚本引擎或音频设备**，只依赖 `glam` + `serde` 以及纯算法叶子 crate `r3e-anim-ik`（脚部两骨骼 IK 独立模块：只依赖 `glam` + `serde` + `schemars`，方向单向 `r3e-core → r3e-anim-ik`；场景遍历与写回留在 `r3e-core::scene::anim_ik` 适配层）。因此它是可测试、可无头运行的真源层。
 - `r3e-render`、`r3e-physics`、`r3e-asset`、`r3e-audio` 四者**互不依赖**：渲染器不认识 Rhai，资产层不认识 wgpu，物理层不认识 ufbx，音频层不认识场景图。
 - `r3e-audio` **连 `r3e-core` 都不依赖**（只用 `rodio` + `log`）：它管的是"key → 声音实例"的账本，与节点、相机、场景完全无关，因此可以被任意宿主复用。
   空间化（§15.8）没有破坏这条：三维数学（距离衰减、径向速度、多普勒比值）以 `[f32; 3]` 与纯函数形式写在

@@ -2,6 +2,7 @@ mod filepick;
 mod gifplayer;
 mod jobs;
 mod liveview;
+mod motion_launch;
 mod profile;
 mod scenes;
 mod tools;

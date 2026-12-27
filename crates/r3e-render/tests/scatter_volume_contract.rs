@@ -13,6 +13,7 @@ use r3e_core::Camera;
 use r3e_render::scatter_pass::{ScatterPass, ScatterStats};
 
 const FRAME: &str = include_str!("../src/renderer/frame.rs");
+const POST: &str = include_str!("../src/renderer/post_overlays.rs");
 const PASS: &str = include_str!("../src/renderer/pass.rs");
 const MESH_CACHE: &str = include_str!("../src/renderer/mesh_cache.rs");
 const WGSL: &str = include_str!("../src/scatter.wgsl");
@@ -122,19 +123,20 @@ fn scatter_pass_builds_and_reports_on_headless_device() {
 
 #[test]
 fn frame_gates_the_prepass_on_scatter_materials_only() {
+    let all = format!("{FRAME}\n{POST}");
     // 判据 2（零迁移）：无散射材质时整个 LUT pre-pass 不提交。
     assert!(
-        FRAME.contains("has_asset_scatter_volume"),
+        all.contains("has_asset_scatter_volume"),
         "帧编排必须先判散射材质"
     );
     assert!(
-        FRAME.contains("if has_scatter {"),
+        all.contains("if has_scatter {"),
         "LUT pre-pass 必须包在 has_scatter 门里"
     );
     // 判据 5（门语义）：半径/强度必须从资产库取（mesh_cache），
     // 不能从场景 JSON 材质表取（材质全在资产里的场景它是空的）。
     assert!(
-        FRAME.contains("self.mesh_cache.asset_scatter_params()"),
+        all.contains("self.mesh_cache.asset_scatter_params()"),
         "卷积半径与强度必须来自 mesh_cache.asset_scatter_params（资产库材质表）"
     );
     let radius_found = MESH_CACHE

@@ -172,7 +172,9 @@ impl ApplicationHandler for EngineApp {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 60.0,
                 };
-                self.input.borrow_mut().scroll += amount;
+                // FP5-B：快照永远更新（脚本 `scroll()` 可读）；相机缩放由 `apply_zoom`
+                // 内部按 `input.camera` 门控。
+                super::app_input::record_scroll(&mut self.input.borrow_mut(), amount);
                 self.apply_zoom(amount);
             }
             WindowEvent::Touch(touch) => {

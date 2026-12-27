@@ -64,6 +64,40 @@ fn rejects_impossible_parameters() {
 }
 
 #[test]
+fn max_penetration_is_validated_and_independent_of_snap_distance() {
+    let cfg = CharacterConfig::default();
+    assert!(cfg.validate().is_ok());
+    assert!((cfg.max_penetration - 0.02).abs() < 1e-6);
+
+    // 0 / NaN / 负值 / 超半径均被拒
+    for bad in [0.0, f32::NAN, f32::INFINITY, -0.01, cfg.radius + 0.01] {
+        let cfg = CharacterConfig {
+            max_penetration: bad,
+            ..CharacterConfig::default()
+        };
+        assert!(cfg.validate().is_err(), "max_penetration={bad} 必须被拒");
+    }
+    let cfg = CharacterConfig {
+        max_penetration: 0.0,
+        ..CharacterConfig::default()
+    };
+    assert!(matches!(
+        cfg.validate(),
+        Err(ConfigError::MaxPenetration { .. })
+    ));
+
+    // 两参数各自独立：把吸附距离调大不会放宽穿地量，反之亦然。
+    let cfg = CharacterConfig {
+        snap_distance: 0.8,
+        max_penetration: 0.02,
+        ..CharacterConfig::default()
+    };
+    assert_eq!(cfg.validate(), Ok(()));
+    assert!((cfg.snap_distance - 0.8).abs() < 1e-6);
+    assert!((cfg.max_penetration - 0.02).abs() < 1e-6);
+}
+
+#[test]
 fn center_feet_roundtrip_and_slope_threshold() {
     let cfg = CharacterConfig::default();
     let feet = Vec3::new(1.0, 2.0, 3.0);

@@ -48,6 +48,7 @@ fn spawn(
                 collider: Some(if mesh == "sphere" { "sphere" } else { "box" }.into()),
                 half_extents: Some(half),
                 ccd,
+                collision: None,
                 joint: None,
             }),
             ..Default::default()

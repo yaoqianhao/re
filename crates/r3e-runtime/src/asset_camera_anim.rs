@@ -26,11 +26,7 @@ pub(crate) fn register_camera_anims(
     if entry.camera_animations.is_empty() || entry.cameras.is_empty() {
         return;
     }
-    let stem = std::path::Path::new(path_str)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("asset")
-        .to_string();
+    let stem = crate::asset_stem::asset_display_stem(path_str);
     let mut dangling = 0usize;
     for track in &entry.camera_animations {
         // camera_index 对位导入层按节点展开的相机表；越界按坏数据处理

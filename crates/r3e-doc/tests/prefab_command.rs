@@ -39,6 +39,7 @@ fn full_proto() -> ObjectDesc {
             collider: Some("box".to_string()),
             half_extents: Some([0.4, 0.4, 0.4]),
             ccd: Some(false),
+            collision: None,
             joint: None,
         }),
         material: Some(SurfaceMaterial {
@@ -48,6 +49,8 @@ fn full_proto() -> ObjectDesc {
         }),
         material_ref: Some("wood/wood_crate_outer_v2".to_string()),
         tags: Some(vec!["prop".to_string(), "crate".to_string()]),
+        channels: None,
+        character: None,
         interact_radius: Some(1.2),
     }
 }

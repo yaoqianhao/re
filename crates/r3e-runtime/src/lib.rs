@@ -8,6 +8,9 @@
 //! 与「开一个编辑器会话」共用同一条帧路径，谁也不用为了对方多链接一堆东西。
 
 pub mod app;
+mod asset_air_events;
+#[cfg(test)]
+mod asset_air_scene_tests;
 mod asset_attach;
 mod asset_color_anim;
 pub mod asset_import;
@@ -27,6 +30,7 @@ mod asset_scene;
 mod asset_scene_morph;
 #[cfg(test)]
 mod asset_scene_morph_tests;
+mod asset_stem;
 // 装配单测单独成文件：`asset_scene.rs` 已逼近 size_debt 阈值，测试不宜再塞回去。
 mod asset_camera_anim;
 #[cfg(test)]
@@ -42,17 +46,23 @@ mod asset_visibility_anim;
 pub mod capture;
 pub mod cli;
 pub mod mobile;
+pub mod motion_air;
+mod motion_convert;
+pub mod motion_host;
+pub mod motion_templates;
 pub mod nav_ops;
 pub mod particle;
 mod physics_bind;
 mod physics_sync;
 pub mod port;
+pub mod pose_host;
 pub mod prefab_ops;
 pub mod preview_host;
 mod preview_lights;
 pub mod preview_particles;
 pub mod probe;
 mod quality_capture;
+mod quality_probe;
 mod scene_material_import;
 pub mod terrain_draw;
 pub mod terrain_field;
@@ -65,7 +75,10 @@ pub use app::{CliOptions, EngineApp, HeadlessReport, HEADLESS_FIXED_DT};
 pub use asset_import::{import_asset, AssetImportReport};
 pub use capture::{absolute_path, capture_to_file, default_capture_name, CaptureInfo};
 pub use cli::{find_project_root, parse, print_usage, run_offscreen_tools, Parsed};
+pub use motion_host::MotionHost;
+pub use motion_templates::{default_template_dir, load_default_templates, TemplateRegistry};
 pub use port::{EditorService, EngineAccess};
+pub use pose_host::ScenePosePort;
 pub use preview_host::PreviewHost;
 pub use terrain_host::TerrainFacade;
 // 脚本宿主与它的装配入口（M2-A03b）：`r3e-script` 已不认识 physics/audio，

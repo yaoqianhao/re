@@ -13,7 +13,9 @@
 //! 「先落地再抬升」，角色一帧悬空、下一帧才贴地，斜坡上表现为持续抖动。
 
 use glam::Vec3;
-use r3e_physics::port::{CharacterPort, MoveIntent, MoveOutcome, PhysicsQueryPort};
+use r3e_physics::port::{
+    CharacterPort, ContactHit, MoveIntent, MoveOutcome, PhysicsQueryPort, QueryFilter, MAX_CONTACTS,
+};
 
 use crate::config::{CharacterConfig, MovementMode};
 use crate::contract::CharacterSolver;
@@ -107,6 +109,7 @@ impl KinematicSolver {
         blend: f32,
         dt: f32,
         port: &dyn PhysicsQueryPort,
+        filter: &QueryFilter,
     ) -> (f32, f32, f32) {
         let hover = &config.hover;
         let feet_h = center_h.y - config.height * 0.5;
@@ -118,7 +121,7 @@ impl KinematicSolver {
         // 这里**不能**用 `clamp_height`：它会把下界按 `min_height` 抬到 0.2 m，
         // 降落末段就再也降不下去。插值后的目标只受上界与 0 约束。
         let want = (hover.target_height * blend).clamp(0.0, hover.max_height);
-        let target_y = match port.sample_ground(center_h.x, center_h.z) {
+        let target_y = match port.sample_ground_filtered(center_h.x, center_h.z, filter) {
             Some(ground) => ground.height + want,
             None => state.hover_target_y.unwrap_or(feet_h + want),
         };
@@ -158,6 +161,9 @@ impl CharacterSolver for KinematicSolver {
                 ground_normal: state.ground_normal,
                 blocked: false,
                 step_up: 0.0,
+                contacts: MoveOutcome::idle(state.center(config)).contacts,
+                contact_count: 0,
+                filter_unsupported: false,
             };
         }
 
@@ -189,7 +195,12 @@ impl CharacterSolver for KinematicSolver {
         let external = sanitize_external(intent.external);
         let wish = Vec3::new(intent.wish_dir.x, 0.0, intent.wish_dir.z);
         let wish_len = wish.length();
-        let drive = config.move_speed * dt * wish_len.min(1.0);
+        // `wish_speed`（D1）：有限且 >= 0 时覆盖水平速率；非法回退配置值。
+        let effective_speed = match intent.wish_speed {
+            Some(v) if v.is_finite() && v >= 0.0 => v,
+            _ => config.move_speed,
+        };
+        let drive = effective_speed * dt * wish_len.min(1.0);
         // 与改造前逐位等价：`external` 为零时方向与距离仍是 (归一意图, drive)。
         let desired = wish.normalize_or_zero() * drive + Vec3::new(external.x, 0.0, external.z);
         let (dir, distance) = if desired.length_squared() > 0.0 {
@@ -204,13 +215,17 @@ impl CharacterSolver for KinematicSolver {
         } else {
             0.0
         };
-        let (pos_h, blocked, step_up) = port.move_horizontal(
+        let moved = port.move_horizontal_traced(
             &capsule_before,
             dir,
             distance,
             max_step,
             config.min_up_dot(),
+            &intent.filter,
         );
+        let pos_h = moved.position;
+        let blocked = moved.blocked;
+        let step_up = moved.step_up;
 
         // ③ 竖直结算：下落时才吸附，上升中吸附会把角色粘在天花板上。
         //
@@ -232,7 +247,7 @@ impl CharacterSolver for KinematicSolver {
             // 这样起降是「一条已知轨迹的两端」，而不是两种力学在抢同一个自由度。
             // 纯步行（`blend == 0`）不进本分支，竖直速度与改造前逐位一致。
             let (hover_vy, target_y, error) =
-                Self::hover_vertical(config, state, pos_h, blend, dt, port);
+                Self::hover_vertical(config, state, pos_h, blend, dt, port, &intent.filter);
             state.hover_target_y = Some(target_y);
             state.hover_error = error;
             // 写回真实竖直速度：否则飞行单位永远报告 0，HUD 与断言都会把它当成「没在动」。
@@ -257,8 +272,11 @@ impl CharacterSolver for KinematicSolver {
         } else {
             0.0
         };
-        let (pos_v, grounded_raw, normal) =
-            port.settle_vertical(&capsule_h, vertical_speed, dt, snap);
+        let settled =
+            port.settle_vertical_traced(&capsule_h, vertical_speed, dt, snap, &intent.filter);
+        let pos_v = settled.position;
+        let grounded_raw = settled.grounded;
+        let normal = settled.normal;
 
         // ④ 撞头抽速：想上升却没升高，说明头顶是实心的。
         // 判据用**合成后**的竖直速度：外力把人往上顶到顶棚时，`state.velocity_y`
@@ -269,12 +287,28 @@ impl CharacterSolver for KinematicSolver {
 
         // ⑤ 坡度裁决：站不住的面不算落地，否则陡坡上能连跳。
         let grounded = grounded_raw && config.is_walkable(normal);
+        // 接触按发生顺序合并：水平段先、竖直段后，最多 MAX_CONTACTS 条。
+        let mut contacts: [ContactHit; MAX_CONTACTS] = [ContactHit::default(); MAX_CONTACTS];
+        let mut contact_count = 0u8;
+        let move_hits = &moved.contacts[..moved.contact_count.min(MAX_CONTACTS as u8) as usize];
+        let settle_hits =
+            &settled.contacts[..settled.contact_count.min(MAX_CONTACTS as u8) as usize];
+        for hit in move_hits.iter().chain(settle_hits.iter()) {
+            if contact_count as usize >= MAX_CONTACTS {
+                break;
+            }
+            contacts[contact_count as usize] = *hit;
+            contact_count += 1;
+        }
         let outcome = MoveOutcome {
             position: pos_v,
             grounded,
             ground_normal: if grounded { normal } else { Vec3::ZERO },
             blocked,
             step_up,
+            contacts,
+            contact_count,
+            filter_unsupported: moved.filter_unsupported || settled.filter_unsupported,
         };
         state.apply(config, &outcome);
         if state.grounded {

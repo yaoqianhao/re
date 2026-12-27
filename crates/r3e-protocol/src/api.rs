@@ -1,10 +1,6 @@
 //! [`EngineApi`]：宿主要实现的引擎操作集合（主线程调用，缺省返回「未实现」）；导航 / prefab / anim / particle 等拆到同名子 trait，`EngineApi` 继承，调用方零改动。
 use serde_json::Value;
 
-use crate::character::{
-    CharacterBindQuery, CharacterHoverQuery, CharacterModeQuery, CharacterNameQuery,
-    CharacterStepQuery, CharacterTeleportQuery,
-};
 use crate::inspect::{MeshStatsQuery, SimulateQuery, SnapshotQuery, ValidateQuery};
 use crate::material::MaterialUpsert;
 use crate::msg::{EngineInfo, NodeBrief, RpcFailure};
@@ -472,85 +468,6 @@ pub trait EngineApi: NavApi + PrefabApi + AnimApi + AssetApi + ParticleApi {
     /// 没人会在编辑时偷偷替你建世界。
     fn physics_bind(&mut self) -> Result<Value, RpcFailure> {
         Err(RpcFailure::unsupported("physics.bind"))
-    }
-
-    // ---- M2-B01 / M4：角色控制器（九条）----
-    //
-    // 共同口径三条：**配置真源在场景**（写的是 `Node::character`，不是宿主影子配置，
-    // 写成功即 `stateHash` 变）；**运行态不写场景**（`step` / `state` / `teleport` 与
-    // M4 三条只动宿主侧控制器，`stateHash` 前后一致）；**区分「没有」和「不会」**
-    // （节点不存在与「未创建控制器」各自报具体原因，**绝不回全零状态**糊过去——
-    // 全零会被读成「角色站在世界原点」）。M4 三条的回包契约与拒绝口径见
-    // [`crate::character`] 模块文档。
-
-    /// 建立角色控制器（M2-B01）：按「给了的字段 + 缺省值」建，已存在则等价于 `config`。
-    /// 回包：`{ "node", "created", "spec": { "radius", "height", "slopeLimitDeg",
-    /// "stepHeight", "snapDistance" }, "stateHash" }`。
-    ///
-    /// `created: false` 时宿主必须带 `spec` 让调用方看见实际生效的参数：这类「我明明
-    /// 传了 45° 为什么还是上不去」的问题只能靠回读解释。
-    fn character_create(&mut self, _q: CharacterBindQuery) -> Result<Value, RpcFailure> {
-        Err(RpcFailure::unsupported("character.create"))
-    }
-
-    /// 修改已有控制器配置（M2-B01）：**只改给了的字段**，没给的保持现值。
-    ///
-    /// 回包与 `character.create` 同构；控制器不存在时等价于 `create` 而不单独报错——
-    /// 「先 config 再 create」与「先 create 再 config」都该工作。
-    fn character_config(&mut self, _q: CharacterBindQuery) -> Result<Value, RpcFailure> {
-        Err(RpcFailure::unsupported("character.config"))
-    }
-
-    /// 推进一个固定步长（M2-B01）。回的是**这一帧的结果**，不是缓存。
-    ///
-    /// 回包：`{ "node", "position": [f32;3], "verticalSpeed", "grounded", "blocked",
-    /// "stepUp" }`，`position` 是**脚底**。
-    ///
-    /// 未创建控制器回 `INVALID_PARAMS` 而不是自动建一个：自动建会拿缺省尺寸把角色
-    /// 瞬移到原点，比不生效更糟。
-    fn character_step(&mut self, _q: CharacterStepQuery) -> Result<Value, RpcFailure> {
-        Err(RpcFailure::unsupported("character.step"))
-    }
-
-    /// 读运行态（M2-B01，只读）：字段与 `character.step` 的回包一致。
-    fn character_state(&mut self, _q: CharacterNameQuery) -> Result<Value, RpcFailure> {
-        Err(RpcFailure::unsupported("character.state"))
-    }
-
-    /// 直接落位（M2-B01）：把竖直速度清零并把脚底放到目标点，用于传送 / 复活。
-    ///
-    /// 回包契约：`{ "node": String, "position": [f32;3], "stateHash": String }`。
-    /// 落位后 `grounded` 为 `false`（下一步由求解器裁决），宿主**不得**替它猜。
-    fn character_teleport(&mut self, _q: CharacterTeleportQuery) -> Result<Value, RpcFailure> {
-        Err(RpcFailure::unsupported("character.teleport"))
-    }
-
-    /// 累计统计（M2-B01，只读）：`{ "backend": String, "controllers": u64, "steps": u64,
-    /// "blocked": u64, "stepUps": u64 }`。`backend` 必须如实带出（`"none"` = 宿主没接真
-    /// 实现）：少了它，「统计全是 0」会被读成「角色没动过」而不是「压根没接」。
-    fn character_stats(&mut self) -> Result<Value, RpcFailure> {
-        Err(RpcFailure::unsupported("character.stats"))
-    }
-
-    /// 切换运动模式（M4，P2=C 脚本轨 / P2=A 动画通知帧共用同一入口）。
-    ///
-    /// 回包与 `character.flight` 同形（契约见 [`crate::character`]）；`mode` 回生效后的
-    /// 规范名，切完不回写 `blend`——包络从当前值继续推进，起飞当帧不被硬拉到 `1.0`。
-    fn character_mode(&mut self, _q: CharacterModeQuery) -> Result<Value, RpcFailure> {
-        Err(RpcFailure::unsupported("character.mode"))
-    }
-
-    /// 覆盖悬停与过渡参数（M4，P3 开放命令面）。
-    ///
-    /// 七个参数**全量**覆盖，非法组合整次拒绝（理由见 [`crate::character`]）。
-    fn character_hover(&mut self, _q: CharacterHoverQuery) -> Result<Value, RpcFailure> {
-        Err(RpcFailure::unsupported("character.hover"))
-    }
-
-    /// 读飞行运行态（M4，只读）。`blend` 是起降过渡包络（`0` 纯步行 / `1` 纯飞行）：
-    /// §18.6「起降无高度跳变」的验收靠它，否则只能靠逐帧高度差分去猜。
-    fn character_flight(&mut self, _q: CharacterNameQuery) -> Result<Value, RpcFailure> {
-        Err(RpcFailure::unsupported("character.flight"))
     }
 
     /// 列场景材质表（M1-S4-D）。

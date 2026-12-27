@@ -245,11 +245,7 @@ pub enum Cmd {
 /// 删物件是「撤不回来就没人敢用」的写点，露一条 rpc 直调旁路等于让它退回
 /// 「删了就没」的老形态。
 ///
-/// M2-B01 追加 `character.*` 三条：`create` / `config` 写的是节点上的
-/// `Node::character`（进场景、进 `state_hash`），`teleport` 只改控制器运行态但
-/// 事务侧同样没有对应 op——`rpc` 放行就等于让「角色被搬到别处」这件事既不进
-/// 撤销栈也不留记账，与 `scene.remove` 是同一类旁路。`step` / `state` / `stats`
-/// 不在表里：它们是每帧可重复的推进与只读查询，拦下来只会让驱动脚本没法跑。
+/// P4 起 legacy `character.*` 九条已移除，本表不再包含角色命令。
 const TX_ONLY_METHODS: &[&str] = &[
     "scene.spawn",
     "scene.settransform",
@@ -258,9 +254,6 @@ const TX_ONLY_METHODS: &[&str] = &[
     "scene.remove",
     "light.remove",
     "ui.remove",
-    "character.create",
-    "character.config",
-    "character.teleport",
     "terrain.create",
     "terrain.remove",
     "terrain.resample",

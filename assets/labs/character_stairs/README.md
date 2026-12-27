@@ -62,7 +62,7 @@ assets/labs/character_stairs/
 ## 三、角色运动学与限值口径
 
 `keyboard_probe.rhai` / `walk.rhai` / `auto_*.rhai` 四个脚本共用同一套 `walk_step()` 判定，
-不依赖 runtime 的 `character_*` 宿主接口（`CharacterPort` 尚未接线，走脚本层运动学可先闭环）：
+不依赖 runtime 运动控制器宿主接口（P4 起 legacy `character_*` 已移除；实验场走脚本层运动学）：
 
 - 移动：`W` 前 / `S` 后 / `A` 左 / `D` 右，速度 4.2 m/s，`Shift` 冲刺 8.0 m/s，斜向归一化。
 - 贴地：每帧向脚下发一条 `physics_raycast`（向下 8m），命中点 y 即地面高度；

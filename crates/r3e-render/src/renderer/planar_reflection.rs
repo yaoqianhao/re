@@ -393,6 +393,7 @@ impl Renderer {
         }
 
         // 填主 uniform 的 planar 字段（反射相机 view_proj 与平面参数）。
+        let source_camera = self.active_camera(scene);
         let mut uniform = self.last_camera_uniform;
         uniform.planar_meta = [refs.len() as f32, 0.0, 0.0, 0.0];
         for (i, r) in refs.iter().enumerate() {
@@ -406,31 +407,36 @@ impl Renderer {
             let rmat = reflection_matrix(r.normal, r.distance);
             let mp = rmat
                 * Vec4::new(
-                    scene.camera.position.x,
-                    scene.camera.position.y,
-                    scene.camera.position.z,
+                    source_camera.position.x,
+                    source_camera.position.y,
+                    source_camera.position.z,
                     1.0,
                 );
             let mt = rmat
                 * Vec4::new(
-                    scene.camera.target.x,
-                    scene.camera.target.y,
-                    scene.camera.target.z,
+                    source_camera.target.x,
+                    source_camera.target.y,
+                    source_camera.target.z,
                     1.0,
                 );
             let mu = (rmat
-                * Vec4::new(scene.camera.up.x, scene.camera.up.y, scene.camera.up.z, 0.0))
+                * Vec4::new(
+                    source_camera.up.x,
+                    source_camera.up.y,
+                    source_camera.up.z,
+                    0.0,
+                ))
             .truncate()
             .normalize();
             let rc = Camera {
                 position: mp.truncate(),
                 target: mt.truncate(),
                 up: mu,
-                fov_deg: scene.camera.fov_deg,
-                znear: scene.camera.znear,
-                zfar: scene.camera.zfar.min(100.0),
+                fov_deg: source_camera.fov_deg,
+                znear: source_camera.znear,
+                zfar: source_camera.zfar.min(100.0),
                 aspect: 1.0, // RTT 是正方形，必须与 encode 同口径
-                projection: scene.camera.projection,
+                projection: source_camera.projection,
             };
             let plane = Vec4Plane::from_normal_distance(r.normal, r.distance);
             let vp = oblique_projection(rc.projection(), rc.view(), plane) * rc.view();
@@ -455,7 +461,7 @@ impl Renderer {
             encoder,
             &*self,
             groups,
-            &scene.camera,
+            &source_camera,
             &uniform,
             &refs,
         );

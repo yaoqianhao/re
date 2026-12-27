@@ -85,6 +85,7 @@ fn soft_particle_fades_out_against_nearer_scene_depth() {
         }],
         transform: glam::Mat4::IDENTITY,
         visible: true,
+        channels: Vec::new(),
     };
     assert!(pass.set_frames(&device, vec![frame]).is_empty());
 
@@ -160,13 +161,21 @@ fn soft_particle_fades_out_against_nearer_scene_depth() {
                             }],
                             transform: glam::Mat4::IDENTITY,
                             visible: true,
+                            channels: Vec::new(),
                         }]
                     )
                     .is_empty());
                 let mut encoder =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                 assert!(pass
-                    .encode(device, queue, &mut encoder, &camera, &depth_view)
+                    .encode(
+                        device,
+                        queue,
+                        &mut encoder,
+                        &camera,
+                        &depth_view,
+                        &crate::view::ViewFilter::default()
+                    )
                     .is_empty());
                 queue.submit([encoder.finish()]);
             }
@@ -194,12 +203,20 @@ fn soft_particle_fades_out_against_nearer_scene_depth() {
                     }],
                     transform: glam::Mat4::IDENTITY,
                     visible: true,
+                    channels: Vec::new(),
                 }]
             )
             .is_empty());
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         assert!(pass
-            .encode(device, queue, &mut encoder, &camera, &depth_view)
+            .encode(
+                device,
+                queue,
+                &mut encoder,
+                &camera,
+                &depth_view,
+                &crate::view::ViewFilter::default()
+            )
             .is_empty());
         // 先把绑定的 scene_depth（单采样）清成场景深度：
         // 真实帧管线里它由场景预通道写入；测试里直接清值。
@@ -526,13 +543,21 @@ fn uv_animation_subuv_frames_and_scroll_are_visible_and_controllable() {
                         }],
                         transform: glam::Mat4::IDENTITY,
                         visible: true,
+                        channels: Vec::new(),
                     }]
                 )
                 .is_empty());
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             assert!(pass
-                .encode(device, queue, &mut encoder, &camera, &depth_view)
+                .encode(
+                    device,
+                    queue,
+                    &mut encoder,
+                    &camera,
+                    &depth_view,
+                    &crate::view::ViewFilter::default()
+                )
                 .is_empty());
             queue.submit([encoder.finish()]);
         }
@@ -553,12 +578,20 @@ fn uv_animation_subuv_frames_and_scroll_are_visible_and_controllable() {
                     }],
                     transform: glam::Mat4::IDENTITY,
                     visible: true,
+                    channels: Vec::new(),
                 }]
             )
             .is_empty());
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         assert!(pass
-            .encode(device, queue, &mut encoder, &camera, &depth_view)
+            .encode(
+                device,
+                queue,
+                &mut encoder,
+                &camera,
+                &depth_view,
+                &crate::view::ViewFilter::default()
+            )
             .is_empty());
         {
             let mut render = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

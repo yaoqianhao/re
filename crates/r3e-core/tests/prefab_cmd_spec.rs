@@ -42,11 +42,11 @@ fn prefab_specs() -> Vec<&'static CommandSpec> {
 
 /// 判据 ①：总量配平 + 六条齐全 + 归属里程碑正确。
 #[test]
-fn commands_are_456_and_prefab_has_six_entries() {
+fn commands_are_462_and_prefab_has_six_entries() {
     assert_eq!(
         cmd_spec::all().count(),
-        456,
-        "commands 应为 456（…此前累计 446 + FX-RPC 的 particle 域七条 + 仿真推进三条）；\
+        462,
+        "commands 应为 462（P4 移除 legacy character_* 九条后：471 - 9）；\
          改本数等于改门禁口径，须同步 xtask 的 EXPECTED_COMMANDS 与 \
          docs/未完成/M2_PLAN.md 的计数"
     );

@@ -561,6 +561,25 @@ fn evaluate_record(request: &JobRequest, record: &ManifestRecord) -> Result<Stri
     Ok(summary)
 }
 
+/// 场景同目录下的同名 `.rhai` 视为该场景的伴生脚本。
+///
+/// 约定：`foo.r3e.json` → 同目录 `foo.rhai`。启动器把场景交给引擎时把伴生脚本
+/// 一并作为第二位置参数传入，这样「选场景 → 启动引擎」就能直接跑带脚本的演示样例，
+/// 而不是回落到仓库根 `scripts/main.rhai` 的默认演示脚本。
+fn companion_script_for(scene: &Path, root: &Path) -> Option<PathBuf> {
+    let resolved = if scene.is_absolute() {
+        scene.to_path_buf()
+    } else {
+        root.join(scene)
+    };
+    let name = resolved.file_name()?.to_str()?;
+    let stem = name
+        .strip_suffix(".r3e.json")
+        .or_else(|| name.strip_suffix(".json"))?;
+    let script = resolved.with_file_name(format!("{stem}.rhai"));
+    script.is_file().then_some(script)
+}
+
 fn spawn_engine(request: &JobRequest, scene: Option<&Path>) -> Result<(), String> {
     let executable = request.root.join("target").join("debug").join("r3e.exe");
     let size = format!("{}x{}", request.width, request.height);
@@ -569,6 +588,9 @@ fn spawn_engine(request: &JobRequest, scene: Option<&Path>) -> Result<(), String
     // 位置参数第一项才是场景；不传就由引擎用 `assets/scene.json`。
     if let Some(scene) = scene {
         command.arg(scene);
+        if let Some(script) = companion_script_for(scene, &request.root) {
+            command.arg(script);
+        }
     }
     command
         .arg("--window-size")
@@ -576,6 +598,11 @@ fn spawn_engine(request: &JobRequest, scene: Option<&Path>) -> Result<(), String
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // P2：动作运动模板开关透传（`_ref/launcher_settings.json` → CLI 参数；默认值不附加）。
+    let motion_settings = crate::profile::load_settings(&request.root);
+    for arg in crate::motion_launch::motion_args(&motion_settings) {
+        command.arg(arg);
+    }
     // 带 RPC 启动：端口由启动器先占好，令牌由「实时调参」原样带回。
     if request.rpc_port != 0 {
         command
@@ -601,3 +628,37 @@ fn spawn_engine(request: &JobRequest, scene: Option<&Path>) -> Result<(), String
 /// （`cmd /c start` 把路径拼进命令行，目录不存在时错误只落在弹出的控制台里，
 /// UI 侧只拿到 spawn 成功，用户看到的就是「什么也没发生」）。
 pub use r3e_platform::shell::{open_directory, open_with_system};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn companion_script_only_matches_sibling_with_same_stem() {
+        let dir = std::env::temp_dir().join(format!("r3e_companion_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let scene = dir.join("demo_course.r3e.json");
+        fs::write(&scene, "{}").unwrap();
+        let script = dir.join("demo_course.rhai");
+        fs::write(&script, "// demo").unwrap();
+        let root = dir.parent().unwrap();
+        assert_eq!(
+            companion_script_for(&scene, root),
+            Some(script.clone()),
+            "同名 .rhai 应作为伴生脚本"
+        );
+        assert_eq!(
+            companion_script_for(Path::new("demo_course.r3e.json"), &dir),
+            Some(script),
+            "相对场景路径按 root 解析后也应命中"
+        );
+        fs::remove_file(dir.join("demo_course.rhai")).unwrap();
+        assert_eq!(
+            companion_script_for(&scene, root),
+            None,
+            "脚本不存在时不得瞎传"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

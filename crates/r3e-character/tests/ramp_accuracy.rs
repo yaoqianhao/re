@@ -61,6 +61,8 @@ fn step(
             wish_dir: wish,
             jump: false,
             external: Vec3::ZERO,
+            filter: Default::default(),
+            wish_speed: None,
         },
         dt,
         port,

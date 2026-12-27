@@ -78,18 +78,29 @@ pub fn script_host(
     physics: Rc<RefCell<r3e_physics::Physics>>,
     input: Rc<RefCell<r3e_core::InputState>>,
     audio: Rc<RefCell<r3e_audio::Audio>>,
+    writeback: r3e_core::host::WritebackModeDto,
+    contact_rotation: bool,
 ) -> r3e_script::ScriptHost {
     // `RefCell<Physics>` 自身实现了 `PhysicsQueryPort`（`r3e-physics` 的 port_impl），
     // 所以这里传的是共享槽位本身：控制器读到的永远是脚本 / 渲染刚写完的那份物理世界，
     // 不存在「两份 Physics」这类最难查的分叉。
     let character = r3e_character::CharacterRuntime::wrap(physics.clone());
-    r3e_script::ScriptHost::new_with_full(
+    // P2：动作运动模板能力面——模板表在启动时扫描 `assets/motion/*.json`。
+    let motion_port: Rc<dyn r3e_physics::port::PhysicsQueryPort> = physics.clone();
+    let motion = Rc::new(crate::motion_host::MotionHost::with_default_templates(
+        doc.clone(),
+        motion_port,
+        writeback,
+        contact_rotation,
+    ));
+    r3e_script::ScriptHost::new_with_motion(
         doc,
         r3e_physics::PhysicsFacade::wrap(physics),
         input,
         r3e_audio::AudioFacade::wrap(audio),
         character,
         Rc::new(TerrainFacade::new()),
+        motion,
     )
 }
 

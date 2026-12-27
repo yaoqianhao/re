@@ -6,6 +6,7 @@ use r3e_core::{
 };
 
 use crate::pbr::SurfaceKey;
+use crate::view::ViewFilter;
 
 /// 世界矩阵三条轴的缩放模长最大值。
 ///
@@ -436,6 +437,16 @@ impl LightsUniform {
         out.count = [count as f32, 0.0, 0.0, 0.0];
         out
     }
+
+    /// 按视图频道过滤后打包（C21）：只保留 `channels ∩ view_channels ≠ ∅` 的灯。
+    pub fn from_lights_filtered(lights: &[LocalLight], enabled: bool, view: &ViewFilter) -> Self {
+        let visible: Vec<LocalLight> = lights
+            .iter()
+            .filter(|l| view.channels_visible(&l.channels))
+            .cloned()
+            .collect();
+        Self::from_lights(&visible, enabled)
+    }
 }
 
 /// 阶段 D / 扩展十六：阴影通道的 uniform —— 每级一个光源正交矩阵 + 采样参数。
@@ -545,6 +556,17 @@ impl LocalShadowUniform {
         out.params[0] = casters.len() as f32;
         out.params2[1] = layers as f32;
         out
+    }
+
+    /// 按视图频道过滤后打包局部阴影（C21）：与 `LightsUniform::from_lights_filtered`
+    /// 用同一份过滤序，保证灯槽下标与阴影层下标一一对应。
+    pub fn from_lights_filtered(lights: &[LocalLight], enabled: bool, view: &ViewFilter) -> Self {
+        let visible: Vec<LocalLight> = lights
+            .iter()
+            .filter(|l| view.channels_visible(&l.channels))
+            .cloned()
+            .collect();
+        Self::from_lights(&visible, enabled)
     }
 
     /// 本帧真正要跑深度 pass 的层号（升序）。渲染层据此逐个提交 pass。

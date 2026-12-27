@@ -32,6 +32,9 @@ fn apply_tracks_feet_from_outcome() {
         ground_normal: Vec3::Y,
         blocked: true,
         step_up: 0.3,
+        contacts: [Default::default(); 4],
+        contact_count: 0,
+        filter_unsupported: false,
     };
     st.apply(&cfg, &outcome);
 

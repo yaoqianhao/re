@@ -28,8 +28,12 @@ pub use r3e_core::AssetId;
 use thiserror::Error;
 
 pub mod air_import;
+pub mod air_metadata;
 pub(crate) mod air_morph;
+pub mod air_normalize;
+pub mod air_pack;
 pub(crate) mod air_textures;
+mod anim_ext_types;
 pub mod extensions;
 pub(crate) mod gltf_axes;
 pub(crate) mod gltf_camera_anim;
@@ -156,20 +160,12 @@ pub enum AssetError {
 // 数据结构拆到 asset_types.rs，pub use 保持调用方路径不变。
 #[path = "asset_types.rs"]
 mod asset_types;
-pub use asset_types::AssetMeta;
-pub use asset_types::GarmentGroup;
-pub use asset_types::LightAsset;
-pub use asset_types::LightAssetKind;
-pub use asset_types::MaterialInfo;
-pub use asset_types::MaterialPart;
-pub use asset_types::MeshAsset;
-pub use asset_types::NodeAsset;
-pub use asset_types::PhysicsCollider;
-pub use asset_types::SoftChain;
-pub use asset_types::TextureInfo;
-pub use asset_types::{AssetEntry, AssetExtensions};
-pub use asset_types::{CameraAsset, CameraKind};
-pub use asset_types::{SplatCloud, SplatColorSpace, SPLAT_SH_TOTAL};
+pub use anim_ext_types::{AnimMotionClip, AnimMotionSample, AnimNotifyClip};
+pub use asset_types::{
+    AssetEntry, AssetExtensions, AssetMeta, CameraAsset, CameraKind, GarmentGroup, LightAsset,
+    LightAssetKind, MaterialInfo, MaterialPart, MeshAsset, NodeAsset, PhysicsCollider, SoftChain,
+    SplatCloud, SplatColorSpace, TextureInfo, SPLAT_SH_TOTAL,
+};
 /// 资产库：按 `AssetId` 索引已导入的资产文件。
 ///
 /// 条目以 `Arc` 持有（`asset.import` 的运行期换库要按指针搬，不重克隆顶点/贴图），

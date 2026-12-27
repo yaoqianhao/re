@@ -722,10 +722,8 @@ impl Renderer {
         let froxel = crate::froxel::FroxelPass::new(&device);
         // B13：NS 流体场常驻
         let fluid_smoke = crate::fluid_smoke::FluidSmokePass::new(&device);
-
         // 扩展三十五：暂存环要在 `device` 被 move 进结构体之前建好
         let staging = UploadStaging::new(&device, staging_enabled_from_env());
-
         Self {
             particle_sprites: Vec::new(),
             particle_additive_sprites: Vec::new(),
@@ -736,6 +734,8 @@ impl Renderer {
             trail_ribbon_indices: Vec::new(),
             splat_pass: None,
             splat_stats: crate::splat::SplatStats::default(),
+            view_channels: r3e_core::ChannelMask::DEFAULT,
+            multi_view: Default::default(),
             gpu_particle_pass: None,
             gpu_particle_errors: Vec::new(),
             particle_texture_provider: None,

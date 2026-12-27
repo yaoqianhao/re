@@ -277,6 +277,10 @@ impl PhysicsQueryPort for World {
             raycast: true,
             capsule: true,
             ground: true,
+            collision_filter: false,
+            sensors: false,
+            penetration: false,
+            channels: false,
         }
     }
 }

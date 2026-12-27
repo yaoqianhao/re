@@ -329,6 +329,7 @@ fn scene_ccd_flows_into_body_desc_and_config() {
                 collider: None,
                 half_extents: None,
                 ccd: Some(false),
+                collision: None,
                 joint: None,
             }),
             ..Default::default()

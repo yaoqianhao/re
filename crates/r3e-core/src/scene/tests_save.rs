@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use super::*;
+use crate::CameraInputMode;
 
 /// 随仓库发布的场景：(文件名, 文本)。
 const SHIPPED_SCENES: [(&str, &str); 6] = [
@@ -80,6 +81,37 @@ fn assert_scene_equivalent(a: &Scene, b: &Scene, label: &str) {
         a.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
         b.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
         "`{label}` 物件顺序不一致"
+    );
+}
+
+#[test]
+fn input_settings_round_trip_and_default_is_omitted() {
+    // 缺省（engine）：文件里不写 `input`，旧场景 roundtrip 逐字节不变。
+    let plain = Scene::from_json_str(r#"{"name":"plain"}"#).unwrap();
+    assert_eq!(plain.input_settings, InputSettings::default());
+    let plain_json = scene_projection(&plain);
+    assert!(
+        plain_json.get("input").is_none(),
+        "缺省 input 不应写进场景文件：{plain_json}"
+    );
+
+    // script：加载后运行期字段生效，保存原样写回，回读仍为 script。
+    let scripted = Scene::from_json_str(r#"{"name":"s","input":{"camera":"script"}}"#).unwrap();
+    assert_eq!(scripted.input_settings.camera, CameraInputMode::Script);
+    let saved = scene_projection(&scripted);
+    assert_eq!(
+        saved["input"]["camera"], "script",
+        "round-trip 必须保留 input.camera：{saved}"
+    );
+    let reloaded = Scene::from_json_str(&scripted.to_json_string().unwrap()).expect("回读失败");
+    assert_eq!(reloaded.input_settings.camera, CameraInputMode::Script);
+
+    // 非法枚举值在解析阶段就拒绝。
+    let err = Scene::from_json_str(r#"{"input":{"camera":"auto"}}"#)
+        .expect_err("未知 input.camera 应解析失败");
+    assert!(
+        err.contains("auto") || err.contains("unknown variant"),
+        "{err}"
     );
 }
 
@@ -175,6 +207,7 @@ fn save_reflects_runtime_edits() {
                 collider: None,
                 half_extents: None,
                 ccd: Some(true),
+                collision: None,
                 joint: None,
             }),
             ..Default::default()

@@ -95,9 +95,64 @@ pub struct AirDoc {
     pub garment_groups: Vec<AirGarmentGroup>,
     #[serde(default)]
     pub meta: Option<AirMeta>,
+    /// AIR v2 预留（P1b，AIR-T01）：片段通知数组；旧包省略即为空。
+    #[serde(default)]
+    pub notifies: Vec<AirNotify>,
+    /// AIR v2 预留（P1b）：位移曲线元数据；旧包省略即为空。
+    #[serde(default)]
+    pub motions: Vec<AirMotion>,
     pub stats: AirStats,
     #[serde(default)]
     pub issues: Vec<String>,
+}
+
+/// AIR `notifies[]` 条目（方案 §6.3）：秒级时间点 + 事件名 + 可选载荷。
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirNotify {
+    /// 所属片段（原始名，可 canonical 解析）。
+    pub clip: String,
+    /// 触发时间（秒，`0..=片段时长`）。
+    pub time: f32,
+    /// 事件名。
+    pub name: String,
+    /// 可选字符串载荷。
+    #[serde(default)]
+    pub payload: Option<String>,
+}
+
+/// AIR `motions[]` 采样点：`t` 秒，`d` 为该空间下的位移（米）。
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirMotionSample {
+    pub t: f32,
+    pub d: [f32; 3],
+}
+
+/// AIR `motions[]` 条目（方案 §6.3；对齐 M2_F_PLAN §18.14 位移曲线 schema）。
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirMotion {
+    /// 所属片段（原始名，可 canonical 解析）。
+    pub clip: String,
+    /// `entity_forward` / `entity_world` / `root_local`。
+    pub space: String,
+    /// 固定 `meter`。
+    pub unit: String,
+    /// 曲线总时长（秒，> 0）。
+    pub duration: f32,
+    /// 总位移（米）；由采样积分 / 导出器给出。
+    #[serde(default)]
+    pub total: Option<f32>,
+    /// 峰值速度（米 / 秒）。
+    #[serde(default)]
+    pub max_speed: Option<f32>,
+    /// 是否可安全循环。
+    #[serde(default)]
+    pub loop_safe: bool,
+    /// 可取消策略：`freeze` / `complete` / `decay`。
+    #[serde(default)]
+    pub cancel_policy: Option<String>,
+    /// 采样序列（至少 2 点、`t` 递增、分量有限）。
+    #[serde(default)]
+    pub samples: Vec<AirMotionSample>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

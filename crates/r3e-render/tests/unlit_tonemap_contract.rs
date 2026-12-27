@@ -17,6 +17,7 @@ const SHADER: &str = include_str!("../src/shader.wgsl");
 const POSTFX_WGSL: &str = include_str!("../src/postfx.wgsl");
 const POSTFX: &str = include_str!("../src/postfx.rs");
 const FRAME: &str = include_str!("../src/renderer/frame.rs");
+const POST: &str = include_str!("../src/renderer/post_overlays.rs");
 const INIT_NEW: &str = include_str!("../src/renderer/init_new.rs");
 const PASS: &str = include_str!("../src/renderer/pass.rs");
 const MESH_CACHE: &str = include_str!("../src/renderer/mesh_cache.rs");
@@ -67,17 +68,18 @@ fn mask_pass_guarded_and_before_composite() {
         MESH_CACHE.contains(".any(|m| m.unlit)"),
         "判据必须读 MaterialData.unlit 本身"
     );
-    let pass_idx = FRAME.find("r3e-unlit-mask-pass").expect("必须有掩码通道");
-    let guard_idx = FRAME[..pass_idx]
+    let all = format!("{FRAME}\n{POST}");
+    let pass_idx = all.find("r3e-unlit-mask-pass").expect("必须有掩码通道");
+    let guard_idx = all[..pass_idx]
         .rfind("if self.mesh_cache.has_unlit_material()")
         .expect("掩码通道必须有门控（无 unlit 材质时整段跳过）");
-    let postfx_idx = FRAME
-        .find("self.postfx.render(")
+    let postfx_idx = all
+        .find("&postfx_settings);")
         .expect("找不到 postfx.render 调用");
     assert!(pass_idx < postfx_idx, "掩码通道必须在 composite 之前提交");
     assert!(guard_idx < pass_idx, "门控必须在掩码通道开始之前");
     assert!(
-        FRAME.contains(".bind_unlit_mask(&self.device"),
+        all.contains(".bind_unlit_mask(&self.device"),
         "composite 必须绑定掩码视图（否则读不到本帧掩码）"
     );
 }

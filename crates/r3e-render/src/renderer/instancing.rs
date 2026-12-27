@@ -36,15 +36,19 @@ type BucketKey = (
 impl Renderer {
     /// 把场景里可见的物件整理成按 `MeshRef` 分组的实例区间，并上传到 GPU。
     /// 返回值供阴影通道生成光源相机。
-    pub(crate) fn prepare_instances(&mut self, scene: &Scene) -> InstancePlan {
+    pub(crate) fn prepare_instances(
+        &mut self,
+        scene: &Scene,
+        view: &crate::view::ViewFilter,
+        light: &r3e_core::Light,
+    ) -> InstancePlan {
         // 材质变体只拷已选资产（没选的按默认材质画）；随后更新相机 / 光照 uniform。
         self.material_variant_selection = scene.material_variant_selections();
-        let mut camera = scene.camera;
+        // 多视图：逐视图渲染期间 `active_camera` 返回该视图相机并带视口宽高比。
+        let camera = self.active_camera(scene);
         // P5 / B4：每帧重新收集 morph 实例表（每实例 MORPH_SLOT_CAPACITY 权重 + 序号字）
         self.morph_instance_weights.clear();
         self.morph_instance_slots.clear();
-        camera.aspect = self.aspect();
-        let light = scene.light;
         // 环境探针：场景里写了 `environment` 才启用；球谐只在配置真变了时重投影
         let environment = scene.environment.map(|e| e.sanitized());
         if environment != self.env_cache {
@@ -275,15 +279,11 @@ impl Renderer {
         }
 
         for node in scene.iter() {
-            if !node.visible {
+            if !view.node_visible(node) {
                 continue;
             }
-            // M1：蒙皮实例的变换**不再取网格节点自己的世界矩阵**。
-            //
-            // 旧实现只认 `node.world`，而脚本 `set_pos` 写的是资产实例根（实体），
-            // 网格节点压根不在那条链上 —— 于是「数据对了、画面不动」。
-            // 现在统一组装成 `实体现在 · 实体绑定时⁻¹ · 网格绑定时`：
-            // 实体不动时退化成网格自己的静止变换（逐位不变），实体一动网格整体跟随。
+            // M1：蒙皮实例统一组装成 `实体现在 · 实体绑定时⁻¹ · 网格绑定时`；
+            // 实体不动时退化为网格静止变换（逐位不变），脚本 set_pos 写的是实体根。
             let model_matrix = match scene.skin_of(node.id) {
                 Some(skin) => {
                     let entity_now = skin.entity.and_then(|e| scene.get(e).map(|n| n.world));
@@ -374,12 +374,8 @@ impl Renderer {
                     } else {
                         world
                     };
-                    // 扩展三十六 / 三十八：形变同理，但外扩量是绝对值 —— 逐形状
-                    // 「位移模长 × 该形状权重（取绝对值）」求和 × 实例最大轴向缩放。
-                    // 权重为 0（不播放表情）时外扩为 0，不吃任何额外代价；表情越夸张
-                    // 盒越大，屏幕上就不会「笑着消失」。逐形状求和比扩展三十六的
-                    // 「最长位移 × 峰值权重」更紧：只有眨眼在动时，盒不会被张嘴的
-                    // 15 cm 位移连累撑大七倍。
+                    // 扩展三十六 / 三十八：形变外扩按逐形状「位移 × |权重|」求和 × 最大轴向缩放；
+                    // 权重全 0 时零额外代价，逐形状求和比「最长位移 × 峰值权重」更紧。
                     let world = match morph {
                         Some(morph) if morph.max_displacement > 0.0 => {
                             let inflate = morph.cull_inflate_weights(
@@ -798,6 +794,7 @@ impl Renderer {
                 groups,
                 blend_start,
                 transparent_start,
+                visible_objects: prepared.len() as u32,
                 culled,
                 cull_unknown,
                 scene_bounds,
@@ -850,6 +847,7 @@ impl Renderer {
             groups,
             blend_start,
             transparent_start,
+            visible_objects: prepared.len() as u32,
             culled,
             cull_unknown,
             scene_bounds,

@@ -17,7 +17,7 @@ use bytemuck::{Pod, Zeroable};
 use r3e_core::splat::SplatColorSpace;
 use r3e_core::Scene;
 
-use crate::splat::{collect_splats, SplatInstance, SplatSegment, SplatStats};
+use crate::splat::{collect_splats_in_view, SplatInstance, SplatSegment, SplatStats};
 
 /// 视口 uniform（16 字节，`vec4` 对齐）。
 #[repr(C)]
@@ -632,14 +632,14 @@ fn premultiplied_blend() -> wgpu::BlendState {
 
 impl crate::renderer::Renderer {
     /// 收集本帧的 splat 并上传。没有 splat 时**不创建 pass**，零开销。
-    pub(crate) fn prepare_splats(&mut self, scene: &Scene) {
-        let mut camera = scene.camera;
-        camera.aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
-        let batch = collect_splats(
+    pub(crate) fn prepare_splats(&mut self, scene: &Scene, view: &crate::view::ViewFilter) {
+        let camera = self.active_camera(scene);
+        let batch = collect_splats_in_view(
             scene,
             self.mesh_cache.provider().as_ref(),
             &camera,
             self.size,
+            view,
         );
         let splats = batch.len() as u32;
         let segments = batch.segments.len() as u32;

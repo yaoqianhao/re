@@ -18,7 +18,6 @@ use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 use r3e_audio::{Audio, DistanceModel, MAX_SPATIAL_SOURCES};
-use r3e_core::host::CharacterHost;
 use r3e_core::light::MAX_LOCAL_LIGHTS;
 use r3e_core::postfx::{PostFxSettings, TonemapMode};
 use r3e_core::scene_stack::{SceneArchive, SceneCommand, ARCHIVE_FORMAT, ARCHIVE_VERSION};
@@ -31,16 +30,15 @@ use r3e_core::{LocalLight, LocalLightKind, Node, ObjectDesc, Scene};
 use r3e_core::{ShadowSettings, MAX_CASCADES, MAX_SCENE_STACK};
 use r3e_doc::Document;
 use r3e_editor::{
-    AnimApi, AnimLayerPatch, AssetApi, AudioSpatialPatch, CastQuery, CharacterBindQuery,
-    CharacterHoverQuery, CharacterModeQuery, CharacterNameQuery, CharacterStepQuery,
-    CharacterTeleportQuery, EngineApi, EngineInfo, EnvironmentMapPatch, EnvironmentPatch,
-    LightPatch, ListenerPatch, MaterialPatch, MaterialUpsert, MeshStatsQuery, NavApi,
-    NavBakeOptions, NavFileTarget, NavNearestQuery, NavPathQuery, NavPointQuery, NavReachQuery,
-    NavSmoothQuery, NodeBrief, OverlapQuery, ParticleApi, PhysicsInfo, PostFxPatch, QuerySpec,
-    RayQuery, RpcFailure, ShadowPatch, SimulateQuery, SnapshotQuery, SsaoPatch, TerrainBlocksQuery,
-    TerrainCreateQuery, TerrainGenQuery, TerrainMeshQuery, TerrainNameQuery, TerrainResampleQuery,
-    TerrainSampleQuery, TransformPatch, UiPatch, ValidateQuery, VerifyQuery, ENGINE_ERROR,
-    PROTOCOL_VERSION, SERVER_BUSY,
+    AnimApi, AnimLayerPatch, AssetApi, AudioSpatialPatch, CastQuery, EngineApi, EngineInfo,
+    EnvironmentMapPatch, EnvironmentPatch, LightPatch, ListenerPatch, MaterialPatch,
+    MaterialUpsert, MeshStatsQuery, NavApi, NavBakeOptions, NavFileTarget, NavNearestQuery,
+    NavPathQuery, NavPointQuery, NavReachQuery, NavSmoothQuery, NodeBrief, OverlapQuery,
+    ParticleApi, PhysicsInfo, PostFxPatch, QuerySpec, RayQuery, RpcFailure, ShadowPatch,
+    SimulateQuery, SnapshotQuery, SsaoPatch, TerrainBlocksQuery, TerrainCreateQuery,
+    TerrainGenQuery, TerrainMeshQuery, TerrainNameQuery, TerrainResampleQuery, TerrainSampleQuery,
+    TransformPatch, UiPatch, ValidateQuery, VerifyQuery, ENGINE_ERROR, PROTOCOL_VERSION,
+    SERVER_BUSY,
 };
 use r3e_editor::{PrefabApi, PrefabInfoRequest, PrefabSpawnRequest};
 use r3e_nav::Nav;
@@ -76,12 +74,6 @@ pub struct LocalEngineApi<'a> {
     /// `None` = 该宿主压根没接导航槽位（headless 测试）：三条 `nav.*` 一律回
     /// `NAV_NOT_BAKED`，绝不回空表假装「烘过了但一格都没有」。
     pub nav: Option<&'a RefCell<Option<Nav>>>,
-    /// 角色控制器能力面（M2-B01）：由装配层注入 `CharacterRuntime` 后的
-    /// `Rc<dyn CharacterHost>`；headless 宿主为 `None`，六条 `character.*`
-    /// 一律回 `CHARACTER_NOT_READY`，绝不回全零运行态假装「角色就站在原点」。
-    ///
-    /// 与控制器的运行态一样，它**不是场景数据**：拿的是 `&Rc`，不参与 `state_hash`。
-    pub character: Option<&'a Rc<dyn CharacterHost>>,
     pub scripts: &'a mut ScriptHost,
     /// 网格来源（M1-S4-G）：影子场景复核要**装配**物理世界，装配就得有形状来源。
     ///
@@ -120,7 +112,6 @@ pub struct LocalEngineApi<'a> {
 mod anim;
 mod asset;
 mod audio;
-mod character;
 mod env;
 mod info;
 mod inspect;
@@ -354,46 +345,6 @@ impl EngineApi for LocalEngineApi<'_> {
     // ---- M1-S4-F：三层体检（协议面 56 → 57 条） ----
     fn scene_verify(&mut self, query: VerifyQuery) -> Result<Value, RpcFailure> {
         verify::scene_verify(self, query)
-    }
-
-    // ---- M2-B01：角色控制器六条（协议面 62 → 68 条） ----
-    // 配置进场景（可撤销），运行态留在控制器里——`step` / `teleport` 不回写节点。
-    fn character_create(&mut self, query: CharacterBindQuery) -> Result<Value, RpcFailure> {
-        character::character_create(self, query)
-    }
-
-    fn character_config(&mut self, query: CharacterBindQuery) -> Result<Value, RpcFailure> {
-        character::character_config(self, query)
-    }
-
-    fn character_step(&mut self, query: CharacterStepQuery) -> Result<Value, RpcFailure> {
-        character::character_step(self, query)
-    }
-
-    fn character_state(&mut self, query: CharacterNameQuery) -> Result<Value, RpcFailure> {
-        character::character_state(self, query)
-    }
-
-    fn character_teleport(&mut self, query: CharacterTeleportQuery) -> Result<Value, RpcFailure> {
-        character::character_teleport(self, query)
-    }
-
-    fn character_stats(&mut self) -> Result<Value, RpcFailure> {
-        character::character_stats(self)
-    }
-
-    // ---- M4：飞行专项三条（协议面 68 → 71 条） ----
-    // 只动控制器运行态：切模式、调悬停窗口、读飞行运行态，一个字节都不进场景。
-    fn character_mode(&mut self, query: CharacterModeQuery) -> Result<Value, RpcFailure> {
-        character::character_mode(self, query)
-    }
-
-    fn character_hover(&mut self, query: CharacterHoverQuery) -> Result<Value, RpcFailure> {
-        character::character_hover(self, query)
-    }
-
-    fn character_flight(&mut self, query: CharacterNameQuery) -> Result<Value, RpcFailure> {
-        character::character_flight(self, query)
     }
 
     fn scene_snapshot(&mut self, query: SnapshotQuery) -> Result<Value, RpcFailure> {

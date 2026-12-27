@@ -20,7 +20,7 @@
 
 use glam::Vec3;
 
-use crate::port::{Capsule, CastRay, PortHit};
+use crate::port::{Capsule, CastRay, PortHit, QueryFilter};
 use crate::{Physics, Ray};
 
 /// 门面射线结果 → 端口命中（地形用的也是这一套字段口径）。
@@ -47,6 +47,18 @@ pub(crate) fn cast_ray(physics: &Physics, ray: &CastRay) -> Option<PortHit> {
     physics
         .raycast(Ray::new(ray.origin, ray.dir), ray.max_distance)
         .map(|hit| port_hit(ray, hit))
+}
+
+/// 带过滤条件的射线：门面已合并刚体与地形（地形恒 Solid）。
+pub(crate) fn cast_ray_filtered(
+    physics: &Physics,
+    ray: &CastRay,
+    filter: &QueryFilter,
+) -> Option<PortHit> {
+    if ray.is_degenerate() || !physics.enabled() {
+        return None;
+    }
+    physics.cast_ray_filtered_raw(ray, filter)
 }
 
 /// 胶囊重叠：门面结果里刚体在前、地形在后（顺序由门面保证）。

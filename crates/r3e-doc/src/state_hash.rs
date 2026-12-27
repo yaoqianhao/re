@@ -52,6 +52,7 @@
 //! | `name_index` / `layout_version` | 派生索引与渲染缓存版本，不是文档内容 |
 //! | `prefabs`（`PrefabTable`）/ `prefab_handles`（模板本体与 `Arc` 句柄） | 模板是**被引用物**而非实例真值：实例的覆盖已入哈希，模板正文改一次不该让所有引用它的场景集体变色（`P3` 取舍，判据④后半） |
 //! | `MorphInstance::slots`（`ShapeSlots`） | 字段私有，其上层 `weights` / `target_count` / `exclusive` 已覆盖语义 |
+//! | `input_settings`（FP5-B 场景输入设置，`input.camera`） | 输入归属是运行期通道选择，不是文档内容；旧场景缺省即为 engine，纳入会让新旧场景哈希分叉 |
 //!
 //! 已知边界（M0-S4 §7 R7）：只保证「同机同二进制两次运行一致」，跨平台位级确定性推 M2。
 
@@ -68,6 +69,9 @@ use r3e_core::{
 };
 
 use crate::Document;
+
+#[path = "state_hash_fields.rs"]
+mod state_hash_fields;
 
 /// FNV-1a 64 的起始偏移。跨层复用（runtime 的 headless 指纹从同一初值起算）。
 pub const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -264,19 +268,7 @@ fn mix_node(h: &mut u64, n: &Node) {
         mix_u64(h, *c);
     }
     mix_mesh(h, &n.mesh);
-    // 语义标签：先混条数再逐条混，`["a","b"]` 与 `["ab"]` 不会撞车
-    mix_u64(h, n.tags.len() as u64);
-    for t in &n.tags {
-        mix_str(h, t);
-    }
-    // 可交互半径：`None` 与 `Some(0.0)` 语义不同，用判别位区分
-    match n.interact_radius {
-        Some(r) => {
-            mix_u64(h, 1);
-            mix_f32(h, r);
-        }
-        None => mix_u64(h, 0),
-    }
+    state_hash_fields::mix_node_tail(h, n);
 }
 
 // ---------- 摄像机 / 灯光 / 环境 / 后处理 ----------
@@ -328,6 +320,7 @@ fn mix_light(h: &mut u64, l: &Light) {
     mix_f32(h, l.intensity);
     mix_v3(h, l.ambient);
     mix_shadow(h, &l.shadow);
+    state_hash_fields::mix_light_channels(h, &l.channels);
 }
 
 fn mix_environment(h: &mut u64, e: &EnvironmentSettings) {
@@ -392,6 +385,7 @@ fn mix_local_light(h: &mut u64, l: &LocalLight) {
     mix_f32(h, l.outer_deg);
     mix_bool(h, l.cast_shadow);
     mix_f32(h, l.shadow_bias);
+    state_hash_fields::mix_local_light_channels(h, &l.channels);
 }
 
 fn mix_text(h: &mut u64, t: &ScreenText) {
@@ -625,6 +619,7 @@ fn mix_physics_desc(h: &mut u64, p: &PhysicsDesc) {
     mix_opt_str(h, p.collider.as_deref());
     mix_opt_v3(h, p.half_extents);
     mix_opt_bool(h, p.ccd);
+    state_hash_fields::mix_physics_collision(h, p);
 }
 
 /// 覆盖表：按 [`ObjectOverride::FIELD_NAMES`] 的宏展开序逐字段混。
@@ -648,6 +643,8 @@ fn mix_overrides(h: &mut u64, o: &ObjectOverride) {
             mix_str(h, t);
         }
     });
+    mix_override(h, &o.channels, state_hash_fields::mix_channels_value);
+    mix_override(h, &o.character, state_hash_fields::mix_character);
     mix_override(h, &o.interact_radius, |h, v| mix_f32(h, *v));
 }
 

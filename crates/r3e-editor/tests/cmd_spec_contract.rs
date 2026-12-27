@@ -25,9 +25,7 @@ const QUERY_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/query.rs")
 const PHYSICS_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/physics.rs");
 /// 导航三条（M1-S4-D）：`physics.rs` 命中不到时转过来的第二段。
 const NAV_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/nav.rs");
-/// 角色控制器六条（M2-B01）：`physics.rs` 那一段兜底转过来的第三条链。
-const CHARACTER_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/character.rs");
-/// 地形八条（M2-C06）：`character` 之后、`nav` 之前那一段。
+/// 地形八条（M2-C06）：`nav` 之后那一段（P4 起 `physics` 直连 terrain）。
 const TERRAIN_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/terrain.rs");
 /// `prefab.*` 两条（M2-E04）：`nav` 之后、`inspect` 之前那一段。
 const PREFAB_SRC: &str = include_str!("../../r3e-protocol/src/dispatch/prefab.rs");
@@ -80,7 +78,6 @@ fn dispatch_keys() -> Vec<&'static str> {
     out.extend(scan_branches(PHYSICS_SRC, "fn dispatch_physics("));
     out.extend(scan_branches(NAV_SRC, "fn dispatch_nav("));
     out.extend(scan_branches(INSPECT_SRC, "fn dispatch_inspect("));
-    out.extend(scan_branches(CHARACTER_SRC, "fn dispatch_character("));
     out.extend(scan_branches(TERRAIN_SRC, "fn dispatch_terrain("));
     out.extend(scan_branches(PREFAB_SRC, "fn dispatch_prefab("));
     out.extend(scan_branches(PARTICLE_SRC, "fn dispatch_particle("));
@@ -108,10 +105,10 @@ fn quoted_parts(s: &str) -> Vec<&str> {
 fn dispatch的每个点分方法都在命令表里() {
     let keys = dispatch_keys();
     assert!(
-        keys.len() >= 84,
-        "只扫到 {} 个分支，扫描逻辑可能失效（期望 84 个即：39 基础 + 5 事务 + 3 查询 + 1 意图 \
-         + 8 物理导航材质 + 1 体检 + 1 装配 + 4 检视 + 6 角色 + 8 地形 + 2 prefab + 6 粒子 \
-         + 2 MDEX-D6 编辑器数据面）",
+        keys.len() >= 75,
+        "只扫到 {} 个分支，扫描逻辑可能失效（期望 75 个即：39 基础 + 5 事务 + 3 查询 + 1 意图 \
+         + 8 物理导航材质 + 1 体检 + 1 装配 + 4 检视 + 8 地形 + 2 prefab + 6 粒子 \
+         + 2 MDEX-D6 编辑器数据面；P4 已移除 6 条 character 分支）",
         keys.len()
     );
 

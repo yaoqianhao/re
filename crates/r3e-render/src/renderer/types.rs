@@ -81,6 +81,8 @@ pub(crate) struct InstancePlan {
     /// BLEND 段起点。没有 BLEND 批次时等于 `transparent_start`（零迁移）。
     pub(crate) blend_start: usize,
     pub(crate) transparent_start: usize,
+    /// 通过 `visible && channels ∩ view_channels` 的节点数（剔除前，C21 调试口径）。
+    pub(crate) visible_objects: u32,
     pub(crate) culled: u32,
     pub(crate) cull_unknown: u32,
     pub(crate) scene_bounds: Option<Aabb>,

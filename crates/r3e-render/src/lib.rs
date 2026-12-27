@@ -32,6 +32,7 @@ pub mod transparency;
 pub mod ui;
 pub(crate) mod ui_texture;
 pub mod upload_staging;
+pub mod view;
 pub mod volfog;
 
 pub use envprobe::{
@@ -79,4 +80,7 @@ pub use ui::{
 pub use upload_staging::{
     pack_runs, slot_bytes, slot_fit, SlotFit, SlotRing, StagedCopy, StagedPack, STAGING_ALIGN,
     STAGING_MAX_BYTES, STAGING_MIN_BYTES, STAGING_SLOTS,
+};
+pub use view::{
+    collect_view, collect_views, PixelRect, RenderView, ViewCollection, ViewFilter, Viewport,
 };

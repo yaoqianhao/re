@@ -6,6 +6,7 @@ pub mod aabb;
 pub mod air;
 pub mod anim;
 pub mod anim_blend;
+pub mod anim_canonical;
 pub mod anim_event;
 pub mod anim_event_fire;
 pub mod anim_ik;
@@ -15,6 +16,7 @@ pub mod blend_space;
 pub mod brdf_lut;
 pub mod camera;
 pub mod camera_anim;
+pub mod channel;
 pub mod character;
 pub mod cmd_spec;
 pub mod color_anim;
@@ -56,11 +58,13 @@ pub mod query;
 pub mod scene;
 pub mod scene_desc;
 pub mod scene_fog;
+pub mod scene_input;
 pub mod scene_material;
 pub mod scene_schema;
 pub mod scene_stack;
 pub mod scene_tables;
 pub mod shadow_cull;
+pub mod skeleton;
 pub mod skin;
 pub mod skin_align;
 pub mod spawn;
@@ -99,10 +103,15 @@ pub use morph_anim::{MorphChannel, MorphClip, MorphInterp, MorphSample, NO_NODE}
 pub use anim_root_motion::{is_ignored_at_runtime, RootMotionDecl, DEFAULT_ROOT_SCALE};
 pub use blend_space::{BlendDim, BlendSample, BlendSpace, MAX_BLEND_SAMPLES};
 pub use camera::{Camera, Projection};
+pub use channel::{
+    channel_mask_lenient, channel_visible, channels_visible, default_channels, is_default_channels,
+    is_valid_channel_name, normalize_channels, resolve_node_channels, ChannelError, ChannelMask,
+    ChannelRegistry, ALL_CHANNEL_NAME, CHANNEL_NAME_MAX_LEN, DEFAULT_CHANNEL_NAME, MAX_CHANNELS,
+};
 pub use character::{
-    CharacterSpec, CharacterSpecError, CHARACTER_MAX_HEIGHT, CHARACTER_MAX_RADIUS,
-    CHARACTER_MAX_SLOPE_DEG, CHARACTER_MAX_SNAP_DISTANCE, CHARACTER_MAX_STEP_HEIGHT,
-    CHARACTER_MIN_HEIGHT, CHARACTER_MIN_RADIUS,
+    CharacterAttributes, CharacterSpec, CharacterSpecError, CHARACTER_MAX_HEIGHT,
+    CHARACTER_MAX_RADIUS, CHARACTER_MAX_SLOPE_DEG, CHARACTER_MAX_SNAP_DISTANCE,
+    CHARACTER_MAX_STEP_HEIGHT, CHARACTER_MIN_HEIGHT, CHARACTER_MIN_RADIUS,
 };
 pub use env::{
     env_brdf_approx, sh_basis, sky_radiance, sky_radiance_blurred, specular_dominant_dir,
@@ -196,10 +205,11 @@ pub use prefab::{
 pub use procedural::ProceduralProvider;
 pub use query::{Component, NodeDetail, NodeKind, NodeView, Query, QueryStats, DEFAULT_LIMIT};
 pub use scene::{
-    AnimDecl, AssetDecl, GraphInstance, JointDesc, MaterialVariantSet, NodeSubtreeSnapshot,
-    ObjectDesc, PhysicsDesc, PhysicsSceneDesc, Scene, SceneFile, ShadowDesc,
+    AnimDecl, AssetDecl, CollisionClass, GraphInstance, JointDesc, MaterialVariantSet,
+    NodeSubtreeSnapshot, ObjectDesc, PhysicsDesc, PhysicsSceneDesc, Scene, SceneFile, ShadowDesc,
 };
 pub use scene_fog::{scene_fog_factor, SceneFogMode, SceneFogSettings};
+pub use scene_input::{CameraInputMode, InputSettings};
 pub use splat::{
     covariance, project_covariance, project_splat, sort_far_to_near, sort_far_to_near_with,
     srgb_to_linear, SplatCloud, SplatColorSpace, SplatScreen, SplatSortMode, SPLAT_CUTOFF_WEIGHT,
@@ -236,6 +246,9 @@ pub use shadow_cull::{
     aabb_in_cascade, expand_masks, fail_open_bounds, keep_all, plan_casters, split_runs,
     CasterHierarchyPlan, CasterNode, CasterTree, FrustumCullPlan, LevelCounts,
     FAIL_OPEN_HALF_EXTENT,
+};
+pub use skeleton::{
+    BonePose, NullPosePort, PosePortCaps, PoseSnapshot, PoseSource, SkeletonPosePort, SocketPose,
 };
 pub use skin::{
     SkinBinding, SkinData, SkinInstance, SkinJoint, MAX_JOINTS_PER_VERTEX, MAX_JOINT_MATRICES,

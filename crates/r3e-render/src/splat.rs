@@ -186,6 +186,19 @@ pub fn collect_splats(
     camera: &Camera,
     size: (u32, u32),
 ) -> SplatBatch {
+    let filter = crate::view::ViewFilter::for_scene(scene, r3e_core::ChannelMask::DEFAULT);
+    collect_splats_in_view(scene, provider, camera, size, &filter)
+}
+
+/// 按指定视图频道收集 splat（C21）：只收 `visible && channels ∩ view_channels ≠ ∅`
+/// 的节点，非交集频道不进入 draw/排序列表。
+pub fn collect_splats_in_view(
+    scene: &Scene,
+    provider: &dyn MeshProvider,
+    camera: &Camera,
+    size: (u32, u32),
+    view_filter: &crate::view::ViewFilter,
+) -> SplatBatch {
     let view = camera.view();
     let proj = camera.projection();
 
@@ -195,7 +208,7 @@ pub fn collect_splats(
     let mut seen: Vec<MeshRef> = Vec::new();
 
     for node in scene.iter() {
-        if !node.visible {
+        if !view_filter.node_visible(node) {
             continue;
         }
         let splats = provider.mesh_splats(node.mesh);

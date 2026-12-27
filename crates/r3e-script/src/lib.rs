@@ -25,7 +25,7 @@ use r3e_doc::Document;
 use rhai::{Dynamic, Engine, Scope, AST};
 
 pub use api::Clock;
-use r3e_core::host::{AudioHost, CharacterHost, PhysicsHost};
+use r3e_core::host::{ActionMotionHost, AudioHost, CharacterHost, PhysicsHost};
 pub use util::array_to_strings;
 use util::has_fn;
 
@@ -46,6 +46,8 @@ pub struct ScriptHost {
     doc: Rc<RefCell<Document>>,
     /// 物理能力面（M2-A03b）：script 只认识 trait，真实门面由装配层包成 host 注入。
     physics: Rc<dyn PhysicsHost>,
+    /// 动作运动模板能力面（P2）：runtime 注入真实实现，`app` 用它同步视野频道。
+    action_motion: Rc<dyn ActionMotionHost>,
     input: Rc<RefCell<InputState>>,
     /// UI 指针交互状态。`app` 每帧 `update`，脚本只读——同一个 `Rc`，不存在两份真源。
     ui_interaction: Rc<RefCell<UiInteraction>>,
@@ -78,6 +80,8 @@ impl ScriptHost {
 
     /// 跑一遍重建回调并刷新世界变换；无回调时只刷新变换。
     fn run_rebuild_hook(&mut self) {
+        // 场景重载 / 热重载：运动模板运行态归内存，不掉进场景，直接丢弃。
+        self.action_motion.clear();
         let hook = self.rebuild_hook.as_mut();
         self.doc.borrow_mut().write(|scene| {
             if let Some(hook) = hook {
@@ -90,6 +94,16 @@ impl ScriptHost {
     /// 输入状态句柄，供 app 层每帧填充后脚本读取。
     pub fn input_handle(&self) -> Rc<RefCell<InputState>> {
         self.input.clone()
+    }
+
+    /// 动作运动能力面句柄（P2）：runtime 用它读取主视角 actor 的视野频道。
+    pub fn action_motion_handle(&self) -> Rc<dyn ActionMotionHost> {
+        self.action_motion.clone()
+    }
+
+    /// 某个 actor 是否已由 `motion_*` 绑定（legacy `character_*` 冲突检查用）。
+    pub fn motion_actor_bound(&self, name: &str) -> bool {
+        self.action_motion.has_actor(name)
     }
 
     /// 文档句柄：app / editor 与脚本共用同一份 [`Document`]（唯一真值）。

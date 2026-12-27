@@ -243,9 +243,55 @@ fn b7c_terrain_shader_has_scene_fog_tail() {
             "terrain.wgsl 缺少 B7c 标记: {token}"
         );
     }
-    assert_eq!(FOG_TAIL_FLOATS, 64);
-    assert_eq!(CAMERA_UNIFORM_BYTES, 368);
-    assert_eq!(CAMERA_UNIFORM_FLOATS, 92);
+    assert_eq!(FOG_TAIL_FLOATS, 68);
+    assert_eq!(CAMERA_UNIFORM_BYTES, 384);
+    assert_eq!(CAMERA_UNIFORM_FLOATS, 96);
+}
+
+/// `terrain.wgsl::Camera` 的字段表必须与 CPU 侧 384 字节 uniform 逐字段同源。
+///
+/// 钉的是只在真机窗口首帧才会炸的接缝：WGSL 侧多一个 `vec4` 字段（曾出现未使用的
+/// `frame_time`），CPU 缓冲仍是 368 字节，wgpu 会报「buffer bound with size 368 where
+/// the shader expects 384」并在第一帧 panic；headless 与打包长度测试都碰不到。
+#[test]
+fn 地形着色器_camera_字段与_cpu_uniform_同源() {
+    let start = TERRAIN_WGSL
+        .find("struct Camera {")
+        .expect("terrain.wgsl 缺少 struct Camera");
+    let body = &TERRAIN_WGSL[start..];
+    let end = body.find("};").expect("terrain.wgsl::Camera 未闭合");
+    let fields: Vec<&str> = body[..end]
+        .lines()
+        .filter_map(|line| {
+            let code = line.split("//").next().unwrap_or("").trim();
+            let (name, _) = code.split_once(':')?;
+            let name = name.trim();
+            (!name.is_empty() && name != "struct Camera").then_some(name)
+        })
+        .collect();
+    assert_eq!(
+        fields,
+        vec![
+            "view_proj",
+            "eye",
+            "light",
+            "sun_dir",
+            "fog_color",
+            "fog_params",
+            "fog_extinction",
+            "fog_volume_count",
+            "fog_volumes",
+            "frame_time",
+        ],
+        "terrain.wgsl::Camera 字段表与 r3e-render::terrain 的 384 字节 CPU uniform 不一致；\
+         增删字段必须同步 CAMERA_UNIFORM_BYTES / pack_camera"
+    );
+    // view_proj(64) + eye/light/sun_dir(3×16) + 雾 4 段(4×16) + fog_volumes(12×16) + frame_time(16) = 384
+    assert_eq!(
+        64 + 3 * 16 + 4 * 16 + 12 * 16 + 16,
+        CAMERA_UNIFORM_BYTES as usize,
+        "字段表换算字节数必须等于 CAMERA_UNIFORM_BYTES"
+    );
 }
 
 /// 测试 12：混合口径的 CPU 等价实现在单层权重下必须精确复现该层颜色。

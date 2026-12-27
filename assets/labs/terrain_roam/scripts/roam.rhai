@@ -1,7 +1,7 @@
 // 地形漫游：WASD 驱动圆柱走 200×200 高度场（平地 → 15° → 50° → 坡顶平台）
 //
-// 为什么脚本层自己解算运动学：r3e-app 的脚本宿主注入的是 NullCharacterHost，
-// `character_*` 只会返回 backend = "none"；脚本能拿到的只有 `physics_raycast`。
+// 为什么脚本层自己解算运动学：本实验场宿主未注入运动模板（P4 起 legacy
+// `character_*` 已移除），脚本能拿到的只有 `physics_raycast`。
 // 所以这里沿用 stairs 实验场那套「向下射线贴地 + 台阶/坡度限值」的解法：
 // 物理世界给地面高度，脚本判定能不能走。
 //

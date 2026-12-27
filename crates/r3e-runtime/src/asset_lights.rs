@@ -151,6 +151,7 @@ fn to_local_light(
         // 只会在老场景上凭空多出 6 次深度 pass。
         cast_shadow: false,
         shadow_bias: LocalLight::default().shadow_bias,
+        channels: LocalLight::default().channels,
     }
     .sanitized()
 }

@@ -44,6 +44,8 @@ fn step(physics: &Physics, state: &mut CharacterState, wish: Vec3, dt: f32) -> M
             wish_dir: wish,
             jump: false,
             external: Vec3::ZERO,
+            filter: Default::default(),
+            wish_speed: None,
         },
         dt,
         physics,

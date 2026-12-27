@@ -173,12 +173,20 @@ fn dissolve_thresholds_shrink_and_dim_particles_progressively() {
                     }],
                     transform: glam::Mat4::IDENTITY,
                     visible: true,
+                    channels: Vec::new(),
                 }]
             )
             .is_empty());
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         assert!(pass
-            .encode(device, queue, &mut encoder, &camera, &depth_view)
+            .encode(
+                device,
+                queue,
+                &mut encoder,
+                &camera,
+                &depth_view,
+                &crate::view::ViewFilter::default()
+            )
             .is_empty());
         {
             let mut render = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

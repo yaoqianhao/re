@@ -32,11 +32,12 @@ pub const TERRAIN_VERTEX_STRIDE: u32 = 48;
 /// 相机 uniform 的字节数：
 /// `view_proj(64) + eye(16) + light(16) + sun_dir(16)` = 112（B7c 前）
 /// + B7c 场景雾 `fog_color(16) + fog_params(16) + fog_extinction(16)
-///    + fog_volume_count(16) + fog_volumes(12×16=192)` = 256 → 合计 368。
+///    + fog_volume_count(16) + fog_volumes(12×16=192)` = 256（合计 368）
+/// + `frame_time(16)`（与 `shader.wgsl::Camera` 尾部同源）→ 合计 384。
 ///
 /// 与 `terrain.wgsl` 的 `Camera` 同构；写成常量而非 `size_of` 是为了让「shader 侧
 /// struct 涨了而 buffer 没涨」这种漂移在代码评审里看得见。
-pub const CAMERA_UNIFORM_BYTES: u32 = 368;
+pub const CAMERA_UNIFORM_BYTES: u32 = 384;
 
 /// 相机 uniform 的 `f32` 个数（`112 / 4 = 28`）。打包数组必须按这个长度开：
 /// 曾经按 `[f32; 32]` 打包、缓冲却按 [`CAMERA_UNIFORM_BYTES`] 开，headless 测试全绿，
@@ -234,11 +235,11 @@ pub fn layer_index(name: &str) -> Option<usize> {
     }
 }
 
-/// 把相机参数打包成与 `terrain.wgsl::Camera` 逐字节一致的 28 个 `f32`（112 字节）。
+/// 把相机参数打包成与 `terrain.wgsl::Camera` 逐字节一致的 96 个 `f32`（384 字节）。
 ///
 /// 单独成函数而不是内联在 `update_uniforms` 里，是为了让「打包长度 == 缓冲长度」
-/// 在无 GPU 的环境里可判：`write_buffer` 的越界校验只在真机跑第一帧时才报，
-/// headless 测试根本碰不到。
+/// 在无 GPU 的环境里可判：`write_buffer` 的越界校验与 shader/uniform 布局校验
+/// 只在真机跑第一帧时才报，headless 测试根本碰不到。
 pub const FOG_TAIL_FLOATS: usize = CAMERA_UNIFORM_FLOATS - 28;
 
 pub fn pack_camera(

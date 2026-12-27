@@ -40,7 +40,6 @@
 
 pub mod api;
 pub mod caps;
-pub mod character;
 pub mod client;
 pub mod dispatch;
 pub mod inspect;
@@ -53,7 +52,6 @@ pub mod query;
 pub mod terrain;
 pub mod verify;
 
-pub use self::character::*;
 pub use self::client::*;
 pub use self::dispatch::{canonical_method, dispatch};
 pub use self::terrain::*;
@@ -74,7 +72,7 @@ pub const JSONRPC: &str = "2.0";
 /// 桥协议版本（方法表或字段语义不兼容地变更时 +1）。
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// 对外 RPC 能力方法表（100 条，字典序），与 `r3e_core::cmd_spec` 中 `rpc = Some` 的条目一一对应。
+/// 对外 RPC 能力方法表（97 条，字典序），与 `r3e_core::cmd_spec` 中 `rpc = Some` 的条目一一对应。
 ///
 /// 为什么单独列出：`dispatch` 的 `match` 臂比它多 3 条——传输层心跳 `ping`（不计入能力），
 /// 以及两条历史别名 `enginestats` / `captureframe`（无点旧写法，仍接受但不再声明）。
@@ -202,15 +200,6 @@ pub const RPC_METHODS: &[&str] = &[
     "audio.spatial.set",
     "audio.spatial.setenabled",
     "capture.frame",
-    "character.config",
-    "character.create",
-    "character.flight",
-    "character.hover",
-    "character.mode",
-    "character.state",
-    "character.stats",
-    "character.step",
-    "character.teleport",
     "engine.info",
     "engine.stats",
     "light.clear",
@@ -342,24 +331,14 @@ pub const NAV_NOT_BAKED: i32 = -32022;
 /// 根本没有几何来源」（headless / 资产库未就绪）。两者该做的事不同——前者换后端，
 /// 后者补网格来源——合成一个码等于让调用方去猜。
 pub const MESH_SOURCE_UNAVAILABLE: i32 = -32023;
-/// 该节点还没有角色控制器（`character.step` / `state` / `teleport` 的前置条件没满足）。
-///
-/// 与 `NAV_NOT_BAKED` 同一教训：**绝不回全零运行态**。`position: [0,0,0]` 会被读成
-/// 「角色在世界原点站着」，然后据此去调地形、判定掉落，越查越偏。
-pub const CHARACTER_NOT_READY: i32 = -32030;
 /// 地形块名不存在（`terrain.remove` / `terrain.sample` / `terrain.resample` 找不到同名块）。
 ///
-/// 与 `CHARACTER_NOT_READY` 同一教训的另一种形态：**「没有这块地形」必须能跟
-/// 「这块地形高度是 0」分开**。平坦地面合法地返回 `height: 0`，若「查不到」也回 0，
-/// 调用方就会把「拼错名字」当成「这片地是平的」，然后据此把角色放到半空。
+/// **「没有这块地形」必须能跟「这块地形高度是 0」分开**。平坦地面合法地返回
+/// `height: 0`，若「查不到」也回 0，调用方就会把「拼错名字」当成「这片地是平的」，
+/// 然后据此把角色放到半空。
 pub const TERRAIN_PATCH_MISSING: i32 = -32040;
 /// 块索引越界，或该块没有任何地形覆盖（`terrain.mesh`）。
 pub const TERRAIN_BLOCK_MISSING: i32 = -32041;
-/// 节点上的角色配置非法（半径 <= 0、坡度越界、身高小于半径等），控制器不会建立。
-///
-/// 判据来自 `CharacterSpec::validate`，回包 `message` 直接带它的原文——不在宿主另写
-/// 一份「参数不对」的话术，否则同一个上限两个真源。
-pub const CHARACTER_SPEC_INVALID: i32 = -32031;
 /// `prefab.*` 引用了一个不存在的东西：模板 ID 没登记（`prefab.spawn` 前没
 /// `prefab_define`），或实例名不是 prefab 实例（`prefab.info` / `set_override`）。
 ///

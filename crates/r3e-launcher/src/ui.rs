@@ -38,6 +38,8 @@ mod ui_lights;
 mod ui_live;
 #[path = "ui_models.rs"]
 mod ui_models;
+#[path = "ui_motion.rs"]
+mod ui_motion;
 #[path = "ui_scene.rs"]
 mod ui_scene;
 
@@ -113,6 +115,8 @@ pub struct LauncherApp {
     console: ui_console::Console,
     /// 左栏「资产 / 特效」两页的状态与分页选择（`ui_effects.rs`）。
     effects: ui_effects::EffectsPanel,
+    /// 动作运动模板配置（P2：写回模式 / 接触旋转，`ui_motion.rs`）。
+    motion: ui_motion::MotionPanel,
 }
 
 impl LauncherApp {
@@ -120,6 +124,7 @@ impl LauncherApp {
         install_chinese_font(&context.egui_ctx);
         // 模型库根目录可配置（`_ref/launcher_settings.json`），空/缺失回落默认目录。
         let settings = load_settings(&root);
+        let motion = ui_motion::MotionPanel::from_settings(&settings);
         let models_root = if settings.models_root.trim().is_empty() {
             models_root_text(&root, &default_models_root(&root))
         } else {
@@ -177,6 +182,7 @@ impl LauncherApp {
             scene,
             console: ui_console::Console::default(),
             effects: ui_effects::EffectsPanel::default(),
+            motion,
         }
     }
 

@@ -33,7 +33,8 @@ use crate::{
     SceneFogSettings, Transform, VolumetricFogSettings,
 };
 
-pub use crate::scene_desc::{JointDesc, ObjectDesc, PhysicsDesc, PhysicsSceneDesc};
+pub use crate::scene_desc::{CollisionClass, JointDesc, ObjectDesc, PhysicsDesc, PhysicsSceneDesc};
+pub use crate::scene_input::InputSettings;
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct CameraDesc {
@@ -78,6 +79,9 @@ pub struct LightDesc {
     /// 阴影配置（阶段 D）；省略时沿用引擎默认（开启，2048²，自适应半宽）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow: Option<ShadowDesc>,
+    /// 光学可见性频道（C21）：省略 = `["default"]`；`"*"` = 全频道共享；缺省不序列化。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<Vec<String>>,
 }
 
 /// 场景文件里的阴影配置（阶段 D）。字段都可省略，省略即沿用默认值。
@@ -281,8 +285,7 @@ pub struct SceneFile {
     /// 空表示场景没有地形。M1 只承载数据、不出几何（M2 才求值三角网）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terrain: Vec<TerrainPatch>,
-    /// 出生点声明（M1-S4-B）：导航验证的起点来源。空表示场景没有声明出生点，
-    /// 导航层只能按「调用方给的起点」判定可达性。**不新增节点种类**——出生点不是物件。
+    /// 出生点声明（M1-S4-B）：导航验证起点来源；空 = 未声明（出生点不是物件）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spawns: Vec<SpawnDecl>,
     /// 场景材质表（M1-S4-A）：材质名 → 参数 + 五张贴图路径。空表示没有共享材质，
@@ -297,6 +300,9 @@ pub struct SceneFile {
     pub ui: Vec<UiElement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<PhysicsSceneDesc>,
+    /// 场景级输入设置（FP5-B / §6.5）。缺省不写进文件，旧场景逐字节不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<InputSettings>,
     /// 外部资产声明（应用层负责真正导入）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<AssetDecl>,
@@ -315,9 +321,8 @@ pub struct Scene {
     pub frame: u64,
     pub camera: Camera,
     pub light: Light,
-    /// 环境探针（IBL，扩展十二）。`None` 表示环境光继续用 `light.ambient` 常数项；
-    /// `Some` 时渲染层改用三色天空 + 太阳 + 球谐辐照度做漫反射 / 镜面环境光。
-    /// 与 `light` 的关系是二选一：两者都进 uniform，由开关位决定本帧用哪套，不会叠加过亮。
+    /// 环境探针（IBL，扩展十二）。`None` 用 `light.ambient` 常数项；
+    /// `Some` 时改用三色天空 + 太阳 + 球谐辐照度（与 `light` 二选一，不叠加）。
     pub environment: Option<EnvironmentSettings>,
     /// HDR 后处理链参数（扩展十三）。`None` 与 `Some(PostFxSettings::default())` 等价：
     /// 渲染层仍然走「离屏 HDR 目标 → composite」，只是 composite 里只剩 clamp。
@@ -333,6 +338,8 @@ pub struct Scene {
     pub background: Vec4,
     /// 场景级物理配置，随场景一起热重载。
     pub physics: PhysicsSceneDesc,
+    /// 场景级输入设置（FP5-B / §6.5）。运行期字段、**不进 `state_hash`**；缺省不写回。
+    pub input_settings: InputSettings,
     /// 场景文件声明的外部资产（含未导入成功前的原始声明），供应用层导入与热重载比对。
     pub assets: Vec<AssetDecl>,
     /// Prefab 实例表（M2-E02）。每项 = 实例名 + 模板 ID + 父名 + 差异，
@@ -560,10 +567,11 @@ impl Scene {
             .as_deref()
             .map(crate::normalize_tags)
             .unwrap_or_default();
+        node.channels = crate::channel::resolve_node_channels(desc.channels.as_deref());
+        node.character = desc.character.clone();
         node.interact_radius = desc
             .interact_radius
             .and_then(crate::normalize_interact_radius);
-
         if let Some(parent_name) = desc.parent {
             let pid = *self
                 .name_index

@@ -88,8 +88,6 @@ fn rpc_of(method: &str) -> Option<String> {
                 // 归在 `scene` 命名空间下，而不是自立一个顶级 `material.` 域。
                 "material_",
                 "nav_",
-                // `character_*` 折成 `character.*`（M2-B01）。
-                "character_",
                 // `terrain_*` 折成 `terrain.*`（M2-C06）。
                 "terrain_",
                 // `prefab_*` 折成 `prefab.*`（M2-E04）。
@@ -115,7 +113,6 @@ fn rpc_of(method: &str) -> Option<String> {
                         "query_" => "query",
                         "material_" => "scene.material",
                         "nav_" => "nav",
-                        "character_" => "character",
                         "terrain_" => "terrain",
                         "prefab_" => "prefab",
                         "anim_" => "anim",
@@ -137,8 +134,8 @@ fn 宿主实现的每个方法都能在表里找到rpc() {
     let methods = host_methods();
     assert_eq!(
         methods.len(),
-        106,
-        "宿主实现方法数应为 106（M1-S1-D 起 `scene.snapshot` / `mesh.stats` / `scene.validate` / `physics.simulate` 也在内；M2-B01 加 `character.*` 六条；M2-C06 加 `terrain.*` 八条；M2-D04 加 `nav.*` 七条；M2-E04 加 `prefab.spawn` / `prefab.info` 两条，另四条只有脚本侧入口；M2-F05 加 `anim.events` / `anim.ik` 两条，另四条动画诊断命令只有脚本侧入口；M4 加 `character_mode` / `character_hover` / `character_flight` 三条，带 RPC；MDEX-D6 加 scene.material.dynamics / scene.material.setbudget 两条；资产预览加 asset.import 一条；动画播放控制加 `anim.info` / `anim.play` / `anim.stop` / `anim.setclip` / `anim.settime` / `anim.setspeed` / `anim.setlooping` 七条，复用既有命令条目；FX-RPC 加 `particle.*` 六条），实际 {}",
+        97,
+        "宿主实现方法数应为 97（P4 移除 legacy `character.*` 九条后：106 - 9）；实际 {}",
         methods.len()
     );
 

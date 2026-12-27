@@ -17,9 +17,11 @@ mod material;
 pub(crate) use material::material_layout;
 mod mesh_cache;
 mod morph_alloc;
+mod multi_view;
 mod nontri_pipeline;
 mod pass;
 mod planar_reflection;
+mod post_overlays;
 mod probe_capture;
 mod shadow;
 mod staging;
@@ -31,6 +33,7 @@ mod types;
 mod uniforms;
 mod upload;
 pub mod variant_pipelines;
+mod view_composite;
 
 #[cfg(test)]
 mod tests;

@@ -266,3 +266,46 @@ fn script_sets_and_clears_ik_chain() {
         "未知实例清空应返回 false"
     );
 }
+
+/// IK 总开关：默认开；可写关 / 开并读回；关闭期间重新声明链不偷偷打开；未知实例读 false / 写 false。
+#[test]
+fn script_toggles_ik_switch_and_reads_back() {
+    let mut fx = fixture();
+    assert!(
+        fx.bool_of(&format!(r#"anim_ik_enabled("{INST}")"#)),
+        "未关闭前默认开启（开关缺省 true）"
+    );
+    assert!(
+        fx.bool_of(&format!(r#"anim_ik_set_enabled("{INST}", false)"#)),
+        "写开关应返回 true"
+    );
+    assert!(
+        !fx.bool_of(&format!(r#"anim_ik_enabled("{INST}")"#)),
+        "关掉后读回应为 false"
+    );
+    // 关闭期间重新声明腿链：声明可写入，开关仍保持关闭（需显式打开）
+    assert!(fx.bool_of(&format!(
+        r#"anim_ik_set_chain("{INST}", "root/hip", "root/knee", "root/foot", 0.0, 1.0)"#
+    )));
+    assert!(
+        !fx.bool_of(&format!(r#"anim_ik_enabled("{INST}")"#)),
+        "关闭态下声明链不应偷偷打开开关"
+    );
+    assert!(
+        fx.int_of(&format!(r#"anim_ik_chains("{INST}").len()"#)) == 1,
+        "链声明本身应写入成功"
+    );
+    assert!(fx.bool_of(&format!(r#"anim_ik_set_enabled("{INST}", true)"#)));
+    assert!(
+        fx.bool_of(&format!(r#"anim_ik_enabled("{INST}")"#)),
+        "重新打开后读回 true"
+    );
+    assert!(
+        !fx.bool_of(r#"anim_ik_enabled("ghost/run")"#),
+        "未知实例读开关给 false"
+    );
+    assert!(
+        !fx.bool_of(r#"anim_ik_set_enabled("ghost/run", true)"#),
+        "未知实例写开关给 false"
+    );
+}

@@ -25,6 +25,7 @@ fn dynamic() -> PhysicsDesc {
         collider: None,
         half_extents: None,
         ccd: None,
+        collision: None,
         joint: None,
     }
 }

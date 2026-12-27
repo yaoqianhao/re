@@ -56,14 +56,16 @@ fn default_spec_is_quiet() {
 
 #[test]
 fn invalid_spec_fields_are_error() {
-    // 五个字段各破坏一次；任何一项越界都必须报出来（不做夹取，不静默生效）
+    // 各字段各破坏一次；任何一项越界都必须报出来（不做夹取，不静默生效）
     // clippy 的 type_complexity：把「标签 + 变异闭包」抽成别名，别让数组类型撑爆一行
-    let cases: [Case; 5] = [
+    let cases: [Case; 7] = [
         ("半径 0", |s| s.radius = 0.0),
         ("身高 0.05", |s| s.height = 0.05),
         ("坡度 120 度", |s| s.slope_limit_deg = 120.0),
         ("台阶 3 米", |s| s.step_height = 3.0),
         ("吸附 5 米", |s| s.snap_distance = 5.0),
+        ("穿地量 0", |s| s.max_penetration = 0.0),
+        ("穿地量超半径", |s| s.max_penetration = 2.0),
     ];
     for (label, mutate) in cases {
         let mut spec = CharacterSpec::new();
@@ -96,9 +98,17 @@ fn buried_character_is_error() {
 }
 
 #[test]
-fn snap_distance_absorbs_shallow_sink() {
-    let doc = doc_with_character("hero", [0.0, -0.08, 0.0], CharacterSpec::new());
+fn max_penetration_absorbs_shallow_sink() {
+    // 埋深 2 cm 以内可接受；这一段不再由吸附距离兜底（F12 解耦）。
+    let doc = doc_with_character("hero", [0.0, -0.01, 0.0], CharacterSpec::new());
     assert_quiet(&doc);
+}
+
+#[test]
+fn sink_over_max_penetration_is_error_even_within_snap() {
+    // 0.1 m 埋在旧口径的 snap_distance=0.1 内，F12 起必须报错（max_penetration=0.02）。
+    let doc = doc_with_character("hero", [0.0, -0.1, 0.0], CharacterSpec::new());
+    assert_error(&doc, "character.ground.penetration");
 }
 
 // ---------- 登记表自检 ----------

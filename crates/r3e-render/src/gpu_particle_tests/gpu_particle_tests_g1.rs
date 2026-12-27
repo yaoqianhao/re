@@ -191,6 +191,7 @@ fn instances_remain_independent_across_pause_reset_and_removal() {
         }],
         transform: glam::Mat4::IDENTITY,
         visible: true,
+        channels: Vec::new(),
     };
     let step = |pass: &mut GpuParticlePass, frames: Vec<GpuParticleFrame>| {
         assert!(pass.set_frames(&device, frames).is_empty());
@@ -201,7 +202,8 @@ fn instances_remain_independent_across_pause_reset_and_removal() {
                 &queue,
                 &mut encoder,
                 &Camera::default(),
-                &depth_view
+                &depth_view,
+                &crate::view::ViewFilter::default(),
             )
             .is_empty());
         let ids: Vec<_> = pass.instances.keys().copied().collect();
@@ -335,6 +337,7 @@ fn sprite_material_soft_particle_and_missing_texture_errors() {
         time: 0.0,
         transform: glam::Mat4::IDENTITY,
         visible: true,
+        channels: Vec::new(),
     };
 
     let mut bad_tex = EffectAsset::default();
@@ -356,6 +359,7 @@ fn sprite_material_soft_particle_and_missing_texture_errors() {
         time: 0.0,
         transform: glam::Mat4::IDENTITY,
         visible: true,
+        channels: Vec::new(),
     };
 
     let mut bad_blend = EffectAsset::default();
@@ -377,6 +381,7 @@ fn sprite_material_soft_particle_and_missing_texture_errors() {
         time: 0.0,
         transform: glam::Mat4::IDENTITY,
         visible: true,
+        channels: Vec::new(),
     };
 
     assert!(pass
@@ -389,6 +394,7 @@ fn sprite_material_soft_particle_and_missing_texture_errors() {
         &mut encoder,
         &Camera::default(),
         &depth_view,
+        &crate::view::ViewFilter::default(),
     );
     assert_eq!(errors.len(), 2);
     assert_eq!(errors[0].0, 2);

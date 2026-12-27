@@ -28,6 +28,7 @@ impl Scene {
             god_rays: None,
             background: Vec4::new(0.05, 0.06, 0.08, 1.0),
             physics: PhysicsSceneDesc::default(),
+            input_settings: InputSettings::default(),
             assets: Vec::new(),
             instances: Vec::new(),
             prefab_handles: HashMap::new(),

@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 456,
-    "rpc": 106,
-    "script_only": 350,
+    "commands": 462,
+    "rpc": 97,
+    "script_only": 365,
     "domains": 19,
     "invariants": 48
   },
@@ -216,6 +216,18 @@
       "since": "M2-F05"
     },
     {
+      "name": "anim_ik_enabled",
+      "domain": "anim",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "GSC-IK"
+    },
+    {
       "name": "anim_ik_set_chain",
       "domain": "anim",
       "rpc": null,
@@ -231,6 +243,19 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M2-F05"
+    },
+    {
+      "name": "anim_ik_set_enabled",
+      "domain": "anim",
+      "rpc": null,
+      "params": [
+        "&str",
+        "bool"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "GSC-IK"
     },
     {
       "name": "anim_ik_sole",
@@ -1228,136 +1253,6 @@
       "reversible": true,
       "cost": "heavy",
       "since": "M0-backfill"
-    },
-    {
-      "name": "character_config",
-      "domain": "physics",
-      "rpc": "character.config",
-      "params": [
-        "&str",
-        "f64",
-        "f64",
-        "f64",
-        "f64",
-        "f64"
-      ],
-      "returns": "bool",
-      "reversible": false,
-      "cost": "cheap",
-      "since": "M2-B01"
-    },
-    {
-      "name": "character_create",
-      "domain": "physics",
-      "rpc": "character.create",
-      "params": [
-        "&str",
-        "f64",
-        "f64",
-        "f64",
-        "f64",
-        "f64"
-      ],
-      "returns": "bool",
-      "reversible": false,
-      "cost": "cheap",
-      "since": "M2-B01"
-    },
-    {
-      "name": "character_flight",
-      "domain": "physics",
-      "rpc": "character.flight",
-      "params": [
-        "&str"
-      ],
-      "returns": "Map",
-      "reversible": true,
-      "cost": "cheap",
-      "since": "M4"
-    },
-    {
-      "name": "character_hover",
-      "domain": "physics",
-      "rpc": "character.hover",
-      "params": [
-        "&str",
-        "f64",
-        "f64",
-        "f64",
-        "f64",
-        "f64",
-        "f64",
-        "f64"
-      ],
-      "returns": "bool",
-      "reversible": false,
-      "cost": "cheap",
-      "since": "M4"
-    },
-    {
-      "name": "character_mode",
-      "domain": "physics",
-      "rpc": "character.mode",
-      "params": [
-        "&str",
-        "&str"
-      ],
-      "returns": "bool",
-      "reversible": false,
-      "cost": "cheap",
-      "since": "M4"
-    },
-    {
-      "name": "character_state",
-      "domain": "physics",
-      "rpc": "character.state",
-      "params": [
-        "&str"
-      ],
-      "returns": "Map",
-      "reversible": true,
-      "cost": "cheap",
-      "since": "M2-B01"
-    },
-    {
-      "name": "character_stats",
-      "domain": "physics",
-      "rpc": "character.stats",
-      "params": [],
-      "returns": "Map",
-      "reversible": true,
-      "cost": "cheap",
-      "since": "M2-B01"
-    },
-    {
-      "name": "character_step",
-      "domain": "physics",
-      "rpc": "character.step",
-      "params": [
-        "&str",
-        "f64",
-        "f64",
-        "f64"
-      ],
-      "returns": "()",
-      "reversible": false,
-      "cost": "cheap",
-      "since": "M2-B01"
-    },
-    {
-      "name": "character_teleport",
-      "domain": "physics",
-      "rpc": "character.teleport",
-      "params": [
-        "&str",
-        "f64",
-        "f64",
-        "f64"
-      ],
-      "returns": "bool",
-      "reversible": false,
-      "cost": "cheap",
-      "since": "M2-B01"
     },
     {
       "name": "clear_anim_layer_blend",
@@ -2391,6 +2286,178 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "motion_action",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_cancel_action",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_create",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_push_external",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_remove",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_set_attributes",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_set_channels",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "Array"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_set_rule",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "Map"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_set_view_channels",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "Array"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_state",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_stats",
+      "domain": "physics",
+      "rpc": null,
+      "params": [],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_step",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "Map"
+      ],
+      "returns": "Map",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
+    },
+    {
+      "name": "motion_teleport",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P2"
     },
     {
       "name": "mouse_down",

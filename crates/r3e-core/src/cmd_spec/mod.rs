@@ -14,11 +14,11 @@
 mod anim;
 mod anim_blend;
 mod audio;
-mod character;
 mod env;
 mod input;
 mod light;
 mod meta;
+mod motion;
 mod particle;
 mod prefab;
 mod render;
@@ -130,11 +130,11 @@ pub fn all() -> impl Iterator<Item = &'static CommandSpec> {
         anim::ALL,
         anim_blend::ALL,
         audio::ALL,
-        character::ALL,
         env::ALL,
         input::ALL,
         light::ALL,
         meta::ALL,
+        motion::ALL,
         particle::ALL,
         prefab::ALL,
         render::ALL,
@@ -201,8 +201,8 @@ mod tests {
         );
         assert_eq!(
             rpc,
-            rpc_only + 56,
-            "106 个 RPC 方法里 56 个能对到脚本命令（含 M2-B01 的 character 六条、M2-C06 的 terrain 七条、M2-E04 的 prefab 两条、M2-F05 的 anim 两条、M4 的 character_mode/hover/flight 三条、动画播放控制七条、粒子六条），其余 50 个只有 RPC（Meta 域：tx.* / query.* / physics.* / nav.* 十条 / material / verify / M1-S1-D 四条 / M2-C06 的 terrain.mesh）"
+            rpc_only + 47,
+            "97 个 RPC 方法里 47 个能对到脚本命令（P4 已移除 character 九条：6 条几何/推进 + mode/hover/flight 三条）、M2-C06 的 terrain 七条、M2-E04 的 prefab 两条、M2-F05 的 anim 两条、动画播放控制七条、粒子六条，其余 50 个只有 RPC（Meta 域：tx.* / query.* / physics.* / nav.* 十条 / material / verify / M1-S1-D 四条 / M2-C06 的 terrain.mesh）"
         );
     }
 

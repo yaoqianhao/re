@@ -21,11 +21,11 @@ const SOURCES: &[(&str, &str)] = &[
     ("anim_sync", include_str!("../src/api/anim_sync.rs")),
     ("audio", include_str!("../src/api/audio.rs")),
     ("basic", include_str!("../src/api/basic.rs")),
-    ("character", include_str!("../src/api/character.rs")),
     ("env", include_str!("../src/api/env.rs")),
     ("graph", include_str!("../src/api/graph.rs")),
     ("input", include_str!("../src/api/input.rs")),
     ("light", include_str!("../src/api/light.rs")),
+    ("motion", include_str!("../src/api/motion.rs")),
     ("particle", include_str!("../src/api/particle.rs")),
     ("physics", include_str!("../src/api/physics.rs")),
     ("pick", include_str!("../src/api/pick.rs")),
@@ -114,22 +114,24 @@ fn 统计与测绘口径一致() {
     // +2 次注册，均为纯脚本无 rpc）。FX-RPC 起 `particle` 域并入（+10 唯一名 /
     // +11 次注册，`spawn_particle_effect` 自带一处重载；六条粒子控制挂 rpc，
     // `set_particle_dissolve_with_edge` 是脚本别名，仿真推进三条登记在 `sim.rs`）。
-    // 数字变了说明有人加了命令却没更新
-    // `docs/已完成/M0S2_API_SPLIT.md` 的口径表。
+    // FP2-A（方案 §6.4）起 `character_step` 增 5 参重载（`jump`）：唯一名不变（406），
+    // 注册次数 420→421。GSC-IK 起 `anim_ik_enabled` / `anim_ik_set_enabled` 两条并入
+    // `anim_events` 域（+2 唯一名 / +2 次注册，均为纯脚本无 rpc）。数字变了说明有人加了
+    // 命令却没更新 `docs/已完成/M0S2_API_SPLIT.md` 的口径表。
+    // P4：移除 legacy `character_*` 九条唯一名（十次注册，`character_step` 有 4/5 参重载），
+    // 唯一名 421 → 412、注册次数 437 → 427。
     assert_eq!(
         counts.len(),
-        406,
-        "唯一命令数应为 406（此前累计 396 + FX-RPC 的 particle 域 10 条）"
+        412,
+        "唯一命令数应为 412（P4 移除 legacy character_* 九条后：421 - 9）"
     );
     assert_eq!(
-        total, 420,
-        "注册次数应为 420（含 13 处重载 + PBR-G6 五条 + B8-D3 两条 + B8-D2 两条 \
-         + D-1b 物理关节脚本四条注册：create_joint 两条重载 / destroy_joint / joint_count \
-         + Morph-B1 两条：morph_clips / set_morph_clip + FX-RPC 的 particle 域 11 次注册）"
+        total, 427,
+        "注册次数应为 427（P4 移除 legacy character_* 十次注册后：437 - 10）"
     );
     assert_eq!(
         cmd_spec::script_names().count(),
-        406,
+        412,
         "命令表脚本条目数应与注册唯一名一致"
     );
 }

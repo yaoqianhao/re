@@ -26,7 +26,7 @@ use r3e_doc::ISSUE_CODES;
 use r3e_protocol::caps::{Capabilities, CommandCap, InvariantCap, Unsupported};
 use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 
-/// 命令表应有条数（398 = 68 仅 RPC + 330 脚本独有）。
+/// 命令表应有条数（462 = 97 仅 RPC + 365 脚本独有；P4 移除 legacy `character_*` 九条）。
 ///
 /// 故意硬编码：加命令是**有意识**的动作，改完必须同时更新本常量与
 /// `docs/已完成/M0S5_PROTOCOL.md` §3 的 counts，避免「悄悄多一条没人知道」。
@@ -78,7 +78,14 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// 是脚本别名；另 3 条仿真推进 `pause_simulation` / `resume_simulation` / `step_frame`
 /// 登记在 `sim.rs` 的 `Domain::Input`，纯脚本无 RPC。RPC 100 → 106，`script_only`
 /// 346 → 350，域数 18 → 19——与 `M2_PLAN` 的 domains 目标 19 恰好对齐）。
-const EXPECTED_COMMANDS: usize = 456;
+/// GSC-IK：456 → 458（`anim_ik_enabled` / `anim_ik_set_enabled` 两条**全归
+/// `Domain::Anim`**、纯脚本无 RPC；`script_only` 350 → 352，RPC 106 与域数 19 不变——
+/// 脚部 IK 独立成 `r3e-anim-ik` 时补的运行期总开关）。
+/// P2：458 → 471（`motion_*` 十三条**全归 `Domain::Physics`**、纯脚本无 RPC；
+/// `script_only` 352 → 365，RPC 106 与域数 19 不变——动作运动模板统一入口）。
+/// P4：471 → 462（移除 legacy `character_*` 九条，全部带 RPC：RPC 106 → 97；
+/// `script_only` 365 与域数 19 不变）。
+const EXPECTED_COMMANDS: usize = 462;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[

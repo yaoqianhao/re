@@ -33,12 +33,17 @@
 mod config;
 mod contract;
 mod host_adapter;
+mod penetration;
 mod state;
 mod step;
 
 pub use config::{CharacterConfig, ConfigError, HoverConfig, MovementMode};
 pub use contract::CharacterSolver;
 pub use host_adapter::CharacterRuntime;
+pub use penetration::{
+    KeyPoint, KeyPointKind, PenetrationDetector, PenetrationStats, TerrainTriangle,
+    PENETRATION_TOLERANCE,
+};
 pub use r3e_physics::port::{MoveIntent, MoveOutcome, PhysicsQueryPort};
 pub use state::CharacterState;
 pub use step::{KinematicSolver, EXTERNAL_MAX_STEP};

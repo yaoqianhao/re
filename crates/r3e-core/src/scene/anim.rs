@@ -560,7 +560,10 @@ impl Scene {
 
     // ---------- 动画混合树（扩展十八 A） ----------
 
-    /// 按「实例名前缀 + 片段名（大小写不敏感）」解析出可切换片段。
+    /// 按「实例名前缀 + 片段名」解析出可切换片段。
+    ///
+    /// 原始片段名精确（忽略大小写）优先；再按 [`crate::anim_canonical::pick_clip_index`]
+    /// 解析规范动作 ID（剥动作集前缀与 ` (n)` 重复后缀，多义返回 `None`）。
     pub(super) fn find_anim_clip(
         &self,
         instance: &str,
@@ -574,14 +577,14 @@ impl Scene {
             .unwrap_or("")
             .to_string();
         let head = format!("{inst_key}/");
-        self.anim_clips
+        let entries: Vec<(&str, std::sync::Arc<AnimClip>)> = self
+            .anim_clips
             .iter()
-            .find(|(k, _)| {
-                k.strip_prefix(&head)
-                    .map(|n| n.eq_ignore_ascii_case(clip_name))
-                    .unwrap_or(false)
-            })
-            .map(|(_, c)| c.clone())
+            .filter_map(|(k, c)| k.strip_prefix(&head).map(|n| (n, c.clone())))
+            .collect();
+        let names: Vec<&str> = entries.iter().map(|(n, _)| *n).collect();
+        let index = crate::anim_canonical::pick_clip_index(&names, clip_name)?;
+        Some(entries[index].1.clone())
     }
 
     // ---------- 加载 ----------

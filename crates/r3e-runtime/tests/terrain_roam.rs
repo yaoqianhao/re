@@ -100,6 +100,8 @@ fn step(physics: &Physics, state: &mut CharacterState, wish: Vec3) -> r3e_charac
             wish_dir: wish,
             jump: false,
             external: Vec3::ZERO,
+            filter: Default::default(),
+            wish_speed: None,
         },
         FIXED_DT,
         physics,

@@ -85,7 +85,6 @@ impl Harness {
             physics: &self.physics,
             audio: &self.audio,
             nav: None,
-            character: None,
             scripts: &mut self.scripts,
             meshes: None,
             assets: None,

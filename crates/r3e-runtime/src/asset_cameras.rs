@@ -92,11 +92,7 @@ fn spec_rotation(spec: &AssetSpec) -> Mat3 {
     Mat3::from_quat(Quat::from_euler(glam::EulerRot::XYZ, e[0], e[1], e[2]))
 }
 
-/// 名字前缀：资产路径的 file stem。
+/// 名字前缀：资产路径的 file stem（去 `.air` 尾巴，见 [`crate::asset_stem`]）。
 fn stem(path_str: &str) -> String {
-    std::path::Path::new(path_str)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("asset")
-        .to_string()
+    crate::asset_stem::asset_display_stem(path_str)
 }

@@ -2,6 +2,7 @@
  "_comment": "依赖方向规则表（对照 AI_ROADMAP.md §2.2 映射到当前 crate 集）。allow=引擎 crate 白名单，未列入者即违规；forbid_all_engine=除 allow 外一律禁止。v0 报告态已于 M0-S5 转硬门禁：白名单外违规、债务新增、债务残留都红，存量债见 xtask/dep_debt.json（只减不增）。note 写的是当下生效的规则；若写的是目标态，必须同时指出现存债在哪儿，避免把目标态读成现状。M0-S5 起 r3e-protocol 独立成 crate（allow 空），r3e-editor 只依赖它。",
  "forbid_engine_all": [
   "r3e-core",
+  "r3e-anim-ik",
   "r3e-platform",
   "r3e-doc",
   "r3e-render",
@@ -18,14 +19,21 @@
   "r3e-app",
   "r3e-nav",
   "r3e-character",
+  "r3e-action-motion",
   "r3e-terrain",
   "r3e-cli",
   "r3e-launcher"
  ],
  "crates": {
   "r3e-core": {
+   "allow": [
+    "r3e-anim-ik"
+   ],
+   "note": "内核零外部引擎依赖：纯数据与算法；唯一例外是纯算法叶子 crate r3e-anim-ik（脚部两骨骼 IK 独立模块，只依赖 glam/serde/schemars），r3e-core 只保留场景适配层并单向依赖它"
+  },
+  "r3e-anim-ik": {
    "allow": [],
-   "note": "内核零引擎依赖：纯数据与算法"
+   "note": "脚部两骨骼 IK 独立模块（GSC-IK 从 r3e-core 抽出）：只依赖 glam/serde/schemars，零引擎 crate；持有声明 / 运行期状态与开关 / 解析解 / 脚掌对齐 / 地面支撑采样 / 腿帧求解。场景遍历与写回留在 r3e-core::scene::anim_ik 适配层"
   },
   "r3e-platform": {
    "allow": [
@@ -51,6 +59,14 @@
     "r3e-core"
    ],
    "note": "导入管线不依赖 render"
+  },
+  "r3e-action-motion": {
+   "allow": [
+    "r3e-core",
+    "r3e-character",
+    "r3e-physics"
+   ],
+   "note": "动作运动模板运行时（P1）：只依赖 core/character/physics 端口与 glam/serde/schemars；不得依赖 render/runtime/script 或物理实现（r3e_physics::Physics）"
   },
   "r3e-physics": {
    "allow": [
@@ -98,9 +114,10 @@
     "r3e-audio",
     "r3e-nav",
     "r3e-terrain",
-    "r3e-character"
+    "r3e-character",
+    "r3e-action-motion"
    ],
-   "note": "运行时可用下层全部能力，但不得依赖 editor / editor-host / plugin（运行时不懂 RPC）。§19 F08 起补上 r3e-character：脚本位移要经执行层结算，而真窗口的脚本宿主正是由 runtime 装配的（terrain_host::script_host），角色控制器的真实现只能在这一层注入"
+   "note": "运行时可用下层全部能力，但不得依赖 editor / editor-host / plugin（运行时不懂 RPC）。§19 F08 起补上 r3e-character：脚本位移要经执行层结算，而真窗口的脚本宿主正是由 runtime 装配的（terrain_host::script_host），角色控制器的真实现只能在这一层注入。P2 起补上 r3e-action-motion：动作运动模板能力面（motion_*）的真实现由 runtime 的 motion_host 注入脚本宿主"
   },
   "r3e-editor-host": {
    "allow": [

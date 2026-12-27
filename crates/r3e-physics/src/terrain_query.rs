@@ -22,7 +22,7 @@
 use glam::Vec3;
 
 use crate::heightfield::{HeightField, TERRAIN_BODY, TERRAIN_NODE};
-use crate::port::{Capsule, CastRay, GroundSample, PortHit};
+use crate::port::{Capsule, CastRay, GroundSample, PenetrationHit, PortHit};
 
 /// 射线细化次数：区间长度除以 `2^12`，1 米级的单元能细化到亚毫米。
 const REFINE_STEPS: usize = 12;
@@ -143,6 +143,29 @@ pub fn capsule_overlap(field: &HeightField, capsule: &Capsule) -> Vec<PortHit> {
         .unwrap_or(Vec3::Y);
     let point = Vec3::new(capsule.center.x, h, capsule.center.z);
     vec![hit(0.0, point, n, true)]
+}
+
+/// 胶囊 vs 地形：穿透深度与推出法线（向上推离）。
+pub fn capsule_penetration(field: &HeightField, capsule: &Capsule) -> Option<PenetrationHit> {
+    if capsule.is_degenerate() {
+        return None;
+    }
+    let foot = capsule.half_height.abs() + capsule.radius.abs();
+    let bottom = capsule.center.y - foot;
+    let top = capsule.center.y + foot;
+    let h = field.peak_over(capsule.center.x, capsule.center.z, capsule.radius)?;
+    if bottom > h || top < h {
+        return None;
+    }
+    let n = field
+        .normal_at(capsule.center.x, capsule.center.z)
+        .unwrap_or(Vec3::Y);
+    Some(PenetrationHit {
+        body: TERRAIN_BODY,
+        node: TERRAIN_NODE,
+        normal: n,
+        depth: (h - bottom).max(0.0),
+    })
 }
 
 /// 胶囊 vs 地形：沿 `dir` 扫掠，返回到达地表所需的世界距离。

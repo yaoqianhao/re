@@ -537,6 +537,10 @@ pub struct AssetExtensions {
     pub xmp_packets: Vec<super::gltf_xmp::XmpPacket>,
     /// 元素 → 包的引用（`nodes/3` → packet 0 这类）。空 = 没有引用声明。
     pub xmp_refs: Vec<super::gltf_xmp::XmpRef>,
+    /// AIR `notifies[]` 的镜像（空 = 动作包不含通知）。
+    pub anim_notifies: Vec<AnimNotifyClip>,
+    /// AIR `motions[]` 的镜像（空 = 动作包不含位移曲线元数据）。
+    pub anim_motions: Vec<AnimMotionClip>,
 }
 
 impl AssetExtensions {
@@ -547,6 +551,8 @@ impl AssetExtensions {
             && self.interaction.is_empty()
             && self.graphs.is_empty()
             && self.splats.is_empty()
+            && self.anim_notifies.is_empty()
+            && self.anim_motions.is_empty()
             && self.ibl.is_none()
             && self.xmp_packets.is_empty()
             && self.xmp_refs.is_empty()

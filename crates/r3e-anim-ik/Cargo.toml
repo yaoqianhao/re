@@ -1,0 +1,15 @@
+[package]
+name = "r3e-anim-ik"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "脚部两骨骼 IK 独立模块：声明 / 运行期状态与开关 / 解析解 / 脚掌对齐 / 地面支撑采样 / 腿帧求解"
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+schemars.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

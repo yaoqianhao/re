@@ -264,6 +264,8 @@ pub(super) fn anim_ik(api: &mut LocalEngineApi<'_>, instance: &str) -> Result<Va
             "skipped_degenerate": stats.skipped_degenerate,
             "rejected_nonfinite": stats.rejected_nonfinite,
             "last_error": stats.last_error,
+            "max_error": stats.max_error,
+            "foot_error_over_limit": stats.foot_error_over_limit,
             "last_reach": stats.last_reach,
         },
     }))

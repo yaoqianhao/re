@@ -157,7 +157,7 @@ impl PreviewHost {
         );
         // 光源快照要在装配完之后取：场景 JSON 里的 `light` / `environment` 到这里
         // 才全部就位（资产导入不会改它们，但顺序上以「装配完」为准更好读）。
-        let base_light = document.as_scene().light;
+        let base_light = document.as_scene().light.clone();
         let base_environment = document.as_scene().environment;
         Ok(Self {
             document: Rc::new(RefCell::new(document)),
@@ -194,7 +194,7 @@ impl PreviewHost {
             particles.emitters()
         );
         Ok(Self {
-            base_light: document.as_scene().light,
+            base_light: document.as_scene().light.clone(),
             base_environment: document.as_scene().environment,
             document: Rc::new(RefCell::new(document)),
             // 特效预览不需要网格，但渲染器仍会拿它取贴图 → 给一个空库而不是 `None`。
@@ -334,7 +334,7 @@ impl PreviewHost {
             "内嵌预览（单模型）装配完成：{spawned} 个节点（{}）",
             model.display()
         );
-        let base_light = document.as_scene().light;
+        let base_light = document.as_scene().light.clone();
         let base_environment = document.as_scene().environment;
         Ok(Self {
             document: Rc::new(RefCell::new(document)),
@@ -401,7 +401,7 @@ impl PreviewHost {
 
     /// 回到装配时的光源 / 环境（勾掉「套用面板光源」时用）。
     pub fn restore_lights(&mut self) {
-        let light = self.base_light;
+        let light = self.base_light.clone();
         let environment = self.base_environment;
         self.document.borrow_mut().write(|scene| {
             scene.light = light;
@@ -618,7 +618,8 @@ mod tests {
             return;
         };
         let mut host = PreviewHost::load_model(&model).expect("单个 glb 应能装配");
-        let (base_light, base_env) = host.with_scene(|scene| (scene.light, scene.environment));
+        let (base_light, base_env) =
+            host.with_scene(|scene| (scene.light.clone(), scene.environment));
 
         let lights = PreviewLights {
             yaw_deg: 180.0,

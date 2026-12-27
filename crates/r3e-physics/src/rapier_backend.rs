@@ -28,16 +28,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use glam::Vec3;
-use r3e_core::{NodeId, Scene};
+use r3e_core::{ChannelMask, ChannelRegistry, CollisionClass, NodeId, Scene};
 use rapier3d::na::Unit;
 use rapier3d::parry::query::{
-    cast_shapes, intersection_test, Ray as ParryRay, ShapeCastOptions, ShapeCastStatus,
+    cast_shapes, contact, intersection_test, Ray as ParryRay, ShapeCastOptions, ShapeCastStatus,
 };
 use rapier3d::parry::shape::{Ball, Capsule as ParryCapsule, Cuboid};
 use rapier3d::prelude::*;
 
-use crate::heightfield::HeightField;
-use crate::port::{Capsule, GroundSample, PortHit};
+use crate::heightfield::{HeightField, TERRAIN_BODY, TERRAIN_NODE};
+use crate::port::{Capsule, GroundSample, PenetrationHit, PortHit, QueryFilter};
 use crate::rapier_glue::{
     collider_for, quat_to_glam, quat_to_rapier, to_glam, to_rapier, EventCollector,
     GROUND_USER_DATA,
@@ -76,6 +76,12 @@ struct Record {
     kind: BodyKind,
     /// 该刚体建体时的 CCD 解析结果（`BodyDesc::continuous` 或后端默认）。
     continuous: bool,
+    /// 碰撞门类（C19）。
+    collision: CollisionClass,
+    /// 编译后的频道掩码（C20，与 `ChannelRegistry` 同一 bit 空间）。
+    channels: ChannelMask,
+    /// 语义标签。
+    tags: Vec<String>,
 }
 
 /// 地形场的 Rapier 实体：一块静态 `HeightField3d` 碰撞体。
@@ -115,6 +121,8 @@ pub struct RapierBackend {
     ccd_default: bool,
     /// 地形场（M2 · C04）：`None` 表示没装。
     terrain: Option<TerrainField>,
+    /// 频道注册表（C20）：创建刚体时把频道名编译为掩码。
+    registry: ChannelRegistry,
 }
 
 impl RapierBackend {
@@ -164,6 +172,7 @@ impl RapierBackend {
             // 与 `Physics::ccd_default` 的缺省保持一致：开
             ccd_default: true,
             terrain: None,
+            registry: ChannelRegistry::default(),
         }
     }
 
@@ -188,6 +197,8 @@ impl RapierBackend {
         );
     }
 }
+
+mod queries;
 
 impl PhysicsBackend for RapierBackend {
     fn name(&self) -> &'static str {
@@ -223,6 +234,10 @@ impl PhysicsBackend for RapierBackend {
         let collider = self
             .colliders
             .insert_with_parent(collider_for(&desc), rb, &mut self.bodies);
+        let channels = self
+            .registry
+            .mask_for_names(&desc.channels)
+            .unwrap_or(ChannelMask::DEFAULT);
 
         self.records.insert(
             handle,
@@ -232,6 +247,9 @@ impl PhysicsBackend for RapierBackend {
                 node,
                 kind: desc.kind,
                 continuous,
+                collision: desc.collision,
+                channels,
+                tags: desc.tags,
             },
         );
         handle
@@ -461,10 +479,12 @@ impl PhysicsBackend for RapierBackend {
             match rec.kind {
                 // 静态体不跟随节点：脚本挪静态物件是「改摆放」，重建刚体才生效
                 BodyKind::Static => {}
-                // 运动学体由脚本驱动：每帧把节点位姿推给 Rapier，它负责带动碰撞
+                // 运动学体由脚本驱动：每帧把节点位姿推给 Rapier，它负责带动碰撞。
+                // 用 next_kinematic 而不是瞬移，Rapier 才会推导出线/角速度，
+                // 上层才能拿到正确的平台表面速度（surface_velocity）。
                 BodyKind::Kinematic => {
-                    body.set_translation(to_rapier(node_pos), true);
-                    body.set_rotation(quat_to_rapier(node_rot), true);
+                    body.set_next_kinematic_translation(to_rapier(node_pos));
+                    body.set_next_kinematic_rotation(quat_to_rapier(node_rot));
                 }
                 // 动态体通常由物理主导；只有节点被脚本明显挪动过才视为瞬移
                 BodyKind::Dynamic => {
@@ -680,168 +700,68 @@ impl PhysicsBackend for RapierBackend {
         best
     }
 
-    /// 胶囊重叠：parry 胶囊 vs 任意碰撞体的窄相相交测试（精确，不是 AABB 近似）。
-    ///
-    /// 与内置后端的差别记在这里：内置是包围盒近似（宁多报不漏报），
-    /// 这里是真实窄相，贴边擦过不会误报。两者都按 `node` 升序返回。
+    /// 胶囊重叠（旧入口 = 默认过滤：默认频道 + 空 filter）。
     fn overlap_capsule(&self, capsule: Capsule) -> Vec<PortHit> {
-        if capsule.is_degenerate() {
-            return Vec::new();
-        }
-        let probe = ParryCapsule::new_y(capsule.half_height.abs(), capsule.radius.abs());
-        let pose = Pose3::translation(capsule.center.x, capsule.center.y, capsule.center.z);
-        let mut hits: Vec<PortHit> = self
-            .records
-            .iter()
-            .filter(|(_, rec)| {
-                let Some(collider) = self.colliders.get(rec.collider) else {
-                    return false;
-                };
-                intersection_test(&pose, &probe, collider.position(), collider.shape())
-                    .map(|r| r.intersecting)
-                    .unwrap_or(false)
-            })
-            .map(|(handle, rec)| PortHit {
-                body: handle.0,
-                node: rec.node,
-                distance: 0.0,
-                point: capsule.center,
-                normal: Vec3::ZERO,
-                started_inside: true,
-            })
-            .collect();
-        hits.sort_by_key(|h| h.node);
-        hits
+        self.overlap_capsule_filtered(capsule, &QueryFilter::default())
     }
 
-    /// 胶囊扫掠：parry `cast_shapes` 真窄相，TOI 归一化技巧同 `shape_cast`。
+    /// 胶囊重叠过滤版：只返回阻挡类对象（`Solid` + 允许碰撞的 `Channel`）。
+    fn overlap_capsule_filtered(&self, capsule: Capsule, filter: &QueryFilter) -> Vec<PortHit> {
+        queries::overlap_capsule_filtered(self, capsule, filter)
+    }
+
+    /// 传感器 / 额外感知重叠：返回 `Sensor` 类与命中 `sense_tags` 的穿过 `Channel`。
+    fn sensor_overlap(&self, capsule: Capsule, filter: &QueryFilter) -> Vec<PortHit> {
+        queries::sensor_overlap(self, capsule, filter)
+    }
+
+    /// 穿透查询：返回阻塞类对象的穿透深度与推出法线。
+    fn capsule_penetration(&self, capsule: Capsule, filter: &QueryFilter) -> Vec<PenetrationHit> {
+        queries::capsule_penetration(self, capsule, filter)
+    }
+
+    /// 胶囊扫掠（旧入口 = 默认过滤）。
     fn sweep_capsule(&self, capsule: Capsule, dir: Vec3, max_distance: f32) -> Option<PortHit> {
-        if capsule.is_degenerate() || max_distance <= 0.0 {
-            return None;
-        }
-        let d = dir.normalize_or_zero();
-        if d == Vec3::ZERO {
-            return None;
-        }
-        let probe = ParryCapsule::new_y(capsule.half_height.abs(), capsule.radius.abs());
-        let pose = Pose3::translation(capsule.center.x, capsule.center.y, capsule.center.z);
-        let vel = to_rapier(d * max_distance);
-        let options = ShapeCastOptions {
-            max_time_of_impact: 1.0,
-            target_distance: 0.0,
-            stop_at_penetration: true,
-            compute_impact_geometry_on_penetration: true,
-        };
-        let mut best: Option<PortHit> = None;
-        for (handle, rec) in self.records.iter() {
-            let Some(collider) = self.colliders.get(rec.collider) else {
-                continue;
-            };
-            let Ok(Some(hit)) = cast_shapes(
-                &pose,
-                vel,
-                &probe,
-                collider.position(),
-                Vector::new(0.0, 0.0, 0.0),
-                collider.shape(),
-                options,
-            ) else {
-                continue;
-            };
-            let started_inside =
-                matches!(hit.status, ShapeCastStatus::PenetratingOrWithinTargetDist);
-            let distance = if started_inside {
-                0.0
-            } else {
-                (hit.time_of_impact * max_distance).max(0.0)
-            };
-            // 起点就重叠时**也要如实给出接触法线**：贴地站立时胶囊底面与地面
-            // 零间隙，parry 的预测距离会把「站在地上」报成 penetrating。若这里
-            // 一律把法线伪造成 `-dir`，那脚下这块支撑面就会被上层当成墙 ——
-            // 角色一落地就再也迈不开腿（B03 在 Rapier 上抓到的缺陷：抬升永远
-            // 不发生、水平移动第 5 帧起全 blocked）。只有拿不到几何时才退回 -dir。
-            let g = to_glam(hit.normal2).normalize_or_zero();
-            let normal = if g.length_squared() > 0.5 {
-                g
-            } else {
-                d * -1.0
-            };
-            let cand = PortHit {
-                body: handle.0,
-                node: rec.node,
-                distance,
-                point: capsule.center + d * distance,
-                normal,
-                started_inside,
-            };
-            if port_hit_better(&cand, best.as_ref()) {
-                best = Some(cand);
-            }
-        }
-        best
+        self.sweep_capsule_filtered(capsule, dir, max_distance, &QueryFilter::default())
     }
 
-    /// 地表采样：从 `(x, 高处, z)` 朝 -Y 打一条射线，取最近命中的顶面；
-    /// 一个刚体都没命中就退回后端自带的地面平面。
-    ///
-    /// 地面半空间不参与（它不在 `records` 里），永远以 `ground` 字段兜底，
-    /// 因此「站在空地上」返回的是 `body = None` 的平地样本，与内置后端一致。
+    /// 胶囊扫掠过滤版：parry `cast_shapes` 真窄相，只考虑阻挡类对象。
+    fn sweep_capsule_filtered(
+        &self,
+        capsule: Capsule,
+        dir: Vec3,
+        max_distance: f32,
+        filter: &QueryFilter,
+    ) -> Option<PortHit> {
+        queries::sweep_capsule_filtered(self, capsule, dir, max_distance, filter)
+    }
+
+    /// 带过滤条件的射线查询（只考虑阻挡类对象）。
+    fn raycast_filtered(
+        &self,
+        ray: &crate::port::CastRay,
+        filter: &QueryFilter,
+    ) -> Option<PortHit> {
+        queries::raycast_filtered(self, ray, filter)
+    }
+
+    fn surface_velocity(&self, handle: BodyHandle) -> Vec3 {
+        queries::surface_velocity(self, handle)
+    }
+
+    fn set_channel_registry(&mut self, registry: ChannelRegistry) {
+        queries::set_channel_registry(self, registry);
+    }
+
+    /// 地表采样（旧入口 = 默认过滤）。
     fn sample_ground(&self, x: f32, z: f32) -> Option<GroundSample> {
-        if !x.is_finite() || !z.is_finite() {
-            return None;
-        }
-        let mut top = self.ground + 1.0;
-        for rec in self.records.values() {
-            if let Some(collider) = self.colliders.get(rec.collider) {
-                top = top.max(collider.compute_aabb().maxs.y);
-            }
-        }
-        let origin = Vec3::new(x, top + 1.0, z);
-        let mut best = GroundSample::flat(self.ground);
-        for (handle, rec) in self.records.iter() {
-            let Some(collider) = self.colliders.get(rec.collider) else {
-                continue;
-            };
-            // 沿 -Y 逐段下探，**只认站得住的面**。
-            //
-            // 第一个命中的未必是地面：斜置箱体的端面、高台的侧壁都会先挡住射线。
-            // M2-B05 在「斜坡 → 平台」接缝上实测到的就是坡体端面 —— 法线
-            // `(0.966, 0.259, 0)`，`n.y` 只有 0.259，上层按坡度判 `TooSteep` 后
-            // 整帧原地冻结、还不报 `blocked`（角色卡在 x=5.5 一动不动）。把障碍
-            // 的侧面当地表，会把能走的路判成走不了。所以命中的面太陡就继续往下
-            // 打，取下面第一个立得住的面；一路打不到就退回家自带的地面平面。
-            let mut from_y = origin.y;
-            for _ in 0..GROUND_PROBE_STEPS {
-                let probe_origin = Vec3::new(x, from_y, z);
-                let parry_ray = ParryRay::new(to_rapier(probe_origin), to_rapier(Vec3::NEG_Y));
-                let max_distance = (probe_origin.y - self.ground) + 1.0;
-                // `solid = false`：下探起点就贴着上一层表面，不能一出发就自撞。
-                let Some(hit) = collider.shape().cast_ray_and_get_normal(
-                    collider.position(),
-                    &parry_ray,
-                    max_distance,
-                    false,
-                ) else {
-                    break;
-                };
-                let height = probe_origin.y - hit.time_of_impact;
-                let normal = to_glam(hit.normal).normalize_or_zero();
-                if normal.y >= GROUND_STEEP_MIN {
-                    if height > best.height {
-                        best = GroundSample {
-                            height,
-                            normal,
-                            body: Some(handle.0),
-                            node: Some(rec.node),
-                        };
-                    }
-                    break;
-                }
-                // 陡面：从它下方一点点接着探，别被同一个面反复挡住。
-                from_y = height - 1e-3;
-            }
-        }
-        Some(best)
+        self.sample_ground_filtered(x, z, &QueryFilter::default())
+    }
+
+    /// 地表采样过滤版：从 `(x, 高处, z)` 朝 -Y 打射线，只认阻挡类对象；
+    /// 一个刚体都没命中就退回后端自带的地面平面（隐式 Solid + ALL）。
+    fn sample_ground_filtered(&self, x: f32, z: f32, filter: &QueryFilter) -> Option<GroundSample> {
+        queries::sample_ground_filtered(self, x, z, filter)
     }
 }
 

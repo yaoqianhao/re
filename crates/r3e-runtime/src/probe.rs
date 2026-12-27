@@ -120,6 +120,8 @@ pub fn tick_align_probe(
     // §19 F09/B 脚底判据搭同一趟采样车：节拍独立（[`FOOT_SOLE_SAMPLE_EVERY`]），
     // 但触发点必须与本探针一致地逐帧调用 —— `app.rs` 是 lint-size 白名单文件，不再增长。
     tick_foot_sole_probe(frame, scene, library);
+    // M2 F13/F15 穿透探针：只读诊断、不影响位移管线；自节流（30 帧一次）。
+    crate::quality_probe::tick_penetration_probe(frame, scene, library);
     if !probe.due(frame) {
         return 0;
     }
@@ -527,3 +529,9 @@ pub fn log_foot_sole_probe(tag: &str, scene: &Scene, library: &AssetLibrary) -> 
     }
     worst
 }
+
+// F13/F15 穿透探针与动画质量 HUD 已拆到独立模块（守 lint-size），对外路径保持不变。
+pub use crate::quality_probe::{
+    anim_quality_hud, penetration_stats, reset_penetration_probe, AnimQualityHud,
+    PENETRATION_SAMPLE_EVERY,
+};
