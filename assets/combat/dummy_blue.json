@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "dummy_blue",
+  "combo_window_sec": 2.0,
+  "affinities": { "fire": 0.5, "ice": 1.5 },
+  "response": {
+    "hitstun": 0.35,
+    "blockstun": 0.20,
+    "hitstop": 0.06,
+    "block_hitstop": 0.04,
+    "knockback_speed": 3.0,
+    "guard_damage": 12.0,
+    "chip_ratio": 0.15,
+    "blockable": true,
+    "hitstop_scope": "both"
+  },
+  "hurtboxes": [
+    {
+      "id": "body",
+      "shape": { "kind": "capsule", "a": [0.0, 0.25, 0.0], "b": [0.0, 1.45, 0.0], "radius": 0.42 },
+      "priority": 1,
+      "multiplier": 1.0,
+      "hitzones": { "slash": 1.0, "blunt": 1.0, "pierce": 1.0 },
+      "channels": ["blue"],
+      "tags": ["body"]
+    }
+  ],
+  "hitboxes": []
+}

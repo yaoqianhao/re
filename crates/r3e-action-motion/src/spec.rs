@@ -274,6 +274,15 @@ pub struct AttributeModel {
     pub knockback_from_mass: f32,
     #[serde(default = "one")]
     pub outgoing_from_strength: f32,
+    /// 动画速率属性开关（与运动模板属性开关 `enabled` 独立；默认 false）。
+    #[serde(default)]
+    pub anim_rate_enabled: bool,
+    /// 动画速率力量指数：`anim_rate_scale *= strength^k`（默认 0.0 = 不吃属性）。
+    #[serde(default)]
+    pub anim_rate_from_strength: f32,
+    /// 动画速率质量指数：`anim_rate_scale *= mass^-k`（默认 0.0 = 不吃属性）。
+    #[serde(default)]
+    pub anim_rate_from_mass: f32,
     #[serde(default = "default_min_scale")]
     pub min_scale: f32,
     #[serde(default = "default_max_scale")]
@@ -299,6 +308,9 @@ impl Default for AttributeModel {
             jump_from_mass: 0.0,
             knockback_from_mass: 1.0,
             outgoing_from_strength: 1.0,
+            anim_rate_enabled: false,
+            anim_rate_from_strength: 0.0,
+            anim_rate_from_mass: 0.0,
             min_scale: 0.25,
             max_scale: 4.0,
             speed_cap_scaled: false,

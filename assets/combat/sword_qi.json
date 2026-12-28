@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "id": "sword_qi",
+  "combo_window_sec": 0.0,
+  "response": {
+    "hitstun": 0.45,
+    "blockstun": 0.25,
+    "hitstop": 0.09,
+    "block_hitstop": 0.05,
+    "knockback_speed": 4.5,
+    "guard_damage": 30.0,
+    "chip_ratio": 0.25,
+    "blockable": true,
+    "hitstop_scope": "both"
+  },
+  "fx_profiles": {
+    "qi_hit": {
+      "vfx": {
+        "effect": "assets/combat/fx/sword_qi_burst.ron",
+        "backend": "cpu",
+        "ttl_sec": 0.36,
+        "max_active": 3,
+        "scale": 2.0
+      },
+      "sfx": {
+        "path": "assets/audio/blip.wav",
+        "volume": 1.0,
+        "min_dist": 1.0,
+        "max_dist": 34.0,
+        "max_concurrent": 3,
+        "cooldown_sec": 0.05
+      },
+      "camera_shake": {
+        "trauma": 0.72,
+        "duration": 0.28,
+        "frequency": 26.0,
+        "directional": true,
+        "fov_punch": 2.0
+      },
+      "rumble": { "low": 0.85, "high": 0.55, "duration_ms": 140 }
+    },
+    "qi_crit": {
+      "vfx": {
+        "effect": "assets/combat/fx/sword_qi_burst.ron",
+        "backend": "cpu",
+        "ttl_sec": 0.42,
+        "max_active": 3,
+        "scale": 2.6
+      },
+      "sfx": {
+        "path": "assets/audio/blip.wav",
+        "volume": 1.0,
+        "min_dist": 1.0,
+        "max_dist": 38.0,
+        "max_concurrent": 3,
+        "cooldown_sec": 0.05
+      },
+      "camera_shake": {
+        "trauma": 0.9,
+        "duration": 0.34,
+        "frequency": 23.0,
+        "directional": true,
+        "fov_punch": 3.0
+      },
+      "rumble": { "low": 1.0, "high": 0.75, "duration_ms": 180 }
+    },
+    "qi_block": {
+      "vfx": {
+        "effect": "assets/combat/fx/block_spark.ron",
+        "backend": "cpu",
+        "ttl_sec": 0.2,
+        "max_active": 3,
+        "scale": 1.5
+      },
+      "sfx": {
+        "path": "assets/audio/sfx/step_right.wav",
+        "volume": 0.9,
+        "min_dist": 1.0,
+        "max_dist": 24.0,
+        "max_concurrent": 3,
+        "cooldown_sec": 0.05
+      },
+      "camera_shake": {
+        "trauma": 0.42,
+        "duration": 0.18,
+        "frequency": 30.0,
+        "directional": false,
+        "fov_punch": 0.6
+      },
+      "rumble": { "low": 0.55, "high": 0.32, "duration_ms": 80 }
+    },
+    "qi_guard_break": {
+      "vfx": {
+        "effect": "assets/combat/fx/block_spark.ron",
+        "backend": "cpu",
+        "ttl_sec": 0.26,
+        "max_active": 3,
+        "scale": 2.0
+      },
+      "sfx": {
+        "path": "assets/audio/sfx/step_left.wav",
+        "volume": 1.0,
+        "min_dist": 1.0,
+        "max_dist": 30.0,
+        "max_concurrent": 3,
+        "cooldown_sec": 0.05
+      },
+      "camera_shake": {
+        "trauma": 0.82,
+        "duration": 0.3,
+        "frequency": 24.0,
+        "directional": true,
+        "fov_punch": 2.2
+      },
+      "rumble": { "low": 0.95, "high": 0.65, "duration_ms": 160 }
+    }
+  },
+  "hitboxes": [
+    {
+      "id": "qi_wave",
+      "shape": { "kind": "box", "half_extents": [0.72, 1.18, 0.16] },
+      "offset": [0.0, 0.0, 0.05],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "sweep": false,
+      "hit_group": "sword_qi",
+      "max_hits_per_target": 1,
+      "base_damage": 32.0,
+      "damage_type": "slash",
+      "element": "ice",
+      "tags": ["qi", "ranged", "energy"],
+      "payload": "{\"projectile\":\"sword_qi\"}",
+      "fx": { "hit": "qi_hit", "block": "qi_block", "crit": "qi_crit", "guard_break": "qi_guard_break" }
+    }
+  ]
+}

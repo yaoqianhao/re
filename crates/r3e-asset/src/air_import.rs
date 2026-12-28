@@ -104,10 +104,10 @@ pub fn parse_json_doc(bytes: &[u8]) -> Result<AirDoc, AirLoadError> {
     if bytes.is_empty() {
         return Err(AirLoadError::Empty);
     }
-    let doc: AirDoc =
+    let mut doc: AirDoc =
         serde_json::from_slice(bytes).map_err(|err| AirLoadError::MetaJson(format!("{err}")))?;
     check_header(&doc)?;
-    validate_doc(&doc)?;
+    validate_doc(&mut doc)?;
     Ok(doc)
 }
 
@@ -227,7 +227,7 @@ pub fn parse_airb(bytes: &[u8]) -> Result<AirDoc, AirLoadError> {
     }
 
     check_header(&meta.air)?;
-    validate_doc(&meta.air)?;
+    validate_doc(&mut meta.air)?;
     Ok(meta.air)
 }
 
@@ -236,7 +236,6 @@ fn read4(bytes: &[u8], at: usize) -> [u8; 4] {
     out.copy_from_slice(&bytes[at..at + 4]);
     out
 }
-
 fn read8(bytes: &[u8], at: usize) -> [u8; 8] {
     let mut out = [0u8; 8];
     out.copy_from_slice(&bytes[at..at + 8]);
@@ -403,8 +402,9 @@ pub fn check_header(doc: &AirDoc) -> Result<(), AirLoadError> {
     Ok(())
 }
 
-/// 几何与引用一致性校验：宁可拒绝，也不把坏数据塞给渲染链。
-pub fn validate_doc(doc: &AirDoc) -> Result<(), AirLoadError> {
+/// 几何与引用一致性校验（先并入嵌套 notify）：宁可拒绝，也不把坏数据塞给渲染链。
+pub fn validate_doc(doc: &mut AirDoc) -> Result<(), AirLoadError> {
+    doc.absorb_animation_notifies();
     for (mi, mesh) in doc.meshes.iter().enumerate() {
         let vcount = mesh.positions.len();
         if !mesh.normals.is_empty() && mesh.normals.len() != vcount {

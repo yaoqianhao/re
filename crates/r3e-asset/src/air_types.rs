@@ -95,10 +95,11 @@ pub struct AirDoc {
     pub garment_groups: Vec<AirGarmentGroup>,
     #[serde(default)]
     pub meta: Option<AirMeta>,
-    /// AIR v2 预留（P1b，AIR-T01）：片段通知数组；旧包省略即为空。
+    /// 片段通知数组（AIR-T01）：顶层 schema；asset3d / anim-editor 写在
+    /// `animations[].notifies` 的条目在解析时并入这里。旧包省略即为空。
     #[serde(default)]
     pub notifies: Vec<AirNotify>,
-    /// AIR v2 预留（P1b）：位移曲线元数据；旧包省略即为空。
+    /// 位移曲线元数据（AIR-T02 预留）：旧包省略即为空。
     #[serde(default)]
     pub motions: Vec<AirMotion>,
     pub stats: AirStats,
@@ -106,7 +107,8 @@ pub struct AirDoc {
     pub issues: Vec<String>,
 }
 
-/// AIR `notifies[]` 条目（方案 §6.3）：秒级时间点 + 事件名 + 可选载荷。
+/// AIR 顶层 `notifies[]` 条目（引擎/资产侧统一表示）：秒级时间点 + 事件名 + 可选载荷。
+/// `clip` + `time` + `name` 唯一；运行期按 `round(time × fps)` 转帧进事件表。
 #[derive(Debug, Clone, Deserialize)]
 pub struct AirNotify {
     /// 所属片段（原始名，可 canonical 解析）。
@@ -389,6 +391,61 @@ pub struct AirAnimation {
     pub name: String,
     pub duration: f32,
     pub tracks: Vec<AirTrack>,
+    /// asset3d / anim-editor 的片段内通知（AIRB 实际写出位置；解析时并入 `AirDoc.notifies`）。
+    #[serde(default)]
+    pub notifies: Vec<AirAnimationNotify>,
+}
+
+/// AIR `animations[].notifies[]` 条目（asset3d / anim-editor schema）。
+#[derive(Debug, Clone, Deserialize)]
+pub struct AirAnimationNotify {
+    /// 触发时间（秒，`0..=片段时长`）。
+    pub time: f32,
+    /// 可选结束时间；引擎当前按瞬时事件处理，只取 `time`。
+    #[serde(default)]
+    pub end_time: Option<f32>,
+    /// 事件名。
+    pub name: String,
+    /// 分组/说明（编辑器用）。
+    #[serde(default)]
+    pub category: String,
+    /// 可选载荷（字符串原样保留，其余 JSON 序列化为字符串）。
+    #[serde(default)]
+    pub payload: serde_json::Value,
+    /// 循环片段是否每轮触发。
+    #[serde(default)]
+    pub once_per_loop: bool,
+}
+
+impl AirDoc {
+    /// 把 asset3d / anim-editor 写在 `animations[].notifies` 里的通知合并进顶层 `notifies`。
+    /// 顶层已有同片段+同时间+同名条目时跳过，重复调用幂等。
+    pub(crate) fn absorb_animation_notifies(&mut self) {
+        let mut additions = Vec::new();
+        for anim in &self.animations {
+            for notify in &anim.notifies {
+                let payload = match &notify.payload {
+                    serde_json::Value::Null => None,
+                    serde_json::Value::String(text) => Some(text.clone()),
+                    other => Some(other.to_string()),
+                };
+                let dup = self.notifies.iter().any(|existing| {
+                    existing.clip.eq_ignore_ascii_case(&anim.name)
+                        && (existing.time - notify.time).abs() < 1e-4
+                        && existing.name == notify.name
+                });
+                if !dup {
+                    additions.push(AirNotify {
+                        clip: anim.name.clone(),
+                        time: notify.time,
+                        name: notify.name.clone(),
+                        payload,
+                    });
+                }
+            }
+        }
+        self.notifies.extend(additions);
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

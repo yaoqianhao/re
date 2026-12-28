@@ -45,6 +45,11 @@ mod asset_uv_anim;
 mod asset_visibility_anim;
 pub mod capture;
 pub mod cli;
+mod combat_convert;
+pub mod combat_fx;
+pub mod combat_fx_pool;
+pub mod combat_host;
+pub mod combat_templates;
 pub mod mobile;
 pub mod motion_air;
 mod motion_convert;
@@ -75,6 +80,10 @@ pub use app::{CliOptions, EngineApp, HeadlessReport, HEADLESS_FIXED_DT};
 pub use asset_import::{import_asset, AssetImportReport};
 pub use capture::{absolute_path, capture_to_file, default_capture_name, CaptureInfo};
 pub use cli::{find_project_root, parse, print_usage, run_offscreen_tools, Parsed};
+pub use combat_host::CombatHost;
+pub use combat_templates::{
+    default_combat_template_dir, load_default_combat_templates, CombatTemplateRegistry,
+};
 pub use motion_host::MotionHost;
 pub use motion_templates::{default_template_dir, load_default_templates, TemplateRegistry};
 pub use port::{EditorService, EngineAccess};

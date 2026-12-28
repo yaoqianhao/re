@@ -117,6 +117,8 @@ pub struct AttributesEffDto {
     pub outgoing_scale: f64,
     /// 跳跃初速度系数（起跳高度按 `jump_scale²` 缩放）。
     pub jump_scale: f64,
+    /// 动画速率系数（力量/质量指数缩放；模型关闭或 `ignore_attributes` 时为 1.0）。
+    pub anim_rate_scale: f64,
 }
 
 impl Default for AttributesEffDto {
@@ -126,6 +128,7 @@ impl Default for AttributesEffDto {
             knockback_scale: 1.0,
             outgoing_scale: 1.0,
             jump_scale: 1.0,
+            anim_rate_scale: 1.0,
         }
     }
 }

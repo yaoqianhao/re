@@ -33,6 +33,8 @@ r3e-nav.workspace = true
 r3e-character.workspace = true
 # P2：动作运动模板运行时，由本 crate 的 `motion_host` 注入脚本宿主（能力面实现依赖）。
 r3e-action-motion.workspace = true
+# H2：攻击受击判定运行时，由本 crate 的 `combat_host` 注入脚本宿主（能力面实现依赖）。
+r3e-combat.workspace = true
 rhai.workspace = true
 serde_json.workspace = true
 winit.workspace = true

@@ -383,6 +383,7 @@ fn motion_commands_roundtrip_and_map_shape() {
         .unwrap();
     assert_eq!(eff.get("accel_scale").unwrap().as_float().unwrap(), 1.0);
     assert_eq!(eff.get("jump_scale").unwrap().as_float().unwrap(), 1.0);
+    assert_eq!(eff.get("anim_rate_scale").unwrap().as_float().unwrap(), 1.0);
     let events = out.get("events").unwrap().clone().into_array().unwrap();
     assert_eq!(events.len(), 3);
     let first = events[0].clone().try_cast::<rhai::Map>().unwrap();

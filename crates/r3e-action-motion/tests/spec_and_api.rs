@@ -206,6 +206,8 @@ fn attributes_scaling_ignore_and_knockback() {
     assert_eq!(out.speed, out.velocity_xz.length());
     // 默认 jump_from_strength/jump_from_mass 均为 0 → 跳跃系数恒 1.0
     approx(out.attributes_eff.jump_scale, 1.0, 1e-5);
+    // 默认 anim_rate_from_strength/anim_rate_from_mass 均为 0 → 动画速率系数恒 1.0
+    approx(out.attributes_eff.anim_rate_scale, 1.0, 1e-5);
 
     // ignore_attributes 覆盖 → 缩放失效
     let mut rt2 = MotionRuntime::new(spec.clone(), Vec3::ZERO, 0.0).unwrap();
@@ -320,6 +322,93 @@ fn jump_scales_with_strength_and_mass_attributes() {
     let out_off = rt_off.step(&jump_cmd, &world);
     approx(out_off.attributes_eff.jump_scale, 1.0, 1e-5);
     approx(out_off.vertical_speed, 6.0, 1e-3);
+}
+
+#[test]
+fn anim_rate_hint_scales_with_strength_and_mass_attributes() {
+    let world = FakeWorld::new();
+    let mut spec = test_spec();
+    spec.tiers.walk = 4.0;
+    // 只开动画速率属性开关：运动模板属性开关保持关闭。
+    spec.attribute_model.anim_rate_enabled = true;
+    spec.attribute_model.anim_rate_from_strength = 0.5;
+    spec.attribute_model.anim_rate_from_mass = 0.5;
+    spec.attribute_model.min_scale = 0.5;
+    spec.attribute_model.max_scale = 2.0;
+    spec.attributes = CharacterAttributes {
+        mass: 1.0,
+        strength: 4.0,
+        ..Default::default()
+    };
+    let mut walk = cmd(1.0 / 60.0);
+    walk.tier = r3e_action_motion::MoveTier::Walk;
+    walk.wish_dir = Vec3::Z;
+    walk.clip_base_speed = Some(4.0);
+
+    // 力量 4 / 质量 1：anim_rate_scale = 4^0.5 = 2.0；稳态速度 4 → hint = 1 * 2 = 2.0
+    let mut rt = MotionRuntime::new(spec.clone(), Vec3::ZERO, 0.0).unwrap();
+    for _ in 0..3 {
+        rt.step(&cmd(1.0 / 60.0), &world);
+    }
+    let mut out = rt.step(&walk, &world);
+    for _ in 0..40 {
+        out = rt.step(&walk, &world);
+    }
+    approx(out.speed, 4.0, 1e-3);
+    approx(out.attributes_eff.accel_scale, 1.0, 1e-5);
+    approx(out.attributes_eff.anim_rate_scale, 2.0, 1e-5);
+    approx(out.anim_rate_hint, 2.0, 1e-4);
+
+    // 力量 1 / 质量 4：anim_rate_scale = 4^-0.5 = 0.5 → hint = 1 * 0.5 = 0.5
+    let mut heavy = spec.clone();
+    heavy.attributes = CharacterAttributes {
+        mass: 4.0,
+        strength: 1.0,
+        ..Default::default()
+    };
+    let mut rt_h = MotionRuntime::new(heavy, Vec3::ZERO, 0.0).unwrap();
+    for _ in 0..3 {
+        rt_h.step(&cmd(1.0 / 60.0), &world);
+    }
+    let mut out_h = rt_h.step(&walk, &world);
+    for _ in 0..40 {
+        out_h = rt_h.step(&walk, &world);
+    }
+    approx(out_h.speed, 4.0, 1e-3);
+    approx(out_h.attributes_eff.anim_rate_scale, 0.5, 1e-5);
+    approx(out_h.anim_rate_hint, 0.5, 1e-4);
+
+    // 只开运动模板属性开关、关动画速率开关：运动系数缩放但动画速率恒 1.0
+    let mut motion_only = spec.clone();
+    motion_only.attribute_model.enabled = true;
+    motion_only.attribute_model.anim_rate_enabled = false;
+    let mut rt_m = MotionRuntime::new(motion_only, Vec3::ZERO, 0.0).unwrap();
+    for _ in 0..3 {
+        rt_m.step(&cmd(1.0 / 60.0), &world);
+    }
+    let mut out_m = rt_m.step(&walk, &world);
+    for _ in 0..40 {
+        out_m = rt_m.step(&walk, &world);
+    }
+    // accel = clamp(4/1, min 0.5, max 2.0) = 2.0（受同一 min/max 夹紧）
+    approx(out_m.attributes_eff.accel_scale, 2.0, 1e-5);
+    approx(out_m.attributes_eff.anim_rate_scale, 1.0, 1e-5);
+    approx(out_m.anim_rate_hint, 1.0, 1e-4);
+
+    // 两个开关都关闭时即使配置了指数也不缩放
+    let mut off = spec;
+    off.attribute_model.enabled = false;
+    off.attribute_model.anim_rate_enabled = false;
+    let mut rt_off = MotionRuntime::new(off, Vec3::ZERO, 0.0).unwrap();
+    for _ in 0..3 {
+        rt_off.step(&cmd(1.0 / 60.0), &world);
+    }
+    let mut out_off = rt_off.step(&walk, &world);
+    for _ in 0..40 {
+        out_off = rt_off.step(&walk, &world);
+    }
+    approx(out_off.attributes_eff.anim_rate_scale, 1.0, 1e-5);
+    approx(out_off.anim_rate_hint, 1.0, 1e-4);
 }
 
 #[test]

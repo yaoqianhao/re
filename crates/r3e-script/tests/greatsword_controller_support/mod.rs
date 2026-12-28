@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+pub mod clip_notifies;
 pub mod motion;
 
 use r3e_core::host::{
@@ -464,6 +465,8 @@ pub fn fixture_with_template_and_writeback(
             {{"name":"hero_face","position":[0.0,1.0,0.0],"visible":false}},
             {{"name":"hero_lock","position":[0.0,0.0,0.0],"visible":false}},
             {{"name":"hero_demo","position":[0.0,0.0,0.0],"visible":false}},
+            {{"name":"hero_evt","position":[0.0,0.0,0.0],"visible":false}},
+            {{"name":"hero_evt2","position":[0.0,0.0,0.0],"visible":false}},
             {{"name":"hero_cam","position":[-90.0,18.0,5.2],"visible":false}},
             {{"name":"auto_pilot","position":[0.0,0.0,0.0],"visible":false}},
             {{"name":"{prefix}","position":[-1.5,0.0,0.0]}}
@@ -476,14 +479,23 @@ pub fn fixture_with_template_and_writeback(
     {
         let mut d = doc.borrow_mut();
         d.write(|scene| {
+            let mut decls: Vec<AnimEventDecl> = Vec::new();
             for canon in clips {
                 let raw = format!("GreatSword_{canon}");
+                let duration = clip_notifies::duration_of(canon).unwrap_or(1.0);
                 let clip = Arc::new(AnimClip {
                     name: raw.clone(),
-                    duration: 1.0,
+                    duration,
                     tracks: Vec::new(),
                 });
                 scene.register_anim_clip(format!("{prefix}/{raw}"), clip);
+                let end_frame = (duration * 30.0 - 1e-4).max(0.0).floor() as u32;
+                for (name, frame) in clip_notifies::default_notifies(canon, end_frame) {
+                    push_event(&mut decls, &raw, frame, name);
+                }
+            }
+            for (clip, frame, name) in events {
+                push_event(&mut decls, clip, *frame, (*name).to_string());
             }
             let first = Arc::new(AnimClip {
                 name: "GreatSword_Common_Idle".into(),
@@ -491,16 +503,7 @@ pub fn fixture_with_template_and_writeback(
                 tracks: Vec::new(),
             });
             let mut inst = AnimInstance::new(format!("{prefix}/GreatSword_Common_Idle"), first);
-            inst.events = events
-                .iter()
-                .map(|(clip, frame, name)| AnimEventDecl {
-                    clip: Some((*clip).to_string()),
-                    frame: *frame,
-                    name: (*name).to_string(),
-                    payload: None,
-                    mode: None,
-                })
-                .collect();
+            inst.events = decls;
             scene.add_anim_instance(inst);
         });
     }
@@ -527,6 +530,21 @@ pub fn fixture_with_template_and_writeback(
         root,
         frame: 0,
         time: 0.0,
+    }
+}
+
+fn push_event(decls: &mut Vec<AnimEventDecl>, clip: &str, frame: u32, name: String) {
+    let exists = decls
+        .iter()
+        .any(|e| e.clip.as_deref() == Some(clip) && e.frame == frame && e.name == name);
+    if !exists {
+        decls.push(AnimEventDecl {
+            clip: Some(clip.to_string()),
+            frame,
+            name,
+            payload: None,
+            mode: None,
+        });
     }
 }
 

@@ -520,7 +520,8 @@ fn full_115_debug_browse_lists_canonical_only() {
 #[test]
 fn template_config_orientation_authority_and_writeback_modes() {
     use r3e_action_motion::MotionSpec;
-    // 模板数据（C3/C11/C13/C19）：几何/档位/属性 1/1 且属性模型默认关/接触旋转默认关/默认频道 default。
+    // 模板数据（C3/C11/C13/C19）：几何/档位/属性 1/1；属性模型启用并把动画速率接入
+    // 力量/质量指数（属性 1/1 时系数恒 1.0，行为不变）；接触旋转默认关/默认频道 default。
     let spec = MotionSpec::from_json_str(GREATSWORD_JSON).expect("greatsword_hero 模板合法");
     assert_eq!(spec.id, "greatsword_hero");
     assert_eq!(spec.tiers.walk, 2.18);
@@ -534,7 +535,16 @@ fn template_config_orientation_authority_and_writeback_modes() {
         spec.attributes.mass,
         spec.attributes.strength
     );
-    assert!(!spec.attribute_model.enabled, "C11：属性缩放默认关");
+    assert!(
+        spec.attribute_model.enabled,
+        "greatsword_hero 启用运动属性模型（属性 1/1 时系数恒 1.0）"
+    );
+    assert!(
+        spec.attribute_model.anim_rate_enabled,
+        "greatsword_hero 启用动画速率属性模型（独立开关）"
+    );
+    assert_eq!(spec.attribute_model.anim_rate_from_strength, 0.5);
+    assert_eq!(spec.attribute_model.anim_rate_from_mass, 0.5);
     assert!(!spec.rotation.enabled, "C8：接触旋转默认关");
     assert_eq!(spec.base_channels, vec!["default".to_string()]);
     assert_eq!(
@@ -621,4 +631,69 @@ fn template_config_orientation_authority_and_writeback_modes() {
         h.root_pos(),
         feet
     );
+}
+
+// ---------------- 23. SwordQi 远程剑气斩（控制器状态 53：Z / 外部请求 → Whirlwind_Start → 0.42s 回 Idle） ----------------
+
+#[test]
+fn sword_qi_state_plays_whirlwind_start_then_returns_to_idle() {
+    // 按 Z：keymap(sword_qi) → 状态 53，片段 GreatSword_Whirlwind_Start；0.42s 收招回 Idle。
+    let mut f = fixture_full(SCRIPT);
+    f.press(&[KeyCode::Z]);
+    assert_eq!(f.state(), 53, "Z 应进入 SwordQi 状态");
+    assert_eq!(f.clip(), "GreatSword_Whirlwind_Start");
+    f.release(&[KeyCode::Z]);
+    f.tick(10); // ≈0.167 s：仍处于状态 53（0.16 s 之后才由场景脚本释放剑气波）
+    assert_eq!(f.state(), 53);
+    f.tick(20); // 累计 ≈0.500 s > 0.42 s 收招时长
+    assert_eq!(f.state(), 0, "SwordQi 收招后应回 Idle");
+    assert_eq!(f.clip(), "GreatSword_Common_Idle");
+
+    // 外部请求通道：隐藏节点 hero_skill.x > 0.5 等价按 Z，消费后清零（供 auto 演示，不连发）。
+    let mut g = fixture_full(SCRIPT);
+    let _ = g
+        .host
+        .eval(r#"create_node_json("{\"name\":\"hero_skill\",\"position\":[0.0,0.0,0.0],\"visible\":false}")"#)
+        .expect("创建 hero_skill 节点");
+    let _ = g
+        .host
+        .eval(r#"set_pos("hero_skill", 1.0, 0.0, 0.0)"#)
+        .expect("写外部请求");
+    g.tick(1);
+    assert_eq!(g.state(), 53, "hero_skill.x 外部请求应触发 SwordQi");
+    let left = g
+        .doc
+        .borrow()
+        .find("hero_skill")
+        .expect("hero_skill 节点存在")
+        .transform
+        .position
+        .x;
+    assert!(left.abs() < 1e-6, "外部请求应被消费清零，实际 {left}");
+}
+
+#[test]
+fn attack_external_request_enters_combo_01_and_consumes() {
+    // 外部请求通道：隐藏节点 hero_attack.x > 0.5 等价按攻击键，进入连招第 1 段并消费清零。
+    let mut g = fixture_full(SCRIPT);
+    let _ = g
+        .host
+        .eval(r#"create_node_json("{\"name\":\"hero_attack\",\"position\":[0.0,0.0,0.0],\"visible\":false}")"#)
+        .expect("创建 hero_attack 节点");
+    let _ = g
+        .host
+        .eval(r#"set_pos("hero_attack", 1.0, 0.0, 0.0)"#)
+        .expect("写外部请求");
+    g.tick(1);
+    assert_eq!(g.state(), 15, "hero_attack.x 外部请求应进入连招第 1 段状态");
+    assert_eq!(g.clip(), "GreatSword_Combo_Attack01");
+    let left = g
+        .doc
+        .borrow()
+        .find("hero_attack")
+        .expect("hero_attack 节点存在")
+        .transform
+        .position
+        .x;
+    assert!(left.abs() < 1e-6, "外部请求应被消费清零，实际 {left}");
 }

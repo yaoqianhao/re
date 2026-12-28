@@ -54,6 +54,10 @@ fn is_os_cfg_line(line: &str) -> bool {
     if code.starts_with("//") {
         return false;
     }
+    // `windows_subsystem = "windows"` 是发布入口的链接器元数据（隐藏控制台），不是按 OS 分叉的逻辑。
+    if code.contains("windows_subsystem") {
+        return false;
+    }
     code.contains("cfg")
         && (code.contains("target_os")
             || code.contains("target_family")

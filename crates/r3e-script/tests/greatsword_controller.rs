@@ -96,7 +96,9 @@ fn run_start_loop_end_with_dynamic_anim_rate() {
     assert_eq!(f.state(), 4);
     assert_eq!(f.clip(), "GreatSword_Common_Run_Start");
     assert_eq!(f.last_tier(), "run");
-    f.tick(30); // 0.5 s > Run_Start 0.483（模板 accel=20：0.2475 s 即达 4.95）
+    // 事件驱动：Run_Start 结束以 AIR `end` 事件为准；动态动画速率起步较慢，
+    // 因此切 Loop 的墙钟时间略晚于标称片段时长（约 0.6 s；模板 accel=20：0.2475 s 达 4.95）。
+    f.tick_until_state(5, 60);
     assert_eq!(f.state(), 5);
     assert_eq!(f.clip(), "GreatSword_Common_Run_Loop");
     assert_close(f.motion_speed() as f32, 4.95, 1e-2, "Run 达模板 tier 4.95");
@@ -230,7 +232,7 @@ fn dodge_picks_direction_and_limits_move_window() {
 fn slide_start_loop_end_on_release() {
     let mut f = fixture(SCRIPT);
     f.press(&[KeyCode::W, KeyCode::ShiftLeft]);
-    f.tick(32); // 进入 Run_Loop
+    f.tick_until_state(5, 60); // 进入 Run_Loop（事件驱动，受起步动态速率影响）
     assert_eq!(f.state(), 5);
     f.press(&[KeyCode::W, KeyCode::ShiftLeft, KeyCode::C]);
     assert_eq!(f.state(), 12);
@@ -250,7 +252,8 @@ fn slide_start_loop_end_on_release() {
         1e-6,
         "滑铲位移归模板动作，不再给 wish",
     );
-    f.tick(27); // 0.45 s 后进 Loop
+    // 事件驱动：Slide_Start 动态速率 4.5/6.44，AIR end 事件约在 0.65 s 墙钟时触发进 Loop。
+    f.tick_until_state(13, 40);
     assert_eq!(f.state(), 13);
     assert_eq!(f.clip(), "GreatSword_Slide_Loop");
     assert_eq!(f.last_clip_base(), Some(7.40), "Slide_Loop 片段基准速度");

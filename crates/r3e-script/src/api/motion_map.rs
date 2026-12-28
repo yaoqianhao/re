@@ -106,6 +106,7 @@ fn attributes_eff_map(a: &AttributesEffDto) -> Map {
     m.insert("knockback_scale".into(), Dynamic::from(a.knockback_scale));
     m.insert("outgoing_scale".into(), Dynamic::from(a.outgoing_scale));
     m.insert("jump_scale".into(), Dynamic::from(a.jump_scale));
+    m.insert("anim_rate_scale".into(), Dynamic::from(a.anim_rate_scale));
     m
 }
 

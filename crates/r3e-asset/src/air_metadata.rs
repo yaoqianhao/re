@@ -1,8 +1,10 @@
 //! AIR 动作元数据（`notifies[]` / `motions[]`）的校验与镜像（P1b，方案 §6.3，G4 / AIR-T01）。
 //!
-//! 这两块是**预留通道**：插件目前还不写，旧包省略即空；引擎先把契约与落点铺好，
-//! 插件一旦写出就能直接校验、镜像进 [`crate::AssetExtensions`]，并由
-//! `r3e-runtime` 把 `notifies` 自动转进场景事件表（见 `asset_air_events.rs`）。
+//! `notifies` 已在实际使用：asset3d / anim-editor 写在 `animations[].notifies[]` 的通知
+//! （可在 `E:\anim-editor` 的 Notify 轨道可视化编辑并导出 `.air.bin`）在解析期先由
+//! `AirDoc::absorb_animation_notifies()` 并入顶层 `notifies[]`，再统一校验、镜像进
+//! [`crate::AssetExtensions`]，并由 `r3e-runtime` 自动转进场景事件表（见 `asset_air_events.rs`）。
+//! `motions[]` 仍为预留通道（插件目前不写，旧包省略即空）。
 //!
 //! # 校验口径
 //!

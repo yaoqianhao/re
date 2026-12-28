@@ -448,7 +448,9 @@ impl MotionRuntime {
             .and_then(|a| a.base_speed)
             .or(cmd.clip_base_speed);
         let anim_rate_hint = match base_speed {
-            Some(b) if b.is_finite() && b > 0.0 => speed / b,
+            Some(b) if b.is_finite() && b > 0.0 => {
+                speed / b * self.state.attributes_eff.anim_rate_scale
+            }
             _ => 0.0,
         };
         self.state.speed = speed;

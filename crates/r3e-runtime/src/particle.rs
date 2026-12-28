@@ -95,6 +95,24 @@ impl ParticleSystem {
             })
     }
 
+    /// 复用已解析的粒子资产（战斗命中特效等高频短命实例）：不重新读盘/解析，
+    /// 每次只按后端克隆一份（Wgpu 会在 [`Self::spawn_effect_with_backend`] 内强制 track）。
+    pub fn spawn_cached_effect(
+        &mut self,
+        effect: Arc<EffectAsset>,
+        scene: &Scene,
+        node: Option<NodeId>,
+        transform: Mat4,
+        backend: ParticleBackend,
+    ) -> Result<ParticleInstanceId, String> {
+        self.spawn_effect_with_backend((*effect).clone(), scene, node, transform, backend)
+    }
+
+    /// 实例是否仍在系统中（特效 TTL / LRU 清理用）。
+    pub fn contains(&self, id: ParticleInstanceId) -> bool {
+        self.instances.contains_key(&id)
+    }
+
     pub fn spawn_effect(
         &mut self,
         effect: EffectAsset,

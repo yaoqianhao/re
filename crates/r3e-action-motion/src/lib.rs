@@ -5,7 +5,7 @@
 //! - 唯一物理入口是 `r3e_physics::port::PhysicsQueryPort`，唯一角色求解入口是
 //!   `r3e_character::KinematicSolver::step`；
 //! - 运动模板 = 速度/加速度/跳跃/转向/动作驱动/notify 运动 cue/频道过滤/有界去穿/旋转；
-//! - 默认 `attribute_model.enabled=false`、`rotation.enabled=false`、`writeback_mode=Script`，
+//! - 默认 `attribute_model.enabled=false`、`attribute_model.anim_rate_enabled=false`、`rotation.enabled=false`、`writeback_mode=Script`，
 //!   保证 v1 行为可回归。
 
 mod action;

@@ -18,6 +18,9 @@ mod action_motion;
 mod action_motion_null;
 mod audio;
 mod character;
+mod combat;
+mod combat_fx;
+mod combat_null;
 mod physics;
 mod terrain;
 
@@ -33,6 +36,15 @@ pub use character::{
     CharReq, CharRsp, CharacterFlightDto, CharacterHost, CharacterStateDto, CharacterStatsDto,
     HoverDto, NullCharacterHost,
 };
+pub use combat::{
+    CombatEventDto, CombatHost, CombatReq, CombatRsp, CombatStateDto, CombatStatsDto,
+    CombatVolumeDto, HitCountersDto,
+};
+pub use combat_fx::{
+    CombatFxHost, CombatFxReq, CombatFxRsp, CombatFxStatsDto, FxCueDto, FxProfileDto, FxRumbleDto,
+    FxSfxDto, FxShakeDto, FxVfxDto, NullCombatFxHost,
+};
+pub use combat_null::NullCombatHost;
 pub use physics::{HitDto, NullPhysicsHost, PhysReq, PhysRsp, PhysicsHost};
 pub use terrain::{
     NullTerrainHost, TerrainBlockDto, TerrainBlocksDto, TerrainHost, TerrainReq,

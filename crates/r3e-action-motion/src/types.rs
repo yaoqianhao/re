@@ -142,6 +142,8 @@ pub struct AttributesEff {
     pub outgoing_scale: f32,
     /// 跳跃初速度系数（起跳高度按 `jump_scale²` 缩放）。
     pub jump_scale: f32,
+    /// 动画速率系数（`anim_rate_hint` 与片段播放速率均乘该系数）。
+    pub anim_rate_scale: f32,
 }
 
 impl AttributesEff {
@@ -151,6 +153,7 @@ impl AttributesEff {
             knockback_scale: 1.0,
             outgoing_scale: 1.0,
             jump_scale: 1.0,
+            anim_rate_scale: 1.0,
         }
     }
 }

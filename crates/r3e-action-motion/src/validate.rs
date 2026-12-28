@@ -155,6 +155,8 @@ fn validate_model(m: &AttributeModel, errs: &mut Vec<String>) {
         ("jump_from_mass", m.jump_from_mass),
         ("knockback_from_mass", m.knockback_from_mass),
         ("outgoing_from_strength", m.outgoing_from_strength),
+        ("anim_rate_from_strength", m.anim_rate_from_strength),
+        ("anim_rate_from_mass", m.anim_rate_from_mass),
     ] {
         if !v.is_finite() || v < 0.0 {
             errs.push(format!("attribute_model.{name} must be finite and >= 0"));

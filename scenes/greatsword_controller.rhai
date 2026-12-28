@@ -1,7 +1,7 @@
 // GreatSword 角色控制器规范工程参考脚本（P3：动作运动模板统一入口）
 //
 // 结构（自上而下）：
-//   1. hero_data()       脚本侧事实源（片段名 / 时长 / 事件窗 / 片段基准速度 / IK / 相机）
+//   1. hero_data()       脚本侧事实源（片段名 / 事件名 / 片段基准速度 / IK / 相机；不含动画时长）
 //   2. keymap()          声明式键位表（动作名 → 绑定令牌；改键 = 改表，状态机不写物理键名）
 //   3. 动作抽象层        action_down / action_pressed / action_released / action_axis
 //   4. 状态存取与动画    隐藏节点存累计量（Rhai 函数内看不到顶层变量）；play() / set_ik()
@@ -10,10 +10,17 @@
 //   6. 脚本相机          场景 input.camera = "script"（FP5-B），完全独占 camera()
 //   7. on_start / on_update / auto_pilot（无头巡检内置序列）
 //
-// 约定（P3 动作运动模板契约）：
+// 约定（P3 动作运动模板契约 / 事件驱动）：
 //   * 运动数值（几何 / tier / accel / decel / turn_rate / jump / 各动作速度）归
-//     `assets/motion/greatsword_hero.json`；脚本只留动画名 / 时长 / 事件窗 / 状态机，
-//     以及每片段基准速度 `clip_speed`（经 `clip_base_speed` 传给 `motion_step`）。
+//     `assets/motion/greatsword_hero.json`；脚本只留动画名 / 状态机，以及每片段基准速度
+//     `clip_speed`（经 `clip_base_speed` 传给 `motion_step`）。
+//   * 动画速率 = 模板 `anim_rate_hint`（speed / clip_base_speed）× 属性模型
+//     `attributes_eff.anim_rate_scale`（力量 / 质量指数，配置在模板 attribute_model）；
+//     其余状态同样按 `nrate × anim_rate_scale` 播放，属性 buff/debuff 当帧生效。
+//   * 动画时长与窗口不写在脚本里：由 AIR 的 `animations[].notifies` 提供（可经
+//     `E:\anim-editor` 可视化编辑后导出 AIR）。控制器消费的事件名：
+//       end / cancel / hit / move_end / slide_timeout / defense_resume /
+//       sword_qi_end / whirl_tick（qi_release 由场景脚本消费）。
 //   * 模板是唯一朝向权威（C6）：脚本不再手算转向；走跑由 wish 方向驱动，锁定/滑铲/
 //     突进用 `face_target_*`，脚本改朝向（锁定切换 / Turn 结束 / 处决翻面 / 复位）走
 //     `motion_teleport`，视觉根只写 `MotionOutput.facing_deg`（yaw-only，C7）。
@@ -31,7 +38,7 @@
 
 fn hero_data() {
     #{
-        // 连招全链 13 段：clips / 时长一一对应（速度与驱动归模板 actions.combo_01..13）
+        // 连招全链 13 段（时长/窗口归 AIR notifies；速度与驱动归模板 actions.combo_01..13）
         combo_clips: [
             "Combo_Attack01",
             "Combo_Attack02",
@@ -47,22 +54,9 @@ fn hero_data() {
             "Combo_Attack08",
             "Combo_Attack12",
         ],
-        combo_durs: [
-            0.880, 0.922, 2.708, 3.008, 1.246, 1.013, 3.275, 1.779, 2.708, 1.221, 2.275, 2.375,
-            2.835,
-        ],
         // 八向锁定移动（Strafe）：方向索引 0..7 = F/FR/R/BR/B/BL/L/FL
         strafe_dirs: ["F", "FR", "R", "BR", "B", "BL", "L", "FL"],
-        strafe_start_dur: #{ F: 0.983, B: 0.283, L: 0.850, R: 0.517 },
-        strafe_end_dur: #{ F: 0.817, B: 0.850, L: 0.717, R: 0.883 },
-        // 其它组（时长 / 片段名；速度归模板 actions）
-        old_jump_dur: #{ start: 0.850, cyc: 0.817, end: 0.850 },
-        turn_dur: 1.017,
-        slide_dir_durs: [0.683, 0.917, 0.683, 0.683],
-        falldown_dur: #{ f_start: 0.917, f_end: 1.450, b_start: 0.750, b_end: 1.517 },
-        focus_dur: #{ cyc: 1.008, enhance: 1.008, l_a01: 2.675, r_a01: 2.075, r_a02: 2.675, r_a03: 3.642 },
-        whirl_dur: #{ start: 0.542, end: 1.742, p1: 2.008, p2: 2.442 },
-        sp_dur: #{ one: 0.947, one_1: 2.975, sp2: 3.175 },
+        // 其它组（仅片段名；时长/窗口归 AIR notifies，速度归模板 actions）
         exec_clips: [
             "Attack_Ambush",
             "Attack_Ambushed",
@@ -73,7 +67,6 @@ fn hero_data() {
             "Attack_Executed2",
             "Attack_Executed3",
         ],
-        exec_durs: [2.925, 2.925, 4.175, 4.258, 3.758, 4.175, 4.258, 3.758],
         die_clips: ["Die_1", "Die_2", "Die_3", "Die_4"],
         // 片段基准速度（均速 m/s，C5）：每帧作为 clip_base_speed 传入，
         // 动画速率 = 模板输出 anim_rate_hint = speed / clip_base_speed（动态调速）。
@@ -87,39 +80,6 @@ fn hero_data() {
             "Common_Sprint": 10.76,
             "Slide_Start": 6.44,
             "Slide_Loop": 7.40,
-        },
-        // 片段标称时长（P0 标定，秒）
-        dur: #{
-            idle: 2.017,
-            walk_start: 0.817,
-            walk_loop: 1.017,
-            walk_end: 0.683,
-            run_start: 0.483,
-            run_loop: 0.817,
-            run_end: 1.383,
-            sprint: 0.550,
-            jump_start: 0.883,
-            jump_loop: 2.417,
-            jump_end: 0.483,
-            dodge: 1.350,
-            slide_start: 0.450,
-            slide_loop: 1.217,
-            slide_end: 0.650,
-            attack_01: 0.880,
-            attack_02: 0.922,
-            attack_03: 2.708,
-            defense_start: 0.208,
-            defense_loop: 2.017,
-            defense_hit: 0.850,
-            defense_end: 0.508,
-            defense_broken: 1.517,
-            hit: 1.183,
-            large_hit: 2.283,
-            die_1: 1.583,
-            equip: 1.517,
-            unarm: 1.617,
-            strafe_run_f_start: 0.683,
-            strafe_run_f_end: 0.950,
         },
         // IK 总开关：默认关闭（完全播放原动画）；运行期按 9 切换（hero_ik[2]）。
         ik_enabled: false,
@@ -142,12 +102,6 @@ fn hero_data() {
             die: 0.08,
             equip: 0.12,
             browse: 0.05,
-        },
-        // 行为窗口（只保留脚本状态机自己的时间窗；加速度/转向/空中控制归模板）
-        window: #{
-            dodge_move: 0.35,
-            slide_max: 0.68,
-            attack_start_ratio: 0.35,
         },
         // 受击击退位移（米，外力输入由脚本喂给 motion_push_external；裁剪/碰撞/衰减归模板）
         knockback_dist: #{ hit: 0.6, large_hit: 1.2 },
@@ -189,6 +143,7 @@ fn keymap() {
         sprint: ["key:v", "pad:ls"],
         run_sprint: ["key:7"],
         attack: ["mouse:left", "key:u", "pad:x"],
+        sword_qi: ["key:z"],
         defense: ["mouse:right", "key:i", "pad_axis:lt"],
         lock: ["key:f", "pad:rs"],
         focus: ["key:o", "pad:y"],
@@ -524,41 +479,55 @@ fn update_lock(inp) {
     set_pos("hero_lock", n, lk[1], lk[2]);
 }
 
-// 事件窗口（P3）：脚本每帧读上一帧 update_animations 产生的事件快照；
-// cancel 事件置 latch（新攻击片段进入时清零），hit 事件写日志供巡检核对。
+// 事件驱动（AIR animations[].notifies → 引擎 anim_events() 快照）：
+//   hero_evt  = [end 本帧标志, move_end 粘滞, slide_timeout 粘滞]
+//   hero_evt2 = [defense_resume 粘滞, sword_qi_end 本帧标志, whirl_tick 计数]
+// cancel 走 hero_lock[2]（新攻击片段进入时清零），hit 仅写日志。
 fn update_event_latch() {
     let evs = anim_events();
     let got_cancel = false;
     let got_hit = false;
+    let ev_end = 0.0;
+    let ev_qi_end = 0.0;
+    let e1 = get_pos("hero_evt");
+    let e2 = get_pos("hero_evt2");
+    let move_end = e1[1];
+    let slide_timeout = e1[2];
+    let def_resume = e2[0];
+    let whirl_ticks = e2[2];
     for e in evs {
-        if e["name"] == "cancel" {
-            got_cancel = true;
-        }
-        if e["name"] == "hit" {
-            got_hit = true;
-        }
+        let nm = e["name"];
+        if nm == "cancel" { got_cancel = true; }
+        else if nm == "hit" { got_hit = true; }
+        else if nm == "end" { ev_end = 1.0; }
+        else if nm == "move_end" { move_end = 1.0; }
+        else if nm == "slide_timeout" { slide_timeout = 1.0; }
+    }
+    for e in evs {
+        let nm = e["name"];
+        if nm == "defense_resume" { def_resume = 1.0; }
+        else if nm == "sword_qi_end" { ev_qi_end = 1.0; }
+        else if nm == "whirl_tick" { whirl_ticks += 1.0; }
     }
     if got_cancel {
         set_lock_field(2, 1.0);
-        let clipv = anim_clip("");
-        let msg = "[GSC] event cancel clip=";
-        msg += clipv;
-        log(msg);
+        log("[GSC] event cancel clip=" + anim_clip(""));
     }
     if got_hit {
-        let clipv = anim_clip("");
-        let msg = "[GSC] event hit clip=";
-        msg += clipv;
-        log(msg);
+        log("[GSC] event hit clip=" + anim_clip(""));
     }
+    set_pos("hero_evt", ev_end, move_end, slide_timeout);
+    set_pos("hero_evt2", def_resume, ev_qi_end, whirl_ticks);
 }
 
-// 取消窗：事件 latch 优先；未标注片段退化为比例（attack_start_ratio）。
-fn cancel_ready(ctx, dur, d) {
-    if ctx.latch >= 0.5 {
-        return true;
-    }
-    ctx.t >= dur * d.window.attack_start_ratio
+fn clear_evt_latches() {
+    set_pos("hero_evt", 0.0, 0.0, 0.0);
+    set_pos("hero_evt2", 0.0, 0.0, 0.0);
+}
+
+// 取消窗：仅由 AIR cancel 事件置 latch（进入新动作片段时清零，不再用比例时长）。
+fn cancel_ready(ctx) {
+    ctx.latch >= 0.5
 }
 
 // 片段规范名（去掉 AIR 原始前缀 `GreatSword_`），用于查 clip_speed 表。
@@ -956,6 +925,9 @@ fn state_label(id) {
     if id == 52 {
         return "Execution";
     }
+    if id == 53 {
+        return "SwordQi";
+    }
     "Unknown"
 }
 
@@ -1092,6 +1064,7 @@ fn auto_intent(d, f) {
         falldown: false,
         run_sprint: false,
         ik_toggle: false,
+        sword_qi: false,
     }
 }
 
@@ -1102,6 +1075,22 @@ fn collect_input(d) {
     }
     let mx = action_axis("move_x");
     let my = action_axis("move_y");
+    // 外部请求通道：隐藏节点 hero_skill.x > 0.5 等价于本帧按下 sword_qi；hero_attack.x > 0.5
+    // 等价于本帧按下 attack（供场景脚本驱动自动演示/无头回归；节点不存在时 get_pos 返回全零，
+    // 不影响独立控制器场景与测试夹具），消费后清零避免连发。
+    let ext_sq = false;
+    let sk = get_pos("hero_skill");
+    if sk[0] > 0.5 {
+        ext_sq = true;
+        set_pos("hero_skill", 0.0, sk[1], sk[2]);
+    }
+    let ext_atk = false;
+    let ha = get_pos("hero_attack");
+    if ha[0] > 0.5 {
+        ext_atk = true;
+        set_pos("hero_attack", 0.0, ha[1], ha[2]);
+    }
+    let sword_qi = action_pressed("sword_qi") || ext_sq;
     #{
         mx: mx,
         my: my,
@@ -1111,7 +1100,7 @@ fn collect_input(d) {
         dodge: action_pressed("dodge"),
         slide: action_down("slide"),
         slide_pressed: action_pressed("slide"),
-        attack: action_pressed("attack"),
+        attack: action_pressed("attack") || ext_atk,
         defend: action_down("defense"),
         equip: action_pressed("equip"),
         hit: action_pressed("hit"),
@@ -1130,6 +1119,7 @@ fn collect_input(d) {
         falldown: action_down("falldown"),
         run_sprint: action_down("run_sprint"),
         ik_toggle: action_pressed("ik_toggle"),
+        sword_qi: sword_qi,
     }
 }
 
@@ -1145,6 +1135,7 @@ fn on_start() {
     set_pos("hero_lock", 0.0, 0.0, 0.0);
     set_pos("hero_demo", 0.0, 0.0, 0.0);
     set_pos("hero_prev", d.origin.x, d.origin.y, d.origin.z);
+    clear_evt_latches();
 
     if root != "" {
         // 统一运动入口（C4）：绑定视觉根节点 + 模板；几何/属性/动作数值全由模板给出。
@@ -1191,7 +1182,7 @@ fn on_start() {
         key_note = "键位冲突 " + conflicts.to_string() + " 处（见日志） · ";
     }
     key_note += "键位: 移动 WASD/方向键/左摇杆 · 跳 J/A/触屏Space · 闪 K/B · 滑铲 C/LB · 跑 Shift/RB";
-    key_note += " · 冲刺 V/LS · 攻 鼠标左/U/X · 防 鼠标右/I/LT · IK 开关 9";
+    key_note += " · 冲刺 V/LS · 攻 鼠标左/U/X · 剑气 Z · 防 鼠标右/I/LT · IK 开关 9";
     text_set("gsc_keys", key_note);
 
     let msg = "[GSC] start root=`";
@@ -1320,10 +1311,18 @@ fn build_ctx(d, root, inp, dt) {
         act_id = ms.action.id;
     }
     let lk = get_pos("hero_lock");
+    let ev1 = get_pos("hero_evt");
+    let ev2 = get_pos("hero_evt2");
     #{
         sid: st0[0],
         t: st0[1] + dt,
         aux: st0[2],
+        ev_end: ev1[0] > 0.5,
+        move_end: ev1[1] > 0.5,
+        slide_timeout: ev1[2] > 0.5,
+        def_resume: ev2[0] > 0.5,
+        qi_end: ev2[1] > 0.5,
+        whirl_ticks: ev2[2].to_int(),
         facing: ms.facing_deg,
         armed: fc[1],
         conflicts: fc[2],
@@ -1509,7 +1508,7 @@ fn apply_die(d, inp, ctx, out) {
 }
 
 fn defense_hit_end(d, inp, ctx, out) {
-    if ctx.t < d.dur.defense_hit {
+    if !ctx.ev_end {
         return out;
     }
     if inp.defend {
@@ -1519,13 +1518,13 @@ fn defense_hit_end(d, inp, ctx, out) {
 }
 
 fn defense_end_step(d, inp, ctx, out) {
-    if inp.defend && ctx.t >= d.dur.defense_end * 0.5 {
+    if inp.defend && ctx.def_resume {
         return enter_state(d, out, 19, "Defense_Loop", true, 1.0, d.fade.defense);
     }
     if inp.defend {
         return out;
     }
-    if ctx.t >= d.dur.defense_end {
+    if ctx.ev_end {
         return to_idle(d, out);
     }
     out
@@ -1553,7 +1552,7 @@ fn apply_defense(d, inp, ctx, out) {
     if !inp.defend {
         return enter_state(d, out, 21, "Defense_End", false, 1.0, d.fade.defense);
     }
-    if sid == 18 && ctx.t >= d.dur.defense_start {
+    if sid == 18 && ctx.ev_end {
         return enter_state(d, out, 19, "Defense_Loop", true, 1.0, d.fade.defense);
     }
     out
@@ -1595,29 +1594,21 @@ fn apply_static_states(d, ctx, out) {
     let sid = ctx.sid;
     if sid == 22 {
         out.handled = true;
-        if ctx.t >= d.dur.defense_broken {
+        if ctx.ev_end {
             return to_idle(d, out);
         }
         return out;
     }
     if sid == 26 || sid == 27 {
         out.handled = true;
-        let dur = d.dur.equip;
-        if sid == 27 {
-            dur = d.dur.unarm;
-        }
-        if ctx.t >= dur {
+        if ctx.ev_end {
             return to_idle(d, out);
         }
         return out;
     }
     if sid == 23 || sid == 24 {
         out.handled = true;
-        let dur = d.dur.hit;
-        if sid == 24 {
-            dur = d.dur.large_hit;
-        }
-        if ctx.t >= dur {
+        if ctx.ev_end {
             return to_idle(d, out);
         }
         return out;
@@ -1630,11 +1621,11 @@ fn apply_dodge(d, ctx, out) {
         return out;
     }
     out.handled = true;
-    // 位移窗内保持模板闪避动作；窗后取消（取消即清零动作速度，位移到此为止）。
-    if ctx.t <= d.window.dodge_move {
+    // 位移窗内保持模板闪避动作；AIR move_end 事件后取消（取消即清零动作速度，位移到此为止）。
+    if !ctx.move_end {
         out.keep_act = true;
     }
-    if ctx.t >= d.dur.dodge {
+    if ctx.ev_end {
         return to_idle(d, out);
     }
     out
@@ -1646,7 +1637,7 @@ fn apply_slide(d, inp, ctx, out) {
     }
     out.handled = true;
     if ctx.sid == 14 {
-        if ctx.t >= d.dur.slide_end {
+        if ctx.ev_end {
             return to_idle(d, out);
         }
         return out;
@@ -1657,10 +1648,10 @@ fn apply_slide(d, inp, ctx, out) {
         out.fx = ctx.dirx;
         out.fz = ctx.dirz;
     }
-    if !inp.slide || ctx.t >= d.window.slide_max {
+    if !inp.slide || ctx.slide_timeout {
         return enter_state(d, out, 14, "Slide_End", false, 1.0, d.fade.slide);
     }
-    if ctx.sid == 12 && ctx.t >= d.dur.slide_start {
+    if ctx.sid == 12 && ctx.ev_end {
         return enter_state(d, out, 13, "Slide_Loop", true, 1.0, d.fade.slide);
     }
     out
@@ -1719,15 +1710,14 @@ fn apply_attack(d, inp, ctx, out) {
     if idx < 0 || idx > 12 {
         idx = 0;
     }
-    let dur = d.combo_durs[idx];
     out.keep_act = true;
-    if inp.attack && cancel_ready(ctx, dur, d) && idx < 12 {
+    if inp.attack && cancel_ready(ctx) && idx < 12 {
         out.naux = 1.0;
     }
-    if inp.dodge && cancel_ready(ctx, dur, d) {
+    if inp.dodge && cancel_ready(ctx) {
         return attack_to_dodge(d, ctx, out);
     }
-    if ctx.t >= dur {
+    if ctx.ev_end {
         return attack_finish(d, ctx, out, idx);
     }
     out
@@ -1764,7 +1754,6 @@ fn apply_jump(d, inp, ctx, out) {
     let clip_start = "Common_Jump_Start";
     let clip_loop = "Common_Jump_Loop";
     let clip_end = "Common_Jump_End";
-    let end_dur = d.dur.jump_end;
     if old {
         st_start = 36;
         st_loop = 37;
@@ -1772,7 +1761,6 @@ fn apply_jump(d, inp, ctx, out) {
         clip_start = "Jump_Start";
         clip_loop = "Jump_Loop";
         clip_end = "Jump_End";
-        end_dur = d.old_jump_dur.end;
     }
     // 空中仍给方向 wish：目标速度与空中控制系数由模板（air_control）给出。
     if ctx.moving {
@@ -1794,7 +1782,7 @@ fn apply_jump(d, inp, ctx, out) {
     if sid == st_loop && ctx.grounded {
         return enter_state(d, out, st_end, clip_end, false, 1.0, d.fade.jump);
     }
-    if sid == st_end && ctx.t >= end_dur {
+    if sid == st_end && ctx.ev_end {
         return jump_land(d, inp, ctx, out);
     }
     out
@@ -1930,7 +1918,7 @@ fn loco_idle(d, inp, ctx, out) {
 
 fn walk_end(d, inp, ctx, out) {
     if !ctx.moving {
-        if ctx.t >= d.dur.walk_end {
+        if ctx.ev_end {
             return to_idle(d, out);
         }
         return out;
@@ -1953,7 +1941,7 @@ fn loco_walk(d, inp, ctx, out) {
     out.tier = "walk";
     out.swx = ctx.dirx;
     out.swz = ctx.dirz;
-    if ctx.sid == 1 && ctx.t >= d.dur.walk_start {
+    if ctx.sid == 1 && ctx.ev_end {
         return enter_state(d, out, 2, "Common_Walk_Loop", true, 1.0, d.fade.walk);
     }
     out
@@ -1961,7 +1949,7 @@ fn loco_walk(d, inp, ctx, out) {
 
 fn run_end(d, inp, ctx, out) {
     if !ctx.moving {
-        if ctx.t >= d.dur.run_end {
+        if ctx.ev_end {
             return to_idle(d, out);
         }
         return out;
@@ -1987,7 +1975,7 @@ fn loco_run(d, inp, ctx, out) {
     out.tier = "run";
     out.swx = ctx.dirx;
     out.swz = ctx.dirz;
-    if ctx.sid == 4 && ctx.t >= d.dur.run_start {
+    if ctx.sid == 4 && ctx.ev_end {
         return enter_state(d, out, 5, "Common_Run_Loop", true, 1.0, d.fade.run);
     }
     out
@@ -2044,25 +2032,7 @@ fn strafe_has_stage(tier, sfx) {
     sfx == "F" || sfx == "B" || sfx == "L" || sfx == "R"
 }
 
-fn strafe_start_dur(d, tier, sfx) {
-    if tier == "run" {
-        return d.dur.strafe_run_f_start;
-    }
-    if d.strafe_start_dur.contains(sfx) {
-        return d.strafe_start_dur[sfx];
-    }
-    0.0
-}
-
-fn strafe_end_dur(d, tier, sfx) {
-    if tier == "run" {
-        return d.dur.strafe_run_f_end;
-    }
-    if d.strafe_end_dur.contains(sfx) {
-        return d.strafe_end_dur[sfx];
-    }
-    0.0
-}
+// Strafe 起止阶段时长由 AIR end 事件给出（不再维护 strafe_*_dur 表）。
 
 // 锁定移动动作 id（速度/驱动归模板：strafe_walk / strafe_run_<dir>）。
 fn strafe_act(d, tier, dir) {
@@ -2141,7 +2111,7 @@ fn strafe_end_step(d, inp, ctx, out, tier, sfx) {
     }
     out.nfdeg = ctx.yaw;
     out = ik(out, d, tier);
-    if ctx.t >= strafe_end_dur(d, tier, sfx) {
+    if ctx.ev_end {
         return to_idle(d, out);
     }
     out
@@ -2177,7 +2147,7 @@ fn strafe_move_step(d, inp, ctx, out, tier, sfx, dir, part) {
     out = ik(out, d, tier);
     out.naux = dir.to_float();
     if part == 0 {
-        if ctx.t >= strafe_start_dur(d, tier, sfx) {
+        if ctx.ev_end {
             return enter_state(
                 d,
                 out,
@@ -2203,7 +2173,7 @@ fn strafe_turn_step(d, inp, ctx, out) {
         }
         return start_strafe(d, inp, ctx, out, tier);
     }
-    if ctx.t >= d.turn_dur {
+    if ctx.ev_end {
         out.yawn = ctx.aux;
         return to_idle(d, out);
     }
@@ -2326,17 +2296,11 @@ fn apply_slide_dir(d, ctx, out) {
     let rad = ang * 0.017453292519943295;
     let wx = sin(rad);
     let wz = cos(rad);
-    let kind = dodge_kind(true, wx, wz, ctx.facing);
-    let dur = d.slide_dir_durs[kind];
-    let mv = d.window.slide_max;
-    if dur < mv {
-        mv = dur;
-    }
-    if ctx.t <= mv {
+    if !ctx.move_end {
         out.keep_act = true;
     }
     out.naux = ang;
-    if ctx.t >= dur {
+    if ctx.ev_end {
         return to_idle(d, out);
     }
     out
@@ -2397,19 +2361,6 @@ fn focus_act(side, idx) {
     "focus_r_a03"
 }
 
-fn focus_attack_dur(d, side, idx) {
-    if side == 0 {
-        return d.focus_dur.l_a01;
-    }
-    if idx == 0 {
-        return d.focus_dur.r_a01;
-    }
-    if idx == 1 {
-        return d.focus_dur.r_a02;
-    }
-    d.focus_dur.r_a03
-}
-
 fn focus_enter_attack(d, ctx, out, side, idx) {
     let f = facing_vec(ctx.facing);
     out.naux = (side * 10 + idx).to_float();
@@ -2467,14 +2418,14 @@ fn apply_focus(d, inp, ctx, out) {
     let idx = raw % 10;
     if sid == 43 {
         out.naux = raw.to_float();
-        if ctx.t >= d.focus_dur.enhance {
+        if ctx.ev_end {
             return focus_enter_attack(d, ctx, out, side, 0);
         }
         return out;
     }
     out.keep_act = true;
     out.naux = raw.to_float();
-    if ctx.t >= focus_attack_dur(d, side, idx) {
+    if ctx.ev_end {
         if side == 1 && idx < 2 {
             return focus_enter_attack(d, ctx, out, side, idx + 1);
         }
@@ -2503,16 +2454,6 @@ fn whirl_act(kind) {
         return "whirl_p2";
     }
     "whirl_end"
-}
-
-fn whirl_end_dur(d, kind) {
-    if kind == 1 {
-        return d.whirl_dur.p1;
-    }
-    if kind == 2 {
-        return d.whirl_dur.p2;
-    }
-    d.whirl_dur.end
 }
 
 // 请求/保持模板旋风动作（驱动方向 = 当前朝向）。
@@ -2553,17 +2494,18 @@ fn apply_whirl(d, inp, ctx, out) {
     out.keep_act = true;
     if sid == 45 {
         out.naux = 0.0;
-        if ctx.t >= d.whirl_dur.start {
+        if ctx.ev_end {
             return whirl_enter_loop(d, ctx, out);
         }
         return out;
     }
     if sid == 46 {
         if !inp.whirlwind {
+            // Whirlwind_Loop 每轮 whirl_tick 事件计数：>=5 轮强化 2，>=2 轮强化 1。
             let kind = 0;
-            if ctx.t >= 1.6 {
+            if ctx.whirl_ticks >= 5 {
                 kind = 2;
-            } else if ctx.t >= 0.8 {
+            } else if ctx.whirl_ticks >= 2 {
                 kind = 1;
             }
             return whirl_enter_end(d, ctx, out, kind);
@@ -2572,7 +2514,27 @@ fn apply_whirl(d, inp, ctx, out) {
     }
     let kind = ctx.aux.to_int();
     out.naux = kind.to_float();
-    if ctx.t >= whirl_end_dur(d, kind) {
+    if ctx.ev_end {
+        return to_idle(d, out);
+    }
+    out
+}
+
+// ---- SwordQi 远程剑气斩（Z / 外部请求 hero_skill.x：Whirlwind_Start 起手，AIR notify qi_release 释放、sword_qi_end 收招） ----
+
+fn loco_sword_qi(d, ctx, out) {
+    out.handled = true;
+    out.naux = 0.0;
+    enter_state(d, out, 53, "Whirlwind_Start", false, 1.0, d.fade.attack)
+}
+
+fn apply_sword_qi(d, ctx, out) {
+    if ctx.sid != 53 {
+        return out;
+    }
+    out.handled = true;
+    out.naux = 0.0;
+    if ctx.qi_end {
         return to_idle(d, out);
     }
     out
@@ -2605,11 +2567,10 @@ fn apply_sp(d, inp, ctx, out) {
     let fd = d.fade.attack;
     if sid == 48 {
         out.keep_act = true;
-        let cyc = d.sp_dur.one;
-        if inp.sp && cancel_ready(ctx, cyc, d) {
+        if inp.sp && cancel_ready(ctx) {
             out.naux = 1.0;
         }
-        if ctx.t >= cyc {
+        if ctx.ev_end {
             if out.naux >= 0.5 {
                 out.naux = 0.0;
                 out = enter_state(d, out, 49, "SP_Combo_1_1", false, 1.0, fd);
@@ -2621,11 +2582,10 @@ fn apply_sp(d, inp, ctx, out) {
     }
     if sid == 49 {
         out.keep_act = true;
-        let cyc = d.sp_dur.one_1;
-        if inp.sp && cancel_ready(ctx, cyc, d) {
+        if inp.sp && cancel_ready(ctx) {
             out.naux = 1.0;
         }
-        if ctx.t >= cyc {
+        if ctx.ev_end {
             if out.naux >= 0.5 {
                 out.naux = 0.0;
                 out = enter_state(d, out, 50, "SP2", false, 1.0, fd);
@@ -2636,7 +2596,7 @@ fn apply_sp(d, inp, ctx, out) {
         return out;
     }
     out.keep_act = true;
-    if ctx.t >= d.sp_dur.sp2 {
+    if ctx.ev_end {
         return to_idle(d, out);
     }
     out
@@ -2673,7 +2633,7 @@ fn apply_execution(d, ctx, out) {
     }
     out.keep_act = true;
     out.naux = idx.to_float();
-    if ctx.t >= d.exec_durs[idx] {
+    if ctx.ev_end {
         if idx == 3 || idx == 6 {
             // 根旋转 180° 叠加到朝向：直接以新朝向落位（等同骨架瞬间对齐）。
             out.yawn = wrap180(ctx.facing + 180.0);
@@ -2720,11 +2680,7 @@ fn apply_falldown(d, inp, ctx, out) {
     let stage = aux % 10;
     out.naux = aux.to_float();
     if stage == 0 {
-        let sd = d.falldown_dur.f_start;
-        if dir == 1 {
-            sd = d.falldown_dur.b_start;
-        }
-        if ctx.t >= sd {
+        if ctx.ev_end {
             out.naux = (dir * 10 + 1).to_float();
             return enter_state(d, out, 51, falldown_clip(dir, 1), true, 1.0, d.fade.hit);
         }
@@ -2737,11 +2693,7 @@ fn apply_falldown(d, inp, ctx, out) {
         }
         return out;
     }
-    let ed = d.falldown_dur.f_end;
-    if dir == 1 {
-        ed = d.falldown_dur.b_end;
-    }
-    if ctx.t >= ed {
+    if ctx.ev_end {
         return to_idle(d, out);
     }
     out
@@ -2767,6 +2719,9 @@ fn apply_extras(d, inp, ctx, out) {
     }
     if sid == 52 {
         return apply_execution(d, ctx, out);
+    }
+    if sid == 53 {
+        return apply_sword_qi(d, ctx, out);
     }
     out
 }
@@ -2814,6 +2769,10 @@ fn loco_priority(d, root, inp, ctx, out) {
     if !acted && inp.whirlwind && ctx.grounded {
         acted = true;
         o = loco_whirl(d, ctx, o);
+    }
+    if !acted && inp.sword_qi && ctx.grounded {
+        acted = true;
+        o = loco_sword_qi(d, ctx, o);
     }
     if !acted && inp.attack {
         acted = true;
@@ -2965,12 +2924,14 @@ fn finish_frame(d, root, inp, ctx, out) {
     let grounded_now = false;
     let wmode = "script";
     let hint = 0.0;
+    let attr_rate = 1.0;
     if step_res.ok {
         pp = step_res.feet;
         facing = step_res.facing_deg;
         grounded_now = step_res.grounded;
         wmode = step_res.writeback_mode;
         hint = step_res.anim_rate_hint;
+        attr_rate = step_res.attributes_eff.anim_rate_scale;
     }
 
     // 坡面/台阶行进时控制器脚底按「前缘对齐」高于中心地表（M2-B03 口径），
@@ -3022,13 +2983,20 @@ fn finish_frame(d, root, inp, ctx, out) {
     put_face(facing, out.narmed, ctx.conflicts);
 
     if out.do_play {
-        play(out.nclip, out.nloop, out.nrate, out.nfade);
+        clear_evt_latches();
+        play(out.nclip, out.nloop, out.nrate * attr_rate, out.nfade);
         log_transition(out.nclip, out.ns);
     }
-    // 动态动画速率（C5）：移动态用模板输出 anim_rate_hint（speed / clip_base_speed），
-    // 起步加速、收步减速、滑铲片段基准差与招式均速匹配都由此驱动。
-    if step_res.ok && is_dyn_state(out.ns) && hint > 0.02 {
-        set_anim_speed("", clampf(hint, 0.02, 3.0));
+    // 动画速率（C5 + 属性模型）：动态移动态用模板输出 anim_rate_hint（speed /
+    // clip_base_speed，已乘属性 anim_rate_scale），起步加速、收步减速、滑铲片段
+    // 基准差与招式均速匹配都由此驱动；其余状态按 nrate × anim_rate_scale，
+    // 属性 buff/debuff 当帧生效。
+    if step_res.ok {
+        if is_dyn_state(out.ns) && hint > 0.02 {
+            set_anim_speed("", clampf(hint, 0.02, 3.0));
+        } else {
+            set_anim_speed("", clampf(out.nrate * attr_rate, 0.02, 3.0));
+        }
     }
     sync_ik(out.do_play, ik_on, ik_off, cur_off);
 

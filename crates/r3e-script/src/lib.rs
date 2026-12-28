@@ -22,10 +22,13 @@ use r3e_core::{
     InputState, MeshAabbCache, PhysicsSceneDesc, Scene, SceneCommand, SceneStack, UiInteraction,
 };
 use r3e_doc::Document;
+use rhai::module_resolvers::FileModuleResolver;
 use rhai::{Dynamic, Engine, Scope, AST};
 
 pub use api::Clock;
-use r3e_core::host::{ActionMotionHost, AudioHost, CharacterHost, PhysicsHost};
+use r3e_core::host::{
+    ActionMotionHost, AudioHost, CharacterHost, CombatFxHost, CombatHost, PhysicsHost,
+};
 pub use util::array_to_strings;
 use util::has_fn;
 
@@ -48,6 +51,10 @@ pub struct ScriptHost {
     physics: Rc<dyn PhysicsHost>,
     /// 动作运动模板能力面（P2）：runtime 注入真实实现，`app` 用它同步视野频道。
     action_motion: Rc<dyn ActionMotionHost>,
+    /// 攻击受击判定能力面（H2）：runtime 注入真实实现，`app` 帧末驱动自动结算。
+    combat: Rc<dyn CombatHost>,
+    /// 命中特效能力面（H4）：runtime 注入真实实现，`app` 每帧驱动表现执行。
+    combat_fx: Rc<dyn CombatFxHost>,
     input: Rc<RefCell<InputState>>,
     /// UI 指针交互状态。`app` 每帧 `update`，脚本只读——同一个 `Rc`，不存在两份真源。
     ui_interaction: Rc<RefCell<UiInteraction>>,
@@ -80,8 +87,10 @@ impl ScriptHost {
 
     /// 跑一遍重建回调并刷新世界变换；无回调时只刷新变换。
     fn run_rebuild_hook(&mut self) {
-        // 场景重载 / 热重载：运动模板运行态归内存，不掉进场景，直接丢弃。
+        // 场景重载 / 热重载：运动模板与战斗判定的运行态都归内存，不掉进场景，直接丢弃。
         self.action_motion.clear();
+        self.combat.clear();
+        self.combat_fx.clear();
         let hook = self.rebuild_hook.as_mut();
         self.doc.borrow_mut().write(|scene| {
             if let Some(hook) = hook {
@@ -99,6 +108,16 @@ impl ScriptHost {
     /// 动作运动能力面句柄（P2）：runtime 用它读取主视角 actor 的视野频道。
     pub fn action_motion_handle(&self) -> Rc<dyn ActionMotionHost> {
         self.action_motion.clone()
+    }
+
+    /// 战斗判定能力面句柄（H2）：runtime 用它做帧末自动结算。
+    pub fn combat_handle(&self) -> Rc<dyn CombatHost> {
+        self.combat.clone()
+    }
+
+    /// 命中特效能力面句柄（H4）：runtime 用它驱动表现执行。
+    pub fn combat_fx_handle(&self) -> Rc<dyn CombatFxHost> {
+        self.combat_fx.clone()
     }
 
     /// 某个 actor 是否已由 `motion_*` 绑定（legacy `character_*` 冲突检查用）。
@@ -161,6 +180,13 @@ impl ScriptHost {
             .unwrap_or_else(|| "script".to_string());
         self.script_mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
         self.script_path = Some(path.to_path_buf());
+        // 文件脚本支持相对同目录的 `import "模块" as alias;`（场景脚本复用共享控制器）。
+        let base = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        self.engine
+            .set_module_resolver(FileModuleResolver::new_with_path(base));
         println!("[script] 载入 {name}（{} 字节）", src.len());
         self.load_str(&src, &name)
     }

@@ -14,6 +14,8 @@
 mod anim;
 mod anim_blend;
 mod audio;
+mod combat;
+mod combat_fx;
 mod env;
 mod input;
 mod light;
@@ -130,6 +132,8 @@ pub fn all() -> impl Iterator<Item = &'static CommandSpec> {
         anim::ALL,
         anim_blend::ALL,
         audio::ALL,
+        combat::ALL,
+        combat_fx::ALL,
         env::ALL,
         input::ALL,
         light::ALL,

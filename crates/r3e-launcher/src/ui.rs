@@ -43,27 +43,7 @@ mod ui_motion;
 #[path = "ui_scene.rs"]
 mod ui_scene;
 
-enum TaskStatus {
-    Idle,
-    Running(String),
-    Success(String),
-    Failed(String),
-}
-
-impl TaskStatus {
-    fn text(&self) -> String {
-        match self {
-            Self::Idle => "状态：空闲".to_owned(),
-            Self::Running(message) => format!("状态：运行中 — {message}"),
-            Self::Success(message) => format!("状态：成功 — {message}"),
-            Self::Failed(message) => format!("状态：失败 — {message}"),
-        }
-    }
-
-    fn is_running(&self) -> bool {
-        matches!(self, Self::Running(_))
-    }
-}
+use crate::task_status::TaskStatus;
 
 pub struct LauncherApp {
     root: PathBuf,

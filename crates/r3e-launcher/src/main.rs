@@ -1,3 +1,4 @@
+mod editor;
 mod filepick;
 mod gifplayer;
 mod jobs;
@@ -5,6 +6,7 @@ mod liveview;
 mod motion_launch;
 mod profile;
 mod scenes;
+mod task_status;
 mod tools;
 mod ui;
 mod widgets;
@@ -35,6 +37,10 @@ fn main() -> eframe::Result<()> {
     }
     // `--scene-list [输出目录]`：不开窗口，打印「可选加载的场景」清单。
     // 与 `--live-smoke` 同理：扫描口径（去哪找、怎么去重排序）没有显示环境也能验。
+    // `--editor-smoke`：不开窗口验证装配编辑器数据层（加载 + 校验 + 控制器回写一致性）。
+    if arguments.iter().any(|arg| arg == "--editor-smoke") {
+        std::process::exit(run_editor_smoke(&root));
+    }
     if let Some(index) = arguments.iter().position(|arg| arg == "--scene-list") {
         let output_dir = arguments
             .get(index + 1)
@@ -226,6 +232,90 @@ fn run_scene_list(root: &Path, output_dir: &str) -> i32 {
     }
     println!("共 {} 个可加载场景", entries.len());
     i32::from(entries.is_empty())
+}
+
+/// 装配编辑器数据层验收（`--editor-smoke`）：加载 combat_verify 场景 / 伴生脚本 /
+/// 控制器模块与全部战斗模板，校验并检查控制器回写与源文本逐字一致。
+fn run_editor_smoke(root: &Path) -> i32 {
+    let scene_path = root.join("scenes/combat_verify.r3e.json");
+    let scene = match editor::scene::SceneDoc::load(&scene_path) {
+        Ok(doc) => doc,
+        Err(error) => {
+            eprintln!("[editor-smoke] {error}");
+            return 1;
+        }
+    };
+    println!(
+        "[editor-smoke] 场景 {}：{} 物体 / {} 资产",
+        scene_path.display(),
+        scene.objects().len(),
+        scene.assets().len()
+    );
+    let Some(companion) = editor::companion_script(&scene_path) else {
+        eprintln!("[editor-smoke] 未找到伴生脚本");
+        return 1;
+    };
+    let Some(module) = editor::controller_module(&companion) else {
+        eprintln!("[editor-smoke] 未解析到控制器模块");
+        return 1;
+    };
+    let controller = match editor::controller::ControllerDoc::load(&module) {
+        Ok(doc) => doc,
+        Err(error) => {
+            eprintln!("[editor-smoke] {error}");
+            return 1;
+        }
+    };
+    match controller.render() {
+        Ok(rendered) if rendered == controller.source => {}
+        Ok(_) => {
+            eprintln!("[editor-smoke] 控制器回写与源文本不一致");
+            return 1;
+        }
+        Err(error) => {
+            eprintln!("[editor-smoke] {error}");
+            return 1;
+        }
+    }
+    println!(
+        "[editor-smoke] 控制器 {}：origin={:?} cam(yaw={}, pitch={}, dist={}) 键位 {} 条",
+        module.display(),
+        controller.origin,
+        controller.cam.yaw0,
+        controller.cam.pitch0,
+        controller.cam.dist0,
+        controller.bindings.len()
+    );
+    let companion_cam = std::fs::read_to_string(&companion)
+        .ok()
+        .and_then(|text| editor::controller::parse_companion_camera(&text));
+    println!("[editor-smoke] 伴生相机覆盖：{companion_cam:?}");
+    for name in [
+        "greatsword_hero.json",
+        "sword_qi.json",
+        "dummy_default.json",
+        "dummy_guard.json",
+        "dummy_phase.json",
+    ] {
+        let path = root.join("assets/combat").join(name);
+        let loaded =
+            editor::combat::CombatDoc::load(&path).and_then(|doc| doc.validate().map(|_| doc));
+        match loaded {
+            Ok(doc) => println!(
+                "[editor-smoke] 模板 {name}：校验通过（hitbox {} / hurtbox {} / 表现档 {}）",
+                doc.hitboxes().len(),
+                doc.hurtboxes().len(),
+                doc.fx_profile_ids().len()
+            ),
+            Err(error) => {
+                eprintln!("[editor-smoke] 模板 {name} 失败：{error}");
+                return 1;
+            }
+        }
+    }
+    let fx = editor::scan_assets(root, "assets/combat/fx", &["ron"]);
+    println!("[editor-smoke] 特效资产 {} 个", fx.len());
+    0
 }
 
 /// 生成预览场景（front 视图，保留场景 JSON），返回场景路径。

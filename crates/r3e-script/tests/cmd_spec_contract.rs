@@ -21,6 +21,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("anim_sync", include_str!("../src/api/anim_sync.rs")),
     ("audio", include_str!("../src/api/audio.rs")),
     ("basic", include_str!("../src/api/basic.rs")),
+    ("combat", include_str!("../src/api/combat.rs")),
+    ("combat_fx", include_str!("../src/api/combat_fx.rs")),
     ("env", include_str!("../src/api/env.rs")),
     ("graph", include_str!("../src/api/graph.rs")),
     ("input", include_str!("../src/api/input.rs")),
@@ -120,18 +122,22 @@ fn 统计与测绘口径一致() {
     // 命令却没更新 `docs/已完成/M0S2_API_SPLIT.md` 的口径表。
     // P4：移除 legacy `character_*` 九条唯一名（十次注册，`character_step` 有 4/5 参重载），
     // 唯一名 421 → 412、注册次数 437 → 427。
+    // H2：`combat` 域并入（+21 唯一名 / +26 次注册，五处重载：channel / hurtbox_channel /
+    // phase / activate / debug_boxes），唯一名 412 → 433、注册次数 427 → 453。
+    // H4：`combat_fx` 域并入（+11 唯一名 / +12 次注册，`fx_shake` 一处重载），
+    // 唯一名 433 → 444、注册次数 453 → 465。
     assert_eq!(
         counts.len(),
-        412,
-        "唯一命令数应为 412（P4 移除 legacy character_* 九条后：421 - 9）"
+        444,
+        "唯一命令数应为 444（H4 fx_* 十一条后：433 + 11）"
     );
     assert_eq!(
-        total, 427,
-        "注册次数应为 427（P4 移除 legacy character_* 十次注册后：437 - 10）"
+        total, 465,
+        "注册次数应为 465（H4 combat_fx 域十二次注册后：453 + 12）"
     );
     assert_eq!(
         cmd_spec::script_names().count(),
-        412,
+        444,
         "命令表脚本条目数应与注册唯一名一致"
     );
 }

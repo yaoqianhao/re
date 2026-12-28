@@ -10,7 +10,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::host::{ActionMotionHost, AudioHost, CharacterHost, HitDto, PhysicsHost, TerrainHost};
+use crate::host::{
+    ActionMotionHost, AudioHost, CharacterHost, CombatFxHost, CombatHost, HitDto, PhysicsHost,
+    TerrainHost,
+};
 
 use glam::{Vec3, Vec4};
 use r3e_core::input::{parse_key, parse_mouse_button, parse_pad_axis, parse_pad_button};
@@ -65,6 +68,12 @@ pub struct ScriptContext {
     /// 动作运动模板能力面（P2）：`motion_*` 统一运动入口；未注入时是
     /// [`NullActionMotionHost`](crate::host::NullActionMotionHost)。
     pub action_motion: Rc<dyn ActionMotionHost>,
+    /// 攻击受击判定能力面（H2）：`combat_*` 命令；未注入时是
+    /// [`NullCombatHost`](crate::host::NullCombatHost)。
+    pub combat: Rc<dyn CombatHost>,
+    /// 命中特效能力面（H4）：`fx_*` 命令；未注入时是
+    /// [`NullCombatFxHost`](crate::host::NullCombatFxHost)。
+    pub combat_fx: Rc<dyn CombatFxHost>,
     /// 地形派生几何能力面（M2-C06）：块划分 / 采样 / 重采样 / 生成都只在这里要结果，
     /// 算法本体在 `r3e-terrain`（`r3e-script` 的 allow 里没有它）。
     /// 未注入时是 [`NullTerrainHost`](crate::host::NullTerrainHost)——脚本拿不到数，
@@ -299,6 +308,9 @@ mod anim_morph;
 mod anim_sync;
 mod audio;
 mod basic;
+mod combat;
+mod combat_fx;
+mod combat_map;
 mod env;
 mod graph;
 mod input;
@@ -335,6 +347,8 @@ pub fn bind_all(engine: &mut Engine, ctx: &ScriptContext) {
     input::register(engine, ctx);
     physics::register(engine, ctx);
     motion::register(engine, ctx);
+    combat::register(engine, ctx);
+    combat_fx::register(engine, ctx);
     prefab::register(engine, ctx);
     terrain::register(engine, ctx);
     text::register(engine, ctx);

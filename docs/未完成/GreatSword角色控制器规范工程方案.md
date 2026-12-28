@@ -182,6 +182,7 @@ hero_ctrl（空节点，注册角色控制器）             WeaponMaster_GreatS
 | 重攻 / 蓄力（FocusEnergy） | `O`（按住蓄力，松开释放） | `Y` | — |
 | 拔剑 / 收剑（`Equip` / `Unarm`） | `R` 切换（开局默认已拔剑；P0 核对语义） | 十字键下 | — |
 | 特殊演示（Whirlwind / SP / 处决 / 受击 / 倒地 / 死亡） | `1`–`6`（P3） | 十字键右循环 | — |
+| 远程剑气斩（SwordQi，状态 53） | `Z`（或隐藏节点 `hero_skill.x > 0.5` 外部请求） | — | — |
 | 调试浏览（115 规范动作步进） | `Tab` / `Backspace` | 十字键上 / 下 | — |
 | 暂停 / 重载脚本 / 退场（引擎内置，不改） | `Space` / `F5` / `Esc` | `Start` / `Back` | 右上按钮 |
 
@@ -210,6 +211,7 @@ hero_ctrl（空节点，注册角色控制器）             WeaponMaster_GreatS
 | Attack（连招） | `Combo_Attack01 → 02 → 03 → …`（派生 `03_1/03_2`、`05_1`、`06_1`、`04..08`、`12`） | 单次 | 轻攻；取消窗内再按推进 | 按 P0 速度表（如 01 全程 1.34 m / 0.88 s）或 0 | 0.10 | 关 |
 | Focus（蓄力，P3） | `FocusEnergy_{L,R}_Loop`（按住）→ `Enhance` → `Attack01..03` | 分段 | 重攻按住 | 0 | 0.12 | 关 |
 | Whirlwind（P3） | `Whirlwind_{Start → Loop → End}`（或 `PowerEnd1/2`） | 分段 | 特殊键 | 0 | 0.12 | 关 |
+| SwordQi（combat_verify） | `Whirlwind_Start`（0.542 s）→ Idle | 单次 | `Z` / 外部请求 `hero_skill.x > 0.5`，地面 | 0（不请求运动动作） | 0.10 | 关 |
 | Defense | `Defense_Start`（0.208）→ `Defense_Loop`；受击 `Defense_Hit`；破防 `Defense_Broken → Defense_End` | 分段 | 防御按住 | 可慢走（0.2 幅度）或 0 | 0.10 | 关 |
 | HitReact | `Hit_{F,B,L,R}` / `Large_Hit` | 单次 | 演示键 / 训练桩 | 0（Root 版位移不驱动） | 0.05 | 关 |
 | Falldown（P3） | `Falldown_{F,B}_{Start → Loop → End}` | 分段 | 演示键 | 0 | 0.10 | 关 |
@@ -225,6 +227,7 @@ hero_ctrl（空节点，注册角色控制器）             WeaponMaster_GreatS
 - 取消：攻击仅在自己的取消窗内被下一段/闪避/防御打断；受击打断一切非死亡态；死亡锁定；跳跃期间首版不可闪避；`Common_Run_End`（1.383 s）与 `Common_Walk_End`（0.683 s）可被新移动输入/跳跃提前取消。
 - **跳跃时序**：物理滞空 0.6 s（`jump_speed 6 / gravity 20`）短于 `Common_Jump_Start`（0.883 s）：起跳 0.3 s 或到达顶点切 `Common_Jump_Loop`；**落地以 `grounded` 为权威**立即切 `Common_Jump_End`（0.483 s 快速收势）→ 回 Locomotion/Idle；不做多段跳。
 - 攻击取消窗口 / 命中点：优先消费 `anim_events`（AIR `notifies` 或场景 `events`）；P3 逐片段标定。
+- 演出 notify（`combat_verify.r3e.json` 的 `assets[0].anim.events` 示例）：`trail_on` / `trail_off` 驱动武器刀光剑影窗口、`aura_pulse` 触发能量环绕脉冲 0.45s（脚本另认 `aura_on` / `aura_off` / `aura_toggle`）；由 `combat_verify.rhai` 每帧读 `anim_events()` 消费，不介入控制器状态机；AIR 包 notifies 仍为 0，后续接入同名 AIR notifies 后脚本零改动。控制器侧 SwordQi 状态机在脚本内部自洽（不依赖场景 notify 事件），便于独立场景与集成测试。
 
 ### 5.3 IK、探针与验收分档
 

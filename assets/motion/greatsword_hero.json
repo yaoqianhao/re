@@ -18,7 +18,12 @@
   "knockback": { "decay": 4.0, "max_speed": 12.0 },
   "base_channels": ["default"],
   "attributes": { "mass": 1.0, "strength": 1.0 },
-  "attribute_model": { "enabled": false },
+  "attribute_model": {
+    "enabled": true,
+    "anim_rate_enabled": true,
+    "anim_rate_from_strength": 0.5,
+    "anim_rate_from_mass": 0.5
+  },
   "actions": {
     "dodge_f": { "drive": { "kind": "velocity", "speed": 4.07, "ramp": 0.0 }, "base_speed": 4.07, "cancel_policy": "freeze" },
     "dodge_b": { "drive": { "kind": "velocity", "speed": 4.15, "ramp": 0.0 }, "base_speed": 4.15, "cancel_policy": "freeze" },

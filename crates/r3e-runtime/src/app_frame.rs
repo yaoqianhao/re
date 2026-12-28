@@ -21,6 +21,7 @@ impl EngineApp {
             if removed > 0 {
                 log::warn!("场景重建：移除了 {removed} 个绑定节点的粒子实例");
             }
+            self.clear_combat_fx_particles();
         }
         self.poll_gamepad();
         // 触屏虚拟控件：摇杆头回中 / 首次触摸后出现控件都在这里同步（带缓存比较，
@@ -85,6 +86,10 @@ impl EngineApp {
                 };
                 self.scripts
                     .tick(dt as f64, self.time, self.frame_index, fps);
+                // H2：脚本之后同帧自动结算战斗判定；脚本本帧已显式 combat_resolve 时由宿主跳过。
+                self.combat.frame_end(dt as f64);
+                // H4：消费命中表现描述符（粒子/音效/手柄震动），须在 particles.update 之前。
+                self.drive_combat_fx(dt);
             }
             if self.quality_capture.is_some() {
                 if let Some(error) = self.scripts.last_error.clone() {
@@ -171,6 +176,8 @@ impl EngineApp {
 
         let mut quality_render_error = None;
         let mut render_call_ms = 0.0;
+        // H4：渲染前叠加镜头震动（渲染后立刻恢复，拾取/音频/下一帧看到的仍是未震动相机）。
+        let shake_base = self.begin_camera_shake();
         if let (Some(renderer), Some(window)) = (self.renderer.as_mut(), self.window.as_ref()) {
             // P2：单视图光学频道同步——主视角 actor 的生效视野频道交给 render（默认频道无 actor）。
             renderer.set_view_channels(crate::motion_host::render_view_mask(&*self.motion));
@@ -265,6 +272,7 @@ impl EngineApp {
         } else if self.quality_capture.is_some() {
             quality_render_error = Some("window or renderer unavailable".to_owned());
         }
+        self.end_camera_shake(shake_base);
         if let Some(error) = quality_render_error {
             self.fail_quality(error);
             if self.quality_error.is_some() {

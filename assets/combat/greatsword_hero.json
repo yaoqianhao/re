@@ -1,0 +1,244 @@
+{
+  "schema_version": 1,
+  "id": "greatsword_hero",
+  "combo_window_sec": 1.5,
+  "affinities": { "fire": 1.0, "ice": 1.0 },
+  "response": {
+    "hitstun": 0.35,
+    "blockstun": 0.20,
+    "hitstop": 0.06,
+    "block_hitstop": 0.04,
+    "knockback_speed": 3.0,
+    "guard_damage": 12.0,
+    "chip_ratio": 0.15,
+    "blockable": true,
+    "hitstop_scope": "both"
+  },
+  "resources": [
+    { "id": "weapon", "max": 100.0, "initial": 100.0, "min": 0.0, "regen_per_sec": 0.0 }
+  ],
+  "fx_profiles": {
+    "slash_hit": {
+      "vfx": {
+        "effect": "assets/combat/fx/hit_spark.ron",
+        "backend": "cpu",
+        "ttl_sec": 0.22,
+        "max_active": 4,
+        "scale": 1.3
+      },
+      "sfx": {
+        "path": "assets/audio/blip.wav",
+        "volume": 0.8,
+        "min_dist": 1.0,
+        "max_dist": 28.0,
+        "max_concurrent": 3,
+        "cooldown_sec": 0.06
+      },
+      "camera_shake": {
+        "trauma": 0.35,
+        "duration": 0.18,
+        "frequency": 28.0,
+        "directional": false,
+        "fov_punch": 0.8
+      },
+      "rumble": { "low": 0.55, "high": 0.35, "duration_ms": 70 }
+    },
+    "heavy_hit": {
+      "vfx": {
+        "effect": "assets/combat/fx/hit_spark.ron",
+        "backend": "cpu",
+        "ttl_sec": 0.30,
+        "max_active": 4,
+        "scale": 1.8
+      },
+      "sfx": {
+        "path": "assets/audio/blip.wav",
+        "volume": 1.0,
+        "min_dist": 1.0,
+        "max_dist": 32.0,
+        "max_concurrent": 3,
+        "cooldown_sec": 0.08
+      },
+      "camera_shake": {
+        "trauma": 0.62,
+        "duration": 0.26,
+        "frequency": 24.0,
+        "directional": true,
+        "fov_punch": 1.8
+      },
+      "rumble": { "low": 0.85, "high": 0.55, "duration_ms": 120 }
+    },
+    "heavy_crit": {
+      "vfx": {
+        "effect": "assets/combat/fx/hit_spark.ron",
+        "backend": "cpu",
+        "ttl_sec": 0.34,
+        "max_active": 4,
+        "scale": 2.2
+      },
+      "sfx": {
+        "path": "assets/audio/blip.wav",
+        "volume": 1.0,
+        "min_dist": 1.0,
+        "max_dist": 36.0,
+        "max_concurrent": 3,
+        "cooldown_sec": 0.05
+      },
+      "camera_shake": {
+        "trauma": 0.9,
+        "duration": 0.34,
+        "frequency": 22.0,
+        "directional": true,
+        "fov_punch": 3.0
+      },
+      "rumble": { "low": 1.0, "high": 0.75, "duration_ms": 170 }
+    },
+    "ring_hit": {
+      "vfx": {
+        "effect": "assets/combat/fx/hit_spark.ron",
+        "backend": "cpu",
+        "ttl_sec": 0.16,
+        "max_active": 2,
+        "scale": 0.7
+      },
+      "camera_shake": {
+        "trauma": 0.22,
+        "duration": 0.12,
+        "frequency": 30.0,
+        "directional": false,
+        "fov_punch": 0.0
+      },
+      "rumble": { "low": 0.3, "high": 0.18, "duration_ms": 45 }
+    },
+    "block_hit": {
+      "vfx": {
+        "effect": "assets/combat/fx/block_spark.ron",
+        "backend": "cpu",
+        "ttl_sec": 0.16,
+        "max_active": 4,
+        "scale": 1.0
+      },
+      "sfx": {
+        "path": "assets/audio/sfx/step_right.wav",
+        "volume": 0.9,
+        "min_dist": 1.0,
+        "max_dist": 24.0,
+        "max_concurrent": 3,
+        "cooldown_sec": 0.05
+      },
+      "camera_shake": {
+        "trauma": 0.28,
+        "duration": 0.14,
+        "frequency": 32.0,
+        "directional": false,
+        "fov_punch": 0.0
+      },
+      "rumble": { "low": 0.45, "high": 0.25, "duration_ms": 60 }
+    },
+    "guard_break": {
+      "vfx": {
+        "effect": "assets/combat/fx/block_spark.ron",
+        "backend": "cpu",
+        "ttl_sec": 0.24,
+        "max_active": 2,
+        "scale": 1.6
+      },
+      "sfx": {
+        "path": "assets/audio/sfx/step_left.wav",
+        "volume": 1.0,
+        "min_dist": 1.0,
+        "max_dist": 30.0,
+        "max_concurrent": 3,
+        "cooldown_sec": 0.05
+      },
+      "camera_shake": {
+        "trauma": 0.75,
+        "duration": 0.28,
+        "frequency": 24.0,
+        "directional": true,
+        "fov_punch": 2.0
+      },
+      "rumble": { "low": 0.9, "high": 0.6, "duration_ms": 150 }
+    }
+  },
+  "hurtboxes": [
+    {
+      "id": "body",
+      "shape": { "kind": "capsule", "a": [0.0, 0.25, 0.0], "b": [0.0, 1.45, 0.0], "radius": 0.42 },
+      "priority": 1,
+      "multiplier": 1.0,
+      "hitzones": { "slash": 1.0, "blunt": 1.0, "pierce": 0.8 },
+      "tags": ["body"]
+    },
+    {
+      "id": "head",
+      "shape": { "kind": "sphere", "radius": 0.26 },
+      "offset": [0.0, 1.72, 0.0],
+      "priority": 2,
+      "multiplier": 1.0,
+      "hitzones": { "slash": 1.5, "blunt": 0.7, "pierce": 1.0 },
+      "tags": ["head"]
+    }
+  ],
+  "hitboxes": [
+    {
+      "id": "slash_1",
+      "action": "combo_01",
+      "window": [0.50, 0.67],
+      "shape": { "kind": "box", "half_extents": [0.95, 0.045, 0.145] },
+      "offset": [1.10, 0.0, 0.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "attach": "bone:ik_hand_r",
+      "sweep": false,
+      "hit_group": "slash",
+      "max_hits_per_target": 1,
+      "base_damage": 24.0,
+      "damage_type": "slash",
+      "element": "fire",
+      "cost": { "weapon": 1.0 },
+      "disable_when_depleted": true,
+      "tags": ["blade", "heavy"],
+      "fx": { "hit": "slash_hit", "block": "block_hit", "crit": "slash_hit", "guard_break": "guard_break" }
+    },
+    {
+      "id": "slash_2",
+      "action": "combo_02",
+      "window": [0.30, 0.52],
+      "shape": { "kind": "box", "half_extents": [0.95, 0.045, 0.145] },
+      "offset": [1.10, 0.0, 0.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "attach": "bone:ik_hand_r",
+      "sweep": false,
+      "hit_group": "slash",
+      "max_hits_per_target": 1,
+      "base_damage": 20.0,
+      "damage_type": "slash",
+      "element": "fire",
+      "cost": { "weapon": 1.0 },
+      "disable_when_depleted": true,
+      "tags": ["blade", "heavy"],
+      "fx": { "hit": "slash_hit", "block": "block_hit", "crit": "slash_hit", "guard_break": "guard_break" }
+    },
+    {
+      "id": "slash_3",
+      "action": "combo_03",
+      "window": [0.65, 0.98],
+      "shape": { "kind": "box", "half_extents": [0.95, 0.045, 0.145] },
+      "offset": [1.10, 0.0, 0.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "attach": "bone:ik_hand_r",
+      "sweep": false,
+      "hit_group": "slash",
+      "max_hits_per_target": 1,
+      "base_damage": 36.0,
+      "damage_type": "slash",
+      "element": "fire",
+      "cost": { "weapon": 1.0 },
+      "disable_when_depleted": true,
+      "response": { "hitstop": 0.08 },
+      "tags": ["blade", "heavy"],
+      "payload": "{\"hitstop\":0.08}",
+      "fx": { "hit": "heavy_hit", "block": "block_hit", "crit": "heavy_crit", "guard_break": "guard_break" }
+    }
+  ]
+}

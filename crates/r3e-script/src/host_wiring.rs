@@ -111,6 +111,59 @@ impl ScriptHost {
         terrain: Rc<dyn crate::host::TerrainHost>,
         action_motion: Rc<dyn host::ActionMotionHost>,
     ) -> Self {
+        Self::new_with_combat(
+            doc,
+            physics,
+            input,
+            audio,
+            character,
+            terrain,
+            action_motion,
+            Rc::new(host::NullCombatHost::new()),
+        )
+    }
+
+    /// 底层构造：六个能力面都显式给出（H2 起 `combat` 也走注入）。
+    ///
+    /// `combat` 用 [`host::NullCombatHost`](crate::host::NullCombatHost) 时，
+    /// `combat_*` 全部回「没有绑定 / 空结果 / false」，不 panic、不中断脚本。
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_combat(
+        doc: Rc<RefCell<Document>>,
+        physics: Rc<dyn PhysicsHost>,
+        input: Rc<RefCell<InputState>>,
+        audio: Rc<dyn AudioHost>,
+        character: Rc<dyn CharacterHost>,
+        terrain: Rc<dyn crate::host::TerrainHost>,
+        action_motion: Rc<dyn host::ActionMotionHost>,
+        combat: Rc<dyn host::CombatHost>,
+    ) -> Self {
+        Self::new_with_combat_fx(
+            doc,
+            physics,
+            input,
+            audio,
+            character,
+            terrain,
+            action_motion,
+            combat,
+            Rc::new(host::NullCombatFxHost::new()),
+        )
+    }
+
+    /// 底层构造：七个能力面都显式给出（H4 起 `combat_fx` 也走注入）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_combat_fx(
+        doc: Rc<RefCell<Document>>,
+        physics: Rc<dyn PhysicsHost>,
+        input: Rc<RefCell<InputState>>,
+        audio: Rc<dyn AudioHost>,
+        character: Rc<dyn CharacterHost>,
+        terrain: Rc<dyn crate::host::TerrainHost>,
+        action_motion: Rc<dyn host::ActionMotionHost>,
+        combat: Rc<dyn host::CombatHost>,
+        combat_fx: Rc<dyn host::CombatFxHost>,
+    ) -> Self {
         let clock = Rc::new(RefCell::new(Clock::default()));
         let ui_interaction = Rc::new(RefCell::new(UiInteraction::new()));
         // 场景栈与命令槽在构造时就建好：它们会被 `bind_all` 的闭包捕获，
@@ -126,6 +179,8 @@ impl ScriptHost {
             audio: audio.clone(),
             character: character.clone(),
             action_motion: action_motion.clone(),
+            combat: combat.clone(),
+            combat_fx: combat_fx.clone(),
             terrain: terrain.clone(),
             clock: clock.clone(),
             rng: Rc::new(std::cell::Cell::new(0x2545F4914F6CDD1D)),
@@ -159,6 +214,8 @@ impl ScriptHost {
             scene_cmd,
             pick_bounds,
             action_motion,
+            combat,
+            combat_fx,
             ast: None,
             scope: Scope::new(),
             script_path: None,

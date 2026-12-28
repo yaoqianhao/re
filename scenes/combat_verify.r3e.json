@@ -1,0 +1,147 @@
+{
+  "$comment": "H3/H4 攻击受击判定与人眼验证场景（GreatSword 控制器版）：AIR 资产小人 WeaponMaster_GreatSword 全程由 scenes/greatsword_controller.rhai 控制器驱动（模块导入复用），初始站位 (-1.5,0,0)，脚本 on_start 用 motion_teleport 把初始朝向对准目标木桩；目标木桩在 (0.1,0,0.25)（相距 1.62m，偏右错开不重叠，连招/剑气/Boss swing_p1 与 p2 均可命中），相机 3/4 侧后方视角（场景相机与控制器 hero_cam 一致）避免木桩被小人遮挡。战斗模板 greatsword_hero 的 hitbox 通过动作 combo_01/combo_02/combo_03 时间窗随控制器动作自动生效：slash_1/2/3 为 attach bone:ik_hand_r 的刀刃盒（沿武器骨骼实时跟随刀身、窗口对齐真实接触帧、sweep=false）；角色侧只有刀刃盒与头/身 hurtbox，无 root 空间固定 hitbox（旋风动作 whirl_start 仅播放动作不再挂判定环）。木桩 target_body 绑定静态 box solid 物理碰撞体：角色的运动胶囊会被木桩物理阻挡（不会产生 combat 事件）；hitbox/hurtbox 只是战斗判定/调试体积，不进入物理世界、不阻挡移动，可相互穿过/重叠。目标木桩可切 default/red/blue/guard/phase。场景隐藏节点 sys_ch_red / sys_ch_blue 分别声明 red/blue 频道位（频道注册表由场景节点 channels 汇总；缺声明时同名频道也是 0&0 永不命中）。按 Z（或开场自动请求 hero_skill）由控制器 SwordQi 状态（53）播放 Whirlwind_Start，AIR notify qi_release（帧 5 / 0.1667s）释放紫白剑气波（qi_root + qi_halo + qi_core），绑定 sword_qi 模板的 qi_wave 盒体命中判定（贴合视觉椭圆波包络）与 fx_profiles 命中表现，收招由 AIR notify sword_qi_end（帧 12 / 0.40s）结束。场景不再手写 anim.events：全部 notify（aura_pulse / cancel / hit / end 等）已写入 AIR assets/anim/GreatSword/WeaponMaster_GreatSword.air.bin 的 animations[].notifies[]，可通过 E:\\anim-editor 可视化编辑并导出；控制器不再维护动画时长表，事件按片段动画时间触发。aura_pulse（Combo_Attack03 f38 / Whirlwind_Start f6）驱动能量环绕脉冲；刀光不再依赖 notify 固定帧，由脚本每帧读取 attach bone:ik_hand_r 刀刃盒的真实刀尖位移实时起手/收尾（紧密跟随武器挥动），脚本另提供 8=刀光总开关、-=能量环绕开关。脚本 combat_verify.rhai 每帧用高饱和自发光调试体积实时画出 hitbox/hurtbox（默认隐藏，按 L 显示/隐藏；剑气飞行/爆裂期间也照常显示；盒/胶囊按 DTO 世界四元数摆真实朝向）。窗口运行：cargo run -p r3e-app -- scenes/combat_verify.r3e.json scenes/combat_verify.rhai；无窗口冒烟：加 --headless-frames 120。",
+  "name": "combat_verify",
+  "background": [0.045, 0.05, 0.07, 1.0],
+  "camera": {
+    "position": [-6.2, 2.85, 2.94],
+    "target": [-1.5, 1.15, 0.0],
+    "fov_y_deg": 52.0,
+    "near": 0.05,
+    "far": 120.0
+  },
+  "light": {
+    "direction": [-0.35, -1.0, -0.25],
+    "color": [1.0, 0.97, 0.93],
+    "intensity": 2.2
+  },
+  "physics": {
+    "enabled": true,
+    "backend": "rapier"
+  },
+  "input": {
+    "camera": "script"
+  },
+  "objects": [
+    {
+      "name": "ground",
+      "mesh": "cube",
+      "position": [0.0, -0.25, 0.0],
+      "scale": [18.0, 0.5, 12.0],
+      "color": [0.12, 0.14, 0.18, 1.0],
+      "channels": ["*"],
+      "tags": ["terrain", "ground"],
+      "physics": { "body": "static", "collider": "box", "collision": "solid" }
+    },
+    {
+      "name": "target",
+      "position": [0.1, 0.0, 0.25],
+      "rotation": [0.0, -90.0, 0.0],
+      "channels": ["default"],
+      "tags": ["combat_actor", "target"]
+    },
+    {
+      "name": "target_body",
+      "parent": "target",
+      "mesh": "cube",
+      "position": [0.0, 0.9, 0.0],
+      "scale": [0.75, 1.7, 0.48],
+      "color": [0.75, 0.75, 0.82, 1.0],
+      "channels": ["*"],
+      "tags": ["visual"],
+      "physics": { "body": "static", "collider": "box", "collision": "solid" }
+    },
+    {
+      "name": "qi_root",
+      "mesh": "sphere",
+      "position": [0.0, -50.0, 0.0],
+      "scale": [1.15, 2.2, 0.2],
+      "color": [0.72, 0.38, 1.0, 1.0],
+      "visible": false,
+      "material": { "metallic": 0.0, "roughness": 0.2, "emissive": [1.2, 0.55, 2.6] },
+      "hoverable": false,
+      "selectable": false,
+      "tags": ["combat_fx", "sword_qi"]
+    },
+    {
+      "name": "qi_halo",
+      "parent": "qi_root",
+      "mesh": "sphere",
+      "position": [0.0, 0.0, 0.9],
+      "scale": [1.32, 1.12, 0.8],
+      "color": [0.35, 0.12, 0.9, 1.0],
+      "visible": false,
+      "material": { "metallic": 0.0, "roughness": 0.3, "emissive": [0.55, 0.15, 1.8] },
+      "hoverable": false,
+      "selectable": false,
+      "tags": ["combat_fx", "sword_qi"]
+    },
+    {
+      "name": "qi_core",
+      "parent": "qi_root",
+      "mesh": "sphere",
+      "position": [0.0, 0.0, 0.0],
+      "scale": [0.48, 0.78, 1.15],
+      "color": [0.96, 0.9, 1.0, 1.0],
+      "visible": false,
+      "material": { "metallic": 0.0, "roughness": 0.15, "emissive": [2.2, 1.8, 3.0] },
+      "hoverable": false,
+      "selectable": false,
+      "tags": ["combat_fx", "sword_qi"]
+    },
+    { "name": "hero_prev", "position": [-1.5, 0.0, 0.0], "visible": false },
+    { "name": "hero_ik", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_state", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_face", "position": [0.0, 1.0, 0.0], "visible": false },
+    { "name": "hero_cam", "position": [-90.0, 18.0, 5.2], "visible": false },
+    { "name": "hero_lock", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_demo", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_evt", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_evt2", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "auto_pilot", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "sys_state", "position": [0.0, -50.0, 0.0], "visible": false },
+    { "name": "sys_timer", "position": [0.0, -50.0, 0.0], "visible": false },
+    { "name": "sys_fx", "position": [0.0, -50.0, 0.0], "visible": false },
+    { "name": "sys_aux", "position": [0.0, -50.0, 0.0], "visible": false },
+    { "name": "sys_qi", "position": [0.0, -50.0, 0.0], "visible": false },
+    { "name": "sys_qi_aux", "position": [0.0, -50.0, 0.0], "visible": false },
+    { "name": "sys_view", "position": [0.0, -50.0, 0.0], "visible": false },
+    { "name": "sys_ch_red", "position": [0.0, -50.0, 0.0], "visible": false, "channels": ["red"] },
+    { "name": "sys_ch_blue", "position": [0.0, -52.0, 0.0], "visible": false, "channels": ["blue"] }
+  ],
+  "materials": [],
+  "assets": [
+    {
+      "path": "../assets/anim/GreatSword/WeaponMaster_GreatSword.air.bin",
+      "spawn": true,
+      "position": [-1.5, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0],
+      "anim": {
+        "clip": "Common_Idle",
+        "speed": 1.0,
+        "looping": true,
+        "time": 0.0,
+        "play": true,
+        "fps": 30,
+        "ik": {
+          "enabled": false,
+          "chains": [
+            {
+              "hip": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_l",
+              "knee": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_l/calf_l",
+              "foot": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_l/calf_l/foot_l",
+              "ground_offset": 0.02,
+              "weight": 1.0
+            },
+            {
+              "hip": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_r",
+              "knee": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_r/calf_r",
+              "foot": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_r/calf_r/foot_r",
+              "ground_offset": 0.02,
+              "weight": 1.0
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -570,6 +570,49 @@ fn animations_become_engine_tracks_with_union_timeline() {
 }
 
 #[test]
+fn animation_notifies_absorbed_from_nested_air_schema() {
+    let mut doc = minimal_doc();
+    doc["animations"] = serde_json::json!([{
+        "name": "Clip",
+        "duration": 1.0,
+        "tracks": [],
+        "notifies": [
+            {
+                "time": 0.25,
+                "name": "cancel",
+                "category": "combat",
+                "payload": "window",
+                "once_per_loop": false
+            },
+            {
+                "time": 0.5,
+                "name": "end",
+                "payload": { "a": 1 }
+            }
+        ]
+    }]);
+    let parsed = parse_json_doc(&doc_json_bytes(&doc)).expect("asset3d 嵌套 notifies 必须能解析");
+    assert_eq!(parsed.notifies.len(), 2);
+    assert_eq!(parsed.notifies[0].clip, "Clip");
+    assert_eq!(parsed.notifies[0].name, "cancel");
+    assert_eq!(parsed.notifies[0].payload.as_deref(), Some("window"));
+    assert_eq!(parsed.notifies[1].name, "end");
+    assert_eq!(parsed.notifies[1].payload.as_deref(), Some("{\"a\":1}"));
+}
+
+#[test]
+fn nested_animation_notify_out_of_range_is_rejected() {
+    let mut doc = minimal_doc();
+    doc["animations"] = serde_json::json!([{
+        "name": "Clip",
+        "duration": 0.5,
+        "tracks": [],
+        "notifies": [{ "time": 0.75, "name": "end" }]
+    }]);
+    assert!(parse_json_doc(&doc_json_bytes(&doc)).is_err());
+}
+
+#[test]
 fn skins_convert_inverse_bind_to_bind_world() {
     let mut doc = minimal_doc();
     doc["skins"] = serde_json::json!([{

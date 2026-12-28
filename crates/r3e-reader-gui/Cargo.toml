@@ -1,0 +1,17 @@
+[package]
+name = "r3e-reader-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "脚本阅读解析器桌面 GUI（r3e-read-gui）"
+
+[[bin]]
+name = "r3e-read-gui"
+path = "src/main.rs"
+
+[dependencies]
+r3e-reader.workspace = true
+eframe = "0.38"
+serde_json.workspace = true

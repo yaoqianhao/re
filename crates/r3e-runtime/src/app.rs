@@ -41,6 +41,7 @@ use winit::keyboard::{Key, KeyCode as WinitKeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 mod cli_options;
+mod combat_fx_drive;
 mod particle_api;
 mod quality_capture_guard;
 
@@ -284,6 +285,14 @@ pub struct EngineApp {
     scripts: ScriptHost,
     /// 动作运动能力面句柄（P2）：每帧同步主视角 actor 的视野频道给 renderer。
     motion: Rc<dyn r3e_core::host::ActionMotionHost>,
+    /// 战斗判定能力面句柄（H2）：每帧脚本之后驱动帧末自动结算。
+    combat: Rc<dyn r3e_core::host::CombatHost>,
+    /// 命中特效运行时（H4）：消费命中表现描述符，产出粒子/音效/震屏/手柄震动计划。
+    combat_fx: Rc<crate::combat_fx::CombatFxRuntime>,
+    /// 命中粒子池（H4）：资产缓存 + 同 key/全局上限 + TTL。
+    fx_particles: crate::combat_fx_pool::FxParticlePool,
+    /// 最近一次手柄震动效果（保持存活直到播完）。
+    rumble_effect: Option<gilrs::ff::Effect>,
     script_load_error: Option<String>,
     /// 音频门面（非空间化）。无设备时内部已是静默后端，这里是同一份句柄的 app 侧引用，
     /// 主循环每帧驱动 `update()` 回收播完的实例。
@@ -704,6 +713,10 @@ mod key_event_tests;
 #[cfg(test)]
 #[path = "app/quality_capture_guard_tests.rs"]
 mod quality_capture_guard_tests;
+
+#[cfg(test)]
+#[path = "app/combat_fx_e2e_tests.rs"]
+mod combat_fx_e2e_tests;
 
 #[path = "app_probes.rs"]
 mod app_probes;

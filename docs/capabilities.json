@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 462,
+    "commands": 494,
     "rpc": 97,
-    "script_only": 365,
+    "script_only": 397,
     "domains": 19,
     "invariants": 48
   },
@@ -1346,6 +1346,284 @@
       "since": "M0-backfill"
     },
     {
+      "name": "combat_activate",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str",
+        "|",
+        "&str",
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_add_resource",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_channel",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "|",
+        "&str",
+        "Array"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_counters",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_create",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_deactivate",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_debug_boxes",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "|",
+        "&str"
+      ],
+      "returns": "Array",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_events",
+      "domain": "physics",
+      "rpc": null,
+      "params": [],
+      "returns": "Array",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_guard",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "bool"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_hurtbox",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str",
+        "bool"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_hurtbox_channel",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str",
+        "|",
+        "&str",
+        "&str",
+        "Array"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_invulnerable",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "bool",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_phase",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "|",
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_reset_counters",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_reset_hits",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_reset_resource",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_resolve",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "f64"
+      ],
+      "returns": "Array",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_resource",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "f64",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_set_resource",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_state",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
+      "name": "combat_stats",
+      "domain": "physics",
+      "rpc": null,
+      "params": [],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "H2"
+    },
+    {
       "name": "count",
       "domain": "scene",
       "rpc": null,
@@ -1558,6 +1836,155 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "fx_clear",
+      "domain": "physics",
+      "rpc": null,
+      "params": [],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H4"
+    },
+    {
+      "name": "fx_enabled",
+      "domain": "physics",
+      "rpc": null,
+      "params": [],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "H4"
+    },
+    {
+      "name": "fx_particle",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H4"
+    },
+    {
+      "name": "fx_particle_ex",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64",
+        "f64",
+        "&str",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H4"
+    },
+    {
+      "name": "fx_rumble",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "f64",
+        "f64",
+        "i64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H4"
+    },
+    {
+      "name": "fx_set_channel",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "bool"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H4"
+    },
+    {
+      "name": "fx_set_enabled",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "bool"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H4"
+    },
+    {
+      "name": "fx_shake",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "f64",
+        "|",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H4"
+    },
+    {
+      "name": "fx_sound",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H4"
+    },
+    {
+      "name": "fx_sound_ex",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64",
+        "f64",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "H4"
+    },
+    {
+      "name": "fx_stats",
+      "domain": "physics",
+      "rpc": null,
+      "params": [],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "H4"
     },
     {
       "name": "gamepad_connected",

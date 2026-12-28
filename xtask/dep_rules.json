@@ -20,6 +20,7 @@
   "r3e-nav",
   "r3e-character",
   "r3e-action-motion",
+  "r3e-combat",
   "r3e-terrain",
   "r3e-cli",
   "r3e-launcher"
@@ -68,6 +69,12 @@
    ],
    "note": "动作运动模板运行时（P1）：只依赖 core/character/physics 端口与 glam/serde/schemars；不得依赖 render/runtime/script 或物理实现（r3e_physics::Physics）"
   },
+  "r3e-combat": {
+   "allow": [
+    "r3e-core"
+   ],
+   "note": "攻击/受击判定数据层与判定核心（H0/H1）：只依赖 core（ChannelMask/ChannelRegistry 与 PoseSnapshot）及 glam/serde/schemars；不依赖 action-motion/physics/render/runtime/script；不进入物理世界，不改 Scene/StateHash"
+  },
   "r3e-physics": {
    "allow": [
     "r3e-core"
@@ -115,9 +122,10 @@
     "r3e-nav",
     "r3e-terrain",
     "r3e-character",
-    "r3e-action-motion"
+    "r3e-action-motion",
+    "r3e-combat"
    ],
-   "note": "运行时可用下层全部能力，但不得依赖 editor / editor-host / plugin（运行时不懂 RPC）。§19 F08 起补上 r3e-character：脚本位移要经执行层结算，而真窗口的脚本宿主正是由 runtime 装配的（terrain_host::script_host），角色控制器的真实现只能在这一层注入。P2 起补上 r3e-action-motion：动作运动模板能力面（motion_*）的真实现由 runtime 的 motion_host 注入脚本宿主"
+   "note": "运行时可用下层全部能力，但不得依赖 editor / editor-host / plugin（运行时不懂 RPC）。§19 F08 起补上 r3e-character：脚本位移要经执行层结算，而真窗口的脚本宿主正是由 runtime 装配的（terrain_host::script_host），角色控制器的真实现只能在这一层注入。P2 起补上 r3e-action-motion：动作运动模板能力面（motion_*）的真实现由 runtime 的 motion_host 注入脚本宿主。H2 起补上 r3e-combat：战斗判定能力面（combat_*）的真实现由 runtime 的 combat_host 注入脚本宿主"
   },
   "r3e-editor-host": {
    "allow": [
@@ -189,6 +197,19 @@
     "r3e-platform"
    ],
    "note": "GUI 启动器（eframe 0.38 / vendored egui-wgpu 0.38.1 → wgpu 31，由根 [patch.crates-io] 与引擎同源）。2026-12-23 P4 修订：内嵌实时预览改为同进程——场景由 r3e-runtime::PreviewHost 装配、r3e-render 用 eframe 的 wgpu 设备渲到原生纹理，再注册给 egui 显示。因此放开 runtime + render 两个叶子依赖（与 r3e-app 同为前端壳），不直接依赖 core/asset/physics 等下层；抓图 / 启动引擎窗口 / RPC 调参仍走子进程"
+  },
+  "r3e-reader": {
+   "allow": [
+    "r3e-core",
+    "r3e-doc"
+   ],
+   "note": "独立只读的脚本阅读解析器（r3e-read）：复用 core 的 cmd_spec/场景类型与 doc 的解析、校验入口；不依赖 runtime/script/asset，不执行脚本、不写场景（零 .write( 写点）"
+  },
+  "r3e-reader-gui": {
+   "allow": [
+    "r3e-reader"
+   ],
+   "note": "脚本阅读解析器桌面 GUI 薄壳（r3e-read-gui，eframe 0.38）：只依赖 r3e-reader 与 egui，不碰引擎运行时、渲染、物理与场景文档"
   }
  }
 }

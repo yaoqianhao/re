@@ -85,7 +85,11 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// `script_only` 352 → 365，RPC 106 与域数 19 不变——动作运动模板统一入口）。
 /// P4：471 → 462（移除 legacy `character_*` 九条，全部带 RPC：RPC 106 → 97；
 /// `script_only` 365 与域数 19 不变）。
-const EXPECTED_COMMANDS: usize = 462;
+/// H2：462 → 483（`combat_*` 二十一条**全归 `Domain::Physics`**、纯脚本无 RPC；
+/// `script_only` 365 → 386，RPC 97 与域数 19 不变——攻击受击判定脚本入口）。
+/// H4：483 → 494（`fx_*` 十一条**全归 `Domain::Physics`**、纯脚本无 RPC；
+/// `script_only` 386 → 397，RPC 97 与域数 19 不变——命中特效手动入口与探针）。
+const EXPECTED_COMMANDS: usize = 494;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[

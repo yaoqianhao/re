@@ -193,7 +193,7 @@ fn choose_anim(o, tier) {
     loco_anim(tier, o.speed)
 }
 
-/// 连招三段与动画剪辑时长一一对应（与 GreatSword 控制器 combo_durs 一致）。
+/// 连招三段时长（本旧脚本保留的片段时长常量；正式控制器已改为消费 AIR notify 事件）。
 fn combo_pick(step) {
     if step == 0 {
         return #{ id: "combo_01", timer: 0.88 };

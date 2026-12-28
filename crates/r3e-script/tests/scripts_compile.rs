@@ -64,3 +64,29 @@ fn every_demo_script_compiles() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn file_script_can_import_sibling_module() {
+    let dir = std::env::temp_dir().join(format!("r3e_script_import_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("helper_mod.rhai"),
+        "fn answer() { 42 }\nfn native_frame() { frame() }\n",
+    )
+    .unwrap();
+    let main = dir.join("main.rhai");
+    std::fs::write(
+        &main,
+        "import \"helper_mod\" as h;\nfn on_start() { if h::answer() != 42 { throw \"bad answer\"; } if h::native_frame() < 0 { throw \"bad frame\"; } }\n",
+    )
+    .unwrap();
+
+    let scene = Rc::new(RefCell::new(Document::new(Scene::new())));
+    let physics = Rc::new(RefCell::new(Physics::new()));
+    let input = Rc::new(RefCell::new(InputState::default()));
+    let mut host = ScriptHost::new(scene, PhysicsFacade::wrap(physics), input);
+    host.load_file(&main)
+        .expect("文件脚本应能相对同目录 import 模块并调用其函数（含引擎原生函数）");
+    let _ = std::fs::remove_dir_all(&dir);
+}

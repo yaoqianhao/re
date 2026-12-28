@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "dummy_guard",
+  "combo_window_sec": 2.0,
+  "affinities": { "fire": 1.0, "ice": 1.0 },
+  "combo_scaling": {
+    "damage_scales": [1.0, 0.9, 0.8, 0.7, 0.6],
+    "hitstun_scales": [1.0, 0.95, 0.9, 0.85],
+    "blockstun_scales": [1.0, 0.9, 0.8],
+    "guard_damage_scales": [1.0, 0.8, 0.6]
+  },
+  "response": {
+    "hitstun": 0.35,
+    "blockstun": 0.20,
+    "hitstop": 0.06,
+    "block_hitstop": 0.04,
+    "knockback_speed": 3.0,
+    "guard_damage": 25.0,
+    "chip_ratio": 0.15,
+    "blockable": true,
+    "hitstop_scope": "both"
+  },
+  "guard": {
+    "resource": "guard_bar",
+    "front_only": true,
+    "front_arc_deg": 60.0,
+    "guard_break_stun": 1.2,
+    "reset_guard_on_break": true,
+    "regen_delay_sec": 1.0,
+    "guard_break_immunity_sec": 0.5
+  },
+  "resources": [
+    { "id": "guard_bar", "max": 100.0, "initial": 100.0, "min": 0.0, "regen_per_sec": 25.0 }
+  ],
+  "hurtboxes": [
+    {
+      "id": "body",
+      "shape": { "kind": "capsule", "a": [0.0, 0.25, 0.0], "b": [0.0, 1.45, 0.0], "radius": 0.42 },
+      "stun_resist": 0.1,
+      "hitstop_resist": 0.0,
+      "guard_damage_taken_scale": 1.0,
+      "tags": ["body"]
+    }
+  ],
+  "hitboxes": []
+}

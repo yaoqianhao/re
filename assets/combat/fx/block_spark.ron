@@ -1,0 +1,79 @@
+(
+    name: "Combat Block Spark",
+    seed: 9202,
+    user_params: {},
+    color_gradients: {
+        "spark_fade": (
+            points: [
+                (time: 0.0, color: (1.0, 1.0, 1.0, 1.0)),
+                (time: 0.65, color: (1.0, 1.0, 1.0, 0.8)),
+                (time: 1.0, color: (1.0, 1.0, 1.0, 0.0)),
+            ],
+        ),
+    },
+    emitters: [
+        (
+            id: "block_spark",
+            name: "Block Spark",
+            track: Cpu,
+            capacity: 48,
+            source: (
+                kind: Point,
+                mesh_path: None,
+                sampling: Surface,
+                radius: 0.03,
+                box_extents: (1.0, 1.0, 1.0),
+            ),
+            modules: [
+                (
+                    id: "spawn_rate",
+                    enabled: true,
+                    stage: EmitterUpdate,
+                    parameters: { "rate": 140.0 },
+                ),
+                (
+                    id: "initialize_particle",
+                    enabled: true,
+                    stage: ParticleSpawn,
+                    parameters: {
+                        "speed": 2.2,
+                        "life": 0.16,
+                        "direction_x": 0.0,
+                        "direction_y": 0.4,
+                        "direction_z": 0.0,
+                        "cone_angle": 110.0,
+                    },
+                ),
+                (
+                    id: "drag",
+                    enabled: true,
+                    stage: ParticleUpdate,
+                    parameters: { "amount": 2.0 },
+                ),
+                (
+                    id: "color_over_life",
+                    enabled: true,
+                    stage: ParticleUpdate,
+                    parameters: {},
+                    curve: None,
+                    color_gradient: Some("spark_fade"),
+                    curve_is_absolute: false,
+                    force_region: None,
+                ),
+            ],
+            renderers: [
+                (
+                    id: "block-sprite",
+                    kind: "sprite",
+                    enabled: true,
+                    material: "",
+                    size_multiplier: 1.0,
+                    mesh_path: None,
+                    blend_mode: "additive",
+                ),
+            ],
+            initial_color: (0.45, 0.78, 1.0, 1.0),
+            initial_size: 0.13,
+        ),
+    ],
+)

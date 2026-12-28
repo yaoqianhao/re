@@ -175,7 +175,7 @@ impl EngineApp {
         );
 
         // 能力面注入（M2-A03b / M2-C06）：脚本只认 trait，真门面由装配层包成 host。
-        let mut scripts = crate::terrain_host::script_host(
+        let (mut scripts, combat_fx) = crate::terrain_host::script_host(
             scene.clone(),
             physics.clone(),
             input.clone(),
@@ -184,6 +184,7 @@ impl EngineApp {
             motion_contact_rotation,
         );
         let motion = scripts.action_motion_handle();
+        let combat = scripts.combat_handle();
 
         // UI 指针交互与脚本宿主共用同一份状态：app 推进、脚本读。
         let ui_interaction = scripts.ui_interaction();
@@ -313,6 +314,10 @@ impl EngineApp {
             physics,
             scripts,
             motion,
+            combat,
+            combat_fx,
+            fx_particles: crate::combat_fx_pool::FxParticlePool::new(),
+            rumble_effect: None,
             script_load_error,
             audio,
             input,

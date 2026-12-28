@@ -1316,18 +1316,23 @@ MeshRef ──▶ LayeredProvider ──┬─▶ AssetLibrary（外部资产，
 - 本包基线：`192（115 + 77）`、覆盖 `115/115`、Root 独占 38、基础名带水平根位移 35、副本带水平根位移 64 /
   水平零位移 13（完全静止 9）、根旋转非 0 片段 10、骨架关键路径 OK、单位错标（`GeometryOnly`，`0.01`，`ZUpToYUp`）。
 
-#### 28.1.9 动作元数据通道（`notifies[]` / `motions[]`，2026-12-26 落地，G4 / AIR-T01）
+#### 28.1.9 动作元数据通道（`notifies[]` / `motions[]`，2026-12-26 落地，G4 / AIR-T01；2026-12-28 事件驱动接入）
 
-> 预留通道：插件当前不写，旧包省略字段即空；引擎先把契约、校验与落点铺好，插件一旦写出
-> 直接生效。实现：`r3e-asset/src/air_metadata.rs`（校验 + 镜像）、`r3e-runtime/src/asset_air_events.rs`
+> `notifies` 已在实际使用：GreatSword 动作包 `assets/anim/GreatSword/WeaponMaster_GreatSword.air.bin`
+> 的 192 个动画（115 规范片段 + 77 个 ` (2)` 变体）共写入 235 条 notify，可用
+> `E:\anim-editor` 打开 AIR、在 Notify 轨道可视化编辑后导出 `.air.bin` 回写（同一文件在
+> `E:\anim-editor\assets\anim\GreatSword\` 有副本）。旧包省略字段即空。
+> 实现：`r3e-asset/src/air_types.rs`（`AirAnimationNotify` + `absorb_animation_notifies`）、
+> `r3e-asset/src/air_metadata.rs`（校验 + 镜像）、`r3e-runtime/src/asset_air_events.rs`
 > （notify → 场景事件表）。
 
-**AIR 顶层可选数组（不进 `AirTrack`，沿用 §28.2.1 四条规则）**
+**AIR 可选通知数组（不进 `AirTrack`，沿用 §28.2.1 四条规则）**
 
-| 数组 | 字段 | 校验 |
+| 位置 | 字段 | 校验 / 语义 |
 | --- | --- | --- |
-| `notifies[]` | `clip`（所属片段，原始名或 canonical）· `time`（秒）· `name`（事件名）· `payload?`（字符串） | `clip` 能解析到本包某个片段（多义不猜）；`time ∈ [0, 片段时长]`（容差 1 ms）；`name` 非空 |
-| `motions[]` | `clip` · `space`（`entity_forward` / `entity_world` / `root_local`）· `unit`（固定 `meter`）· `duration`（秒 >0）· `total?`（米）· `max_speed?`（米/秒）· `loop_safe?`（bool）· `cancel_policy?`（`freeze` / `complete` / `decay`）· `samples[{t, d:[x,y,z]}]` | `clip` 同上；枚举 / 单位合法；`total` / `max_speed` 有限非负；`samples` ≥2 点、`t` 严格递增且 ≤ `duration`、`d` 三分量有限 |
+| `animations[].notifies[]`（asset3d / anim-editor 实际写出位置） | `time`（秒）· `end_time?`（秒，引擎当前按瞬时事件只取 `time`）· `name`（事件名）· `category?`（编辑器分组）· `payload?`（任意 JSON，字符串原样、其余序列化为字符串）· `once_per_loop?`（循环片段每轮触发标记） | 解析期（`parse_json_doc` / `parse_airb` 在 `validate_doc` 之前）由 `AirDoc::absorb_animation_notifies()` 并入顶层 `notifies[]`：`clip = animations[].name`，按 `(clip 忽略大小写, time 差 <1e-4, name)` 去重，幂等；随后与顶层条目走同一套校验（`time ∈ [0, 片段时长]`、`name` 非空），越界直接拒载 |
+| 顶层 `notifies[]`（引擎/资产侧统一表示） | `clip`（所属片段，原始名或 canonical）· `time`（秒）· `name`（事件名）· `payload?`（字符串） | `clip` 能解析到本包某个片段（多义不猜）；`time ∈ [0, 片段时长]`（容差 1 ms）；`name` 非空 |
+| `motions[]`（仍为预留） | `clip` · `space`（`entity_forward` / `entity_world` / `root_local`）· `unit`（固定 `meter`）· `duration`（秒 >0）· `total?`（米）· `max_speed?`（米/秒）· `loop_safe?`（bool）· `cancel_policy?`（`freeze` / `complete` / `decay`）· `samples[{t, d:[x,y,z]}]` | `clip` 同上；枚举 / 单位合法；`total` / `max_speed` 有限非负；`samples` ≥2 点、`t` 严格递增且 ≤ `duration`、`d` 三分量有限 |
 
 **转换与运行期落点**
 
@@ -1338,7 +1343,12 @@ MeshRef ──▶ LayeredProvider ──┬─▶ AssetLibrary（外部资产，
   自动事件——**覆盖资产内全部片段**（事件 `clip` 锁原始片段名，后续 `set_anim_clip` 切片段照样响），
   帧号 = `round(time × fps)`，`fps` 取 `assets[].anim.fps`（缺省 30，D21 FP2=A）；
   同片段同帧同名不重复入表。`assets[].anim.clip` 也支持 canonical 动作 ID。
-- `air_pack_audit` 输出 `notify / motions` 计数；本包当前为 `0 / 0`。
+- 脚本侧每帧通过 `anim_events()` 读取上一帧推进产生的事件快照；事件按**片段动画时间**触发，
+  动态动画速率（`motion_step` 输出的 `anim_rate_hint` / `set_anim_speed`）会按比例改变墙钟到达时间。
+- `r3e-read` / `r3e-read-gui` 的「场景配置一览」直接读取 AIR 头元数据（`.air.bin` 取 AIRB 头
+  JSON 的 `air` 段；`.air.json` 直接解析）汇总 `animations[].notifies` / 顶层 `notifies` 的事件名与条数，
+  不依赖场景 JSON 手写事件。
+- `air_pack_audit` 输出 `notify / motions` 计数；本包当前为 `235 / 0`（192 个动画）。
 - 离线示例（P3，2026-12-26）：`r3e_asset::air_pack::derive_motions` 从 ` (2)` Root 副本的根平移轨
   按资产单位/轴向（`source.native_unit_meters` / `native_up_axis`）换算为米 / Y-up，派生
   `motions[]` 同 schema 的样例（`space = root_local`、`unit = meter`、`loop_safe = false`、
@@ -1366,7 +1376,7 @@ MeshRef ──▶ LayeredProvider ──┬─▶ AssetLibrary（外部资产，
 
 | 编号 | 条目 | 方案要点 | 前置依赖 | 优先级 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| AIR-T01 | 动画事件 / notify | 顶层新增独立数组（`notifies`），按「片段名 + 时间 + 名称 + 载荷」登记；不进 `AirTrack`，避免破坏「一轨一属性」 | 28.2.1 四条规则 | P1 | 已铺设（引擎读取 / 校验 / 镜像 / runtime 自动事件，见 §28.1.9）；插件写出待 ai_ide 跟进 |
+| AIR-T01 | 动画事件 / notify | 顶层新增独立数组（`notifies`），按「片段名 + 时间 + 名称 + 载荷」登记；不进 `AirTrack`，避免破坏「一轨一属性」；同时兼容 asset3d / anim-editor 的 `animations[].notifies[]`（解析期并入顶层） | 28.2.1 四条规则 | P1 | 已落地（引擎读取 / 校验 / 镜像 / runtime 自动事件 / anim-editor 可视化编辑 / reader 摘要，见 §28.1.9）；GreatSword 动作包已写入 192 片段 235 条 notify |
 | AIR-T02 | 插值曲线 / 切线 | 要么给 `AirTrack` 加可选切线段，要么新增 `curves` 段；当前 `CUBICSPLINE` 在导入期被**丢弃并降级 `linear`** | AIR-T05 #3（`interpolation` 漂移先收敛） | P2 | 未做 |
 | AIR-T03 | 特效数据契约预留（`effects` 段） | 只定义**静态描述**的字段与版本规则（草案见 §28.4），不定义运行时；v1 消费方忽略该段 | Q3 拍板（§28.5） | P0（本章重点） | 未做 |
 | AIR-T04 | morph targets / blend shapes | **明确留给 v2**：当前引擎转换处显式 `MorphSet::default()` 留空，容器无字段 | `AIR_VERSION = 2` | P2 | 未做（有意不做） |
@@ -1449,3 +1459,139 @@ MeshRef ──▶ LayeredProvider ──┬─▶ AssetLibrary（外部资产，
 - 只读原则：本章仅登记结论，不引用未经实测的数字；所有行号来自上述两份产物的取证记录，若源码变动需重新核对。
 - 与既有章节的关系：§18 是 AIR 的**已落地**设计；§19–§27 是各扩展对资产的要求；**本章是「尚未落地的 AIR 扩展」**，三者不得混引。
 *（内容由AI生成，仅供参考）*
+
+## 29. Combat 攻击受击判定与命中表现资产（H2/H3/H4 已落地）
+
+### 29.1 目录与加载口径
+
+- 目录：`assets/combat/*.json`（启动时由 `r3e-runtime::combat_templates` 扫描，按文件名排序保证确定性），命中表现引用的粒子资产放在 `assets/combat/fx/*.ron`（H4 示例：`hit_spark.ron` 橙金火花、`block_spark.ron` 青蓝格挡火花、`sword_qi_burst.ron` 紫白剑气爆裂、`sword_qi_trail.ron` 紫白剑气尾迹；音效复用 `assets/audio/` 现有素材）。
+- 模板 `id` **必须等于文件名 stem**（如 `greatsword_hero.json` → `"id":"greatsword_hero"`）；不一致 / JSON 非法 / 重复 id 会被跳过并记录 `errors()`，不影响其他模板。
+- 模板只读、纯数据；运行态在 `CombatWorld` 内，**不写场景、不进 `StateHash`**；场景重载 `Clear` 丢弃全部运行态（绑定、计时、资源当前值、计数、事件缓存、调试体积），模板保留可再次 `combat_create`。
+- 绑定方式：脚本 `combat_create(actor, template)`；actor 名需与场景节点名一致（用于读取节点 transform/channels 与姿态挂点；未绑定 motion 时也能按场景节点快照结算）。
+
+### 29.2 模板 JSON 字段与校验清单
+
+字段定义与校验规则以 `crates/r3e-combat/src/schema.rs` / `validate.rs` 为准（未知字段拒绝、NaN/Inf 拒绝、倍率/资源引用/阶段引用/表长校验）：
+
+| 段 | 关键字段 | 校验 / 缺省口径 |
+| --- | --- | --- |
+| 顶层 | `schema_version`（=1）、`id`、`phases`、`combo_window_sec`、`affinities`、`fx_profiles` | `id` 非空且与文件名一致；`phases` 声明后模板内 `phase` 只能引用已声明项；`combo_window_sec` 缺省 `0`（连段恒为第 1 击）；`fx_profiles` 为 `id → 表现档` 映射（≤32 档），每档至少声明 `vfx`/`sfx`/`camera_shake`/`rumble` 之一 |
+| `response` | `hitstun`/`blockstun`/`hitstop`/`block_hitstop`/`knockback_speed`/`guard_damage`/`chip_ratio`/`blockable`/`hitstop_scope` | 缺省全 0、`blockable=true`、`hitstop_scope="target"`；攻击者模板为根，hitbox / 目标 hurtbox 可分层覆盖 |
+| `guard` | `resource`/`front_only`/`front_arc_deg`/`guard_break_stun`/`reset_guard_on_break`/`regen_delay_sec`/`guard_break_immunity_sec` | 必须引用已声明资源；无 `guard` 配置时 `combat_guard(actor,true)` 被拒绝 |
+| `combo_scaling` | `damage_scales`/`hitstun_scales`/`blockstun_scales`/`guard_damage_scales` | 非空且值 > 0、有限；不足按末项取用；缺省 `[1.0]` |
+| `resources` | `id`/`max`/`initial`/`min`/`regen_per_sec` | `initial` 缺省 `max`，夹紧 `[min,max]`；id 唯一且被 `cost`/`durability`/`guard` 引用存在 |
+| `hurtboxes` | `shape`/`offset`/`rotation_deg`/`attach`/`phase`/`enabled`/`priority`/`multiplier`/`hitzones`/`stun_resist`/`hitstop_resist`/`guard_damage_taken_scale`/`durability`/`channels`/`tags` | `shape` 支持 `sphere`/`capsule`/`box`；`attach` 为 `root` / `bone:<name>` / `socket:<name>`；缺省倍率 1.0、`enabled=true`、无 `channels` 继承 actor/场景频道；`durability.mode` 为 `absorb`/`threshold` 且引用存在资源 |
+| `hitboxes` | `shape`/`offset`/`rotation_deg`/`attach`/`phase`/`action`+`window`/`hit_group`/`max_hits_per_target`/`rehit_interval`/`base_damage`/`damage_type`/`element`/`cost`/`cost_on_block`/`disable_when_depleted`/`tags`/`payload`/`fx` | `window` 与 `action` 成对且 `0 <= start < end`；`base_damage > 0`；`max_hits_per_target >= 1`；`rehit_interval >= 0`；`cost` 引用存在资源；显式 `combat_activate` 可绕过动作窗独立激活；`fx` 为触发类型 → `fx_profiles` 条目 id（键仅限 `hit`/`block`/`guard_break`/`crit`，引用必须存在，模板未配置 `fx` 时静默不触发表现） |
+
+**表现档字段与缺省（H4）**：
+
+| 子块 | 字段 | 缺省 / 校验 |
+| --- | --- | --- |
+| `vfx` | `effect`、`backend`、`ttl_sec`、`max_active`、`scale` | `backend` 缺省 `cpu`（`cpu`/`wgpu`/`mixed`）；`ttl_sec` 缺省 `0.22`（0.02..10，到期销毁，防循环效果堆积）；`max_active` 缺省 `4`（1..64，同档同效果 LRU）；`scale` 缺省 `1.0`（0.05..20） |
+| `sfx` | `path`、`volume`、`min_dist`、`max_dist`、`max_concurrent`、`cooldown_sec` | `volume` 缺省 `1.0`（0..2）；`min_dist` `1.0`、`max_dist` `30.0`（`max_dist > min_dist`）；`max_concurrent` 缺省 `3`（1..32，音频 key 池槽位数）；`cooldown_sec` 缺省 `0.0`（0..30，窗内同档触发被抑制） |
+| `camera_shake` | `trauma`、`duration`、`frequency`、`directional`、`fov_punch` | `trauma` 缺省 `0.3`（0..1）；`duration` `0.18`（0..5）；`frequency` `28.0`（1..120 Hz）；`directional` 缺省 `false`（true 时沿命中法线在相机平面投影方向抖动）；`fov_punch` 缺省 `0.0`（-20..20 度） |
+| `rumble` | `low`、`high`、`duration_ms` | `low`/`high` 0..1 且不能同时为 0；`duration_ms` 缺省 `120`（1..5000） |
+
+触发优先级：命中取 `crit`（克制 `affinity_multiplier > 1` 或弱点 `hitzone_multiplier > 1`）优先、否则 `hit`；格挡取 `guard_break`（破防当次）优先、否则 `block`。
+
+### 29.3 示例模板（`assets/combat/`）
+
+| 文件 | 用途 | 要点 |
+| --- | --- | --- |
+| `greatsword_hero.json` | 玩家侧攻击模板（与 GreatSword 控制器动作对齐） | 武器耐久 `weapon` 100；仅 3 个 hitbox：`slash_1/2/3` 为 `attach:"bone:ik_hand_r"` 的刀刃盒（`box half_extents [0.95,0.045,0.145]`、`offset [1.10,0,0]`，沿武器骨骼实时跟随实际刀身，`sweep:false` 防扫掠体提前命中），分别绑定 `combo_01` 窗 `[0.50,0.67)`、`combo_02` 窗 `[0.30,0.52)`、`combo_03` 窗 `[0.65,0.98)`（按真实 AIR 骨架逐帧接触时刻对齐，例：1.62m 木桩 `slash_1` 首次接触 ~0.617s）；已移除 root 空间固定 `whirlwind_ring`（旋风扫掠环）hitbox，旋风动作 `whirl_start` 仅播放动作；头/身 hurtbox 与肉质、火克制；`response` 定义硬直/顿帧/削血/防御条削减；`fx_profiles` 定义 `slash_hit`/`heavy_hit`/`heavy_crit`/`ring_hit`/`block_hit`/`guard_break`（粒子 + 音效 + 震屏 + 手柄震动；`ring_hit` 为保留配置当前无 hitbox 引用），三个 hitbox 的 `fx` 已按 `hit`/`block`/`crit`/`guard_break` 接入 |
+| `sword_qi.json` | GreatSword 远程剑气模板（投射物 actor `qi_root` 绑定） | 仅 `qi_wave` 盒体 hitbox（`box half_extents [0.72,1.18,0.16]`、`offset [0,0,0.05]`、`sweep:false`，贴合 `qi_root` 1.15×2.2×0.2 椭圆波 + `qi_halo`/`qi_core` 视觉包络；冰属性、`max_hits_per_target=1`、`cost` 为空；投射物无需 hurtbox 也无需 mesh 参与判定），`response` 含硬直 0.45 / 顿帧 0.09 / 击退 4.5 / 防御条 30 / 削血 0.25；`fx_profiles` 定义 `qi_hit`/`qi_crit`/`qi_block`/`qi_guard_break`（`sword_qi_burst.ron` + 音效 + 强震屏 + 手柄震动；克制蓝木桩时走 `qi_crit`、格挡/破防走 `qi_block`/`qi_guard_break`） |
+| `dummy_default.json` | 默认木桩（default 频道） | 单 body hurtbox，响应默认 |
+| `dummy_red.json` | 红频道 + 护盾耐久示例 | body/shield 均 `channels:["red"]`；`shield` 60 点 absorb 护盾，耗尽后 `hurtbox_broken` 且命中转 body；`combo_scaling` 四张表；火 1.5 / 冰 0.5 |
+| `dummy_blue.json` | 蓝频道示例 | `channels:["blue"]`；火 0.5 / 冰 1.5 |
+| `dummy_guard.json` | 防御/破防示例 | `guard` 配置 + `guard_bar` 100（25/s 回复、延迟 1.0s、破防硬直 1.2s、保护期 0.5s、破防回满）+ `combo_scaling` |
+| `dummy_phase.json` | Boss 多阶段示例 | `phases:["p1","p2"]`；hurtbox `core_p1`/`core_p2`（优先级 3、倍率 1.5/2.0）+ 常驻 body；hitbox `swing_p1`（球）/`swing_p2`（胶囊）按阶段切换，未匹配体积在调试视图中标记 `active=false` |
+
+### 29.4 人眼验证场景（hitbox / hurtbox 高亮）
+
+- 场景：`scenes/combat_verify.r3e.json`；脚本：`scenes/combat_verify.rhai`。
+- 测试样例角色：场景通过 `assets` 段生成 AIR 资产小人 `WeaponMaster_GreatSword`；脚本顶部用 `import "greatsword_controller" as gsc;` 复用同目录 `scenes/greatsword_controller.rhai` 控制器（`ScriptHost::load_file` 为文件脚本启用同目录模块解析），先调 `gsc::on_start()` / `gsc::on_update(dt)` 驱动角色移动、动画、相机与输入，再把 AIR 视觉根名作为战斗 actor 绑定 `greatsword_hero`。控制器连招/旋风动作会直接命中模板里按动作时间窗绑定的 hitbox，无需手动调用 `combat_activate`。
+- 启动（窗口人眼观察）：
+
+```text
+cargo run -p r3e-app -- scenes/combat_verify.r3e.json scenes/combat_verify.rhai
+```
+
+- 无窗口冒烟（只验证脚本/场景载入与固定帧运行无错误）：
+
+```text
+cargo run -p r3e-app -- scenes/combat_verify.r3e.json scenes/combat_verify.rhai --headless-frames 120
+```
+
+- **高亮口径（必须保留，便于人眼辨认）**：
+  - hitbox 生效：亮橙红 `color(1.0,0.18,0.05)` + 自发光 `(1.4,0.22,0.04)`；未生效/阶段不符/禁用：暗红 `(0.36,0.12,0.10)` + 弱发光；
+  - hurtbox 生效：亮青绿 `color(0.05,1.0,0.85)` + 自发光 `(0.05,1.0,0.75)`；阶段不符/被破坏：暗青 `(0.12,0.28,0.30)` + 弱发光；
+  - 每帧 `combat_debug_boxes()` → 复用预建的自发光 helper 节点：`sphere` 用 `sphere`、`box` 用 `cube`、`capsule` 用沿 `a→b` 对齐的 `cylinder`；`box`/`capsule` 均使用 DTO 返回的世界四元数 `rotation`（脚本内转欧拉 XYZ，含 ±90° 万向锁处理）设置朝向，因此附着在 `ik_hand_r` 上随挥砍旋转的刀刃盒与朝向飞行方向的剑气盒都显示真实世界姿态，不再是轴对齐近似；不依赖内置调试线框 pass。
+- **初始站位与取景**：GreatSword 小人出生在 `(-1.5, 0, 0)`（控制器 `hero_data.origin` 与 AIR 资产 `position` 一致），`gsc::on_start()` 后脚本用 `motion_teleport` 把初始朝向设为指向目标木桩（约 `+X` 偏 `+Z` 81°；控制器默认 `facing=0` 朝 `+Z`，不修正会打偏），目标木桩在 `(0.1, 0, 0.25)`（与小人相距约 1.62m 且向右错开：既不重叠，又保证连招 `slash_1..3`、剑气 `qi_wave` 与 Boss `swing_p1`/`swing_p2`（尤其 `swing_p1` 球心在木桩 -X 方向 0.9m）都仍能命中小人，木桩模型 `target_body` 不会挡住小人）；相机采用 3/4 侧后方视角——场景 `camera` `position [-6.2,2.85,2.94] / target [-1.5,1.15,0]`（用于启动器内嵌静态预览），`combat_verify.rhai` 在 `gsc::on_start()` 后把控制器隐藏节点 `hero_cam` 覆盖为 `[-58, 17, 5.8]` 并同步 `camera()`（用于运行窗口与无头路径），两条路径的画面一致且小人与木桩左右错开。调试判定体积**默认隐藏**（`sys_view[0]=1`），按 `L` 随时显示/隐藏；角色侧只有竖直 hurtbox 胶囊 + `bone:ik_hand_r` 刀刃盒（已删除 `whirlwind_ring` 后不再有绕身的倾斜圆柱环）。
+- 控制器键位（`greatsword_controller.rhai`）：`WASD` 移动、`Shift` 跑、`U`/鼠标左键 连招（`combo_01..03` 驱动 `slash_1..3`）、**`Z` 远程剑气斩（状态 53 `SwordQi`：`keymap.sword_qi`）**、`1` 旋风（`whirl_start` 动作，仅演出，不再挂固定环 hitbox）、`J` 跳、`K` 闪、`C` 滑铲、`V` 冲刺、`I`/鼠标右键 防御、`F` 锁定、`0` 复位、`9` 开关 IK。控制器新增正式 SwordQi 状态：`loco_sword_qi` 进状态 53 播放非循环 `Whirlwind_Start`（不请求运动动作，位置保持），`apply_sword_qi` 在 AIR notify `sword_qi_end`（帧 12 / 0.40s）收招回 Idle；`collect_input` 额外读取隐藏节点 `hero_skill.x > 0.5` 作为外部 `sword_qi` 按下请求、`hero_attack.x > 0.5` 作为外部 `attack` 按下请求，均在消费后清零（节点不存在时 `get_pos` 返回零，不影响独立控制器场景/夹具），供 `combat_verify` 自动演示与无头验证走同一状态机。
+- 战斗验证键位：`B` 循环切目标模板（default / red 盾 / blue / guard / phase Boss），`Q` 循环 hero 战斗频道覆盖（default→red→blue，同时同步剑气 actor 频道；场景频道注册表只由场景节点 `channels` 汇总，故 `combat_verify.r3e.json` 有两个隐藏声明节点 `sys_ch_red` / `sys_ch_blue` 分别携带 `channels:["red"]` / `["blue"]`。缺声明时 `mask_for_names` 把未知频道编成 0 位掩码，即使 hero 与木桩都写 `red` 也是 `0 & 0 = 0`，永远不命中），`E` 重置当前目标与英雄计数/武器耐久，`G` 开关目标防御，`P` 切换 p1/p2 阶段，`T` 开关目标无敌，`M` 目标为 phase Boss 时发动当前阶段 Boss hitbox（p1 球 / p2 胶囊）打 hero；**`Z` GreatSword 远程剑气斩（控制器驱动）**——由控制器状态 53 播放 `Whirlwind_Start` 起手并由 AIR notify `sword_qi_end` 管理收招，本脚本监听 `hero_state`（`[state_id, state_time, aux]`）与 `anim_events()`，收到 AIR notify `qi_release`（`Whirlwind_Start` 帧 5 / 0.1667s）时从身前释放紫白自发光椭圆剑气波 `qi_root`+`qi_halo`+`qi_core`，沿指向目标的方向以 2.8m/s 飞行 1.15s；飞行 0.14s 后开启 `sword_qi/qi_wave` 判定，命中/格挡/克制/破防即爆裂并转入 0.42s「命中爆裂」态，自动触发 `sword_qi` 模板 `qi_hit`/`qi_crit`/`qi_block`/`qi_guard_break` 的紫白爆裂粒子 + 音效 + 强震屏 + 手柄震动；对蓝木桩为冰属性克制走 `qi_crit`，对开防御木桩可验证 `qi_block`/`qi_guard_break`；**`X` 手动命中表现演示**（在目标胸口同时触发火花粒子 + 音效 + 镜头震动 + 手柄震动，无需命中事件），**`Y` 开关全部命中特效**（`fx_set_enabled`），**`L` 显示/隐藏 hitbox/hurtbox 判定体积**（启动默认隐藏）；**`8` 武器刀光剑影总开关**（默认开），**`-` 能量环绕开关**（默认开）。
+- 刀光剑影与能量环绕（实时跟随刀刃 + 开关双通道）：脚本运行时创建 48 个自发光刀光球 `trail_0..47`（24 组刀尖/刀身中段采样）、8 个环绕光球 `aura_0..7` 与隐藏状态节点（`sys_trail`/`sys_blade`/`sys_aura`/`hero_skill`）。刀光**不再依赖 notify 固定帧**：每帧从 `combat_debug_boxes(hero)` 读取 `attach:"bone:ik_hand_r"` 刀刃盒的世界中心与四元数，沿盒体局部 +X 轴取刀尖（`center + axis * half_x`）与刀身中段（`center + axis * half_x * 0.25`），用 `sys_blade` 存上一帧刀尖位置计算实际位移速度；速度超过阈值（0.06 m/帧）即起手并压入一帧历史采样（上限 24 组，整体后移），低于阈值 0.16s 后渐隐收尾；仅当控制器状态为连招/旋风/剑气（15/16/17/45/46/47/53）时允许起手，避免 Idle 首帧骨骼收敛误触发。渲染时球体按采样序号由头到尾变暗变小（`k=1-i/h`，`f=k*k*fade`），刀光严格贴合真实挥砍轨迹而不提前于武器。能量环绕为 8 颗紫/青交替自发光球沿椭圆双轨（rx 0.95 / rz 0.62）绕人旋转、上下起伏 + 呼吸缩放，脉冲由 AIR notify `aura_pulse`（`Combo_Attack03` 帧 38、`Whirlwind_Start` 帧 6）触发 0.45s 增强；脚本同时识别 `aura_on`/`aura_off`/`aura_toggle`。`8`/`-` 可随时开/关；关闭刀光后历史采样立即收起（停在 `-50m`），关闭环绕后隐藏光球。
+- 开场第 1 帧会在目标胸口自动演示一次手动命中表现（粒子 + 音效 + 震屏 + 手柄震动），第 24 帧向控制器写入 `hero_skill.x=1` 请求一次剑气斩（完整走状态 53：起手 `Whirlwind_Start` → AIR notify `qi_release` 释放 → 飞行 → 命中爆裂，收招由 `sword_qi_end` 回 Idle），无需按键即可确认远程命中、控制器驱动与 AIR notify 刀光/环绕脉冲链路；调试判定体积启动默认隐藏（干净展示小人与木桩），按 `L` 才显示；显示状态下剑气飞行/命中爆裂期间依然照常显示（`draw_volumes` 只受 `L` 总开关控制，不再按 `qs` 剑气阶段自动隐藏）。HUD 显示：上半区为控制器状态/片段/位置/操作；下半区为 hero 根名/控制器片段/战斗频道/显式激活/武器耐久，目标防御状态/阶段/无敌/护盾与防御条/硬直·格挡硬直·顿帧·破防剩余，当帧事件与最近事件摘要、`combat_stats()` 与 `combat_counters()` 累计值，底部 `FX` 行显示 `fx_stats()`（开关状态、cues、vfx/sfx 执行与抑制、shake/rumble 触发次数、震屏 active、粒子存活与音频槽、最近触发），`cv_qi` 行显示剑气状态（待机/控制器蓄力(SwordQi)/飞行 t 位置方向/命中爆裂），新增 `cv_skill` 行显示刀光剑影/能量环绕开关、刀光状态（待机/跟随刀刃/渐隐，含 `采样=count [blade:ik_hand_r 实时跟随]` 标记）与环绕脉冲值。
+- 远程剑气检验成果（H4 远程样例）：`Z` 或第 24 帧自动请求的控制器 SwordQi 通过场景节点 `qi_root` 移动 + `combat_activate("qi_root","qi_wave",...)` 走真实命中判定，命中时事件行出现 `hit qi_root->target [qi_wave->body] dmg=32`，下一帧 `FX` 行 `cues=1`、`最近=hit qi_root->target`、`vfx/sfx/shake/rumble` 计数增加且 `shake active=true`，目标行进入 hitstun，`cv_qi` 显示「命中爆裂」，`cv_skill` 显示刀光「跟随刀刃/渐隐」；无头 150 帧日志可验证 `[CV] 剑气斩自动演示：向控制器请求 SwordQi（状态 53）` → `[CV] 控制器进入 SwordQi（状态 53）…` → `[CV] 刀光跟随刀刃起手` → `[CV] notify aura_pulse` → `[CV] 剑气波释放` → `[CV] 剑气命中判定开启 activate=true` → `hit qi_root->target` → `[CV] 剑气命中爆裂` 全链路。控制器测试 `crates/r3e-script/tests/greatsword_controller_p3.rs::sword_qi_state_plays_whirlwind_start_then_returns_to_idle` 覆盖按键 `Z` 与 `hero_skill.x` 外部请求两条入口。
+- 命中表现自动触发（H4）：控制器连招、远程剑气（`sword_qi`）或 `M` 键命中/格挡/克制/破防时，`CombatHost` 在结算同帧把原生命中/格挡事件按模板 `fx_profiles` 编译为 `FxCueDto` 入队（不经脚本 Map），`EngineApp` 在同帧 `particles.update` 之前消费：世界坐标直生粒子（资产 `Arc` 缓存 + 同档上限 + TTL）、音频 key 池 3D 播放、确定性伪噪声震屏（渲染前叠加到 `scene.camera`、渲染后立刻恢复，不污染脚本/音频/拾取）、手柄 `gilrs::ff` 震动（无 FF 手柄/无设备静默跳过）；全部受 `fx_enabled` 与分通道开关控制。
+- **事件驱动与 AIR notify 契约（2026-12-28）**：控制器脚本 `scenes/greatsword_controller.rhai` 不再维护动画时长/事件窗口表（已删除 `combo_durs` / `strafe_*_dur` / `whirl_dur` / `sp_dur` / `exec_durs` / `window` 等手写时长），状态转换只消费 AIR notify（脚本每帧读 `anim_events()`，用隐藏节点 `hero_evt` / `hero_evt2` 做本帧锁存与粘滞锁存）。全部 192 个动画（含 ` (2)` 变体）都带 `end` notify（位于片段最后一帧：`frame = floor(duration*30 - 1e-4)`、`time = frame/30`，`fps=30`）；其余事件帧号：
+  - `cancel` / `hit`（连招/攻击片段）：`Combo_Attack01` 6/15、`Combo_Attack02` 6/15、`Combo_Attack03` 20/40、`Combo_Attack03_1` 21/45、`Combo_Attack03_2` 9/19、`Combo_Attack04` 7/15、`Combo_Attack05` 23/49、`Combo_Attack05_1` 12/27、`Combo_Attack06` 20/40、`Combo_Attack06_1` 8/18、`Combo_Attack07` 16/34、`Combo_Attack08` 16/36、`Combo_Attack12` 20/42；`SP_Combo_1` cancel 9、`SP_Combo_1_1` cancel 30。
+  - `aura_pulse`：`Combo_Attack03` 38、`Whirlwind_Start` 6；`sword_qi_end`：`Whirlwind_Start` 12（0.40s）；`qi_release`：`Whirlwind_Start` 5（0.1667s，由 `combat_verify.rhai` 消费）；`whirl_tick`：`Whirlwind_Loop` 7（每轮触发，控制器计数 ≥5→强化 2、≥2→强化 1）。
+  - `move_end`：`Dodge_F/B/L/R` 10、`Slide_F/B/L/R` 20；`slide_timeout`：`Slide_Loop` 12；`defense_resume`：`Defense_End` 7。
+  - 事件按**片段动画时间**触发：动态速率状态（如 Run/Slide 的起步与循环）每帧由 `motion_step` 输出 `anim_rate_hint = speed / clip_base_speed × attributes_eff.anim_rate_scale` 并 `set_anim_speed`，所以事件到达的墙钟时间比标称片段时长更晚（测试用 `tick_until_state` 等待状态转换）。
+  - **动画事件编辑流程**：用 `E:\anim-editor` 打开 `E:\re\assets\anim\GreatSword\WeaponMaster_GreatSword.air.bin`（仓库副本在 `E:\anim-editor\assets\anim\GreatSword\WeaponMaster_GreatSword.air.bin`），选中动画在 Notify 轨道可视化查看/增删/拖动事件，编辑 `time` / `end_time` / `name` / `category` / `payload` / `once_per_loop`，导出 `.air.bin` 后覆盖放回 `E:\re\assets\anim\GreatSword\WeaponMaster_GreatSword.air.bin`；引擎读取嵌套 `animations[].notifies[]`（见 §28.1.9）。`scenes/combat_verify.r3e.json` 已移除手写 `anim.events`，场景隐藏节点新增 `hero_evt` / `hero_evt2` 供控制器锁存事件。
+  - **动画速率接入属性模型（力量 / 质量指数，2026-12-28）**：属性模型拆成两个独立开关：`AttributeModel.enabled` 控制运动模板系数（起步/击退/跳跃/发力等），`AttributeModel.anim_rate_enabled`（默认 false）只控制动画速率；未启用的一方系数恒 1.0，`attribute_scale: Ignore` / `ignore_attributes` 同时关闭双方。`AttributeModel` 新增 `anim_rate_from_strength`（默认 0.0）与 `anim_rate_from_mass`（默认 0.0），开启 `anim_rate_enabled` 后 `anim_rate_scale = clamp(strength^k_str × mass^-k_mass, min_scale, max_scale)`；结果经 `AttributesEff.anim_rate_scale`（脚本 `motion_step` 输出的 `attributes_eff.anim_rate_scale`）暴露。`anim_rate_hint = speed / clip_base_speed × anim_rate_scale`；控制器对动态速率状态使用该 hint，对其余状态每帧按 `out.nrate × anim_rate_scale` 调 `set_anim_speed`（切片段时 `play` 速率同样乘该系数），因此 `motion_set_attributes` 的 buff/debuff 当帧改变所有片段播放速率。`assets/motion/greatsword_hero.json` 已同时开启 `enabled` 与 `anim_rate_enabled` 并配置 `0.5 / 0.5`（属性 1/1 时系数恒 1.0、行为不变；力量 4 → 动画速率 ×2、质量 4 → ×0.5）；`clip_speed` 仍是每片段标定基准速度（m/s，用于不滑步，不是属性系数）。另外 `combat_verify.r3e.json` 的 `target_body` 已绑定静态 `box` `solid` 物理碰撞体：角色运动胶囊会被木桩物理阻挡且不产生 combat 事件；hitbox/hurtbox 只做战斗判定与调试显示，不进入物理世界、可相互穿过。
+  - **Notify payload 规范与分发现状**：编辑器把 `payload` 当自由 JSON（不强校验字段，推荐对象且 ≤16 KiB，示例见 `E:\anim-editor\docs\13-user-guide.md` §6.2），`category` 仅做过滤/路由提示。引擎侧 `absorb_animation_notifies` 将其归一成字符串（`null`→空、字符串原样、其它 JSON 序列化），随 `anim_events()` 的事件 Map 字段 `payload` 交给脚本（缺失为空串）；**没有内置的「payload → 函数/资源」自动调用**，脚本必须按 `name` 分支后自行调用引擎 API（目前 `GreatSword` 事件的 payload 均为空）。唯一有字段白名单的消费端是运动模板 `notify_cues`（键 `"<clip>|<name>"`，由 `apply_air_notifies` 从 AIR 映射或手写模板）：`scale ∈ [0,16]`、`duration ∈ [0,60]`（0=瞬发）、`vector`/`angular` 为 `[x,y,z]` 且模长 `≤ 1000`，按载荷自动选 `AddRotation`（angular 非零）/`AddDisplacement`（vector 非零）/`Accel`（否则纯标记），未知键忽略，类型/范围非法整批拒绝；该路径驱动运动状态而非外部资源。`category / end_time / once_per_loop` 目前只有编辑器播放/展示语义，引擎运行时未消费（`AnimNotifyClip` 仅保留 `clip/time/name/payload`）。
+
+### 29.5 命中表现架构与脚本入口（H4）
+
+- 能力面：`r3e-core::host::combat_fx`（`CombatFxReq`/`CombatFxRsp`/`CombatFxStatsDto`/`FxCueDto`/`FxProfileDto`/`NullCombatFxHost`/闭包适配）；`r3e-script` 只依赖 `r3e-core`，不依赖 `r3e-combat`/渲染/音频后端。
+- 运行时执行器：`r3e-runtime::combat_fx::CombatFxRuntime`（队列消费、冷却/槽位轮转、开关抑制、确定性震屏采样、统计；纯逻辑可单测）+ `r3e-runtime::combat_fx_pool::FxParticlePool`（资产 `Arc` 缓存、同 key `max_active` 淘汰最旧、全局存活上限 24、TTL 销毁、场景重建清空）+ `app/combat_fx_drive.rs`（粒子/音频/`gilrs::ff`/相机震屏四个后端的落地与恢复）。
+- 帧内顺序：`scripts.tick` → `combat.frame_end`（同帧显式 `combat_resolve` 时宿主跳过） → `drive_combat_fx`（消费描述符、生成/回收粒子、播 3D 音效、触发手柄震动）→ 动画/物理/世界矩阵 → `particles.update`（新粒子同帧推进）→ 音频空间化 → 渲染前叠加震屏 → 渲染后恢复相机。
+- 脚本命令（11 唯一名 / 12 次注册，全归 `Domain::Physics`、无 RPC；`fx_shake` 一处重载）：
+  - `fx_shake(trauma)` / `fx_shake(trauma, duration)`、`fx_rumble(low, high, duration_ms)`；
+  - `fx_particle(effect, x, y, z)` / `fx_particle_ex(effect, x, y, z, backend, scale)`；
+  - `fx_sound(path, x, y, z)` / `fx_sound_ex(path, x, y, z, volume, min_dist, max_dist)`；
+  - `fx_enabled()` / `fx_set_enabled(on)` / `fx_set_channel(channel, on)`（`vfx`/`sfx`/`shake`/`rumble`）；
+  - `fx_stats()`（固定键：开关 5 项、`cues`/`vfx_spawned`/`vfx_suppressed`/`sfx_played`/`sfx_suppressed`/`shake_triggered`/`rumble_triggered`/`manual_requests`/`rejected`/`active_particles`/`audio_keys`/`shake_active`/`shake_trauma`/`shake_offset`/`last_trigger`/`last_attacker`/`last_target`/`last_point`）；
+  - `fx_clear()`（清运行态与未消费描述符，保留开关；场景重载 `run_rebuild_hook` 自动调用）。
+- 资源与性能口径：命中表现描述符只在命中/格挡事件产生（每帧零分配常态）；粒子资产生成命中只解析一次并共享 `Arc`，`spawn_cached_effect` 不再读盘；粒子世界坐标直生（`node=None`）不建场景节点、不触发场景重建；音效 key 池大小 = `max_concurrent`，同 key 重播截断旧实例，冷却期内直接抑制；震屏与手柄震动为纯数值叠加，头显/无手柄/无音频设备环境静默降级但统计照常累计（供 headless 断言）。
+
+### 29.6 脚本消费与自动化测试落点
+
+- 脚本命令表（21 条，见契约 §7.2 / `cmd_spec`）：`combat_create`、`combat_channel`、`combat_hurtbox_channel`、`combat_hurtbox`、`combat_phase`、`combat_guard`、`combat_invulnerable`、`combat_activate`、`combat_deactivate`、`combat_reset_hits`、`combat_reset_counters`、`combat_resource`、`combat_set_resource`、`combat_add_resource`、`combat_reset_resource`、`combat_counters`、`combat_resolve`、`combat_events`、`combat_state`、`combat_stats`、`combat_debug_boxes`（五处重载：`combat_channel` / `combat_hurtbox_channel` / `combat_phase` / `combat_activate` / `combat_debug_boxes`）。
+- 事件 Map（`combat_resolve` / `combat_events` 元素）键集合固定齐全，按 `kind` 取 `hit` / `block` / `resource` / `notice` 字段；`combat_state` / `combat_counters` / `combat_stats` / `combat_debug_boxes` 同样固定键。
+- 自动化断言：
+  - `crates/r3e-runtime/tests/combat_host.rs`：模板扫描/校验、显式与动作窗命中、频道继承/同帧切换/覆盖、肉质/克制/耐久吸收与破盾、防御/格挡/防御条/破防/硬直/顿帧/连段修正、无敌抑制、Boss 阶段切换、重载清理与显式同帧去重；
+  - `crates/r3e-script/tests/combat_commands.rs`：命令参数搬运、输出 Map 固定键与重载、`NullCombatHost` 安全降级；
+  - `crates/r3e-core/src/host/combat_null.rs`：DTO/Null/闭包适配单测；
+  - `crates/r3e-combat/tests/fx_profiles.rs`：`fx_profiles` / `hitbox.fx` 缺省、非法触发类型/引用/范围/空档反例；
+  - `crates/r3e-core/src/host/combat_fx.rs`：`NullCombatFxHost` 安全降级与闭包适配单测；
+  - `crates/r3e-runtime/src/combat_fx.rs`：自动描述符四通道派发与统计、音效冷却/槽位轮转/通道开关、手动请求校验与清态、震屏衰减与不重启更强/更弱规则；
+  - `crates/r3e-runtime/src/combat_fx_pool.rs`：真实 `hit_spark.ron` 缓存、同 key LRU 淘汰、TTL 回收、缺失资产报错不 panic；
+  - `crates/r3e-runtime/src/app/combat_fx_drive.rs`：相机本地/方向震屏位移与滚转、FOV 冲击单测；
+  - `crates/r3e-runtime/src/app/combat_fx_e2e_tests.rs`：无头端到端（脚本激活 hitbox → `CombatHost` → 表现描述符 → 粒子池真路生成 → 统计/震屏 → TTL 回收）；
+  - `crates/r3e-runtime/tests/combat_host.rs`：新增命中/克制/格挡/破防四类表现描述符断言；
+  - `crates/r3e-script/tests/combat_fx_commands.rs`：11 条 `fx_*` 参数搬运、`fx_stats()` 固定键、空宿主降级。
+- 场景重载 / 热重载：`ScriptHost::run_rebuild_hook` 自动调用 `combat.clear()`；模板来自扫描结果，不随运行态清空。
+- 场景脚本模块复用：`ScriptHost::load_file` 为文件脚本设置了以脚本所在目录为基准的 Rhai `FileModuleResolver`，因此 `scenes/*.rhai` 可用 `import "模块名" as alias;` 复用同目录脚本函数（`combat_verify.rhai` → `greatsword_controller.rhai`）；`load_str` 不设置解析器，既有内联脚本不受影响。
+
+### 29.7 装配编辑器（已取消 GUI，仅保留数据层）
+
+启动器内的 **装配编辑器 GUI 已取消**：启动器恢复单工作区（不再有「启动器 | 装配编辑器」切换、`--editor` 启动参数及 `ui_editor.rs` / `ui_editor/*` / `ui_workspace.rs`）。场景/模板/控制器仍按手写 JSON + Rhai 流水线维护。
+
+- 保留的数据层：`crates/r3e-launcher/src/editor/`（`scene.rs` / `combat.rs` / `controller.rs` / `json_util.rs`，不依赖 egui，纯逻辑 16 条单测）与 `src/task_status.rs`；`editor::mod` 中的跨模块动作枚举随 GUI 一并移除。
+- 不开窗口的数据层验收：`cargo run -p r3e-launcher -- --editor-smoke`（加载 `combat_verify` 场景 / 伴生脚本 / 控制器模块 + 战斗模板校验 + 控制器回写与源文本逐字一致性 + 特效资产扫描）。
+
+## 30. 静态解读工具：r3e-read / r3e-read-gui
+
+独立、只读、离线的「场景 JSON + 配套 Rhai」阅读解析器，按引擎启动口径输入，不执行脚本、不建渲染/物理、不写任何文件。方案与边界见 `docs/已完成/脚本阅读解析器设计方案.md`。
+
+- **命令行**：`cargo run -p r3e-reader --bin r3e-read -- [场景.json] [脚本.rhai] [--root DIR] [--json] [--scene-only] [--script-only] [--no-refs] [--strict]`。不传参回落 `assets/scene.json` + `scripts/main.rhai`；只给场景时按启动器伴生规则找同目录 `<stem>.rhai`；`--json` 输出固定 schema `r3e-reader/1`（键按字典序稳定、同输入逐字节一致）。退出码 0 成功 / 1 有 error（`--strict` 时 warn 也算）/ 2 用法错误。
+- **AIR 文件阅读解析（2026-12-28）**：`r3e-read <模型.air.bin|模型.air.json>`（或 `--air FILE`；GUI 新增 AIR 输入框/选择按钮/拖入）独立解读 AIR：AIRB v1 解析 20 字节头（magic/version/meta_len/blob_len）+ JSON 元数据 + 实际 blob 长度校验，AIR JSON 直接解析；输出格式/版本/生成器/来源/单位/blob、节点/网格（AIRB span 取顶点与三角数）/材质/贴图/蒙皮/动画（时长、tracks、逐条 notify 时间/名称/category/payload/end_time/once_per_loop）/位移曲线、notify 汇总与事件名，以及诊断（`air.truncated` / `air.version` / `air.format` / `air.meta_json` / `air.blob_mismatch` / `air.notify.out_of_range` / `air.notify.empty_name` / `air.issue` 等）；文本报告新增 `== AIR 解读 ==`，JSON 新增顶层 `air` 字段与 `inputs.air`。只给 AIR 时进入独立模式，不回落默认场景/脚本；场景引用 AIR 时仍自动汇总 notify（见 §28.1.9）。
+- **场景配置一览（自动摘要）**：文本报告在「启动输入」后紧跟 `== 场景配置一览 ==`，JSON 新增 `overview` 字段（`r3e-reader/1` 内追加，键仍按字典序稳定）。自动汇总：舞台（物件总数/可见/隐藏、频道声明、物理、相机 FOV）、资产（AIR/模型角色、视觉根前缀、初始片段、notify 数、IK 链数；AIR notify 取自 `.air.bin` 的 AIRB 头 JSON 或 `.air.json` 的 `animations[].notifies[]` / 顶层 `notifies[]`，不要求场景 JSON 重复声明 `anim.events`）、脚本（入口、函数数、模块、按域引擎调用统计、输入键、创建/引用节点数）、Rhai 模板绑定（`combat_create`/`motion_create` 的 actor→模板，运行期动态选择模板标 `<运行期动态选择>`）、模板实际角色与详情（战斗模板：hitbox 动作窗/伤害与 hurtbox/fx_profiles 摘要及角色判定分类；运动模板：动作数、velocity 驱动数、锁朝向数、速度档、角色胶囊、跳跃参数）、notify 事件对照与诊断计数。
+- **桌面界面**：`cargo run -p r3e-reader-gui --bin r3e-read-gui -- [场景.json] [脚本.rhai] [--root DIR]`（eframe 0.38 独立窗口；支持路径输入、内置文件选择弹窗（默认定位 `<根>/scenes`）、拖入 `.json`/`.rhai`（Windows 显式开启 winit 拖放）、选新场景后脚本锁定为该场景同目录同名配套 `.rhai`（无配套则不加载脚本、不回落默认）、脚本「选择…」按钮只列出并允许该配套脚本、脚本输入框在选定场景期间只读、拖入其他 `.rhai` 被拒绝，清空场景字段后才恢复自由选择脚本；同时自动取消「仅脚本」、按选中文件向上探测项目根、仅场景/仅脚本/引用解析/严格选项、F5 解析；四个页签：报告（可过滤/复制）、诊断（按级别筛选，点击跳源码行）、源码（带行号与高亮）、JSON（复制）；底部状态栏显示通过/失败、诊断计数与耗时）；不修改启动器。
+- **解析口径（不启用 rhai internals）**：场景解析/校验走 `r3e_doc`（`Document::from_json_str` + `set_base_dir` + `validate()`，Issue 以 `doc.` 前缀并入诊断）；Rhai 语法与函数签名走 `rhai` 公共 API（`Engine::compile` / `AST::iter_functions()`）；import/调用点/实参字面量由 `rhai_scan` 自研词法扫描器提取（跳过注释、嵌套块注释、字符串转义，支持尾随逗号与 `alias::fn` / `.method()` 区分，受限常量折叠 `let/const` 单赋值与纯字面量 `+`）。
+- **引擎命令识别**：直接查 `r3e_core::cmd_spec::by_name`（排除 Meta 域），按域名/重载签名校验实参个数、记录 `cost`/`reversible`；Rhai 内建函数（`print`/`println`/数学/类型转换等）有独立白名单；其余归 `unknown` 报 `script.unknown_call`，实参个数不符报 `script.arity_mismatch`。
+- **诊断码**：`input.io`、`input.scene_parse`、`input.script_compile`、`doc.*`、`module.missing` / `module.cycle`、`script.unknown_call`、`script.arity_mismatch`、`node.unknown`、`asset.missing`、`template.missing`、`perf.on_update_heavy`；notify 事件对照结果写入 `refs.events_matched` / `events_scene_only` 与 `script.events_mentioned`。
+- **引用解析**：`combat_create` / `motion_create` 的字面量模板 → `assets/combat|motion/<名>.json` 存在性与 hitbox/hurtbox/fx_profiles 数量摘要；场景 `assets[].path` 与脚本 `assets/...` 字面量路径存在性；节点引用与场景 objects、资产 spawn 前缀、`create_node_json` 字面量/动态前缀（如 `trail_`）对照；`--no-refs` 关闭全部外部解析。
+- **测试与基线**：`crates/r3e-reader` 23 条（含真实样例 `combat_verify` / `assets/scene.json`、场景配置一览与合成夹具），`crates/r3e-reader-gui` 6 条；`xtask/tests_baseline.json` 合计 4033；`xtask/dep_rules.json` 已登记两 crate（reader 仅依赖 core+doc，gui 仅依赖 reader 与 eframe 薄壳）。
