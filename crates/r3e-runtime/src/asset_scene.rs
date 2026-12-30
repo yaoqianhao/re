@@ -259,6 +259,9 @@ pub(crate) fn spawn_asset_nodes(
             list.join("、")
         );
     }
+    // 装配收尾：刷新世界矩阵并求解蒙皮矩阵。预览宿主（`PreviewHost::load`）不跑
+    // 引擎帧循环，若不在装配末尾补这一步，蒙皮网格的关节矩阵还停在绑定前状态（渲染不可见）。
+    scene.update_world_transforms();
     spawned
 }
 

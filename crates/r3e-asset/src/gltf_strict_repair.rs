@@ -152,6 +152,34 @@ fn repair_texture_sources(root: &mut Value) -> usize {
     fixed
 }
 
+/// 把 JSON 对象里的 `null` 成员递归删掉（数组元素里的 null 不删，避免下标错位）。
+///
+/// 部分导出器会把可选集合写成 `"animations": null`、`"extensions": null`，而
+/// glTF 规范用「字段缺省」表达可选集合，gltf-json 收到 `null` 会报
+/// `invalid type: null, expected a sequence/map`。删除 null 成员等价于缺省，
+/// 不改变任何有效数据。
+fn repair_null_fields(root: &mut Value) -> usize {
+    match root {
+        Value::Object(map) => {
+            let null_keys: Vec<String> = map
+                .iter()
+                .filter(|(_, value)| value.is_null())
+                .map(|(key, _)| key.clone())
+                .collect();
+            let mut repaired = null_keys.len();
+            for key in null_keys {
+                map.remove(&key);
+            }
+            for value in map.values_mut() {
+                repaired += repair_null_fields(value);
+            }
+            repaired
+        }
+        Value::Array(items) => items.iter_mut().map(repair_null_fields).sum(),
+        _ => 0,
+    }
+}
+
 /// 严格校验失败后的回退加载：按错误类型施加对应修复，再无校验解析。
 pub(crate) fn load_after_strict_failure(
     path: &std::path::Path,
@@ -182,7 +210,11 @@ pub(crate) fn open_after_strict_failure(
         // （见 `gltf_splat`），所以按可回退处理。
         // 判据收得尽量窄：只认这一句，别的 `Invalid value`（真正的坏数据）照旧拒绝。
         || strict_err.contains("invalid semantic name")
-        || strict_err.contains("Missing data");
+        || strict_err.contains("Missing data")
+        // 导出器把可选集合写成 null（如顶层 `"animations": null`）时 gltf-json 报
+        // `invalid type: null, expected a sequence/map`；字段缺省即语义等价。
+        || strict_err.contains("invalid type: null")
+        || strict_err.contains("invalid value: null");
     if !recoverable {
         return Err(format!("glTF 解析失败: {strict_err}"));
     }
@@ -198,10 +230,43 @@ pub(crate) fn open_after_strict_failure(
     if let Some(fixed) = map_json(&bytes, repair_texture_sources)? {
         bytes = fixed;
     }
+    if let Some(fixed) = map_json(&bytes, repair_null_fields)? {
+        bytes = fixed;
+    }
     log::warn!(
         "glTF: {} 严格校验失败（可回退），跳过校验并手动解析: {strict_err}",
         path.display()
     );
     gltf::Gltf::from_slice_without_validation(&bytes)
         .map_err(|e| format!("glTF 解析失败（无校验回退）: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn null_collections_are_removed_recursively() {
+        let mut root: Value = serde_json::from_slice(
+            br#"{"asset":{"version":"2.0"},"animations":null,"materials":[{"name":"m","extensions":null}]}"#,
+        )
+        .unwrap();
+        assert_eq!(repair_null_fields(&mut root), 2);
+        assert!(root.get("animations").is_none());
+        assert_eq!(root["materials"].as_array().unwrap().len(), 1);
+        assert!(root["materials"][0].get("extensions").is_none());
+    }
+
+    #[test]
+    fn null_type_error_falls_back_and_loads() {
+        let bytes = br#"{"asset":{"version":"2.0"},"animations":null}"#.to_vec();
+        let gltf = open_after_strict_failure(
+            bytes,
+            Path::new("null_animations.gltf"),
+            "invalid type: null, expected a sequence",
+        )
+        .expect("null 集合应走可回退修复");
+        assert!(gltf.document.animations().next().is_none());
+    }
 }

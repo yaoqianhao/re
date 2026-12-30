@@ -62,6 +62,10 @@ mod physics_sync;
 pub mod port;
 pub mod pose_host;
 pub mod prefab_ops;
+mod preview_anim;
+pub mod preview_assembled;
+mod preview_components;
+mod preview_frames;
 pub mod preview_host;
 mod preview_lights;
 pub mod preview_particles;
@@ -88,6 +92,7 @@ pub use motion_host::MotionHost;
 pub use motion_templates::{default_template_dir, load_default_templates, TemplateRegistry};
 pub use port::{EditorService, EngineAccess};
 pub use pose_host::ScenePosePort;
+pub use preview_components::PreviewComponent;
 pub use preview_host::PreviewHost;
 pub use terrain_host::TerrainFacade;
 // 脚本宿主与它的装配入口（M2-A03b）：`r3e-script` 已不认识 physics/audio，

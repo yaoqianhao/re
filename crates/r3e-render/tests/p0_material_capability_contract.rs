@@ -39,10 +39,11 @@ fn transparent_segment_covers_blend_and_transmission() {
     );
     // 三段化后 instancing 不再合并成单一「透明」段：BLEND（含节点 / 材质因子透明）
     // 归 Segment::Blend，透射归 Segment::Transmission。两条来源都必须各自有落点。
-    let seg = INSTANCING
+    let start = INSTANCING
         .find("let is_blend =")
-        .map(|i| &INSTANCING[i..(i + 500).min(INSTANCING.len())])
         .expect("找不到 BLEND 判定");
+    // 按字符取窗口，避免切断中文多字节边界。
+    let seg: String = INSTANCING[start..].chars().take(500).collect();
     assert!(
         seg.contains("material_transmission"),
         "透射判定必须参与分段，否则 BLEND 与透射会混段"

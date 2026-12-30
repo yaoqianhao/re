@@ -49,8 +49,76 @@ impl Renderer {
             pass.set_bind_group(1, &default.bind_group, &[]);
         }
 
-        self.draw_group_range(&mut pass, groups, false, false, true)
+        self.draw_group_range(&mut pass, groups, false, false, true, PartFilter::Opaque)
             .0
+    }
+
+    /// H1：毛发分区的深度预通道（alpha 裁剪）。紧接 [`Self::draw_depth_prepass`]
+    /// 之后以 `Load` 续画同一张单采样深度图，只提交毛发分区。
+    pub(crate) fn draw_hair_depth_prepass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        groups: &[DrawGroup],
+    ) -> u32 {
+        if groups.is_empty() {
+            return 0;
+        }
+        let stride = std::mem::size_of::<crate::InstanceRaw>() as u64;
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("r3e-hair-depth-prepass"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.hair_pipelines.depth_prepass);
+        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+        pass.set_bind_group(2, &self.joint_bind_group, &[]);
+        pass.set_bind_group(3, &self.shadow_bind_group, &[]);
+        let mut draws = 0u32;
+        for (key, range, surface, scene_material) in groups {
+            let Some(gpu) = self.mesh_cache.get(*key) else {
+                continue;
+            };
+            pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
+            pass.set_vertex_buffer(
+                1,
+                self.instance_buffer
+                    .slice(range.start as u64 * stride..range.end as u64 * stride),
+            );
+            pass.set_index_buffer(gpu.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            let batch = instance_count(range);
+            for part in &gpu.parts {
+                let material_key = match scene_material {
+                    Some(material) => MaterialKey::Scene(*material),
+                    None => part
+                        .material_for(self.variant_of(*key))
+                        .with_surface(*surface),
+                };
+                let Some(material) = self.material_cache.get(material_key) else {
+                    continue;
+                };
+                if !material.hair {
+                    continue;
+                }
+                pass.set_bind_group(1, &material.hair_bind_group, &[]);
+                pass.draw_indexed(
+                    part.first_index..part.first_index + part.index_count,
+                    0,
+                    0..batch,
+                );
+                draws += 1;
+            }
+        }
+        draws
     }
 
     // 参数虽多，但每个都来自调用方现成的字段；包进结构体只会让调用点更绕。
@@ -388,8 +456,9 @@ impl Renderer {
         // group(3) 这里是「只含该层矩阵」的阴影通道专用绑定组，
         // 不是主通道那张比较采样器 —— 深度图此刻正被本 pass 写入。
         pass.set_bind_group(3, pass_bind_group, &[]);
+        let mut hair_active = false;
         for (group_index, range) in runs {
-            let Some((key, ..)) = groups.get(*group_index) else {
+            let Some((key, _, surface, scene_material)) = groups.get(*group_index) else {
                 continue;
             };
             let Some(gpu) = self.mesh_cache.get(*key) else {
@@ -406,6 +475,41 @@ impl Renderer {
             // 漏改的症状是「主通道画全了，但影子只投每批第一个实例」。
             let batch = instance_count(range);
             for part in &gpu.parts {
+                let material_key = match scene_material {
+                    Some(material) => MaterialKey::Scene(*material),
+                    None => part
+                        .material_for(self.variant_of(*key))
+                        .with_surface(*surface),
+                };
+                let actual = self.material_cache.get(material_key);
+                // 阴影分区策略：只投 Opaque（含 MASK 裁剪）与毛发；不可见 / 混合 /
+                // 透射分区默认不投实体阴影（UE/Unity 的透明材质阴影默认关闭）。
+                if actual.is_some_and(|m| {
+                    matches!(
+                        m.part_class,
+                        PartClass::Invisible | PartClass::Blend | PartClass::Transmission
+                    )
+                }) {
+                    continue;
+                }
+                let material = actual.or_else(|| self.material_cache.get(MaterialKey::Default));
+                let is_hair = material.is_some_and(|m| m.hair);
+                if is_hair != hair_active {
+                    pass.set_pipeline(if is_hair {
+                        &self.hair_pipelines.shadow
+                    } else {
+                        &self.shadow_pipeline
+                    });
+                    hair_active = is_hair;
+                }
+                if is_hair {
+                    if let Some(material) = material {
+                        pass.set_bind_group(1, &material.hair_bind_group, &[]);
+                    }
+                } else if let Some(default_material) = self.material_cache.get(MaterialKey::Default)
+                {
+                    pass.set_bind_group(1, &default_material.bind_group, &[]);
+                }
                 pass.draw_indexed(
                     part.first_index..part.first_index + part.index_count,
                     0,

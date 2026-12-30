@@ -78,6 +78,8 @@ pub(crate) fn instance_count(range: &std::ops::Range<u32>) -> u32 {
 /// 中列：符号嵌在宝石内部，BLEND 版本整个看不到）。
 pub(crate) struct InstancePlan {
     pub(crate) groups: Vec<DrawGroup>,
+    /// H1 毛发段起点（不透明段结束处）；没有毛发时等于 `blend_start`。
+    pub(crate) hair_start: usize,
     /// BLEND 段起点。没有 BLEND 批次时等于 `transparent_start`（零迁移）。
     pub(crate) blend_start: usize,
     pub(crate) transparent_start: usize,

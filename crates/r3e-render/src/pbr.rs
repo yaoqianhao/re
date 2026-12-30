@@ -753,6 +753,7 @@ impl SceneMaterialKey {
             alpha_blend: false,
             unlit: false,
             double_sided: false,
+            hair: None,
         }
     }
 

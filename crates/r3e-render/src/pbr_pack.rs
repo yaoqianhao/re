@@ -202,6 +202,28 @@ impl MaterialUniform {
         self
     }
 
+    /// H0/H1 毛发契约：把 `HairProfile` 参数写入保留位供 `hair.wgsl` 读取。
+    /// 非毛发材质原样返回（保留位不变，旧画面逐位一致）。
+    pub fn with_hair(mut self, hair: Option<r3e_core::hair::HairProfile>) -> Self {
+        if let Some(hair) = hair {
+            let hair = hair.sanitized();
+            self.params2[3] = match hair.kind {
+                r3e_core::hair::HairKind::Card => 1.0,
+                r3e_core::hair::HairKind::Strand => 2.0,
+            };
+            self.surface_scale[2] = hair.specular_strength;
+            self.surface_scale[3] = hair.roughness;
+            self.ext_map_flags5[3] = if hair.root_at_v0 {
+                hair.transmission
+            } else {
+                -hair.transmission
+            };
+            // 毛发管线固定双面，alpha.w 的 doubleSided 语义不再需要，改存根梢压暗强度。
+            self.alpha[3] = hair.root_darkening;
+        }
+        self
+    }
+
     /// 写入逐贴图槽位的 `KHR_texture_transform`（offset / scale / rotation）。
     ///
     /// 恒等槽位写成挂载标志 0 —— 着色器直通返回原 uv，旧资产采样坐标逐位不变。

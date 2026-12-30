@@ -8,6 +8,7 @@ const CORE_PBR: &str = include_str!("../../r3e-core/src/pbr_extras.rs");
 const PBR: &str = include_str!("../src/pbr.rs");
 const MESH_CACHE: &str = include_str!("../src/renderer/mesh_cache.rs");
 const INST: &str = include_str!("../src/renderer/instancing.rs");
+const HAIR_SUPPORT: &str = include_str!("../src/renderer/hair_support.rs");
 
 #[test]
 fn g6_b_shader_validates() {
@@ -124,7 +125,11 @@ fn g6_b_two_pass_and_transparent_routing() {
     // （instancing 侧收敛成一次调用，见 transmission_segment_contract）。
     assert!(MESH_CACHE.contains("m.has_transmission()"));
     assert!(INST.contains("is_blend"));
-    assert!(INST.contains("else if material_transmission"));
+    // H0 起分段判定下沉到 hair_support::classify（instancing 只消费结果）。
+    assert!(
+        INST.contains("else if material_transmission")
+            || HAIR_SUPPORT.contains("else if material_transmission")
+    );
     // 尺寸仍写入 frame_time.yz（viewport 保留位，供其它通道使用）。
     let inst_compact: String = INST.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(inst_compact.contains("self.size.0asf32,self.size.1asf32"));

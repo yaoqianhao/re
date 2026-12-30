@@ -27,6 +27,7 @@ mod envmap_prefilter;
 pub mod fog_volume;
 pub mod frustum;
 pub mod glyph_atlas;
+pub mod hair;
 pub mod host;
 pub mod input;
 pub mod intensity_anim;

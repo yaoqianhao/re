@@ -177,8 +177,44 @@ pub fn audit_entry(entry: &AssetEntry) -> Vec<String> {
         for issue in validate_parts(&data, &mesh_parts(entry.id, mesh)) {
             issues.push(format!("mesh #{index}({}) {issue}", mesh.name));
         }
+        audit_uv_wrap(entry, mesh, index, &mut issues);
     }
     issues
+}
+
+/// UDIM / 越界 UV 校验：UV 越过 `[0,1]` 时依赖 Repeat 采样把 tile 偏移折回单张贴图。
+///
+/// 资产若显式声明了 CLAMP_TO_EDGE / MIRRORED_REPEAT，偏移会被压到图集边缘或镜像，
+/// 表现为整片贴图拉伸/错位。未声明（`WRAP_UNDECLARED`）按规范缺省 REPEAT，合法。
+fn audit_uv_wrap(
+    entry: &AssetEntry,
+    mesh: &crate::MeshAsset,
+    index: usize,
+    issues: &mut Vec<String>,
+) {
+    use r3e_core::texture_wrap::{wrap_split, WrapAxis};
+    let (min, max) = mesh.uv_bounds();
+    let outside = min[0] < -1e-4 || min[1] < -1e-4 || max[0] > 1.0 + 1e-4 || max[1] > 1.0 + 1e-4;
+    if !outside {
+        return;
+    }
+    for part in &mesh.material_parts {
+        let Some(mi) = part.material_index else {
+            continue;
+        };
+        let Some(material) = entry.materials.iter().find(|m| m.index == mi) else {
+            continue;
+        };
+        let wrap = material.wrap_modes[r3e_core::UV_SLOT_BASE_COLOR];
+        if let Some((s, t)) = wrap_split(wrap) {
+            if s != WrapAxis::Repeat || t != WrapAxis::Repeat {
+                issues.push(format!(
+                    "mesh #{index}({}) UV 越过 [0,1]（UDIM/tile 偏移），但材质 #{} \"{}\" 的 baseColor 采样显式为 {s:?}/{t:?}；跨块采样依赖 REPEAT 折回单 tile，建议改为 REPEAT",
+                    mesh.name, material.index, material.name
+                ));
+            }
+        }
+    }
 }
 
 fn mesh_parts(asset: r3e_core::AssetId, mesh: &crate::MeshAsset) -> Vec<MeshPartData> {
@@ -330,5 +366,36 @@ mod tests {
     fn registry_is_strict_off_by_default() {
         let registry = ImporterRegistry::with_builtin();
         assert!(!registry.is_strict());
+    }
+
+    fn udim_entry(wrap: u8) -> AssetEntry {
+        let mut entry = triangle_entry(vec![[0.0, 0.0, 1.0]; 3], vec![0, 1, 2]);
+        entry.meshes[0].uvs = vec![[3.0, 0.1], [3.9, 0.1], [3.0, 0.9]];
+        entry.meshes[0].material_parts[0].material_index = Some(0);
+        let mut material = crate::MaterialInfo {
+            index: 0,
+            name: "udim".to_string(),
+            ..Default::default()
+        };
+        material.wrap_modes[r3e_core::UV_SLOT_BASE_COLOR] = wrap;
+        entry.materials.push(material);
+        entry
+    }
+
+    #[test]
+    fn udim_uv_requires_repeat_or_undeclared_wrap() {
+        use r3e_core::texture_wrap::{wrap_id, WrapAxis};
+        // 未声明按规范缺省 REPEAT；显式 REPEAT 也合法。
+        assert!(audit_entry(&udim_entry(r3e_core::texture_wrap::WRAP_UNDECLARED)).is_empty());
+        assert!(audit_entry(&udim_entry(wrap_id(WrapAxis::Repeat, WrapAxis::Repeat))).is_empty());
+        // 跨块 UV 显式 CLAMP 会拉伸贴图：审计必须报出。
+        let issues = audit_entry(&udim_entry(wrap_id(
+            WrapAxis::ClampToEdge,
+            WrapAxis::Repeat,
+        )));
+        assert!(
+            issues.iter().any(|issue| issue.contains("REPEAT")),
+            "越界 UV + Clamp 必须被 UDIM 校验捕获: {issues:?}"
+        );
     }
 }

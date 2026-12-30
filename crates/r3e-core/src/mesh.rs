@@ -557,6 +557,8 @@ pub struct MaterialData {
     pub alpha_blend: bool,
     /// glTF `KHR_materials_unlit`：跳过光照直接输出 albedo。缺省 false 零迁移。
     pub unlit: bool,
+    /// H0 毛发契约：显式声明该材质走独立前向毛发管线；`None` = 普通 PBR。
+    pub hair: Option<crate::hair::HairProfile>,
 }
 
 impl Default for MaterialData {
@@ -610,6 +612,7 @@ impl Default for MaterialData {
             double_sided: false,
             alpha_blend: false,
             unlit: false,
+            hair: None,
         }
     }
 }

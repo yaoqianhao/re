@@ -4,6 +4,37 @@ use crate::mesh::InstanceRaw;
 
 use super::*;
 
+/// 分区级绘制过滤：哪个绘制段只提交属于它的材质分区。
+///
+/// P0：一张网格可以同时含不透明、混合、毛发、透射、不可见分区；实例按分区
+/// 归属进多个段桶，绘制时必须按分区类别过滤，否则分区会在别的段里被重复
+/// 绘制（双面不透明皮肤进 BLEND 段 → 无深度写 + 前后表面混合 → 块状暗斑）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PartFilter {
+    /// 所有非不可见分区（阴影 / 探针 / 平面反射 / 散射 LUT）。
+    Visible,
+    /// 只画不透明分区（不透明段 / 深度预通道）。
+    Opaque,
+    /// 只画混合分区；网格没有静态混合分区时（整网格因节点色透明进混合段）
+    /// 也画不透明分区，保持旧的节点色透明行为。
+    Blend,
+    /// 只画透射分区。
+    Transmission,
+}
+
+impl PartFilter {
+    pub(crate) fn allows(self, class: PartClass, has_blend_part: bool) -> bool {
+        match self {
+            PartFilter::Visible => class != PartClass::Invisible,
+            PartFilter::Opaque => class == PartClass::Opaque,
+            PartFilter::Blend => {
+                class == PartClass::Blend || (class == PartClass::Opaque && !has_blend_part)
+            }
+            PartFilter::Transmission => class == PartClass::Transmission,
+        }
+    }
+}
+
 /// 一次 draw 用哪条「图元形态」管线。
 ///
 /// glTF `primitive.mode` 是 GL 枚举：`0 POINTS`、`1..=3` 三种线、`4+` 全是三角。
@@ -93,6 +124,10 @@ impl Renderer {
                     Some(m) => m,
                     None => continue,
                 };
+                // 不可见分区（MASK/BLEND 且因子 alpha = 0）不参与任何通道。
+                if material.part_class == PartClass::Invisible {
+                    continue;
+                }
                 // 只画 unlit 材质；其余材质一个 draw 都不发。
                 if !material.unlit {
                     continue;
@@ -132,6 +167,7 @@ impl Renderer {
         transparent: bool,
         use_variants: bool,
         keep_default_material: bool,
+        filter: PartFilter,
     ) -> (u32, u32) {
         self.draw_group_range_filtered(
             pass,
@@ -140,6 +176,7 @@ impl Renderer {
             use_variants,
             keep_default_material,
             false,
+            filter,
         )
     }
 
@@ -151,6 +188,7 @@ impl Renderer {
     /// 与透明段归属的判定（`mesh_transmission` 逐材质）同一口径：散射写在
     /// 资产材质上，批次里混入的非散射分区直接跳过。`false` 时行为与
     /// [`Self::draw_group_range`] 完全一致（主链零改动）。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_group_range_filtered(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -159,6 +197,7 @@ impl Renderer {
         use_variants: bool,
         keep_default_material: bool,
         only_scatter_volume: bool,
+        filter: PartFilter,
     ) -> (u32, u32) {
         use crate::shader_variants::VariantKey;
         let stride = std::mem::size_of::<InstanceRaw>() as u64;
@@ -204,6 +243,17 @@ impl Renderer {
                         .material_for(self.variant_of(*key))
                         .with_surface(*surface),
                 };
+                // 分区级过滤：只提交属于当前绘制段的材质分区。
+                // 分类取**真实材质**（keep_default_material 绑的 Default 不能代表分段归属）。
+                let actual = self.material_cache.get(material_key);
+                let part_class = actual.map_or(PartClass::Opaque, |m| m.part_class);
+                if !filter.allows(part_class, gpu.has_blend_part) {
+                    continue;
+                }
+                // depth-prepass 用默认材质绘制，但混合网格的毛发分区要跳过（由毛发预通道画）。
+                if keep_default_material && actual.is_some_and(|m| m.hair) {
+                    continue;
+                }
                 // depth-prepass 通道只用默认材质：它的 pipeline layout 是主 layout，
                 // 与变体 bind group 不兼容；原实现也是在 draw 前绑 Default 后由这里覆盖，
                 // 这里显式保持 Default 避免变体 bind group 污染。
@@ -217,6 +267,10 @@ impl Renderer {
                 let Some(material) = material else {
                     continue;
                 };
+                // H0：毛发分区只走独立毛发管线（混合网格由 Hair 段单独绘制）。
+                if material.hair {
+                    continue;
+                }
                 // C-4：散射 LUT pre-pass 只画体积散射分区。按分区材质的
                 // variant_key 位判（`SCATTER_FS` 在材质装入时由 scatter_strength>0
                 // 决定），非散射分区零 draw。
@@ -320,11 +374,63 @@ impl Renderer {
         (draw_calls, instances)
     }
 
+    /// H1：独立毛发管线的绘制提交。语义与 [`Self::draw_group_range`] 同构，
+    /// 区别是管线固定为 `hair_pipeline`（入口已由调用方 `set_pipeline`）。
+    pub(crate) fn draw_hair_range(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        groups: &[DrawGroup],
+    ) -> (u32, u32) {
+        let stride = std::mem::size_of::<InstanceRaw>() as u64;
+        let mut draw_calls = 0u32;
+        let mut instances = 0u32;
+        for (key, range, surface, scene_material) in groups {
+            let Some(gpu) = self.mesh_cache.get(*key) else {
+                continue;
+            };
+            let batch = instance_count(range);
+            pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
+            pass.set_vertex_buffer(
+                1,
+                self.instance_buffer
+                    .slice(range.start as u64 * stride..range.end as u64 * stride),
+            );
+            pass.set_index_buffer(gpu.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            for part in &gpu.parts {
+                let material_key = match scene_material {
+                    Some(material) => MaterialKey::Scene(*material),
+                    None => part
+                        .material_for(self.variant_of(*key))
+                        .with_surface(*surface),
+                };
+                let material = self
+                    .material_cache
+                    .get(material_key)
+                    .or_else(|| self.material_cache.get(MaterialKey::Default));
+                let Some(material) = material else {
+                    continue;
+                };
+                if !material.hair {
+                    continue;
+                }
+                pass.set_bind_group(1, &material.hair_bind_group, &[]);
+                pass.draw_indexed(
+                    part.first_index..part.first_index + part.index_count,
+                    0,
+                    0..batch,
+                );
+                draw_calls += 1;
+            }
+            instances += batch;
+        }
+        (draw_calls, instances)
+    }
+
     /// 该网格当前选中的材质变体序号（`KHR_materials_variants`）。
     ///
     /// 只有资产网格有变体；程序化图元（`MeshRef::Primitive` 一类）永远 `None`。
     /// 一次 draw 里每个分段都要问一遍，所以这是个纯查表 —— 不重建网格、不重建材质。
-    fn variant_of(&self, key: r3e_core::MeshRef) -> Option<u16> {
+    pub(crate) fn variant_of(&self, key: r3e_core::MeshRef) -> Option<u16> {
         match key {
             r3e_core::MeshRef::Asset { asset, .. } => {
                 self.material_variant_selection.get(&asset).copied()
@@ -473,5 +579,19 @@ mod poly_kind_tests {
         assert_ne!((None, false, triangle), point_state);
         // 两个点线网格之间（形态相同）则不需要重设。
         assert_eq!((None, false, poly_kind(2, false)), line_state);
+    }
+
+    #[test]
+    fn part_filter_routes_parts_to_their_own_segment() {
+        // 混合网格里的不透明分区不得在 BLEND 段重画（双面无深度写的块状暗斑根因）。
+        assert!(!PartFilter::Blend.allows(PartClass::Opaque, true));
+        // 纯不透明网格因节点色透明进混合段时仍要画出来。
+        assert!(PartFilter::Blend.allows(PartClass::Opaque, false));
+        assert!(PartFilter::Opaque.allows(PartClass::Opaque, true));
+        assert!(!PartFilter::Opaque.allows(PartClass::Invisible, true));
+        assert!(!PartFilter::Opaque.allows(PartClass::Blend, true));
+        assert!(!PartFilter::Transmission.allows(PartClass::Opaque, true));
+        assert!(PartFilter::Visible.allows(PartClass::Blend, true));
+        assert!(!PartFilter::Visible.allows(PartClass::Invisible, true));
     }
 }

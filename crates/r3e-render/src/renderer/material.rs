@@ -49,6 +49,9 @@ type UvSlotStatic = (u8, [f32; 4], [f32; 4]);
 /// 一个材质在 GPU 侧的状态。
 pub(crate) struct GpuMaterial {
     pub(crate) bind_group: wgpu::BindGroup,
+    /// H1：毛发管线专用 bind group（独立布局，uniform + baseColor / normal / specular）。
+    pub(crate) hair_bind_group: wgpu::BindGroup,
+    pub(crate) hair: bool,
     /// 该材质使用的变体 key；NONE 表示走主 layout/pipeline（零迁移路径）。
     pub(crate) variant_key: crate::shader_variants::VariantKey,
     pub(crate) _uniform: wgpu::Buffer,
@@ -68,6 +71,7 @@ pub(crate) struct GpuMaterial {
     pub(crate) uv_static: Vec<UvSlotStatic>,
     /// 双面材质：draw 时切到不写剔除的双面管线。
     pub(crate) double_sided: bool,
+    pub(crate) part_class: super::hair_support::PartClass,
     /// KHR_materials_unlit：composite 读掩码后据此跳过 tone map（对齐参考 `toneMapFlag=1`）。
     pub(crate) unlit: bool,
     /// B5：逐贴图环绕模式的模式号 uniform（binding 31）。只在该变体下存在，
@@ -144,7 +148,6 @@ impl MaterialCache {
             label: Some("r3e-material-bgl"),
             entries: &material_layout_entries(&all_bindings),
         });
-
         let white = create_white_texture(device, queue);
         let flat_normal = create_flat_normal_texture(device, queue);
         let env_cube = create_black_cube_texture(device, queue);
@@ -176,7 +179,6 @@ impl MaterialCache {
             compare: None,
             border_color: None,
         });
-
         let mut cache = Self {
             layout,
             // 材质采样器（binding 2 / 8）由 `WrapState` 按过滤类持有：历史类在
@@ -427,7 +429,6 @@ impl MaterialCache {
             }
             return;
         }
-
         let (asset_material, surface, scene_material) = key.split();
         // S4-A：场景材质是**完整材质**（标量 + 五张贴图 + uv），不参与资产材质继承，
         // 也不吃物件级覆盖 —— 它取代整份数据。其余键仍走原来的「资产 → 物件覆盖」链。
@@ -450,7 +451,6 @@ impl MaterialCache {
                 }
             }
         };
-
         let (view, has_texture) = match (data.base_color_texture, library) {
             (Some((asset, index)), Some(library)) => {
                 match self.texture_view(
@@ -467,7 +467,6 @@ impl MaterialCache {
             }
             _ => (self.white.clone(), false),
         };
-
         // 扩展二十一：三张数据贴图各自解析。开关只认「真的绑上了图」的那张 ——
         // 贴图超限/像素不全会让 texture_view 返回 None，此时开关必须是 0，
         // 否则着色器会去采样我们垫的中性图，材质行为就悄悄变了。
@@ -589,7 +588,6 @@ impl MaterialCache {
             // AO 合并：两张图都挂了且指向同一张 ORM 图，走 uv_scale.z 保留位。
             ao_packed: roughness_map && occlusion_map && data.ao_is_packed,
         };
-
         // 自发光强度：场景材质 > 资产材质（glTF emissiveFactor）> 物件级覆盖。
         // 资产 emissiveFactor 缺省 [0;3]，旧资产逐像素一致。
         let emissive = match scene_material {
@@ -683,7 +681,8 @@ impl MaterialCache {
             .with_clearcoat_normal_scale(
                 data.ext_clearcoat_normal_texture.is_some(),
                 data.pbr_extras.clearcoat_normal_scale,
-            );
+            )
+            .with_hair(data.hair);
         // PBR-5~8：扩展参数优先取场景材质 key（场景 JSON 的 materials[].extras），
         // 否则回退到资产导入得到的 MaterialData.pbr_extras（glTF KHR_materials_*）。
         // 两条路径都缺省中性，旧资产逐字节一致。
@@ -692,14 +691,12 @@ impl MaterialCache {
         } else {
             data.pbr_extras.pack()
         };
-
         // `KHR_materials_volume`：节点世界矩阵三条轴的缩放模长。
         // 参考 `punctual.glsl::getVolumeTransmissionRay` 的 `modelScale` ——
         // 顶点已把该矩阵烘进 `positions`，所以只能从 `MeshProvider::mesh_model_scale`
         // 经 `MaterialKey` 带到 uniform。恒等缩放时下面三行写 1.0，shader 走原路径。
         let ms = key.model_scale();
         uniform.model_scale = [ms[0], ms[1], ms[2], 0.0];
-
         uniform.pbr_extras = extras.0;
         uniform.pbr_extras2 = extras.1;
         uniform.pbr_extras3 = extras.2;
@@ -722,7 +719,6 @@ impl MaterialCache {
             mapped_at_creation: false,
         });
         queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
-
         // 有扩展贴图时用变体 layout（只含该变体 binding），否则用主 layout。
         let (active_layout, active_bindings): (&wgpu::BindGroupLayout, Vec<u32>) = if is_variant {
             let layout = self.variant_layouts.entry(variant_key).or_insert_with(|| {
@@ -789,7 +785,14 @@ impl MaterialCache {
             layout: active_layout,
             entries: &entries,
         });
-
+        let hair_bind_group = super::hair_support::material_bind_group(
+            device,
+            &buffer,
+            &view,
+            &normal_view,
+            &ext_maps.views[4],
+            self.wrap.clamp_sampler(),
+        );
         // 建材质时把「这一份材质哪些槽会被动画」的静态值抓下来（见 `uv_static` 字段）。
         let uv_static: Vec<UvSlotStatic> = new_uv_anim
             .as_ref()
@@ -802,10 +805,13 @@ impl MaterialCache {
                     .collect()
             })
             .unwrap_or_default();
+        let part_class = super::hair_support::part_class_of(&data, scene_material);
         self.materials.insert(
             key,
             GpuMaterial {
                 bind_group,
+                hair_bind_group,
+                hair: data.hair.is_some(),
                 variant_key,
                 uv_anim: Vec::new(),
                 uv_static,
@@ -813,6 +819,7 @@ impl MaterialCache {
                 channels,
                 triggers: new_triggers.unwrap_or([f32::MIN; 12]),
                 double_sided: data.double_sided,
+                part_class,
                 unlit: data.unlit,
                 _wrap_buffer: self.wrap.buffer.take(),
             },
@@ -826,7 +833,6 @@ impl MaterialCache {
             }
         }
     }
-
     pub(crate) fn texture_view(
         &mut self,
         device: &wgpu::Device,
@@ -854,30 +860,7 @@ impl MaterialCache {
         self.textures.insert((asset, index, space), view.clone());
         Some(view)
     }
-
-    /// 解析一张 PBR 数据贴图：成功返回 (视图, true)，否则返回 (兜底视图, false)。
-    ///
-    /// 兜底视图的作用只是把 bind group 填满 —— 开关为 false 时着色器根本不采样，
-    /// 所以「没图」不等于「画面变了」。
-    pub(crate) fn resolve_pbr_map(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        slot: Option<(AssetId, u32)>,
-        library: Option<&Arc<dyn MeshProvider>>,
-        space: TextureColorSpace,
-        placeholder: wgpu::TextureView,
-    ) -> (wgpu::TextureView, bool) {
-        let (Some((asset, index)), Some(library)) = (slot, library) else {
-            return (placeholder, false);
-        };
-        match self.texture_view(device, queue, asset, index, library, space) {
-            Some(view) => (view, true),
-            None => (placeholder, false),
-        }
-    }
 }
-
 /// 一条纹理 binding。仅为了把 bind group 的构造压成一行一条。
 fn tex_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {
@@ -885,7 +868,6 @@ fn tex_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_>
         resource: wgpu::BindingResource::TextureView(view),
     }
 }
-
 /// 一条 sampler binding。
 fn sampler_binding(binding: u32, sampler: &wgpu::Sampler) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {

@@ -325,8 +325,14 @@ impl PlanarReflectionPass {
             pass.set_bind_group(0, &slot.camera_bind_group, &[]);
             pass.set_bind_group(2, &renderer.joint_bind_group, &[]);
             pass.set_bind_group(3, &renderer.shadow_bind_group, &[]);
-            let (draws, instances) =
-                renderer.draw_group_range(&mut pass, groups, false, false, false);
+            let (draws, instances) = renderer.draw_group_range(
+                &mut pass,
+                groups,
+                false,
+                false,
+                false,
+                PartFilter::Visible,
+            );
             total_draws += draws;
             total_instances += instances;
         }

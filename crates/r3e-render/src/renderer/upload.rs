@@ -1,5 +1,4 @@
 use r3e_core::mesh::{MeshData, Vertex};
-use r3e_core::MeshRef;
 
 use crate::instance_upload::{self, MAX_RANGES, MERGE_GAP};
 use crate::mesh::InstanceRaw;
@@ -148,16 +147,6 @@ impl Renderer {
             resets: 0,
         };
     }
-
-    /// 取网格材质自身的 alpha（无材质 / 无贴图时按 1.0 处理）。
-    ///
-    /// 半透明判定要同时看两处 alpha：节点颜色带一个，网格 PBR 材质还能带一个。
-    /// 只看节点颜色会让「材质设成半透明、颜色保持不透明」的物件排错批次。
-    pub(crate) fn mesh_material_alpha(&self, mesh: MeshRef) -> f32 {
-        self.mesh_cache
-            .material_alpha(mesh)
-            .map_or(1.0, |alpha| alpha.clamp(0.0, 1.0))
-    }
 }
 
 /// 上传一份 CPU 网格到 GPU。`parts` 为空时按「整网格一段默认材质」补齐。
@@ -233,5 +222,7 @@ pub(crate) fn upload_mesh(
         vertex_color: data.has_vertex_color(),
         // C-5：非三角图元 + 资产未给 NORMAL → 参考渲染器跳过光照。
         no_normal_unlit: data.needs_unlit_fallback(),
+        // 由 `MeshCache::ensure` 按材质分区补齐（自由函数拿不到 provider）。
+        has_blend_part: false,
     }
 }

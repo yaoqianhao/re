@@ -27,6 +27,28 @@ pub(crate) struct ExtMaps {
 }
 
 impl MaterialCache {
+    /// 解析一张 PBR 数据贴图：成功返回 (视图, true)，否则返回 (兜底视图, false)。
+    ///
+    /// 兜底视图的作用只是把 bind group 填满 —— 开关为 false 时着色器根本不采样，
+    /// 所以「没图」不等于「画面变了」。
+    pub(crate) fn resolve_pbr_map(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        slot: Option<(AssetId, u32)>,
+        library: Option<&Arc<dyn MeshProvider>>,
+        space: TextureColorSpace,
+        placeholder: wgpu::TextureView,
+    ) -> (wgpu::TextureView, bool) {
+        let (Some((asset, index)), Some(library)) = (slot, library) else {
+            return (placeholder, false);
+        };
+        match self.texture_view(device, queue, asset, index, library, space) {
+            Some(view) => (view, true),
+            None => (placeholder, false),
+        }
+    }
+
     /// 逐个槽位解析扩展贴图。
     ///
     /// 色彩空间与占位图是逐槽位的属性，不是全局开关：

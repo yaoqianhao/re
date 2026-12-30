@@ -56,6 +56,8 @@ pub struct Renderer {
     /// 双面不透明管线：与 `pipeline` 逐字段一致，唯独 `cull_mode = None`。
     /// 供 glTF `doubleSided=true` 的材质使用；背面法线由 shader 按 alpha.w 翻转。
     pub(crate) double_sided_pipeline: wgpu::RenderPipeline,
+    /// H1 毛发三件套：主前向 / 阴影 / 深度预通道。
+    pub(crate) hair_pipelines: super::hair_support::HairPipelines,
     /// 阶段 C：非三角图元 pipeline（PointList / LineList）。
     /// 与主管线同 shader/layout，只有 topology 与 cull_mode 不同。
     pub(crate) point_pipeline: wgpu::RenderPipeline,
@@ -602,6 +604,20 @@ impl Renderer {
     pub fn set_asset_library(&mut self, library: Arc<dyn MeshProvider>) {
         self.mesh_cache.set_library(library);
         // 资产库换了，材质 / 贴图句柄可能失效，整批丢弃重来。
+        self.material_cache.materials.clear();
+        self.material_cache.textures.clear();
+    }
+
+    /// 临时释放资产库占用（供上层原地修改条目后再 [`Self::refresh_asset_library`]）。
+    pub fn release_asset_library(&mut self) {
+        self.mesh_cache.detach_library();
+        self.material_cache.materials.clear();
+        self.material_cache.textures.clear();
+    }
+
+    /// 重新挂回资产库提供者：保留已上传网格，丢弃材质 / 贴图缓存以便下一帧按新数据重建。
+    pub fn refresh_asset_library(&mut self, library: Arc<dyn MeshProvider>) {
+        self.mesh_cache.switch_library(library);
         self.material_cache.materials.clear();
         self.material_cache.textures.clear();
     }

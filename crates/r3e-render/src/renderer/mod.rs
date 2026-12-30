@@ -10,8 +10,10 @@ mod capture;
 mod compressed;
 mod double_sided_pipeline;
 mod frame;
+mod hair_support;
 mod init;
 mod instancing;
+mod library_swap;
 mod material;
 /// 材质 group1 的 binding 集合单一真源：`shader_variants` 也要用它拼主 layout 形状。
 pub(crate) use material::material_layout;
@@ -69,8 +71,10 @@ pub(crate) use buffers::{
     create_solid_rgba16_texture, create_unlit_mask_target, create_white_array_texture,
     create_white_texture, upload_texture, ShadowBindInputs, TextureColorSpace,
 };
+pub(crate) use hair_support::PartClass;
 pub(crate) use material::MaterialCache;
 pub(crate) use mesh_cache::{GpuMesh, GpuPart, MeshMorph, MAX_MORPH_TABLE_FLOATS};
+pub(crate) use pass::PartFilter;
 mod mesh_morph;
 pub(crate) use staging::{staging_enabled_from_env, StagingTarget, UploadStaging};
 pub(crate) use stats::StagingStats;

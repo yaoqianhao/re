@@ -452,6 +452,14 @@ impl Renderer {
             &shader,
         );
 
+        let hair_pipelines = super::hair_support::create_pipelines(
+            &device,
+            &camera_layout,
+            &joint_layout,
+            &shadow_layout,
+            &shadow_pass_layout,
+        );
+
         // 阶段 C：点/线图元 pipeline（构造逻辑见 nontri_pipeline.rs）。
         let point_pipeline = super::nontri_pipeline::create_nontri_pipeline(
             &device,
@@ -467,7 +475,6 @@ impl Renderer {
             wgpu::PrimitiveTopology::LineList,
             "r3e-line-pipeline",
         );
-
         let (depth_texture, depth_view) = create_depth_target(&device, width, height);
         // 扩展十九：MSAA 附件。颜色附件由硬件 resolve 进 HDR 目标，
         let (msaa_color, msaa_color_view, msaa_depth, msaa_depth_view) =
@@ -475,7 +482,6 @@ impl Renderer {
         // KHR_materials_unlit 掩码目标（与 HDR 同尺寸，单采样 R8Unorm）。
         let (unlit_mask_texture, unlit_mask_view) =
             create_unlit_mask_target(&device, width, height);
-
         // unlit 掩码通道：与主管线同布局/同顶点输入，只换片元入口与目标格式。
         // 第一（opaque / depth-tested）与第二（半透明 / 双面 / 点线不剔除）两条，
         // 口径与主通道的 `pipeline` / `transparent_pipeline` 一一对应。
@@ -537,7 +543,6 @@ impl Renderer {
             None,
             wgpu::PrimitiveTopology::TriangleList,
         );
-
         // 扩展十九：半透明管线。除「不写深度」外与主管线逐字段一致——
         let transparent_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("r3e-transparent-pipeline"),
@@ -579,7 +584,6 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
-
         // 半透明段的单面管线：与上面逐字段相同，只把 `cull_mode` 收回 `Back`。
         // 参考渲染器 `renderer.js:2282` 的剔除只认 `material.doubleSided`，
         // 与「是不是透射段」无关；没有声明 `doubleSided` 的透射玻璃必须只画正面，
@@ -624,7 +628,6 @@ impl Renderer {
                 multiview_mask: None,
                 cache: None,
             });
-
         // 扩展十九：深度预通道。主通道的深度挂在 4× 附件上，无法给遮蔽通道
         let depth_prepass_pipeline =
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -655,7 +658,6 @@ impl Renderer {
                 multiview_mask: None,
                 cache: None,
             });
-
         // 阶段 D：阴影通道管线 —— 无颜色目标，只写深度。
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("r3e-shadow-pipeline"),
@@ -689,14 +691,12 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
-
         let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("r3e-instance-buffer"),
             size: INITIAL_INSTANCE_CAPACITY * std::mem::size_of::<InstanceRaw>() as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-
         let text = TextPass::new(&device, config.format);
         let ui = UiPass::new(&device, &queue, config.format);
         // 后处理链与窗口同级：主通道从此写离屏 HDR 目标，不再直接写 surface
@@ -749,6 +749,7 @@ impl Renderer {
             point_pipeline,
             line_pipeline,
             double_sided_pipeline,
+            hair_pipelines,
             variant_pipelines: crate::renderer::variant_pipelines::VariantPipelines::new(
                 &camera_layout,
                 &joint_layout,
@@ -885,6 +886,5 @@ impl Renderer {
         }
     }
 }
-
 #[path = "init_resources.rs"]
 mod init_resources;

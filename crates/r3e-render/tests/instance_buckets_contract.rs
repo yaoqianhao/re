@@ -162,9 +162,12 @@ fn node_enters_only_its_own_segment() {
             "入桶语句必须落在段分支内部（缩进 16 空格），无条件执行就是两段全收：{line}"
         );
     }
+    // H1：Blend / Transmission 走深度排序段，Hair 与不透明一样写深度、直接入桶。
+    let sorted_branch = body.contains("if segment != Segment::Opaque {")
+        || body.contains("if matches!(segment, Segment::Blend | Segment::Transmission) {");
     assert!(
-        body.contains("if segment != Segment::Opaque {") && body.contains("} else if !occluded {"),
-        "段分支必须是「非不透明 → 各自段桶；不透明且未被遮挡 → 不透明桶」"
+        sorted_branch && body.contains("} else if !occluded {"),
+        "段分支必须是「Blend/Transmission → 分别段桶并排序；不透明/毛发且未被遮挡 → 直接入桶」"
     );
 }
 

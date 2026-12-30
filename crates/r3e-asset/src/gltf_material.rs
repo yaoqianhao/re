@@ -135,6 +135,7 @@ pub(super) fn import_materials(
             ext_retroreflection_texture: None,
             ext_scatter_strength_texture: None,
             ext_multiscatter_color_texture: None,
+            hair: parse_hair_profile(&material),
         };
 
         // glTF 的贴图槽位是显式字段（不像 FBX 靠槽名猜），逐个登记即可。
@@ -288,6 +289,27 @@ pub(super) fn import_materials(
         materials.push(info);
     }
     (materials, textures)
+}
+
+/// H0：从 glTF 材质显式读取毛发契约（`extensions.NH_hair` 或 `extras.hair`）。
+///
+/// 支持 `true`（用默认发卡参数）或参数对象；不靠名字猜，未声明即 `None`。
+fn parse_hair_profile(material: &gltf::Material<'_>) -> Option<r3e_core::hair::HairProfile> {
+    let from_value = |value: &serde_json::Value| -> Option<r3e_core::hair::HairProfile> {
+        if value.as_bool() == Some(true) {
+            return Some(r3e_core::hair::HairProfile::card());
+        }
+        serde_json::from_value::<r3e_core::hair::HairProfile>(value.clone())
+            .ok()
+            .map(|p| p.sanitized())
+    };
+    if let Some(value) = material.extension_value("NH_hair") {
+        if let Some(profile) = from_value(value) {
+            return Some(profile);
+        }
+    }
+    let extras = serde_json::to_value(material.extras()).ok()?;
+    extras.get("hair").and_then(from_value)
 }
 
 /// B3：把「哪张贴图用第几套 UV」记成位图（bit i = `UV_SLOT_i` 用 `TEXCOORD_1`）。

@@ -98,6 +98,7 @@ impl Renderer {
             self.queue.write_buffer(&self.morph_slot_buffer, 0, slots);
         }
         let groups = plan.groups;
+        let hair_start = plan.hair_start;
         let blend_start = plan.blend_start;
         let transparent_start = plan.transparent_start;
         let (culled, cull_unknown) = (plan.culled, plan.cull_unknown);
@@ -281,9 +282,14 @@ impl Renderer {
         }
 
         // 扩展十九：深度预通道。主通道的深度挂在 4× 附件上、不能给遮蔽通道采样,
-        let depth_prepass_draws =
-            // 深度预通道只覆盖不透明段：BLEND / 透射都不写深度。
-            self.draw_depth_prepass(&mut encoder, &groups[..blend_start]);
+        // 深度预通道只覆盖不透明段与毛发段：BLEND / 透射都不写深度。
+        // 毛发段续画 alpha 裁剪管线，避免发卡矩形挡死 SSAO / 体积雾用的深度。
+        let depth_prepass_draws = self.draw_depth_prepass(&mut encoder, &groups[..hair_start])
+            + if hair_start < blend_start {
+                self.draw_hair_depth_prepass(&mut encoder, &groups[hair_start..blend_start])
+            } else {
+                0
+            };
 
         // C-4：散射 LUT pre-pass。单采样深度已由预通道写好，这里把散射材质
         // 分区画进独立 LUT（alpha=0 清屏；散射材质 surface_alpha≈1 作门控），
@@ -335,6 +341,7 @@ impl Renderer {
                 true,
                 false,
                 true,
+                PartFilter::Visible,
             );
             // 同一 pass 里第二次调用 draw_group_range：它内部的 current_state 会
             // 重置成「主管线」，而 pass 的实际 pipeline 可能停在上一次调用最后设的
@@ -349,6 +356,7 @@ impl Renderer {
                 true,
                 false,
                 true,
+                PartFilter::Visible,
             );
         }
 
@@ -411,7 +419,8 @@ impl Renderer {
             pass.set_bind_group(2, &self.joint_bind_group, &[]);
             pass.set_bind_group(3, &self.backface_shadow_bind_group, &[]);
             // 背面厚度 pass 只画几何：group1 绑默认材质，避免变体 bind group 撞主 layout。
-            self.draw_group_range(&mut pass, &groups[transparent_start..], false, false, true);
+            #[rustfmt::skip]
+            self.draw_group_range(&mut pass, &groups[transparent_start..], false, false, true, PartFilter::Transmission);
         }
 
         // 天空盒参数：必须在 begin_render_pass 之外 write_buffer（渲染期间写 uniform
@@ -438,6 +447,7 @@ impl Renderer {
             self.skybox.upload(&self.queue, &params);
         }
         let (transparent_draws, transparent_instances);
+        let (hair_draws, hair_instances);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("r3e-main-pass"),
@@ -481,8 +491,8 @@ impl Renderer {
             // 阶段 D：主通道采样上一步渲好的阴影贴图
             pass.set_bind_group(3, &self.shadow_bind_group, &[]);
             // 不透明段：写深度、顺序无关，分组顺序即首次出现顺序
-            let (opaque_draws, opaque_instances) =
-                self.draw_group_range(&mut pass, &groups[..blend_start], false, true, false);
+            #[rustfmt::skip]
+            let (opaque_draws, opaque_instances) = self.draw_group_range(&mut pass, &groups[..hair_start], false, true, false, PartFilter::Opaque);
 
             // M2-C03b：地形是不透明几何，插在不透明段之后、半透明段之前。
             let terrain_draws = self.draw_terrain(&mut pass);
@@ -490,6 +500,19 @@ impl Renderer {
                 // B7c：地形用独立管线/layout，draw 会覆盖 group 0 为地形相机表（368 字节）。
                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
             }
+
+            // H1：独立毛发段（专用管线，A2C + 深度写），夹在不透明与 BLEND 之间。
+            let (h_draws, h_instances) = if hair_start < blend_start {
+                pass.set_pipeline(&self.hair_pipelines.main);
+                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                pass.set_bind_group(2, &self.joint_bind_group, &[]);
+                pass.set_bind_group(3, &self.shadow_bind_group, &[]);
+                self.draw_hair_range(&mut pass, &groups[hair_start..blend_start])
+            } else {
+                (0, 0)
+            };
+            hair_draws = h_draws;
+            hair_instances = h_instances;
 
             // BLEND 段：不写深度、由远及近混合。**必须在 snapshot 拷贝之前**画 ——
             // 参考 `renderer.js:1140-1200` 把 opaque 和 BLEND 一起画进
@@ -505,6 +528,7 @@ impl Renderer {
                     true,
                     true,
                     false,
+                    PartFilter::Blend,
                 )
             } else {
                 (0, 0)
@@ -627,8 +651,8 @@ impl Renderer {
             // 过去 r3e 把整段塞进不写深度的透明管线，导致后合成的 BLEND 平面
             // 穿透玻璃画在它前面（TransmissionOrderTest 中列 / 左列变成浅灰白）。
             pass.set_pipeline(&self.pipeline);
-            let transparent =
-                self.draw_group_range(&mut pass, &groups[transparent_start..], false, true, false);
+            #[rustfmt::skip]
+            let transparent = self.draw_group_range(&mut pass, &groups[transparent_start..], false, true, false, PartFilter::Transmission);
             transparent_draws = transparent.0;
             transparent_instances = transparent.1;
             // BLEND 段最终合成：参考渲染器主画面顺序是 opaque → transmission → transparent
@@ -650,6 +674,7 @@ impl Renderer {
                     true,
                     true,
                     false,
+                    PartFilter::Blend,
                 );
                 blend_draws += again_draws;
                 blend_instances += again_instances;
@@ -664,8 +689,10 @@ impl Renderer {
                 particles.draw(&mut pass);
             }
 
-            let draw_calls = opaque_draws + blend_draws + transparent_draws + terrain_draws;
-            let instances = opaque_instances + blend_instances + transparent_instances;
+            let draw_calls =
+                opaque_draws + hair_draws + blend_draws + transparent_draws + terrain_draws;
+            let instances =
+                opaque_instances + hair_instances + blend_instances + transparent_instances;
 
             self.stats = RenderStats {
                 draw_calls,

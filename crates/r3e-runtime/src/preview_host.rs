@@ -18,9 +18,15 @@ use r3e_doc::Document;
 ///
 /// 只服务 [`PreviewHost::load_model`] 的归一化：资产节点通常是「根 + 子网格」两层，
 /// 网格挂在子节点上（`spawn_asset_nodes` 返回的只是根），所以这里遍历全场景取盒。
-fn mesh_bounds(scene: &Scene, library: &AssetLibrary) -> Option<([f32; 3], [f32; 3])> {
+pub(crate) fn mesh_bounds(scene: &Scene, library: &AssetLibrary) -> Option<([f32; 3], [f32; 3])> {
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
+    let mut include = |lo: [f32; 3], hi: [f32; 3]| {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(lo[axis]);
+            max[axis] = max[axis].max(hi[axis]);
+        }
+    };
     let mut any = false;
     for node in scene.iter() {
         let MeshRef::Asset { asset, mesh } = &node.mesh else {
@@ -32,13 +38,34 @@ fn mesh_bounds(scene: &Scene, library: &AssetLibrary) -> Option<([f32; 3], [f32;
         let Some(mesh) = entry.meshes.get(*mesh as usize) else {
             continue;
         };
-        for axis in 0..3 {
-            min[axis] = min[axis].min(mesh.aabb_min[axis]);
-            max[axis] = max[axis].max(mesh.aabb_max[axis]);
+        include(mesh.aabb_min, mesh.aabb_max);
+        // 取景盒要含默认权重形变后的范围（见 MeshAsset::morph_frame_aabb）。
+        if let Some((lo, hi)) = mesh.morph_frame_aabb {
+            include(lo, hi);
+        }
+        // 蒙皮网格局部 AABB 不含骨骼/IBM，取景要用静止姿态蒙皮后的世界空间并集。
+        if mesh.is_skinned() {
+            if let Some((lo, hi)) = entry.static_skinned_aabb() {
+                include(lo, hi);
+            }
         }
         any = true;
     }
     any.then_some((min, max))
+}
+
+/// 把归一化缩放/位移作用到所有顶层根（蒙皮实体根与网格节点都是顶层根）。
+fn normalize_roots(scene: &mut Scene, scale: f32, center: [f32; 3]) {
+    let shift = glam::Vec3::new(-center[0] * scale, -center[1] * scale, -center[2] * scale);
+    let nodes = scene.iter();
+    let roots: Vec<_> = nodes.filter(|n| n.parent.is_none()).map(|n| n.id).collect();
+    for id in roots {
+        if let Some(node) = scene.get_mut(id) {
+            node.transform.scale = glam::Vec3::splat(scale);
+            node.transform.position = shift;
+        }
+    }
+    scene.update_world_transforms();
 }
 
 /// 实例名前缀：`<资产名>/<片段名>` 去掉最后一段。
@@ -61,66 +88,33 @@ pub use r3e_core::ssao::SsaoSettings;
 
 /// 已装配、可直接渲染的场景。
 pub struct PreviewHost {
-    document: Rc<RefCell<Document>>,
+    pub(crate) document: Rc<RefCell<Document>>,
     /// 渲染器按 `AssetId` 取网格 / 贴图，所以资产库要随场景一起活着。
-    library: Arc<AssetLibrary>,
-    scene_path: PathBuf,
+    pub(crate) library: Arc<AssetLibrary>,
+    pub(crate) scene_path: PathBuf,
     /// 本次装配出的节点数（界面显示与自检用）。
-    spawned: usize,
+    pub(crate) spawned: usize,
     /// 装配时的光源 / 环境快照：勾掉「套用面板光源」时原样写回。
     ///
     /// 为什么不从 `PreviewLights` 反推：`PreviewLights` 只是六个旋钮，装不下
     /// 三色天空的具体色值，反推会悄悄改掉场景原貌。
-    base_light: r3e_core::Light,
-    base_environment: Option<r3e_core::EnvironmentSettings>,
+    pub(crate) base_light: r3e_core::Light,
+    pub(crate) base_environment: Option<r3e_core::EnvironmentSettings>,
     /// 特效预览的粒子实例（模型 / 场景预览时为 `None`，两者互斥）。
-    particles: Option<crate::preview_particles::PreviewParticles>,
+    pub(crate) particles: Option<crate::preview_particles::PreviewParticles>,
+    /// 组件管理表（实现见 `preview_components.rs`）。
+    pub(crate) components: Vec<crate::preview_components::PreviewComponent>,
+    pub(crate) component_nodes: Vec<Vec<r3e_core::NodeId>>,
+    pub(crate) component_asset: Option<r3e_core::AssetId>,
+    pub(crate) texture_backup: Vec<crate::preview_components::TextureBackup>,
 }
 
 /// 光源旋钮类型搬到了 [`crate::preview_lights`]，这里原样再导出：
 /// 启动器按 `r3e_runtime::preview_host::PreviewLights` 引用的写法不必改。
 pub use crate::preview_lights::PreviewLights;
 
-/// 内嵌预览里的一条动画实例（只读快照，供启动器的动画面板用）。
-///
-/// 「复数」指的是同一模型可以有多条实例：每个资产实例一条节点动画（各自带一份可切换
-/// 片段表），weights-only 资产另有一条 morph 实例。启动器只认这份快照，不直接摸 `Scene`。
-#[derive(Debug, Clone, PartialEq)]
-pub struct PreviewAnimation {
-    /// 实例名（`<资产前缀>/<片段名>`）：播放控制与切片段都按它寻址。
-    pub instance: String,
-    /// 当前片段名。
-    pub clip: String,
-    /// 当前片段时长（秒）。
-    pub duration: f32,
-    /// 播放头（秒，已按循环规则取模）。
-    pub time: f32,
-    pub playing: bool,
-    pub speed: f32,
-    pub looping: bool,
-    /// 该实例所属前缀下的全部可切换片段名（含当前片段）。
-    pub clips: Vec<String>,
-    /// 权重（morph）实例：换片段走 `Scene::set_morph_clip`，节点动画走 `set_anim_clip`。
-    pub morph: bool,
-}
-
-/// 预览动画的一次控制（启动器面板 → 场景）。
-///
-/// 控件本来就是离散动作，所以按「一次一件事」下发；`instance` 是
-/// [`PreviewAnimation::instance`]，不用下标——重载场景后下标会变、名字不会。
-#[derive(Debug, Clone, PartialEq)]
-pub enum PreviewAnimCommand {
-    /// 播放 / 暂停（暂停保留当前播放头）。
-    Play { instance: String, playing: bool },
-    /// 播放速度（负值倒放）。
-    Speed { instance: String, speed: f32 },
-    /// 是否循环。
-    Looping { instance: String, looping: bool },
-    /// 跳到指定时间（秒）。
-    Time { instance: String, time: f32 },
-    /// 换片段（时间归零并恢复播放，与 `Scene::set_anim_clip` 同口径）。
-    Clip { instance: String, clip: String },
-}
+/// 动画快照 / 控制命令的公开路径保持 `preview_host::*`（定义在 `preview_anim.rs`）。
+pub use crate::preview_anim::{PreviewAnimCommand, PreviewAnimation};
 
 impl PreviewHost {
     /// 读场景 JSON → 导入资产 → spawn 节点。失败带原因返回，
@@ -167,6 +161,10 @@ impl PreviewHost {
             base_light,
             base_environment,
             particles: None,
+            components: Vec::new(),
+            component_nodes: Vec::new(),
+            component_asset: None,
+            texture_backup: Vec::new(),
         })
     }
 
@@ -202,6 +200,10 @@ impl PreviewHost {
             scene_path: effect.to_path_buf(),
             spawned: 0,
             particles: Some(particles),
+            components: Vec::new(),
+            component_nodes: Vec::new(),
+            component_asset: None,
+            texture_backup: Vec::new(),
         })
     }
 
@@ -306,19 +308,8 @@ impl PreviewHost {
                     (min[1] + max[1]) * 0.5,
                     (min[2] + max[2]) * 0.5,
                 ];
-                document.write(|scene| {
-                    for id in &nodes {
-                        if let Some(node) = scene.get_mut(*id) {
-                            node.transform.scale = glam::Vec3::splat(scale);
-                            node.transform.position = glam::Vec3::new(
-                                -center[0] * scale,
-                                -center[1] * scale,
-                                -center[2] * scale,
-                            );
-                        }
-                    }
-                    scene.update_world_transforms();
-                });
+                // 归一化所有顶层根（含蒙皮实体根），原因见 normalize_roots。
+                document.write(|scene| normalize_roots(scene, scale, center));
             }
         }
 
@@ -336,15 +327,25 @@ impl PreviewHost {
         );
         let base_light = document.as_scene().light.clone();
         let base_environment = document.as_scene().environment;
-        Ok(Self {
+        let library = Arc::new(library);
+        let asset = library.ids().first().copied();
+        let mut host = Self {
             document: Rc::new(RefCell::new(document)),
-            library: Arc::new(library),
+            library,
             scene_path: model.to_path_buf(),
             spawned,
             base_light,
             base_environment,
             particles: None,
-        })
+            components: Vec::new(),
+            component_nodes: Vec::new(),
+            component_asset: None,
+            texture_backup: Vec::new(),
+        };
+        if let Some(asset) = asset {
+            host.init_components(asset, None);
+        }
+        Ok(host)
     }
 
     /// 轨道相机 → 场景相机。这是预览唯一的场景写点：相机是**运行期视图状态**，

@@ -37,6 +37,11 @@ impl Default for PreviewLights {
     }
 }
 
+/// 棚拍辅光（正面补光）的局部光源 key。
+pub const STUDIO_FILL_LIGHT_KEY: &str = "nh_studio.fill";
+/// 棚拍轮廓光（背光）的局部光源 key。
+pub const STUDIO_RIM_LIGHT_KEY: &str = "nh_studio.rim";
+
 impl PreviewLights {
     /// 指向太阳的单位向量（世界空间）。高度角夹在 ±89°，避免与「正上/正下」退化。
     pub fn sun_dir(&self) -> [f32; 3] {
@@ -58,5 +63,53 @@ impl PreviewLights {
             (NEUTRAL, WARM, (t - 0.5) / 0.5)
         };
         [0, 1, 2].map(|axis| from[axis] + (to[axis] - from[axis]) * k)
+    }
+}
+
+impl crate::preview_host::PreviewHost {
+    /// 给角色预览追加棚拍辅光 / 轮廓光（局部点光，0 强度 = 移除）。
+    ///
+    /// 仅用于工作台类预览：主光仍是方向光，这两盏灯补正面阴影与背面轮廓。
+    pub fn set_studio_rig(&mut self, fill_intensity: f32, rim_intensity: f32) {
+        let fill_intensity = if fill_intensity.is_finite() {
+            fill_intensity.clamp(0.0, 50.0)
+        } else {
+            0.0
+        };
+        let rim_intensity = if rim_intensity.is_finite() {
+            rim_intensity.clamp(0.0, 50.0)
+        } else {
+            0.0
+        };
+        self.document.borrow_mut().write(|scene| {
+            use r3e_core::LocalLight;
+            if fill_intensity <= 1e-4 {
+                r3e_core::remove_local(&mut scene.lights, STUDIO_FILL_LIGHT_KEY);
+            } else {
+                let mut fill = LocalLight::point(
+                    STUDIO_FILL_LIGHT_KEY,
+                    [-0.75, 0.10, 1.0],
+                    [1.0, 0.92, 0.84],
+                    fill_intensity,
+                );
+                fill.range = 4.0;
+                r3e_core::upsert_local(&mut scene.lights, fill);
+            }
+            if rim_intensity <= 1e-4 {
+                r3e_core::remove_local(&mut scene.lights, STUDIO_RIM_LIGHT_KEY);
+            } else {
+                let mut rim = LocalLight::point(
+                    STUDIO_RIM_LIGHT_KEY,
+                    [0.55, 0.55, -0.85],
+                    [0.78, 0.88, 1.0],
+                    rim_intensity,
+                );
+                rim.range = 4.0;
+                r3e_core::upsert_local(&mut scene.lights, rim);
+            }
+            if fill_intensity > 1e-4 || rim_intensity > 1e-4 {
+                scene.lights_enabled = true;
+            }
+        });
     }
 }

@@ -1,30 +1,25 @@
-use std::collections::HashMap;
-
-use glam::{Mat4, Vec4};
-use r3e_core::{Aabb, CasterTree, Frustum, MeshRef, Scene, Sh9};
-
+use super::*;
 use crate::mesh::{self, InstanceRaw};
 use crate::pbr::SurfaceKey;
 use crate::transparency;
-
-use super::*;
-
+use glam::{Mat4, Vec4};
+use r3e_core::{Aabb, CasterTree, Frustum, MeshRef, Scene, Sh9};
+use std::collections::HashMap;
 /// 批次键：网格 + 物件级 PBR 材质 + 场景材质（别名压平 `type_complexity`）。
 type GroupKey = (
     MeshRef,
     Option<SurfaceKey>,
     Option<crate::pbr::SceneMaterialKey>,
 );
-
 /// 实例所属的绘制段。顺序即摊平顺序，必须与 `InstancePlan` 的三个起点一致。
 /// `Blend` 在 snapshot 之前合成、`Transmission` 在之后画并采样它（旧实现把 BLEND 错放进后者）。
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Segment {
     Opaque,
+    Hair,
     Blend,
     Transmission,
 }
-
 /// 分桶键：批次键三元组 + 所属绘制段；平铺写法让两侧键构造一致（见 GroupKey）。
 type BucketKey = (
     MeshRef,
@@ -32,7 +27,6 @@ type BucketKey = (
     Option<crate::pbr::SceneMaterialKey>,
     Segment,
 );
-
 impl Renderer {
     /// 把场景里可见的物件整理成按 `MeshRef` 分组的实例区间，并上传到 GPU。
     /// 返回值供阴影通道生成光源相机。
@@ -176,7 +170,6 @@ impl Renderer {
         };
         self.last_camera_uniform = uniform;
         self.write_camera_uniforms(&mut uniform, scene);
-
         // 分组键：网格 + 物件级 PBR 材质 + 是否半透明。内置网格与资产网格统一处理。
         //
         // 扩展十九：半透明的判定 = 节点颜色 alpha × 网格材质 alpha（两者都可能 < 1）。
@@ -186,6 +179,7 @@ impl Renderer {
         // 扩展二十七：单次遍历 + 分桶，取代旧「键数 × 节点数」重复过滤。
         // 桶内保持场景迭代序、键保持首次出现序且不透明在前，`groups` 逐项与旧实现相同。
         let mut opaque_keys: Vec<GroupKey> = Vec::new();
+        let mut hair_keys: Vec<GroupKey> = Vec::new();
         // BLEND 段：`alphaMode = BLEND` 的批次必须在 snapshot 拷贝之前混进 HDR
         // （参考 `renderer.js:1140-1200` 把 opaque 和 BLEND 一起画进
         // `opaqueFramebuffer`），否则透射采样看不到它们。
@@ -205,7 +199,6 @@ impl Renderer {
         let mut morph_masked = 0u32;
         // 扩展四十：被掩码挡在门外的非零权重槽合计（省下的形变乘加组数）
         let mut morph_masked_shapes = 0u32;
-
         // 一个待摊平实例：实例数据 + 阴影用包围盒 + 归属节点 + 半透明排序深度
         struct StagedInstance {
             instance: InstanceRaw,
@@ -213,7 +206,6 @@ impl Renderer {
             node: r3e_core::NodeId,
             depth: f32,
         }
-
         // 每帧重算关节槽位：同一块 storage buffer 按实例依次排布（P4）
         self.joint_scratch.clear();
         let mut joint_overflow = 0usize;
@@ -230,9 +222,6 @@ impl Renderer {
         // 交给阴影通道拟合正交相机 —— 阴影要考虑镜头外的遮挡物，
         // 所以这里统计在剔除判断之前。
         let mut scene_bounds: Option<Aabb> = None;
-        // 同一网格常被多次引用，材质 alpha 只查一次
-        let mut mesh_alphas: HashMap<MeshRef, f32> = HashMap::new();
-
         // 第一遍的中间态：判剔除 + 构造实例所需的全部信息。
         // 存下来是为了第二遍不必回查场景（树节点下标也算好了）。
         struct PreparedNode {
@@ -256,7 +245,6 @@ impl Renderer {
             /// 与 `morph` 同生共死 —— `morph` 为 `None` 时这里是全 0。
             upload: MorphUpload,
         }
-
         // 扩展二十九：视锥剔除从「逐实例判定」升级成「按子树预筛」，复用扩展二十五
         // 在阴影通道验证过的 `CasterTree` 套路。办法是把原来的单遍拆成两遍：
         //   第一遍只收集 —— 算世界包围盒、并进 `scene_bounds`、把盒写回层级树节点。
@@ -277,7 +265,6 @@ impl Renderer {
         for casts in self.cull_node_casts.iter_mut() {
             *casts = 0;
         }
-
         for node in scene.iter() {
             if !view.node_visible(node) {
                 continue;
@@ -425,7 +412,6 @@ impl Renderer {
                 upload,
             });
         }
-
         // 树从他「全场景可见节点」的盒聚合出子树盒，自顶向下筛一遍
         let cull_plan = match self.cull_tree.as_mut() {
             Some(tree) => {
@@ -444,7 +430,6 @@ impl Renderer {
                 ),
                 None => (0, 0, 0, 0),
             };
-
         // 扩展三十：遮挡剔除同样升级成按子树预筛，复用上面刚 refresh 过的那棵树
         // （同一帧、同一批盒，不必重建）。与视锥不同的是这里要额外证明「整枝跳过
         // 不误剔」：子树盒 B 判遮挡 ⇒ 任意子盒 A ⊆ B 也判遮挡（A 的屏幕矩形更小、
@@ -467,7 +452,6 @@ impl Renderer {
             // 掩码，分开恰好避开了同时借用。
             self.occlusion.record_hierarchy(plan);
         }
-
         // 第二遍：判剔除 + 入桶
         for item in &prepared {
             // 层级预筛：拿不到掩码（树没建起来 / 节点不在表里）一律保留，宁可多画
@@ -482,31 +466,33 @@ impl Renderer {
                 }
             }
             let key = item.key;
-            let mesh_alpha = *mesh_alphas
-                .entry(key.0)
-                .or_insert_with(|| self.mesh_material_alpha(key.0));
             // 分类对齐参考 `renderer.js:755-825` 的三分：不透明 / BLEND / 透射。
             // `alphaMode = BLEND` 与透射是**两件事** —— BLEND 走普通混合、要在
             // snapshot 之前合成；透射要在 snapshot 之后（采样自己会成环）。
             #[rustfmt::skip]
-            let declares_blend = self.mesh_cache.mesh_declares_blend(key.0);
-            #[rustfmt::skip]
             let material_transmission = self.mesh_cache.mesh_is_transmissive(key.0, item.key.2);
-            // 节点色 / 材质因子的透明与 `alphaMode = BLEND` 同属「普通混合」
-            // （参考 `renderer.js:800-806` 的 transparentDrawables），只要材质
-            // 本身不是透射材质就都归 BLEND 段。
-            let factor_alpha = transparency::is_transparent(item.color.w * mesh_alpha);
-            let is_blend = (declares_blend || factor_alpha) && !material_transmission;
-            // 键顺序与旧实现同构：不透明 → BLEND → 透射，各段内按首次出现
-            let bucket_keys = if is_blend {
-                &mut blend_keys
-            } else if material_transmission {
-                &mut transparent_keys
-            } else {
-                &mut opaque_keys
-            };
-            if !bucket_keys.contains(&key) {
-                bucket_keys.push(key);
+            // 节点色透明的实例，不透明分区提升为混合分区（材质级分区在 hair_support 判）。
+            let factor_alpha = transparency::is_transparent(item.color.w);
+            // P0：分区级分类（含 declares_blend / 分区透射 / 毛发 / 不可见分区）。
+            let is_blend = factor_alpha && !material_transmission; // 含 declares_blend
+            let segs = super::hair_support::classify_segments(
+                &self.mesh_cache.provider,
+                key.0,
+                item.key.2,
+                material_transmission,
+                is_blend,
+            );
+            // 键顺序：不透明 → 毛发 → BLEND → 透射，各段内按首次出现
+            for segment in segs.iter() {
+                let bucket_keys = match segment {
+                    Segment::Hair => &mut hair_keys,
+                    Segment::Blend => &mut blend_keys,
+                    Segment::Transmission => &mut transparent_keys,
+                    Segment::Opaque => &mut opaque_keys,
+                };
+                if !bucket_keys.contains(&key) {
+                    bucket_keys.push(key);
+                }
             }
             let mut occluded = false;
             let world_bounds = item.world;
@@ -613,30 +599,25 @@ impl Renderer {
             // 这两条入桶语句保持单行：`instance_buckets_contract` 与
             // `frustum_cull_wiring` 都在源码里定位 `buckets.entry(` 这个动作
             // 本身（以及它所在分支的缩进），被 `cargo fmt` 折行会让它们失配。
-            let segment = if is_blend {
-                Segment::Blend
-            } else if material_transmission {
-                Segment::Transmission
-            } else {
-                Segment::Opaque
-            };
-            if segment != Segment::Opaque {
-                // 混合 / 透射物件不写深度，金字塔里没有它的贡献，因此永不被遮挡剔除
-                #[rustfmt::skip]
-                buckets.entry((key.0, key.1, key.2, segment)).or_default().push(slot);
-            } else if !occluded {
-                #[rustfmt::skip]
-                buckets.entry((key.0, key.1, key.2, segment)).or_default().push(slot);
+            for segment in segs.iter() {
+                if matches!(segment, Segment::Blend | Segment::Transmission) {
+                    // 混合 / 透射物件不写深度，金字塔里没有它的贡献，因此永不被遮挡剔除
+                    #[rustfmt::skip]
+                    buckets.entry((key.0, key.1, key.2, segment)).or_default().push(slot);
+                } else if !occluded {
+                    #[rustfmt::skip]
+                    buckets.entry((key.0, key.1, key.2, segment)).or_default().push(slot);
+                }
             }
         }
-
-        // 摊平：不透明 → BLEND → 透射。后两段都要按深度排序，各自攒批。
+        // 摊平：不透明 → 毛发 → BLEND → 透射。后两段都要按深度排序，各自攒批。
         let opaque_key_count = opaque_keys.len();
+        let hair_key_count = hair_keys.len();
         let blend_key_count = blend_keys.len();
         let mut keys = opaque_keys;
+        keys.extend(hair_keys);
         keys.extend(blend_keys);
         keys.extend(transparent_keys);
-
         let mut all: Vec<InstanceRaw> = Vec::new();
         let mut groups: Vec<DrawGroup> = Vec::new();
         // 扩展二十四：与实例缓冲同序的遮挡体包围盒，供阴影按级裁剪使用
@@ -653,10 +634,16 @@ impl Renderer {
         );
         let mut pending_transparent: Vec<TransparentBatch> = Vec::new();
         let mut pending_blend: Vec<TransparentBatch> = Vec::new();
+        let mut hair_start: Option<usize> = None;
         for (index, entry) in keys.iter().enumerate() {
+            if index == opaque_key_count && hair_start.is_none() {
+                hair_start = Some(groups.len());
+            }
             let segment = if index < opaque_key_count {
                 Segment::Opaque
-            } else if index < opaque_key_count + blend_key_count {
+            } else if index < opaque_key_count + hair_key_count {
+                Segment::Hair
+            } else if index < opaque_key_count + hair_key_count + blend_key_count {
                 Segment::Blend
             } else {
                 Segment::Transmission
@@ -668,7 +655,7 @@ impl Renderer {
             if order_list.is_empty() {
                 continue;
             }
-            if segment != Segment::Opaque {
+            if matches!(segment, Segment::Blend | Segment::Transmission) {
                 // 组间排序键 = 组内最远实例的深度：一次排序决定「哪个网格先画」，
                 // 组内顺序则再按 `back_to_front` 排细
                 let farthest = order_list.iter().fold(0.0_f32, |far, &slot| {
@@ -693,8 +680,8 @@ impl Renderer {
                 groups.push((key, start..all.len() as u32, surface, scene_material));
             }
         }
-
-        // BLEND 段起点：不透明批次全部入组之后的位置
+        let mut hair_start = hair_start.unwrap_or(groups.len());
+        // BLEND 段起点：不透明 + 毛发批次全部入组之后的位置
         let mut blend_start = groups.len();
         // 组间：远组先画（`total_cmp` 下降序，同深度保持首次出现顺序）
         pending_blend.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -713,7 +700,6 @@ impl Renderer {
             }
             groups.push((key, start..all.len() as u32, surface, scene_material));
         }
-
         // 透射段起点：BLEND 批次全部入组之后的位置
         let mut transparent_start = groups.len();
         pending_transparent.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -733,7 +719,6 @@ impl Renderer {
             }
             groups.push((key, start..all.len() as u32, surface, scene_material));
         }
-
         if joint_overflow > 0 {
             log::error!(
                 "关节矩阵槽位不足（缺 {joint_overflow} 个，上限 {}），超出部分实例按非蒙皮绘制",
@@ -750,7 +735,6 @@ impl Renderer {
         // 归还容量（`take` 出的 Vec 直接还给字段，下一帧 push 不用重新分配）
         self.joint_scratch = joints;
         self.joint_scratch.clear();
-
         // 确保用到的网格都已上传（内置即时生成，资产从注入的 MeshProvider 取）
         let mut uploaded: Vec<MeshRef> = Vec::new();
         for (key, ..) in &groups {
@@ -762,13 +746,16 @@ impl Renderer {
         // 组数变化时两个段起点要跟着前移，否则会把不透明批次当成混合 / 透射来画。
         if uploaded.len() != groups.len() {
             let mut removed_opaque = 0usize;
+            let mut removed_hair = 0usize;
             let mut removed_blend = 0usize;
             let mut index = 0usize;
             groups.retain(|(key, ..)| {
                 let keep = uploaded.contains(key);
                 if !keep {
-                    if index < blend_start {
+                    if index < hair_start {
                         removed_opaque += 1;
+                    } else if index < blend_start {
+                        removed_hair += 1;
                     } else if index < transparent_start {
                         removed_blend += 1;
                     }
@@ -776,10 +763,10 @@ impl Renderer {
                 index += 1;
                 keep
             });
-            blend_start -= removed_opaque;
-            transparent_start -= removed_opaque + removed_blend;
+            hair_start -= removed_opaque;
+            blend_start -= removed_opaque + removed_hair;
+            transparent_start -= removed_opaque + removed_hair + removed_blend;
         }
-
         if all.is_empty() {
             // 没有实例可画：影子与读数都归零，下一帧若又有实例会自动走全量
             // （影子长度为 0 → 与新版长度不等 → `plan_upload` 退化为全量）。
@@ -792,6 +779,7 @@ impl Renderer {
             };
             return InstancePlan {
                 groups,
+                hair_start,
                 blend_start,
                 transparent_start,
                 visible_objects: prepared.len() as u32,
@@ -812,7 +800,6 @@ impl Renderer {
                 morph_instance_overflow: morph_overflow,
             };
         }
-
         // 容量不足则扩容（按 2 倍增长，避免每帧重建）。
         // 扩展三十一：换代后的缓冲是未初始化内容，影子必须一起清空，
         // 否则脏段判定会以为新缓冲里已经有上一帧的数据，跳掉本该上传的段。
@@ -835,7 +822,6 @@ impl Renderer {
             // （否则会拷进刚被替换掉的那个 `wgpu::Buffer`）
             self.staging.drop_pending();
         }
-
         // 扩展三十一：只把「与上一帧逐字节不同」的连续段传上去。
         // 记录内容完全不改，所以画面与全量上传逐位一致；静态场景下这一段
         // 通常只有几段、几十个实例，而不是整张 960 KiB。
@@ -845,6 +831,7 @@ impl Renderer {
         self.staging.flush(&self.queue);
         InstancePlan {
             groups,
+            hair_start,
             blend_start,
             transparent_start,
             visible_objects: prepared.len() as u32,

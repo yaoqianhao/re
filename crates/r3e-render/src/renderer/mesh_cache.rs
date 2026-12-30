@@ -26,8 +26,9 @@ pub struct GpuMesh {
     /// 只输出 emissive + baseColor」的那条变体（Khronos `pbr.frag` 的
     /// `NOT_TRIANGLE && !HAS_NORMAL_VEC3` 分支）。
     pub(crate) no_normal_unlit: bool,
+    /// 网格是否含静态混合分区（区分按分区画混合段 / 整网格因节点色透明进混合段）。
+    pub(crate) has_blend_part: bool,
 }
-
 /// 一个网格在全局形变表（`MeshCache::morph_table`）里的登记信息。
 ///
 /// 表是**所有网格共用**的一块扁平 `f32` 数组，每形状内按顶点紧密排列、
@@ -279,6 +280,7 @@ impl MeshCache {
     /// 为什么必须显式判：BLEND 的透明度多数来自 baseColor 贴图的 A 通道，
     /// `baseColorFactor.a` 仍是 1。只按因子分流会让它留在不透明段 ——
     /// 写深度、不混合、贴图 alpha 完全不参与，表现为「硬边 + 看不到背后」。
+    #[allow(dead_code)]
     pub(crate) fn mesh_declares_blend(&self, mesh: MeshRef) -> bool {
         self.provider
             .mesh_parts(mesh)
@@ -622,6 +624,7 @@ impl MeshCache {
             let mut gpu = upload_mesh(device, queue, &data, parts);
             // 扩展三十六：形状增量进全局表（校验不过 / 表满时返回 None）
             gpu.morph = self.register_morph(&data);
+            gpu.has_blend_part = super::hair_support::mesh_has_blend_part(&self.provider, key);
             gpu
         };
         // 方案 §4.6：把该资产的导入期丢弃数记下来（同一资产只记一份），
