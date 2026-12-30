@@ -1,0 +1,13 @@
+[package]
+name = "nh-skin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+nh-core.workspace = true
+nh-skeleton.workspace = true
+nh-mesh.workspace = true
+nh-face.workspace = true

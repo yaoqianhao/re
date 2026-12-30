@@ -1,0 +1,19 @@
+(
+    name: "Baseline legacy sprite burst",
+    seed: 7,
+    user_params: {},
+    emitters: [
+        (
+            name: "Burst",
+            track: Cpu,
+            capacity: 32,
+            modules: [
+                (id: "spawn_burst", enabled: true, stage: EmitterUpdate,
+                 parameters: {"count": 24.0, "repeat_count": 0.0, "interval": 1.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.0, "life": 0.7}),
+            ],
+            renderer: (kind: "sprite", material: "default", soft_particle: false),
+        ),
+    ],
+)

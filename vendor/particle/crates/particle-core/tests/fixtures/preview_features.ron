@@ -1,0 +1,35 @@
+(
+    name: "Baseline editor preview",
+    seed: 23,
+    user_params: {},
+    weapon_trail: Some((lifetime: 0.5, sample_interval: 0.02)),
+    emitters: [
+        (
+            id: "preview",
+            name: "Mesh and spline",
+            track: Cpu,
+            capacity: 64,
+            source: (kind: Mesh, mesh_path: Some("..\\..\\..\\..\\assets\\mesh\\sphere.obj")),
+            modules: [
+                (id: "spawn_burst", enabled: true, stage: EmitterUpdate,
+                 parameters: {"count": 32.0, "repeat_count": 0.0, "interval": 1.0}),
+                (id: "initialize_particle", enabled: true, stage: ParticleSpawn,
+                 parameters: {"speed": 0.0, "life": 10.0}),
+                (id: "directional_force", enabled: true, stage: ParticleUpdate,
+                 parameters: {"x": 1.0},
+                 force_region: Some((kind: Sphere, radius: 2.0))),
+            ],
+            wormholes: [
+                (id: "portal", a: (position: (-2.0, 0.0, 0.0)),
+                 b: (position: (2.0, 0.0, 0.0)), direction: Both),
+            ],
+            spline: Some((enabled: true, interpolation: Linear, motion: Strict, speed: 2.0)),
+            mesh_reconstruction: Some((
+                enabled: true,
+                target_mesh_path: Some("..\\..\\..\\..\\assets\\mesh\\sphere.obj"),
+                duration: 2.0,
+            )),
+            renderers: [(id: "preview-sprite", kind: "sprite", enabled: true)],
+        ),
+    ],
+)

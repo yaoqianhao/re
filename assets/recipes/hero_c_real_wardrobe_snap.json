@@ -1,0 +1,138 @@
+{
+  "schema": "nh-recipe/1",
+  "asset_name": "hero_c_real_wardrobe_snap",
+  "source": "E:/share/squence/Bow_Attack_Seq.glb",
+  "notes": "交付配方：三件真实外部导入服装（发冠 / 长发 / 麻绳）在既有 fit.auto + reshape 基础上启用 fit.shrinkwrap 表面贴合。发冠/长发是头部附件，目标表面只取 head 子树并要求距离上限（20 / 30mm），长发垂落段不会被吸到肩背；麻绳是躯干附件，贴身体表面、上限 40mm。基线配方 recipes/hero_c_real_wardrobe.json 保持不变，回归数字不受影响。",
+  "face_shape": {
+    "face_width": 1.06,
+    "jaw_width": 0.95
+  },
+  "body_shape": {
+    "overall_height": 1.86,
+    "leg_length": 1.08,
+    "torso_length": 0.96,
+    "shoulder_width": 0.72,
+    "waist_girth": 0.35,
+    "hip_width": 0.6,
+    "muscle_mass": 0.55,
+    "body_fat": 0.2,
+    "head_ratio": 8.0,
+    "shoulder_slope": 0.3
+  },
+  "wardrobe": [
+    {
+      "id": "toushi_01",
+      "name": "发冠",
+      "category": "equipment",
+      "slot": "head",
+      "priority": 6,
+      "binding": "skinned",
+      "mesh": "nh_xiake_toushi",
+      "soft": {
+        "chain": [
+          "head"
+        ],
+        "segments": 1,
+        "segment_length_m": 0.1
+      },
+      "fit": {
+        "auto": {
+          "region": "head",
+          "fit_axis": "x",
+          "fill": 1.06,
+          "uniform": true,
+          "align": [
+            "center_x",
+            "top"
+          ]
+        },
+        "translation": [
+          0.0,
+          0.015,
+          0.0
+        ],
+        "shrinkwrap": {
+          "offset_mm": 2.0,
+          "max_distance_mm": 20.0
+        }
+      },
+      "material_params": {
+        "roughness": 0.55,
+        "metallic": 0.25
+      }
+    },
+    {
+      "id": "toufa_long_01",
+      "name": "长发",
+      "category": "hair",
+      "slot": "hair",
+      "priority": 3,
+      "binding": "skinned",
+      "mesh": "nh_xiake_toufa",
+      "soft": {
+        "parent_bone": "head",
+        "segments": 3,
+        "segment_length_m": 0.12,
+        "stiffness": 0.4,
+        "damping": 0.5,
+        "gravity": 1.0
+      },
+      "fit": {
+        "auto": {
+          "region": "head",
+          "fit_axis": "x",
+          "fill": 1.3,
+          "uniform": false,
+          "align": [
+            "center_x",
+            "top"
+          ]
+        },
+        "translation": [
+          0.0,
+          0.01,
+          0.0
+        ],
+        "shrinkwrap": {
+          "offset_mm": 2.0,
+          "max_distance_mm": 30.0
+        }
+      },
+      "material_params": {
+        "roughness": 0.9
+      }
+    },
+    {
+      "id": "masheng_01",
+      "name": "麻绳系带",
+      "category": "equipment",
+      "slot": "accessory",
+      "priority": 2,
+      "binding": "skinned",
+      "mesh": "nh_xiake_masheng",
+      "soft": {
+        "chain": [
+          "spine_01"
+        ],
+        "segments": 3,
+        "sway": true,
+        "segment_length_m": 0.08
+      },
+      "fit": {
+        "shrinkwrap": {
+          "offset_mm": 2.0,
+          "max_distance_mm": 40.0
+        }
+      },
+      "material_params": {
+        "roughness": 0.95
+      }
+    }
+  ],
+  "wardrobe_options": {
+    "fixtures": false,
+    "asset_roots": [
+      "../assets/wardrobe/xiake_parts"
+    ]
+  }
+}

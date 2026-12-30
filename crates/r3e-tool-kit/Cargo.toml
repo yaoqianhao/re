@@ -1,0 +1,21 @@
+[package]
+name = "r3e-tool-kit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "r3e 工具套件共享 GUI 基础设施：eFrame 壳、wgpu 视口、文件选择与路径约定"
+
+[lib]
+name = "r3e_tool_kit"
+path = "src/lib.rs"
+
+[dependencies]
+# 与启动器 / 引擎共用同一份 vendored eframe → egui-wgpu → wgpu 31。
+eframe = "0.38"
+# 视口直接复用运行时的无窗口场景宿主、渲染器与截图落盘，不另起一套 GPU / PNG 栈。
+r3e-runtime = { path = "../r3e-runtime" }
+r3e-render = { path = "../r3e-render" }
+# 中文字体候选表复用内核真源（r3e_core::text::system_font_candidates）。
+r3e-core.workspace = true

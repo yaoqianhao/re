@@ -1,0 +1,20 @@
+{
+  "schema": "nh-extension/1",
+  "kind": "skirt",
+  "name": "Tifa Classic Skirt",
+  "asset": "tifa_skirt_ext.glb",
+  "base_parent": "pelvis",
+  "root_bone": "pelvis",
+  "joint_count": 31,
+  "mesh_count": 1,
+  "alignment": {
+    "scale": 1.02644,
+    "translate": [0.0, -0.0221, -0.0145]
+  },
+  "spring": {
+    "enabled": true,
+    "chains": "27 根裙骨（C/R/L SkirtA-D，每链 Spo→a Phy→b Phy）；根 pelvis",
+    "root": "pelvis"
+  },
+  "notes": "经典短裙网格已按最近裙骨段重新刷权重；启用时隐藏基座里同款裙子，避免双层。"
+}

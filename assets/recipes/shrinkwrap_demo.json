@@ -1,0 +1,36 @@
+{
+  "schema": "nh-recipe/1",
+  "asset_name": "shrinkwrap_demo",
+  "notes": "服装贴合（对标 Blender Shrinkwrap）最小可跑样例：fixtures/garments/shrinkwrap_tee.glb 是一件罩在体表外 15cm+ 的盒体上衣，装配后用 fit.shrinkwrap 吸到身体表面外 2mm。跑法：nh emit recipes/shrinkwrap_demo.json <输出目录>；契约里 wardrobe.clearance.snap 会给出吸附点数与位移分布。",
+  "source": "../assets/default_male_mote3_facefix.glb",
+  "body_shape": {},
+  "wardrobe": [
+    {
+      "id": "demo_tee",
+      "name": "贴合样例上衣",
+      "category": "clothing",
+      "slot": "torso",
+      "binding": "skinned",
+      "mesh": "shrinkwrap_tee.glb",
+      "regions": [
+        {
+          "region": "torso"
+        }
+      ],
+      "fit": {
+        "shrinkwrap": {
+          "mode": "nearest_surface",
+          "offset_mm": 2.0,
+          "max_distance_mm": 600.0,
+          "weight": 1.0
+        }
+      }
+    }
+  ],
+  "wardrobe_options": {
+    "fixtures": false,
+    "asset_roots": [
+      "../fixtures/garments"
+    ]
+  }
+}

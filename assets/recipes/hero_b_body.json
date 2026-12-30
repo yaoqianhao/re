@@ -1,0 +1,22 @@
+{
+  "schema": "nh-recipe/1",
+  "asset_name": "hero_b_body",
+  "source": "E:/share/squence/Bow_Attack_Seq.glb",
+  "notes": "体型通道实跑配方：长度组走骨平移、体宽/体量走 nh_body_* morph、比例组走叶端缩放与局部旋转",
+  "face_shape": {
+    "face_width": 1.06,
+    "jaw_width": 0.95
+  },
+  "body_shape": {
+    "overall_height": 1.86,
+    "leg_length": 1.08,
+    "torso_length": 0.96,
+    "shoulder_width": 0.72,
+    "waist_girth": 0.35,
+    "hip_width": 0.6,
+    "muscle_mass": 0.55,
+    "body_fat": 0.2,
+    "head_ratio": 8.0,
+    "shoulder_slope": 0.3
+  }
+}

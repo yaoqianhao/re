@@ -1,0 +1,17 @@
+[package]
+name = "nh-body"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+nh-core.workspace = true
+nh-mesh.workspace = true
+nh-skeleton.workspace = true
+nh-customize.workspace = true
+
+[dev-dependencies]
+nh-face.workspace = true

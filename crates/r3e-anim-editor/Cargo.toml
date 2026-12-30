@@ -1,0 +1,19 @@
+[package]
+name = "r3e-anim-editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "r3e 动画编辑器（anim-editor 面板与文档编辑迁移）：独立 GUI/exe，视口走 r3e 渲染器"
+
+[[bin]]
+name = "anim-editor"
+path = "src/main.rs"
+
+[dependencies]
+r3e-tool-kit = { path = "../r3e-tool-kit" }
+r3e-anim-core = { path = "../r3e-anim-core" }
+# AIR 导入/导出适配层：从 anim-editor/anim-asset 迁移并内化，落在 vendor/anim-asset。
+anim-asset = { path = "../../vendor/anim-asset" }
+serde_json.workspace = true

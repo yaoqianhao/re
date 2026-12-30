@@ -1,0 +1,70 @@
+{
+  "schema": "nh-recipe/1",
+  "asset_name": "head_snap_demo",
+  "notes": "头部附件（长发 / 发冠）表面贴合样例：目标表面只取 head 子树（不会被吸到肩背），且必须给 max_distance_mm 保护垂落段。跑法：nh emit recipes/head_snap_demo.json <输出目录>；契约 wardrobe.clearance.pieces[].snap.target 应为 head_surface。",
+  "source": "../assets/default_male_mote3_facefix.glb",
+  "body_shape": {
+    "overall_height": 1.80
+  },
+  "wardrobe": [
+    {
+      "id": "toushi_01",
+      "name": "发冠",
+      "category": "equipment",
+      "slot": "head",
+      "binding": "skinned",
+      "mesh": "nh_xiake_toushi",
+      "soft": {
+        "chain": ["head"],
+        "segments": 1,
+        "segment_length_m": 0.1
+      },
+      "fit": {
+        "auto": {
+          "region": "head",
+          "fit_axis": "x",
+          "fill": 1.06,
+          "uniform": true,
+          "align": ["center_x", "top"]
+        },
+        "shrinkwrap": {
+          "offset_mm": 2.0,
+          "max_distance_mm": 20.0
+        }
+      }
+    },
+    {
+      "id": "toufa_long_01",
+      "name": "长发",
+      "category": "hair",
+      "slot": "hair",
+      "binding": "skinned",
+      "mesh": "nh_xiake_toufa",
+      "soft": {
+        "parent_bone": "head",
+        "segments": 3,
+        "segment_length_m": 0.12,
+        "stiffness": 0.4,
+        "damping": 0.5,
+        "gravity": 1.0
+      },
+      "fit": {
+        "auto": {
+          "region": "head",
+          "fit_axis": "x",
+          "fill": 1.3,
+          "uniform": false,
+          "align": ["center_x", "top"]
+        },
+        "shrinkwrap": {
+          "offset_mm": 2.0,
+          "max_distance_mm": 30.0
+        }
+      }
+    }
+  ],
+  "wardrobe_options": {
+    "fixtures": false,
+    "asset_roots": ["../assets/wardrobe/xiake_parts"]
+  }
+}

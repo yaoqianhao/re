@@ -1,0 +1,18 @@
+[package]
+name = "r3e-particle-editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "r3e 粒子特效编辑器（独立 GUI/exe，复用引擎渲染与粒子库）"
+
+[[bin]]
+name = "particle-editor"
+path = "src/main.rs"
+
+[dependencies]
+r3e-tool-kit = { path = "../r3e-tool-kit" }
+# 粒子领域模型/运行时已内化到本仓 vendor/particle（不再依赖外部 E:\Particle）。
+particle-core = { path = "../../vendor/particle/crates/particle-core" }
+ron = "0.12"

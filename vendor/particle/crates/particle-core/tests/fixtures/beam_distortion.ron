@@ -1,0 +1,24 @@
+(
+    name: "Baseline beam and distortion",
+    seed: 11,
+    user_params: {},
+    distortion_layers: [
+        (id: "region", source: Region(center: (0.0, 1.5, 0.0)), radius: 2.0, strength: 24.0),
+    ],
+    emitters: [
+        (
+            id: "beam",
+            name: "Beam",
+            track: Cpu,
+            capacity: 64,
+            modules: [],
+            beam_groups: [
+                (id: "main", mode: Continuous,
+                 start: (position: (-2.0, 1.0, 0.0)),
+                 end: (position: (2.0, 1.0, 0.0)),
+                 points: 17, jitter: 0.0, branch_min: 0, branch_max: 0),
+            ],
+            renderers: [(id: "beam-ribbon", kind: "ribbon", enabled: true)],
+        ),
+    ],
+)

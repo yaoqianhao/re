@@ -1,0 +1,18 @@
+[package]
+name = "nh-face"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam.workspace = true
+nh-core.workspace = true
+nh-skeleton.workspace = true
+nh-anim.workspace = true
+nh-mesh.workspace = true
+# shape_live 直接吃 FaceShapeCatalog / FaceShapeRecipe（滑杆参数表与配方存档）；
+# 单测里也用它做 shape_* 命名漂移断言（见 src/shape_field/tests.rs）
+nh-customize.workspace = true
+
+[dev-dependencies]
+nh-io.workspace = true

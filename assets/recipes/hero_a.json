@@ -1,0 +1,17 @@
+{
+  "schema": "nh-recipe/1",
+  "asset_name": "hero_a",
+  "source": "E:/share/squence/Bow_Attack_Seq.glb",
+  "notes": "示例配方：只使用已实现的捏脸通道；体型/装扮类字段会进 unsupported",
+  "face_shape": {
+    "face_width": 1.08,
+    "jaw_width": 0.94,
+    "eye_size": 1.15,
+    "eye_tilt": 0.7,
+    "nose_width": 0.88,
+    "nose_height": 1.05,
+    "lip_thickness": 0.85,
+    "skin_tone": 0.55,
+    "brow_density": 1.2
+  }
+}

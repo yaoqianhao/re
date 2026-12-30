@@ -1,0 +1,14 @@
+[package]
+name = "anim-asset"
+version = "0.1.0"
+edition = "2021"
+description = "anim-editor 资产适配层（迁移内化）：AIR 导入/导出、快照、编译"
+
+[workspace]
+
+[dependencies]
+r3e-air = { path = "../../crates/r3e-air" }
+r3e-anim-core = { path = "../../crates/r3e-anim-core" }
+asset3d-core = { package = "asset3d", path = "../asset3d" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror = "2"

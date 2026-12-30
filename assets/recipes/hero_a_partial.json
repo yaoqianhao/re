@@ -1,0 +1,16 @@
+{
+  "schema": "nh-recipe/1",
+  "asset_name": "hero_a_partial",
+  "source": "E:/share/squence/Bow_Attack_Seq.glb",
+  "notes": "反例配方：带上未实现/未知字段，用来演示 unsupported 阻断与 --allow-partial 的 partial 记账",
+  "face_shape": {
+    "face_width": 1.08
+  },
+  "body_shape": {
+    "overall_height": 1.82,
+    "muscle_mass": 0.8
+  },
+  "wardrobe": {
+    "torso": "light_armor"
+  }
+}

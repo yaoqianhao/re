@@ -2,6 +2,7 @@
  "_comment": "依赖方向规则表（对照 AI_ROADMAP.md §2.2 映射到当前 crate 集）。allow=引擎 crate 白名单，未列入者即违规；forbid_all_engine=除 allow 外一律禁止。v0 报告态已于 M0-S5 转硬门禁：白名单外违规、债务新增、债务残留都红，存量债见 xtask/dep_debt.json（只减不增）。note 写的是当下生效的规则；若写的是目标态，必须同时指出现存债在哪儿，避免把目标态读成现状。M0-S5 起 r3e-protocol 独立成 crate（allow 空），r3e-editor 只依赖它。",
  "forbid_engine_all": [
   "r3e-core",
+  "r3e-air",
   "r3e-anim-ik",
   "r3e-platform",
   "r3e-doc",
@@ -23,9 +24,19 @@
   "r3e-combat",
   "r3e-terrain",
   "r3e-cli",
-  "r3e-launcher"
+  "r3e-launcher",
+  "r3e-tool-kit",
+  "r3e-particle-editor",
+  "r3e-asset-tool",
+  "r3e-anim-core",
+  "r3e-anim-editor",
+  "r3e-studio"
  ],
  "crates": {
+  "r3e-air": {
+   "allow": [],
+   "note": "AIR / AIRB 唯一编解码（数据模型 / 解析 / 校验 / 写出 / 回读自检）：零引擎 crate 依赖，供 r3e-asset、r3e-reader 与工具链/vendor asset3d、anim-asset 共用同一套实现"
+  },
   "r3e-core": {
    "allow": [
     "r3e-anim-ik"
@@ -57,9 +68,10 @@
   },
   "r3e-asset": {
    "allow": [
-    "r3e-core"
+    "r3e-core",
+    "r3e-air"
    ],
-   "note": "导入管线不依赖 render"
+   "note": "导入管线不依赖 render；AIR 模型与解析/写出统一走 r3e-air，本 crate 只做 AssetEntry 投影与元数据校验"
   },
   "r3e-action-motion": {
    "allow": [
@@ -201,15 +213,55 @@
   "r3e-reader": {
    "allow": [
     "r3e-core",
+    "r3e-air",
     "r3e-doc"
    ],
-   "note": "独立只读的脚本阅读解析器（r3e-read）：复用 core 的 cmd_spec/场景类型与 doc 的解析、校验入口；不依赖 runtime/script/asset，不执行脚本、不写场景（零 .write( 写点）"
+   "note": "独立只读的脚本阅读解析器（r3e-read）：复用 core 的 cmd_spec/场景类型与 doc 的解析、校验入口；AIR 解析统一走 r3e-air（不再自研第二套 JSON 解析）；不依赖 runtime/script/asset，不执行脚本、不写场景（零 .write( 写点）"
   },
   "r3e-reader-gui": {
    "allow": [
     "r3e-reader"
    ],
    "note": "脚本阅读解析器桌面 GUI 薄壳（r3e-read-gui，eframe 0.38）：只依赖 r3e-reader 与 egui，不碰引擎运行时、渲染、物理与场景文档"
+  },
+  "r3e-tool-kit": {
+   "allow": [
+    "r3e-core",
+    "r3e-runtime",
+    "r3e-render"
+   ],
+   "note": "工具套件共享 GUI 基础设施（eframe 0.38 + 引擎同源 wgpu 视口）：只做壳、窗口入口、文件选择与视口装配，业务面板留在各工具 crate；截图/路径/字体候选直接复用引擎真源（runtime.capture_to_file、runtime.find_project_root、core.text.system_font_candidates），不再自写 PNG 编码、项目根搜索或字体路径表"
+  },
+  "r3e-particle-editor": {
+   "allow": [
+    "r3e-tool-kit"
+   ],
+   "note": "独立粒子特效编辑器 exe（particle-editor）：共享工具壳 + 内化后的粒子领域库（vendor/particle，非引擎 crate）；不直接依赖引擎下层"
+  },
+  "r3e-asset-tool": {
+   "allow": [
+    "r3e-tool-kit",
+    "r3e-asset"
+   ],
+   "note": "独立资产检查器 exe（asset3d-gui）：只读面板直接消费 r3e-asset 的导入与审计，视口经工具壳复用 runtime/render"
+  },
+  "r3e-anim-core": {
+   "allow": [],
+   "note": "动画编辑文档模型（从 anim-editor/anim-core 迁移）：纯数据与算法，零引擎 crate 依赖"
+  },
+  "r3e-anim-editor": {
+   "allow": [
+    "r3e-tool-kit",
+    "r3e-anim-core"
+   ],
+   "note": "独立动画编辑器 exe（anim-editor）：文档编辑走 r3e-anim-core，视口经工具壳复用 runtime/render"
+  },
+  "r3e-studio": {
+   "allow": [
+    "r3e-tool-kit",
+    "r3e-runtime"
+   ],
+   "note": "独立角色工作台 exe（neohuman-studio）：渲染/动画/光照/后处理统一调用 runtime + 工具壳；不另起渲染栈"
   }
  }
 }

@@ -1,0 +1,21 @@
+{
+  "schema": "nh-extension/1",
+  "kind": "hair",
+  "hair_materials": ["Tifa Hair Loose"],
+  "name": "Tifa Hair Loose A",
+  "asset": "tifa_hair_loose_a_ext.glb",
+  "base_parent": "head",
+  "root_bone": "unusedC_HairBase_a",
+  "joint_count": 63,
+  "mesh_count": 1,
+  "alignment": {
+    "scale": 1.02644,
+    "translate": [0.0, -0.0221, -0.0145]
+  },
+  "spring": {
+    "enabled": true,
+    "chains": "从根骨 unusedC_HairBase_a 起，按 parent/child 链自动生成；建议 stiffness 0.2-0.5、drag 0.2-0.4、gravity 0.1-0.3",
+    "root": "unusedC_HairBase_a"
+  },
+  "notes": "原版 63 根发骨 + 原版蒙皮；作为 91 骨基座的可选扩展，不改变基座 skin.joints。"
+}

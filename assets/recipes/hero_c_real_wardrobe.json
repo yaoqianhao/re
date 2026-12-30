@@ -1,0 +1,124 @@
+{
+  "schema": "nh-recipe/1",
+  "asset_name": "hero_c_real_wardrobe",
+  "source": "E:/share/squence/Bow_Attack_Seq.glb",
+  "notes": "P0+P1+主轴朝向修复后重跑：三件真实外部 GLB（发冠/长发/麻绳）。装配层新增 fit（对位/缩放）、源蒙皮直读与软链渐变回退权重；发冠按 head 区域宽度等比放大并居中/顶对齐，长发按 head 宽度单轴放大并居中/顶对齐；软链（长发 3 节）由装配层追加摆动旋转通道。长发无 JOINTS_0/WEIGHTS_0：软链 3 节的走向不再取父骨局部 -Y（在真实 UE 骨架上会被映射成世界横向），改为对该件真实网格顶点做主轴拟合（协方差 PCA 幂迭代，不显著时退包围盒最长轴），符号规则改为「链首落在离锚骨 head 更近的一端」（垂落件贴根端必靠锚骨，保证摆动枢轴在发根），链骨节点沿该方向按「网格沿轴跨度 / 节数」等距排布并铺满整件网格（axis_source=mesh_axis，契约软链记录写 origin/direction/segment_spacing/angle_to_mesh_axis_deg/joints）；权重按链轴投影渐变（t=0→soft_01、t=1→soft_03，相邻两节线性混合，≤2 影响且权重和=1），投影轴统一回链轴且归一化基准取「链首→链尾 + 末节长」= 整条链覆盖长度，使 t=0 贴发根、t=1 到发梢；mesh_extent 兜底仅在链轴投影跨度不足网格主走向 10% 的极端情况下触发（正常不应出现）。发冠/麻绳为单节链，按锚骨单骨并在契约标记 degraded。",
+  "face_shape": {
+    "face_width": 1.06,
+    "jaw_width": 0.95
+  },
+  "body_shape": {
+    "overall_height": 1.86,
+    "leg_length": 1.08,
+    "torso_length": 0.96,
+    "shoulder_width": 0.72,
+    "waist_girth": 0.35,
+    "hip_width": 0.6,
+    "muscle_mass": 0.55,
+    "body_fat": 0.2,
+    "head_ratio": 8.0,
+    "shoulder_slope": 0.3
+  },
+  "wardrobe": [
+    {
+      "id": "toushi_01",
+      "name": "发冠",
+      "category": "equipment",
+      "slot": "head",
+      "priority": 6,
+      "binding": "skinned",
+      "mesh": "nh_xiake_toushi",
+      "soft": {
+        "chain": [
+          "head"
+        ],
+        "segments": 1,
+        "segment_length_m": 0.1
+      },
+      "fit": {
+        "auto": {
+          "region": "head",
+          "fit_axis": "x",
+          "fill": 1.06,
+          "uniform": true,
+          "align": [
+            "center_x",
+            "top"
+          ]
+        },
+        "translation": [
+          0.0,
+          0.015,
+          0.0
+        ]
+      },
+      "material_params": {
+        "roughness": 0.55,
+        "metallic": 0.25
+      }
+    },
+    {
+      "id": "toufa_long_01",
+      "name": "长发",
+      "category": "hair",
+      "slot": "hair",
+      "priority": 3,
+      "binding": "skinned",
+      "mesh": "nh_xiake_toufa",
+      "soft": {
+        "parent_bone": "head",
+        "segments": 3,
+        "segment_length_m": 0.12,
+        "stiffness": 0.4,
+        "damping": 0.5,
+        "gravity": 1.0
+      },
+      "fit": {
+        "auto": {
+          "region": "head",
+          "fit_axis": "x",
+          "fill": 1.3,
+          "uniform": false,
+          "align": [
+            "center_x",
+            "top"
+          ]
+        },
+        "translation": [
+          0.0,
+          0.01,
+          0.0
+        ]
+      },
+      "material_params": {
+        "roughness": 0.9
+      }
+    },
+    {
+      "id": "masheng_01",
+      "name": "麻绳系带",
+      "category": "equipment",
+      "slot": "accessory",
+      "priority": 2,
+      "binding": "skinned",
+      "mesh": "nh_xiake_masheng",
+      "soft": {
+        "chain": [
+          "spine_01"
+        ],
+        "segments": 3,
+        "sway": true,
+        "segment_length_m": 0.08
+      },
+      "material_params": {
+        "roughness": 0.95
+      }
+    }
+  ],
+  "wardrobe_options": {
+    "fixtures": false,
+    "asset_roots": [
+      "../assets/wardrobe/xiake_parts"
+    ]
+  }
+}

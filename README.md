@@ -69,6 +69,12 @@ D:\rust3d-engine
 │   ├─ r3e-runtime/           # 运行时：窗口 / 事件循环 / 主循环 / 时间步 / headless（不认编辑器协议）
 │   ├─ r3e-editor-host/       # 编辑器宿主：把 RPC 服务端接进帧循环的唯一黏合层
 │   ├─ r3e-cli/               # 命令行：一条命令一次 RPC，双通道输出（文本 / --json），稳定退出码
+│   ├─ r3e-tool-kit/          # 工具套件共享 GUI 底座：eframe 壳 / 引擎 wgpu 视口 / 文件选择 / 路径
+│   ├─ r3e-studio/            # 角色工作台 exe `neohuman-studio`（配方面板 + 动作/光照/后期）
+│   ├─ r3e-particle-editor/   # 粒子特效编辑器 exe `particle-editor`（特效树/模块/材质/曲线/RON）
+│   ├─ r3e-asset-tool/        # 资产检查器 exe `asset3d-gui`（概览/材质/贴图/动画/骨架/问题）
+│   ├─ r3e-anim-core/         # 动画编辑文档模型（片段/轨道/关键帧/Notify/求值）
+│   ├─ r3e-anim-editor/       # 动画编辑器 exe `anim-editor`（时间轴/曲线/关键帧/Notify）
 │   └─ r3e-app/               # 薄壳入口：日志 + argv 交运行时 + 按需挂编辑器桥（30 行）
 ├─ xtask/                     # 工程门禁：verify / lint-size / check-tests / dep-check + 三个数据文件
 └─ docs/
@@ -80,7 +86,7 @@ D:\rust3d-engine
     ├─ capabilities.json      # 机读能力清单（cargo xtask gen-capabilities 生成，路径锁定）
     ├─ m2/README.md           # M2 阶段索引（M2 未收口，保留在阶段目录）
     ├─ 已完成/                # 90 篇：已实施/已验收/已拍板的专题与阶段文档（PBR/FX21/FX22/G4/KHRONOS/glTF 能力清单/m0/m1/m2 收口件）
-    └─ 未完成/                # 27 篇：待办方案与进行中计划（glTF 剩余未接入项 / morph 能力完整化方案 / morph 自建夹具清单 / 渲染对齐路线图 / B8 / M2_PLAN / M2_F_PLAN / 能力槽位提案 等）
+    └─ 未完成/                # 28 篇：待办方案与进行中计划（工具套件统一迁移方案 / glTF 剩余未接入项 / morph 能力完整化方案 / morph 自建夹具清单 / 渲染对齐路线图 / B8 / M2_PLAN / M2_F_PLAN / 能力槽位提案 等）
 ```
 
 workspace 共 **20 个引擎 crate** + 1 个 `xtask` 工具 crate，依赖单向：

@@ -1,0 +1,120 @@
+{
+  "schema": "nh-recipe/1",
+  "asset_name": "hero_b_wardrobe",
+  "source": "E:/share/squence/Bow_Attack_Seq.glb",
+  "notes": "四类装扮同配方验证：服装(外搭+内搭)、毛发、纹身、装备(刚性挂点+软性披风)。无真实服装资产，全部开 fixture 做结构验证，外观不代表真实服装。",
+  "face_shape": {
+    "face_width": 1.06,
+    "jaw_width": 0.95
+  },
+  "body_shape": {
+    "overall_height": 1.86,
+    "leg_length": 1.08,
+    "torso_length": 0.96,
+    "shoulder_width": 0.72,
+    "waist_girth": 0.35,
+    "hip_width": 0.6,
+    "muscle_mass": 0.55,
+    "body_fat": 0.2,
+    "head_ratio": 8.0,
+    "shoulder_slope": 0.3
+  },
+  "wardrobe": [
+    {
+      "id": "tee_01",
+      "name": "内搭短袖",
+      "category": "clothing",
+      "slot": "torso",
+      "priority": 1,
+      "binding": "skinned",
+      "fixture": true,
+      "regions": [
+        { "region": "torso" }
+      ],
+      "morph_follow": ["nh_body_waist_girth", "nh_body_body_fat"],
+      "material_params": { "roughness": 0.78, "metallic": 0.0 }
+    },
+    {
+      "id": "jacket_01",
+      "name": "长袖外套",
+      "category": "clothing",
+      "slot": "outerwear",
+      "priority": 5,
+      "binding": "skinned",
+      "fixture": true,
+      "regions": [
+        { "region": "torso" },
+        { "region": "upper_arms" }
+      ],
+      "morph_follow": ["nh_body_waist_girth"],
+      "material_params": { "roughness": 0.62 }
+    },
+    {
+      "id": "hair_long_01",
+      "name": "长发",
+      "category": "hair",
+      "slot": "hair",
+      "binding": "skinned",
+      "fixture": true,
+      "regions": [
+        { "region": "head" }
+      ],
+      "soft": {
+        "chain": ["head"],
+        "segments": 2,
+        "segment_length_m": 0.12
+      }
+    },
+    {
+      "id": "tattoo_sleeve_01",
+      "name": "右上臂纹身",
+      "category": "tattoo",
+      "slot": "accessory",
+      "carrier": "texture",
+      "binding": "decal",
+      "texture": {
+        "texture": "T_Tattoo_Sleeve_Dragon",
+        "channel": "base_color",
+        "tint": [0.12, 0.14, 0.2],
+        "opacity": 0.85,
+        "blend": "decal"
+      }
+    },
+    {
+      "id": "sword_r_01",
+      "name": "右手长剑",
+      "category": "equipment",
+      "slot": "hands",
+      "binding": "rigid_socket",
+      "fixture": true,
+      "socket": {
+        "socket": "weapon_r",
+        "offset": {
+          "translation": [0.0, 0.03, 0.0],
+          "rotation": [0.0, 0.0, 0.0, 1.0],
+          "scale": [1.0, 1.0, 1.0]
+        }
+      }
+    },
+    {
+      "id": "cape_01",
+      "name": "披风",
+      "category": "equipment",
+      "slot": "back",
+      "binding": "skinned",
+      "fixture": true,
+      "soft": {
+        "parent_bone": "spine_03",
+        "segments": 3,
+        "segment_length_m": 0.18,
+        "stiffness": 0.35,
+        "damping": 0.6,
+        "gravity": 1.0
+      }
+    }
+  ],
+  "wardrobe_options": {
+    "fixtures": true,
+    "fixture_segments": 2
+  }
+}

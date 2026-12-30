@@ -1,0 +1,19 @@
+[package]
+name = "particle-runtime"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+wgpu-backend = ["dep:wgpu"]
+
+[dependencies]
+particle-core = { path = "../particle-core" }
+glam.workspace = true
+ash.workspace = true
+naga.workspace = true
+bytemuck.workspace = true
+wgpu = { workspace = true, optional = true }
+
+[dev-dependencies]
+pollster = "0.4"

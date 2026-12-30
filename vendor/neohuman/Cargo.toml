@@ -1,0 +1,39 @@
+﻿[workspace]
+resolver = "2"
+members = [
+    "crates/nh-core",
+    "crates/nh-skeleton",
+    "crates/nh-mesh",
+    "crates/nh-anim",
+    "crates/nh-face",
+    "crates/nh-skin",
+    "crates/nh-rig",
+    "crates/nh-body",
+    "crates/nh-customize",
+    "crates/nh-io",
+]
+
+[workspace.package]
+version = "0.9.52"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["neohuman"]
+
+[workspace.dependencies]
+glam = { version = "0.34.1", features = ["serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+
+nh-core = { path = "crates/nh-core" }
+nh-skeleton = { path = "crates/nh-skeleton" }
+nh-mesh = { path = "crates/nh-mesh" }
+nh-anim = { path = "crates/nh-anim" }
+nh-face = { path = "crates/nh-face" }
+nh-skin = { path = "crates/nh-skin" }
+nh-rig = { path = "crates/nh-rig" }
+nh-body = { path = "crates/nh-body" }
+nh-customize = { path = "crates/nh-customize" }
+nh-io = { path = "crates/nh-io" }

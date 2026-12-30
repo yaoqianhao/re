@@ -1,0 +1,22 @@
+[package]
+name = "r3e-studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "r3e 角色工作台（neohuman-studio 面板迁移）：独立 GUI/exe，渲染/动画/后处理统一走引擎"
+
+[[bin]]
+name = "neohuman-studio"
+path = "src/main.rs"
+
+[dependencies]
+r3e-tool-kit = { path = "../r3e-tool-kit" }
+r3e-runtime = { path = "../r3e-runtime" }
+# neohuman 领域库（捏脸/体型/烘焙音色）：从 E:\neohuman 迁移内化到 vendor/neohuman。
+nh-customize = { path = "../../vendor/neohuman/crates/nh-customize" }
+nh-body = { path = "../../vendor/neohuman/crates/nh-body" }
+nh-io = { path = "../../vendor/neohuman/crates/nh-io" }
+serde.workspace = true
+serde_json.workspace = true

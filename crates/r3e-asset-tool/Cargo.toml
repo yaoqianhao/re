@@ -1,0 +1,23 @@
+﻿[package]
+name = "r3e-asset-tool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "r3e 资产检查器（asset3d 面板迁移）：独立 GUI 与报告导出，视口走 r3e 渲染器"
+
+[lib]
+name = "r3e_asset_tool"
+path = "src/lib.rs"
+
+[[bin]]
+name = "asset3d-gui"
+path = "src/main.rs"
+
+[dependencies]
+r3e-tool-kit = { path = "../r3e-tool-kit" }
+r3e-asset = { path = "../r3e-asset" }
+glam.workspace = true
+ufbx = "0.11"
+serde_json.workspace = true
