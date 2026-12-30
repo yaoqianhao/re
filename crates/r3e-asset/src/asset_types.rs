@@ -109,6 +109,8 @@ pub struct MaterialInfo {
     pub alpha_blend: bool,
     /// glTF `KHR_materials_unlit`：跳过全部光照，直接输出 albedo。
     pub unlit: bool,
+    /// H0 毛发契约：显式标记的材质走独立毛发管线；`None` 保持普通 PBR。
+    pub hair: Option<r3e_core::hair::HairProfile>,
     /// glTF `KHR_materials_*` 扩展解析出的 PBR 参数（缺省中性，旧资产零迁移）。
     pub pbr_extras: r3e_core::scene_material::PbrExtras,
     /// 扩展贴图槽：transmission / thickness / anisotropy / clearcoat /
@@ -557,6 +559,16 @@ impl AssetExtensions {
             && self.xmp_packets.is_empty()
             && self.xmp_refs.is_empty()
             && self.float64_accessors == 0
+    }
+}
+
+impl crate::AssetLibrary {
+    /// 可变访问资产条目（组件级贴图装载 / 卸载）。
+    ///
+    /// 仅当资产库已被渲染器释放独占引用后可用；若仍有共享引用则退化为
+    /// `Arc::make_mut` 深拷贝条目，保证调用方拿到的修改一定生效。
+    pub fn entry_mut(&mut self, id: crate::AssetId) -> Option<&mut AssetEntry> {
+        self.entries.get_mut(&id).map(std::sync::Arc::make_mut)
     }
 }
 

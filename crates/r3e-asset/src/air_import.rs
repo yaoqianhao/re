@@ -1,27 +1,15 @@
 //! AIR / AIRB 读取层：把插件落盘的中间格式读回 `AssetEntry`。
 //!
-//! # 权威定义
+//! 数据模型、解析、几何校验、AIRB 解码与写出统一由引擎 [`r3e_air`] 提供；本模块只保留
+//! 引擎口径的后处理（并入 `animations[].notifies` 到顶层、元数据校验）和 `AirDoc` →
+//! `AssetEntry` 投影。`tests/fixtures/air/` 里的插件真实导出样本继续锁住两端口径。
 //!
-//! 格式不由引擎定义，而由 ai-ide 的 `asset3d` 插件定义：
-//!
-//! * `D:\ai_ide\plugins\asset3d\src\air.rs` —— AIR v1（`.air.json`）；
-//! * `D:\ai_ide\plugins\asset3d\src\air_bin.rs` —— AIRB 容器 v1（`.air.bin`）。
-//!
-//! 本模块**只读**，字段逐条镜像那两份结构。`tests/fixtures/air/` 里放的是插件真实
-//! 导出的样本，`air_json_real_fixture` / `airb_real_fixture` 两个用例把两边口径锁在
-//! 一起：插件字段一旦改名或增删，测试立刻红，不会出现「插件悄悄改了、引擎还在读旧布局」。
-//!
-//! # 校验口径
-//!
+//! 校验口径：
 //! * magic（`AIRB`）、`format`（`air` / `airb`）、`air_version`、`airb_version`
 //!   全部硬校验，不认识就报错，绝不「猜着读」；
-//! * 必填字段缺失交给 `serde` 报 `missing field`，统一转成
-//!   [`AirLoadError::MetaJson`]；**只有插件自己也标了 `default` 的诊断性字段**
-//!   （`issues` / `mime_type` / 可选引用）才允许缺省；
+//! * 必填字段缺失交给 `serde` 报 `missing field`，统一转成 [`AirLoadError::MetaJson`]；
 //! * 几何不变量（数组长度一致、索引不越界、材质分区不越界、骨骼槽位合法）
 //!   在解析完成后统一校验，失败即 [`AirLoadError::Invalid`]。
-//!
-//! # 与既有导入器的关系
 //!
 //! 输出同样是 `AssetEntry`，渲染 / 物理 / 脚本拿到的结构与 `.fbx` / `.glb` 完全一致
 //! （顶点已是世界空间、右手系 +Y up、UV 左上原点、CCW），因此不需要任何格式分支。
@@ -35,543 +23,55 @@ use std::path::Path;
 use crate::air_textures::convert_textures;
 use crate::importer::AssetImporter;
 use crate::{
-    AssetEntry, AssetError, AssetMeta, GarmentGroup, MaterialInfo, MaterialPart, MeshAsset,
-    NodeAsset, PhysicsCollider, SoftChain, TextureInfo,
+    AssetEntry, AssetError, AssetMeta, GarmentGroup, MaterialInfo,
+    MaterialPart as AssetMaterialPart, MeshAsset, NodeAsset, PhysicsCollider, SoftChain,
+    TextureInfo,
 };
-
 // ---------------------------------------------------------------------------
-// 格式常量（与插件 `air.rs` / `air_bin.rs` 逐字对应）
-// ---------------------------------------------------------------------------
-
-/// AIR JSON 的 `format` 标记。
-pub const AIR_FORMAT_TAG: &str = "air";
-/// AIR 结构版本（插件 `air::AIR_VERSION`）。
-pub const AIR_VERSION: u32 = 2;
-/// AIRB 的 `format` 标记（meta 内的双保险）。
-pub const AIRB_FORMAT_TAG: &str = "airb";
-/// AIRB 容器 magic（插件 `air_bin::MAGIC`）。
-pub const AIRB_MAGIC: [u8; 4] = *b"AIRB";
-/// AIRB 容器版本（插件 `air_bin::VERSION`）。
-pub const AIRB_VERSION: u32 = 1;
-/// AIRB 头部长度：magic(4) + version(4) + meta_len(4) + blob_len(8)。
-pub const AIRB_HEADER_LEN: usize = 20;
-
-// 数据结构定义拆到 air_types.rs，pub use 保持调用方路径不变。
-#[path = "air_types.rs"]
-mod air_types;
-pub use air_types::*;
-
-// ---------------------------------------------------------------------------
-// 解析入口
+// 统一编解码：解析/校验/写出全部实现在引擎 `r3e-air`
 // ---------------------------------------------------------------------------
 
-/// 数据是否以 AIRB magic 开头。
-pub fn looks_like_airb(bytes: &[u8]) -> bool {
-    bytes.len() >= 4 && bytes[..4] == AIRB_MAGIC
+pub use r3e_air::*;
+
+/// 把 [`AirLoadError`] 包装成资产层错误，保持既有调用方签名不变。
+pub trait AirLoadErrorExt {
+    fn into_asset_error(self, path: &Path) -> AssetError;
 }
 
-/// 数据是否像一个 JSON 对象（跳过 UTF-8 BOM 与空白）。
-pub fn looks_like_air_json(bytes: &[u8]) -> bool {
-    let mut rest = bytes;
-    if rest.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        rest = &rest[3..];
-    }
-    rest.iter()
-        .find(|b| !b.is_ascii_whitespace())
-        .map(|b| *b == b'{')
-        .unwrap_or(false)
-}
-
-/// 按内容（而不是扩展名）判定格式并解析：先看 magic，再看 JSON 首字符。
-///
-/// 之所以不看扩展名：`.air.json` 的扩展名是 `json`、`.air.bin` 是 `bin`，
-/// 靠名字分派既不可靠也容易被改名绕过。
-pub fn parse_bytes(bytes: &[u8]) -> Result<AirDoc, AirLoadError> {
-    if bytes.is_empty() {
-        return Err(AirLoadError::Empty);
-    }
-    if looks_like_airb(bytes) {
-        parse_airb(bytes)
-    } else if looks_like_air_json(bytes) {
-        parse_json_doc(bytes)
-    } else {
-        Err(AirLoadError::UnknownFormat)
+impl AirLoadErrorExt for AirLoadError {
+    fn into_asset_error(self, path: &Path) -> AssetError {
+        AssetError::Load {
+            path: path.display().to_string(),
+            message: self.to_string(),
+        }
     }
 }
 
-/// 解析 `.air.json` 文本。
-pub fn parse_json_doc(bytes: &[u8]) -> Result<AirDoc, AirLoadError> {
-    if bytes.is_empty() {
-        return Err(AirLoadError::Empty);
-    }
-    let mut doc: AirDoc =
-        serde_json::from_slice(bytes).map_err(|err| AirLoadError::MetaJson(format!("{err}")))?;
-    check_header(&doc)?;
-    validate_doc(&mut doc)?;
+fn finish_engine_doc(mut doc: AirDoc) -> Result<AirDoc, AirLoadError> {
+    doc.absorb_animation_notifies();
+    crate::air_metadata::validate(&doc)?;
     Ok(doc)
 }
 
-/// 解析 `.air.bin`（AIRB v1）：
-/// magic + version + meta_len + blob_len 头，随后是 meta JSON 与平铺几何块。
+/// 按内容（不是扩展名）判定 AIR / AIRB 并解析：引擎口径（并入 notify + 元数据校验）。
+pub fn parse_bytes(bytes: &[u8]) -> Result<AirDoc, AirLoadError> {
+    finish_engine_doc(r3e_air::parse_bytes(bytes)?)
+}
+
+/// 解析 `.air.json` 文本（引擎口径）。
+pub fn parse_json_doc(bytes: &[u8]) -> Result<AirDoc, AirLoadError> {
+    finish_engine_doc(r3e_air::parse_json_doc(bytes)?)
+}
+
+/// 解析 `.air.bin`（AIRB v1，引擎口径）。
 pub fn parse_airb(bytes: &[u8]) -> Result<AirDoc, AirLoadError> {
-    if bytes.is_empty() {
-        return Err(AirLoadError::Empty);
-    }
-    if bytes.len() < AIRB_HEADER_LEN {
-        return Err(AirLoadError::Truncated {
-            needed: AIRB_HEADER_LEN,
-            available: bytes.len(),
-        });
-    }
-    if bytes[..4] != AIRB_MAGIC {
-        let mut found = [0u8; 4];
-        found.copy_from_slice(&bytes[..4]);
-        return Err(AirLoadError::BadMagic { found });
-    }
-
-    let version = u32::from_le_bytes(read4(bytes, 4));
-    if version != AIRB_VERSION {
-        return Err(AirLoadError::UnsupportedVersion {
-            kind: "AIRB 容器",
-            found: version,
-            supported: AIRB_VERSION,
-        });
-    }
-    let meta_len = u32::from_le_bytes(read4(bytes, 8)) as usize;
-    let blob_len = u64::from_le_bytes(read8(bytes, 12));
-
-    let meta_end = AIRB_HEADER_LEN
-        .checked_add(meta_len)
-        .ok_or(AirLoadError::Truncated {
-            needed: usize::MAX,
-            available: bytes.len(),
-        })?;
-    let blob_start = meta_end;
-    let needed = blob_start
-        .checked_add(usize::try_from(blob_len).unwrap_or(usize::MAX))
-        .ok_or(AirLoadError::Truncated {
-            needed: usize::MAX,
-            available: bytes.len(),
-        })?;
-    if needed > bytes.len() {
-        return Err(AirLoadError::Truncated {
-            needed,
-            available: bytes.len(),
-        });
-    }
-
-    let mut meta: AirbMeta = serde_json::from_slice(&bytes[AIRB_HEADER_LEN..meta_end])
-        .map_err(|err| AirLoadError::MetaJson(format!("{err}")))?;
-
-    if meta.format != AIRB_FORMAT_TAG {
-        return Err(AirLoadError::Invalid(format!(
-            "AIRB meta 的 format 应为 \"airb\"，实际 \"{}\"",
-            meta.format
-        )));
-    }
-    if meta.airb_version != AIRB_VERSION {
-        return Err(AirLoadError::UnsupportedVersion {
-            kind: "AIRB meta",
-            found: meta.airb_version,
-            supported: AIRB_VERSION,
-        });
-    }
-    if meta.blob_bytes != blob_len {
-        return Err(AirLoadError::BlobLengthMismatch {
-            header: blob_len,
-            meta: meta.blob_bytes,
-        });
-    }
-    if meta.meshes.len() != meta.air.meshes.len() {
-        return Err(AirLoadError::SpanCountMismatch {
-            spans: meta.meshes.len(),
-            meshes: meta.air.meshes.len(),
-        });
-    }
-
-    let blob = &bytes[blob_start..needed];
-    for (mesh_index, spans) in meta.meshes.iter().enumerate() {
-        let mesh = &mut meta.air.meshes[mesh_index];
-        fill_f32x3(
-            blob,
-            mesh_index,
-            "positions",
-            spans.positions,
-            ELEM_POSITION,
-            &mut mesh.positions,
-        )?;
-        fill_f32x3(
-            blob,
-            mesh_index,
-            "normals",
-            spans.normals,
-            ELEM_NORMAL,
-            &mut mesh.normals,
-        )?;
-        fill_f32x2(blob, mesh_index, "uvs", spans.uvs, &mut mesh.uvs)?;
-        fill_u32(
-            blob,
-            mesh_index,
-            "indices",
-            spans.indices,
-            &mut mesh.indices,
-        )?;
-        fill_u16x4(blob, mesh_index, "joints", spans.joints, &mut mesh.joints)?;
-        fill_f32x4(
-            blob,
-            mesh_index,
-            "weights",
-            spans.weights,
-            &mut mesh.weights,
-        )?;
-    }
-
-    check_header(&meta.air)?;
-    validate_doc(&mut meta.air)?;
-    Ok(meta.air)
+    finish_engine_doc(r3e_air::parse_airb(bytes)?)
 }
 
-fn read4(bytes: &[u8], at: usize) -> [u8; 4] {
-    let mut out = [0u8; 4];
-    out.copy_from_slice(&bytes[at..at + 4]);
-    out
-}
-fn read8(bytes: &[u8], at: usize) -> [u8; 8] {
-    let mut out = [0u8; 8];
-    out.copy_from_slice(&bytes[at..at + 8]);
-    out
-}
-
-/// 取 blob 内一段连续字节；越界时报出「本段需要读到第几字节」，便于定位截断点。
-fn section<'a>(
-    blob: &'a [u8],
-    mesh: usize,
-    name: &'static str,
-    span: Span,
-    elem_size: usize,
-) -> Result<&'a [u8], AirLoadError> {
-    if span.count == 0 {
-        return Ok(&[]);
-    }
-    let start = span.offset as usize;
-    let len =
-        (span.count as usize)
-            .checked_mul(elem_size)
-            .ok_or(AirLoadError::SpanOutOfBounds {
-                mesh,
-                section: name,
-                needed: usize::MAX,
-                blob_len: blob.len(),
-            })?;
-    let end = start
-        .checked_add(len)
-        .ok_or(AirLoadError::SpanOutOfBounds {
-            mesh,
-            section: name,
-            needed: usize::MAX,
-            blob_len: blob.len(),
-        })?;
-    if end > blob.len() {
-        return Err(AirLoadError::SpanOutOfBounds {
-            mesh,
-            section: name,
-            needed: end,
-            blob_len: blob.len(),
-        });
-    }
-    Ok(&blob[start..end])
-}
-
-fn fill_f32x3(
-    blob: &[u8],
-    mesh: usize,
-    name: &'static str,
-    span: Span,
-    elem_size: usize,
-    out: &mut Vec<[f32; 3]>,
-) -> Result<(), AirLoadError> {
-    debug_assert_eq!(elem_size, ELEM_POSITION, "vec3 的磁盘宽度必须是 12 字节");
-    let bytes = section(blob, mesh, name, span, elem_size)?;
-    out.clear();
-    out.reserve(bytes.len() / ELEM_POSITION);
-    for chunk in bytes.chunks_exact(ELEM_POSITION) {
-        out.push([
-            f32::from_le_bytes(read4(chunk, 0)),
-            f32::from_le_bytes(read4(chunk, 4)),
-            f32::from_le_bytes(read4(chunk, 8)),
-        ]);
-    }
-    Ok(())
-}
-
-fn fill_f32x2(
-    blob: &[u8],
-    mesh: usize,
-    name: &'static str,
-    span: Span,
-    out: &mut Vec<[f32; 2]>,
-) -> Result<(), AirLoadError> {
-    let bytes = section(blob, mesh, name, span, ELEM_UV)?;
-    out.clear();
-    out.reserve(bytes.len() / ELEM_UV);
-    for chunk in bytes.chunks_exact(ELEM_UV) {
-        out.push([
-            f32::from_le_bytes(read4(chunk, 0)),
-            f32::from_le_bytes(read4(chunk, 4)),
-        ]);
-    }
-    Ok(())
-}
-
-fn fill_f32x4(
-    blob: &[u8],
-    mesh: usize,
-    name: &'static str,
-    span: Span,
-    out: &mut Vec<[f32; 4]>,
-) -> Result<(), AirLoadError> {
-    let bytes = section(blob, mesh, name, span, ELEM_WEIGHT)?;
-    out.clear();
-    out.reserve(bytes.len() / ELEM_WEIGHT);
-    for chunk in bytes.chunks_exact(ELEM_WEIGHT) {
-        out.push([
-            f32::from_le_bytes(read4(chunk, 0)),
-            f32::from_le_bytes(read4(chunk, 4)),
-            f32::from_le_bytes(read4(chunk, 8)),
-            f32::from_le_bytes(read4(chunk, 12)),
-        ]);
-    }
-    Ok(())
-}
-
-fn fill_u32(
-    blob: &[u8],
-    mesh: usize,
-    name: &'static str,
-    span: Span,
-    out: &mut Vec<u32>,
-) -> Result<(), AirLoadError> {
-    let bytes = section(blob, mesh, name, span, ELEM_INDEX)?;
-    out.clear();
-    out.reserve(bytes.len() / ELEM_INDEX);
-    for chunk in bytes.chunks_exact(ELEM_INDEX) {
-        out.push(u32::from_le_bytes(read4(chunk, 0)));
-    }
-    Ok(())
-}
-
-fn fill_u16x4(
-    blob: &[u8],
-    mesh: usize,
-    name: &'static str,
-    span: Span,
-    out: &mut Vec<[u16; 4]>,
-) -> Result<(), AirLoadError> {
-    let bytes = section(blob, mesh, name, span, ELEM_JOINT)?;
-    out.clear();
-    out.reserve(bytes.len() / ELEM_JOINT);
-    for chunk in bytes.chunks_exact(ELEM_JOINT) {
-        let mut slot = [0u16; 4];
-        for (k, item) in slot.iter_mut().enumerate() {
-            *item = u16::from_le_bytes([chunk[k * 2], chunk[k * 2 + 1]]);
-        }
-        out.push(slot);
-    }
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// 校验
-// ---------------------------------------------------------------------------
-
-/// 头部与版本校验：`format` / `air_version` 不符一律拒绝。
-pub fn check_header(doc: &AirDoc) -> Result<(), AirLoadError> {
-    if doc.format != AIR_FORMAT_TAG {
-        return Err(AirLoadError::Invalid(format!(
-            "AIR 的 format 应为 \"air\"，实际 \"{}\"",
-            doc.format
-        )));
-    }
-    if doc.air_version == 0 || doc.air_version > AIR_VERSION {
-        return Err(AirLoadError::UnsupportedVersion {
-            kind: "AIR",
-            found: doc.air_version,
-            supported: AIR_VERSION,
-        });
-    }
-    Ok(())
-}
-
-/// 几何与引用一致性校验（先并入嵌套 notify）：宁可拒绝，也不把坏数据塞给渲染链。
+/// 几何校验 + notify 归并 + 元数据校验（保持引擎侧原调用语义）。
 pub fn validate_doc(doc: &mut AirDoc) -> Result<(), AirLoadError> {
+    r3e_air::validate_doc(doc)?;
     doc.absorb_animation_notifies();
-    for (mi, mesh) in doc.meshes.iter().enumerate() {
-        let vcount = mesh.positions.len();
-        if !mesh.normals.is_empty() && mesh.normals.len() != vcount {
-            return Err(AirLoadError::Invalid(format!(
-                "mesh #{mi} `{}` 的 normals 有 {} 个，positions 有 {vcount} 个（必须等长）",
-                mesh.name,
-                mesh.normals.len()
-            )));
-        }
-        if !mesh.uvs.is_empty() && mesh.uvs.len() != vcount {
-            return Err(AirLoadError::Invalid(format!(
-                "mesh #{mi} `{}` 的 uvs 有 {} 个，positions 有 {vcount} 个（必须为空或等长）",
-                mesh.name,
-                mesh.uvs.len()
-            )));
-        }
-        if mesh.indices.len() % 3 != 0 {
-            return Err(AirLoadError::Invalid(format!(
-                "mesh #{mi} `{}` 的索引数 {} 不是 3 的倍数（文件可能被截断）",
-                mesh.name,
-                mesh.indices.len()
-            )));
-        }
-        if let Some(max) = mesh.indices.iter().copied().max() {
-            if max as usize >= vcount {
-                return Err(AirLoadError::Invalid(format!(
-                    "mesh #{mi} `{}` 索引越界：最大索引 {max} ≥ 顶点数 {vcount}",
-                    mesh.name
-                )));
-            }
-        }
-        if !mesh.joints.is_empty() && mesh.joints.len() != vcount {
-            return Err(AirLoadError::Invalid(format!(
-                "mesh #{mi} `{}` 的 joints 有 {} 个，positions 有 {vcount} 个（必须等长）",
-                mesh.name,
-                mesh.joints.len()
-            )));
-        }
-        if !mesh.weights.is_empty() && mesh.weights.len() != mesh.joints.len() {
-            return Err(AirLoadError::Invalid(format!(
-                "mesh #{mi} `{}` 的 weights 有 {} 个，joints 有 {} 个（必须等长）",
-                mesh.name,
-                mesh.weights.len(),
-                mesh.joints.len()
-            )));
-        }
-
-        let triangles = (mesh.indices.len() / 3) as u32;
-        for (pi, part) in mesh.material_parts.iter().enumerate() {
-            if let Some(material) = part.material {
-                if material as usize >= doc.materials.len() {
-                    return Err(AirLoadError::Invalid(format!(
-                        "mesh #{mi} `{}` 的分区 #{pi} 引用材质 {material}，但只有 {} 个材质",
-                        mesh.name,
-                        doc.materials.len()
-                    )));
-                }
-            }
-            let end = part.triangle_offset.saturating_add(part.triangle_count);
-            if end > triangles {
-                return Err(AirLoadError::Invalid(format!(
-                    "mesh #{mi} `{}` 的分区 #{pi} 覆盖三角形 {}..{end}，超过总数 {triangles}",
-                    mesh.name, part.triangle_offset
-                )));
-            }
-        }
-
-        if let Some(skin) = mesh.skin {
-            let Some(bind) = doc.skins.get(skin as usize) else {
-                return Err(AirLoadError::Invalid(format!(
-                    "mesh #{mi} `{}` 引用骨骼表 {skin}，但只有 {} 个骨骼表",
-                    mesh.name,
-                    doc.skins.len()
-                )));
-            };
-            let slots = bind.joints.len();
-            if !mesh.joints.is_empty() {
-                for (vi, slot) in mesh.joints.iter().enumerate() {
-                    for joint in slot {
-                        if *joint as usize >= slots {
-                            return Err(AirLoadError::Invalid(format!(
-                                "mesh #{mi} `{}` 顶点 {vi} 的关节槽位 {joint} 超过骨骼表 {skin} 的关节数 {slots}",
-                                mesh.name
-                            )));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    for (ti, texture) in doc.textures.iter().enumerate() {
-        if texture.index != ti as u32 {
-            return Err(AirLoadError::Invalid(format!(
-                "贴图表第 {ti} 项的 index 是 {}（必须等于自身下标）",
-                texture.index
-            )));
-        }
-    }
-
-    for (mi, material) in doc.materials.iter().enumerate() {
-        if let Some(texture) = material.base_color_texture {
-            if texture as usize >= doc.textures.len() {
-                return Err(AirLoadError::Invalid(format!(
-                    "材质 #{mi} `{}` 引用贴图 {texture}，但只有 {} 张贴图",
-                    material.name,
-                    doc.textures.len()
-                )));
-            }
-        }
-    }
-
-    for (si, skin) in doc.skins.iter().enumerate() {
-        if skin.joints.len() != skin.inverse_bind_matrices.len() {
-            return Err(AirLoadError::Invalid(format!(
-                "骨骼表 #{si} `{}` 的关节数 {} 与逆绑定矩阵数 {} 不一致",
-                skin.name,
-                skin.joints.len(),
-                skin.inverse_bind_matrices.len()
-            )));
-        }
-        for joint in &skin.joints {
-            if *joint as usize >= doc.nodes.len() {
-                return Err(AirLoadError::Invalid(format!(
-                    "骨骼表 #{si} `{}` 引用节点 {joint}，但只有 {} 个节点",
-                    skin.name,
-                    doc.nodes.len()
-                )));
-            }
-        }
-    }
-
-    for (ai, anim) in doc.animations.iter().enumerate() {
-        if !anim.duration.is_finite() || anim.duration < 0.0 {
-            return Err(AirLoadError::Invalid(format!(
-                "动画 #{ai} `{}` 的时长 {} 非法",
-                anim.name, anim.duration
-            )));
-        }
-        for (ti, track) in anim.tracks.iter().enumerate() {
-            if track.node as usize >= doc.nodes.len() {
-                return Err(AirLoadError::Invalid(format!(
-                    "动画 #{ai} `{}` 的轨道 #{ti} 引用节点 {}，但只有 {} 个节点",
-                    anim.name,
-                    track.node,
-                    doc.nodes.len()
-                )));
-            }
-            if track.times.len() != track.values.len() {
-                return Err(AirLoadError::Invalid(format!(
-                    "动画 #{ai} `{}` 的轨道 #{ti} 时间点数 {} 与值数 {} 不一致",
-                    anim.name,
-                    track.times.len(),
-                    track.values.len()
-                )));
-            }
-            if !matches!(
-                track.property.as_str(),
-                "translation" | "rotation" | "scale"
-            ) {
-                return Err(AirLoadError::Invalid(format!(
-                    "动画 #{ai} `{}` 的轨道 #{ti} 属性 \"{}\" 不受支持（只认 translation / rotation / scale）",
-                    anim.name, track.property
-                )));
-            }
-        }
-    }
     crate::air_metadata::validate(doc)?;
     Ok(())
 }
@@ -694,55 +194,105 @@ fn convert_morph_animations(doc: &AirDoc) -> Vec<r3e_core::MorphClip> {
 }
 
 fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo> {
+    let extensions: BTreeMap<u32, &AirMaterialExtension> = doc
+        .material_extensions
+        .iter()
+        .map(|ext| (ext.material, ext))
+        .collect();
     let mut out = Vec::with_capacity(doc.materials.len());
     for material in &doc.materials {
+        let ext = extensions.get(&material.index).copied();
+        let mut pbr_extras = r3e_core::scene_material::PbrExtras::default();
+        if let Some(ext) = ext {
+            pbr_extras.transmission = ext.transmission;
+            pbr_extras.thickness = ext.thickness;
+            pbr_extras.attenuation_color = ext.attenuation_color;
+            pbr_extras.attenuation_distance = ext.attenuation_distance;
+            pbr_extras.ior = if ext.ior > 0.0 { ext.ior } else { 1.5 };
+            pbr_extras.dispersion = ext.dispersion;
+            pbr_extras.anisotropy = ext.anisotropy_strength;
+            pbr_extras.anisotropy_rotation = ext.anisotropy_rotation;
+            pbr_extras.clearcoat = ext.clearcoat_factor;
+            pbr_extras.clearcoat_roughness = ext.clearcoat_roughness_factor;
+            pbr_extras.clearcoat_normal_scale = ext.clearcoat_normal_scale;
+            pbr_extras.sheen_color = ext.sheen_color_factor;
+            pbr_extras.sheen_roughness = ext.sheen_roughness_factor;
+            pbr_extras.sheen = ext.sheen_color_factor[0]
+                .max(ext.sheen_color_factor[1])
+                .max(ext.sheen_color_factor[2]);
+            pbr_extras.specular_factor = ext.specular_factor;
+            pbr_extras.specular_color = ext.specular_color_factor;
+            pbr_extras.iridescence = ext.iridescence_factor;
+            pbr_extras.iridescence_ior = ext.iridescence_ior;
+            pbr_extras.iridescence_thickness = ext.iridescence_thickness_max;
+            pbr_extras.iridescence_thickness_min = ext.iridescence_thickness_min;
+            pbr_extras.diffuse_transmission = ext.diffuse_transmission_factor;
+            pbr_extras.diffuse_transmission_color = ext.diffuse_transmission_color_factor;
+            pbr_extras.retroreflection = ext.retroreflection_factor;
+            pbr_extras.scatter_strength = ext.scatter;
+            pbr_extras.scatter_anisotropy = ext.scatter_anisotropy;
+            pbr_extras.multiscatter_color = ext.scatter_color;
+            pbr_extras.emissive_strength = ext.emissive_strength;
+        }
         let mut info = MaterialInfo {
             // B3：AIR 没有逐贴图 texCoord 通道，也没有 wrapS/wrapT，两项都取缺省。
             uv_set_mask: 0,
             index: material.index,
             name: material.name.clone(),
             base_color: material.base_color,
-            emissive_texture: None,
+            emissive_texture: material.emissive_texture,
+            emissive_factor: material.emissive_factor,
             slot_uv: [r3e_core::UvTransform::IDENTITY; r3e_core::UV_SLOT_COUNT],
             double_sided: material.double_sided,
-            // AIR 不携带 alphaMode / KHR_materials_unlit，两项恒 false（零迁移）。
-            alpha_blend: false,
-            unlit: false,
+            alpha_blend: ext.is_some_and(|e| e.alpha_blend),
+            unlit: ext.is_some_and(|e| e.unlit),
             metallic: material.metallic,
             roughness: material.roughness,
             base_color_texture: material.base_color_texture,
             normal_texture: material.normal_texture,
-            // AIR 无 glTF 标量包装器属性（装配成 1.0）。
-            normal_scale: None,
-            occlusion_strength: None,
+            normal_scale: Some(material.normal_scale),
+            occlusion_strength: Some(material.occlusion_strength),
             roughness_texture: material.roughness_texture,
-            // AIR 的 roughness_texture 是独立粗糙度图，不按 glTF 合并图解释。
             roughness_is_packed: false,
             occlusion_texture: material.occlusion_texture,
-            // 同理：AIR 没有 ORM 合并语义，AO 恒走独立图路径。
             ao_is_packed: false,
-            // AIR 格式不携带 alphaMode/alphaCutoff，恒 0 保持旧资产逐像素一致。
-            alpha_cutoff: 0.0,
-            pbr_extras: r3e_core::scene_material::PbrExtras::default(),
-            ext_transmission_texture: None,
-            ext_thickness_texture: None,
-            ext_anisotropy_texture: None,
-            ext_clearcoat_texture: None,
-            ext_specular_texture: None,
-            ext_specular_color_texture: None,
-            ext_sheen_color_texture: None,
-            ext_sheen_roughness_texture: None,
-            ext_iridescence_texture: None,
-            ext_iridescence_thickness_texture: None,
-            ext_diffuse_transmission_texture: None,
-            ext_diffuse_transmission_color_texture: None,
-            ext_retroreflection_texture: None,
+            alpha_cutoff: match ext {
+                Some(ext) if ext.alpha_mask && !ext.alpha_blend => ext.alpha_cutoff.clamp(0.0, 1.0),
+                _ => 0.0,
+            },
+            pbr_extras,
+            ext_transmission_texture: ext.and_then(|e| e.transmission_texture),
+            ext_thickness_texture: ext.and_then(|e| e.thickness_texture),
+            ext_anisotropy_texture: ext.and_then(|e| e.anisotropy_texture),
+            ext_clearcoat_texture: ext.and_then(|e| e.clearcoat_texture),
+            ext_specular_texture: ext.and_then(|e| e.specular_texture),
+            ext_specular_color_texture: ext.and_then(|e| e.specular_color_texture),
+            ext_sheen_color_texture: ext.and_then(|e| e.sheen_color_texture),
+            ext_sheen_roughness_texture: ext.and_then(|e| e.sheen_roughness_texture),
+            ext_iridescence_texture: ext.and_then(|e| e.iridescence_texture),
+            ext_iridescence_thickness_texture: ext.and_then(|e| e.iridescence_thickness_texture),
+            ext_diffuse_transmission_texture: ext.and_then(|e| e.diffuse_transmission_texture),
+            ext_diffuse_transmission_color_texture: ext
+                .and_then(|e| e.diffuse_transmission_color_texture),
+            ext_retroreflection_texture: ext.and_then(|e| e.retroreflection_texture),
             ext_scatter_strength_texture: None,
             ext_multiscatter_color_texture: None,
-            ext_clearcoat_roughness_texture: None,
-            ext_clearcoat_normal_texture: None,
-            // `emissive_factor` / `uv_rotation` / `textures` / `wrap_modes` 取派生的
-            // `Default`（零值 / 空表 / 全未声明），与此前逐项写出的常量逐位相同。
+            ext_clearcoat_roughness_texture: ext.and_then(|e| e.clearcoat_roughness_texture),
+            ext_clearcoat_normal_texture: ext.and_then(|e| e.clearcoat_normal_texture),
+            hair: ext.and_then(|e| e.hair.clone()).map(|hair| {
+                let mut profile = match hair.kind.as_str() {
+                    "strand" => r3e_core::hair::HairProfile::strand(),
+                    _ => r3e_core::hair::HairProfile::card(),
+                };
+                if hair.specular_strength > 0.0 || hair.roughness > 0.0 {
+                    profile.specular_strength = hair.specular_strength;
+                    profile.roughness = hair.roughness;
+                    profile.transmission = hair.transmission;
+                    profile.root_darkening = hair.root_darkening;
+                    profile.root_at_v0 = hair.root_at_v0;
+                }
+                profile.sanitized()
+            }),
             ..Default::default()
         };
         for slot in [
@@ -750,6 +300,8 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
             material.normal_texture,
             material.roughness_texture,
             material.occlusion_texture,
+            material.emissive_texture,
+            material.metallic_roughness_texture,
         ]
         .into_iter()
         .flatten()
@@ -797,7 +349,7 @@ fn convert_meshes(doc: &AirDoc, plan: &crate::air_normalize::AirNormalizePlan) -
             material_parts: mesh
                 .material_parts
                 .iter()
-                .map(|part| MaterialPart {
+                .map(|part| AssetMaterialPart {
                     material_index: part.material,
                     material_name: part.material_name.clone(),
                     triangle_offset: part.triangle_offset,

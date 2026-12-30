@@ -149,7 +149,7 @@ fn combat_verify_scene_and_script_are_interpreted() {
         .find(|t| t.kind == "combat" && t.name == "greatsword_hero")
         .expect("战斗模板引用");
     assert!(template.exists);
-    assert_eq!(template.hitboxes, Some(3));
+    assert_eq!(template.hitboxes, Some(18));
     assert_eq!(template.hurtboxes, Some(2));
     assert_eq!(template.fx_profiles, Some(6));
     assert!(analysis.refs.templates.iter().all(|t| t.exists));
@@ -285,18 +285,15 @@ fn overview_summarizes_combat_verify_configuration() {
         .iter()
         .find(|t| t.kind == "combat" && t.name == "greatsword_hero")
         .expect("greatsword_hero 战斗模板");
-    assert_eq!(hero_tpl.hitboxes, Some(3));
+    assert_eq!(hero_tpl.hitboxes, Some(18));
     assert_eq!(hero_tpl.hurtboxes, Some(2));
     assert_eq!(hero_tpl.fx_profiles, Some(6));
     assert!(hero_tpl.role.contains("角色战斗模板"));
-    assert_eq!(
-        hero_tpl.actions,
-        vec![
-            "combo_01".to_owned(),
-            "combo_02".to_owned(),
-            "combo_03".to_owned()
-        ]
-    );
+    assert_eq!(hero_tpl.actions.len(), 18, "13 连招 + 5 旋风");
+    let all = hero_tpl.actions.join(",");
+    for a in "combo_01,combo_13,whirl_start,whirl_loop,whirl_end,whirl_p1,whirl_p2".split(',') {
+        assert!(all.contains(a), "缺动作 {a}");
+    }
     assert!(hero_tpl.summary.contains("slash_1@combo_01[0.50-0.67]s"));
     assert!(hero_tpl.summary.contains("body:capsule"));
 

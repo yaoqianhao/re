@@ -254,6 +254,7 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         double_sided: info.double_sided,
         alpha_blend: info.alpha_blend,
         unlit: info.unlit,
+        hair: info.hair.map(|p| p.sanitized()),
     }
 }
 

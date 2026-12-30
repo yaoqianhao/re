@@ -34,6 +34,7 @@ pub mod air_normalize;
 pub mod air_pack;
 pub(crate) mod air_textures;
 mod anim_ext_types;
+pub mod assemble;
 pub mod extensions;
 pub(crate) mod gltf_axes;
 pub(crate) mod gltf_camera_anim;

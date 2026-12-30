@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 # 只复用 core 的 cmd_spec / 场景类型与 doc 的解析、校验入口：不依赖 runtime/script。
 r3e-core.workspace = true
+r3e-air.workspace = true
 r3e-doc.workspace = true
 # 与引擎同版本，仅用公共 API（compile / iter_functions），不启用任何新 feature。
 rhai.workspace = true

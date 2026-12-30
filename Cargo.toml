@@ -1,5 +1,7 @@
 [workspace]
 resolver = "2"
+# 迁移进来的外部领域库保留各自 Cargo.lock / workspace 依赖表，不并入引擎 workspace。
+exclude = ["vendor/particle", "vendor/asset3d", "vendor/anim-asset", "vendor/neohuman"]
 members = [
     "crates/r3e-core",
     "crates/r3e-anim-ik",
@@ -14,6 +16,7 @@ members = [
     "crates/r3e-action-motion",
     "crates/r3e-combat",
     "crates/r3e-script",
+    "crates/r3e-air",
     "crates/r3e-asset",
     "crates/r3e-app",
     "crates/r3e-editor",
@@ -26,6 +29,12 @@ members = [
     "crates/r3e-launcher",
     "crates/r3e-reader",
     "crates/r3e-reader-gui",
+    "crates/r3e-tool-kit",
+    "crates/r3e-particle-editor",
+    "crates/r3e-asset-tool",
+    "crates/r3e-anim-core",
+    "crates/r3e-anim-editor",
+    "crates/r3e-studio",
     "xtask",
 ]
 
@@ -39,6 +48,7 @@ authors = ["r3e"]
 [workspace.dependencies]
 # 内部 crate
 r3e-core = { path = "crates/r3e-core" }
+r3e-air = { path = "crates/r3e-air" }
 r3e-anim-ik = { path = "crates/r3e-anim-ik" }
 r3e-platform = { path = "crates/r3e-platform" }
 r3e-doc = { path = "crates/r3e-doc" }

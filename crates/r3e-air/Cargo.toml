@@ -1,0 +1,13 @@
+[package]
+name = "r3e-air"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "AIR / AIRB 资产中间格式的唯一编解码实现（全引擎与工具共用）"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

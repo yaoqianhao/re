@@ -154,6 +154,7 @@ pub(super) fn extract_material(mat: &ufbx::Material, index: u32, base_dir: &Path
         ext_multiscatter_color_texture: None,
         ext_clearcoat_roughness_texture: None,
         ext_clearcoat_normal_texture: None,
+        hair: None,
     }
 }
 
