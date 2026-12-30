@@ -1248,6 +1248,13 @@ let c = combat_counters("dummy");
 > - 资产/场景：`assets/combat/fx/{hit_spark,block_spark}.ron`；`greatsword_hero.json` 增 6 个表现档并接入四个 hitbox 的 `fx`；`combat_verify` 增 HUD `FX` 行与 `X` 手动命中演示 / `Y` 总开关。
 > - 测试：`r3e-combat/tests/fx_profiles.rs` 4 条、`r3e-core` `host/combat_fx.rs` 2 条、`r3e-runtime` `combat_fx.rs` 4 条 + `combat_fx_pool.rs` 2 条 + `combat_fx_drive.rs` 2 条 + `combat_fx_e2e_tests.rs` 1 条 + `tests/combat_host.rs` 1 条、`r3e-script/tests/combat_fx_commands.rs` 2 条；无头端到端实测命中 → 描述符 → 粒子真资产生成 → 音频/震屏/手柄统计 → TTL 回收。
 
+> **元素属性组合特效扩展（2026-12-29，hit/hurt 双方按属性组合各自出特效）**：
+> - 契约：`CombatSpec` 增 `element_fx`（`element → {hit_profile, hurt_profile}`）与 `fx_reactions`（`hit_element × hurt_element × trigger` 规则：可覆盖两侧档、乘算 `hit_scale`/`hurt_scale`、追加 `reaction_profile`+`reaction_scale`、携带 `relation`/`priority`）；`HurtboxDef` 增可选 `element`；`FxCueDto` 增 `side`/`hurt_element`/`relation`/`fx_scale`；逻辑在 `r3e-combat::fx_combo`。
+> - 运行时：命中且 `spec.has_combo_fx()` 时按 hit/hurt 双方元素分别产出 cue（旧模板无组合配置仍走原单条 `hitbox.fx`；格挡/破防不变），倍率对各通道 `vfx.scale`/`sfx.volume`/`camera_shake.trauma`/`fov_punch`/`rumble.low|high` 缩放夹紧；`none × none` 无 cue，任一有属性至少产出基础侧 cue，相克/相生放大并追加反应档，抵消样例不产出反应档且两侧基础档按 0.5x 削弱。
+> - 样例与测试：`assets/combat/element_matrix.json`（hitbox[无/火/水/雷] × hurtbox[无/火/水/雷]）；`r3e-combat/tests/element_combo_fx.rs` 5 条、`r3e-runtime/tests/combat_combo_fx.rs` 2 条；默认模板数 7→8，基线 `r3e-combat` 45→50、`r3e-runtime` 247→249、合计 4042→4049。
+> - 展示场景（2026-12-29）：`scenes/element_combo.r3e.json` + `scenes/element_combo.rhai` 可经启动器场景列表 `element_combo` 启动，复用 `greatsword_controller.rhai` 演出，默认自动循环 7 组代表组合（无×无、基础双侧/单侧、相克放大、相生放大、抵消），HUD 显示 hit/hurt/reaction 明细与 `fx_stats` 本击 cues 增量；键位 Q/E 切 hit/hurt 元素、T 自动演示、U 攻击、L 调试体积。
+> - Hitbox 贴合与贴脸漏判修复（2026-12-29）：`assets/combat/greatsword_hero.json` 的 `slash_1/2/3` 由 `offset=[1.10,0,0]`、`half_extents=[0.95,0.045,0.145]` 改为 `offset=[0.728,0,0]`、`half_extents=[1.324,0.034,0.138]`，完整覆盖 AIR `ik_hand_r` 局部刀身包围盒 `X[-0.596,2.052] Y±0.034 Z±0.138`（原盒漏掉刀柄/下段约 0.746m）；`assets/motion/greatsword_hero.json` 通过 `character_rules` 对攻击动作开启 `keep_action_progress_on_block=true`，避免连招前冲撞到木桩/墙体时运动动作被取消导致 hitbox 窗口消失（贴脸时窗口开启前即取消，远距离 2.5m 不撞障碍才命中）；新增 `r3e-combat/tests/core.rs::greatsword_hitboxes_cover_full_weapon_local_bounds` 并将基线 `r3e-combat` 50→51、合计 4049→4050。
+
 ### H4 计划原文 — 可选后续（不阻塞 H0–H3）
 
 - `r3e-render` 调试线框 pass 与编辑器 gizmo（挂 `--combat-debug`）。

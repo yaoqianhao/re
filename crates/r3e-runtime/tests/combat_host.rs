@@ -122,6 +122,7 @@ fn template_registry_scans_assets_and_validates_id_filename() {
         "dummy_blue",
         "dummy_guard",
         "dummy_phase",
+        "element_matrix",
     ] {
         assert!(ids.contains(&id.to_string()), "缺少模板 {id}");
     }
@@ -792,7 +793,7 @@ fn default_motion_templates_untouched_by_combat_assets() {
     let motion = load_default_templates();
     assert!(motion.ids().contains(&"greatsword_hero".to_string()));
     let combat = load_default_combat_templates();
-    assert_eq!(combat.len(), 7);
+    assert!(combat.len() == 8 && combat.get("element_matrix").is_some());
     let qi = combat.get("sword_qi").expect("远程剑气模板应被扫描加载");
     assert!(qi.fx_profiles.contains_key("qi_hit"));
     assert!(qi.hitbox("qi_wave").is_some());

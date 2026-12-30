@@ -519,7 +519,7 @@ fn full_115_debug_browse_lists_canonical_only() {
 
 #[test]
 fn template_config_orientation_authority_and_writeback_modes() {
-    use r3e_action_motion::MotionSpec;
+    use r3e_action_motion::{MotionSpec, RuleSelector};
     // 模板数据（C3/C11/C13/C19）：几何/档位/属性 1/1；属性模型启用并把动画速率接入
     // 力量/质量指数（属性 1/1 时系数恒 1.0，行为不变）；接触旋转默认关/默认频道 default。
     let spec = MotionSpec::from_json_str(GREATSWORD_JSON).expect("greatsword_hero 模板合法");
@@ -555,6 +555,16 @@ fn template_config_orientation_authority_and_writeback_modes() {
     assert!(spec.actions.contains_key("dodge_f"));
     assert!(spec.actions.contains_key("combo_13"));
     assert!(spec.actions.contains_key("slide_move"));
+    // 攻击动作撞到目标/墙体时不应被打断（否则 hitbox 激活窗口会消失，贴脸攻击漏判）。
+    for id in ["combo_01", "combo_13", "whirl_loop", "sp_2", "exec_08"] {
+        assert!(
+            spec.character_rules.iter().any(|r| {
+                r.apply_to == RuleSelector::ActionId(id.to_string())
+                    && r.keep_action_progress_on_block == Some(true)
+            }),
+            "攻击动作 {id} 应配置 keep_action_progress_on_block=true"
+        );
+    }
 
     // 脚本静态不变量（C4/C6/C13）：不再调用 legacy character_* / 旧转向 / 旧速度数学。
     for banned in [

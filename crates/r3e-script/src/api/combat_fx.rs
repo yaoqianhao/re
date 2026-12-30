@@ -108,6 +108,31 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         },
     );
 
+    // fx_particle_ex(effect, x, y, z, backend, scale, r, g, b, a) -> bool（颜色参数入口）
+    let c = ctx.clone();
+    engine.register_fn(
+        "fx_particle_ex",
+        move |effect: &str,
+              x: f64,
+              y: f64,
+              z: f64,
+              backend: &str,
+              scale: f64,
+              r: f64,
+              g: f64,
+              b: f64,
+              a: f64|
+              -> bool {
+            let b_arg = if backend.trim().is_empty() {
+                None
+            } else {
+                Some(backend)
+            };
+            c.combat_fx
+                .vfx_tinted(effect, [x, y, z], b_arg, scale, Some([r, g, b, a]))
+        },
+    );
+
     // fx_sound(path, x, y, z) -> bool
     let c = ctx.clone();
     engine.register_fn(

@@ -441,6 +441,14 @@ impl MotionRuntime {
 
         // ⑱ 状态汇总与输出
         let speed = self.state.velocity_xz.length();
+        // 动作驱动位移由模板决定，撞到障碍时速度会被物理裁剪为 0；动画速率若跟着
+        // 裁剪后的速度走会把挥砍动画放慢/冻结，而动作时间轴与 hitbox 窗口仍在推进，
+        // 导致刀身与判定脱节。动作态改用未裁剪的 desired_speed，行走态仍按实际速度。
+        let anim_speed = if self.state.action.is_some() {
+            frame.desired_speed.max(0.0)
+        } else {
+            speed
+        };
         let base_speed = self
             .state
             .action
@@ -449,7 +457,7 @@ impl MotionRuntime {
             .or(cmd.clip_base_speed);
         let anim_rate_hint = match base_speed {
             Some(b) if b.is_finite() && b > 0.0 => {
-                speed / b * self.state.attributes_eff.anim_rate_scale
+                anim_speed / b * self.state.attributes_eff.anim_rate_scale
             }
             _ => 0.0,
         };

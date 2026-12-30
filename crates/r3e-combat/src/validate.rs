@@ -338,6 +338,11 @@ pub fn validate_spec(spec: &CombatSpec) -> VResult {
                 return Err(err(format!("{b}.max_active"), "必须在 1..=64"));
             }
             check_range(v.scale, 0.05, 20.0, &format!("{b}.scale"))?;
+            if let Some(tint) = v.tint {
+                for (i, channel) in tint.iter().enumerate() {
+                    check_range(*channel, 0.0, 2.0, &format!("{b}.tint[{i}]"))?;
+                }
+            }
         }
         if let Some(s) = &profile.sfx {
             let b = format!("{base}.sfx");
@@ -376,6 +381,109 @@ pub fn validate_spec(spec: &CombatSpec) -> VResult {
             if r.duration_ms == 0 || r.duration_ms > 5000 {
                 return Err(err(format!("{b}.duration_ms"), "必须在 1..=5000"));
             }
+        }
+    }
+
+    if spec.element_fx.len() > 32 {
+        return Err(err("element_fx", "元素基础特效条目不得超过 32"));
+    }
+    for (element, fx) in &spec.element_fx {
+        if element == "*" {
+            return Err(err("element_fx.*", "元素表键不能是通配符 `*`"));
+        }
+        check_token(element, 32, &format!("element_fx.{element}.key"))?;
+        if fx.hit_profile.is_none() && fx.hurt_profile.is_none() {
+            return Err(err(
+                format!("element_fx.{element}"),
+                "hit_profile 与 hurt_profile 至少声明一个",
+            ));
+        }
+        for (slot, profile_id) in [
+            ("hit_profile", &fx.hit_profile),
+            ("hurt_profile", &fx.hurt_profile),
+        ] {
+            if let Some(profile_id) = profile_id {
+                if !spec.fx_profiles.contains_key(profile_id) {
+                    return Err(err(
+                        format!("element_fx.{element}.{slot}"),
+                        format!("引用了未声明的 fx_profiles 条目 `{profile_id}`"),
+                    ));
+                }
+            }
+        }
+    }
+    if spec.fx_reactions.len() > 32 {
+        return Err(err("fx_reactions", "元素反应规则不得超过 32 条"));
+    }
+    for (i, rule) in spec.fx_reactions.iter().enumerate() {
+        let base = format!("fx_reactions[{i}]");
+        if !rule.id.is_empty() {
+            check_token(&rule.id, 64, &format!("{base}.id"))?;
+            if spec.fx_reactions[..i]
+                .iter()
+                .any(|o| !o.id.is_empty() && o.id == rule.id)
+            {
+                return Err(err(format!("{base}.id"), "规则 id 重复"));
+            }
+        }
+        for (slot, element) in [
+            ("hit_element", &rule.hit_element),
+            ("hurt_element", &rule.hurt_element),
+        ] {
+            if let Some(element) = element {
+                check_token(element, 32, &format!("{base}.{slot}"))?;
+            }
+        }
+        if !matches!(rule.trigger.as_str(), "hit" | "crit") {
+            return Err(err(
+                format!("{base}.trigger"),
+                "必须是 hit 或 crit（block / guard_break 走 hitbox.fx）",
+            ));
+        }
+        if !rule.relation.is_empty() {
+            check_token(&rule.relation, 32, &format!("{base}.relation"))?;
+        }
+        for (slot, scale) in [
+            ("hit_scale", rule.hit_scale),
+            ("hurt_scale", rule.hurt_scale),
+        ] {
+            if let Some(scale) = scale {
+                check_range(scale, 0.0, 8.0, &format!("{base}.{slot}"))?;
+            }
+        }
+        check_range(
+            rule.reaction_scale,
+            0.0,
+            8.0,
+            &format!("{base}.reaction_scale"),
+        )?;
+        if rule.priority < -1000 || rule.priority > 1000 {
+            return Err(err(format!("{base}.priority"), "必须在 -1000..=1000"));
+        }
+        for (slot, profile_id) in [
+            ("hit_profile", &rule.hit_profile),
+            ("hurt_profile", &rule.hurt_profile),
+            ("reaction_profile", &rule.reaction_profile),
+        ] {
+            if let Some(profile_id) = profile_id {
+                if !spec.fx_profiles.contains_key(profile_id) {
+                    return Err(err(
+                        format!("{base}.{slot}"),
+                        format!("引用了未声明的 fx_profiles 条目 `{profile_id}`"),
+                    ));
+                }
+            }
+        }
+        if rule.hit_scale.is_none()
+            && rule.hurt_scale.is_none()
+            && rule.hit_profile.is_none()
+            && rule.hurt_profile.is_none()
+            && rule.reaction_profile.is_none()
+        {
+            return Err(err(
+                &base,
+                "至少声明 hit_scale / hurt_scale / hit_profile / hurt_profile / reaction_profile 之一",
+            ));
         }
     }
 
@@ -480,6 +588,9 @@ pub fn validate_spec(spec: &CombatSpec) -> VResult {
         check_rotation(hb.rotation_deg, &format!("{base}.rotation_deg"))?;
         check_attach(&hb.attach, &format!("{base}.attach"))?;
         check_multiplier(hb.multiplier, &format!("{base}.multiplier"))?;
+        if let Some(el) = &hb.element {
+            check_token(el, 32, &format!("{base}.element"))?;
+        }
         check_key_map(&hb.hitzones, 16, &format!("{base}.hitzones"))?;
         if let Some(a) = &hb.affinities {
             check_key_map(a, 32, &format!("{base}.affinities"))?;

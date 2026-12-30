@@ -71,9 +71,13 @@ fn spy_fx(log: Log) -> Rc<dyn CombatFxHost> {
             pos,
             backend,
             scale,
+            tint,
         } => {
+            let tint_text = tint
+                .map(|t| format!(" tint={:.2}/{:.2}/{:.2}/{:.2}", t[0], t[1], t[2], t[3]))
+                .unwrap_or_default();
             log.borrow_mut().push(format!(
-                "vfx {effect} {} {} {} {} {scale:.2}",
+                "vfx {effect} {} {} {} {} {scale:.2}{tint_text}",
                 pos[0],
                 pos[1],
                 pos[2],
@@ -156,6 +160,10 @@ fn fx_commands_forward_and_expose_fixed_map_keys() {
     ));
     assert!(eval::<bool>(
         &mut host,
+        r#"fx_particle_ex("c.ron", 0.0, 1.0, 2.0, "cpu", 1.2, 1.0, 0.32, 0.08, 1.0)"#
+    ));
+    assert!(eval::<bool>(
+        &mut host,
         r#"fx_sound("s.wav", 1.0, 1.0, 1.0)"#
     ));
     assert!(eval::<bool>(
@@ -187,6 +195,10 @@ fn fx_commands_forward_and_expose_fixed_map_keys() {
     );
     assert!(
         lines.contains(&"vfx b.ron 0 1 2 wgpu 1.50".to_string()),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"vfx c.ron 0 1 2 cpu 1.20 tint=1.00/0.32/0.08/1.00".to_string()),
         "{lines:?}"
     );
     assert!(

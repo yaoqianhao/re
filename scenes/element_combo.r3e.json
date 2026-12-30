@@ -1,0 +1,102 @@
+{
+  "name": "element_combo",
+  "background": [0.045, 0.05, 0.07, 1.0],
+  "camera": {
+    "position": [-5.9, 2.85, 3.4],
+    "target": [-0.55, 1.15, 0.25],
+    "fov_y_deg": 52.0,
+    "near": 0.05,
+    "far": 120.0
+  },
+  "light": {
+    "direction": [-0.35, -1.0, -0.25],
+    "color": [1.0, 0.97, 0.93],
+    "intensity": 2.2
+  },
+  "physics": {
+    "enabled": true,
+    "backend": "rapier"
+  },
+  "input": {
+    "camera": "script"
+  },
+  "objects": [
+    {
+      "name": "ground",
+      "mesh": "cube",
+      "position": [0.0, -0.25, 0.0],
+      "scale": [18.0, 0.5, 12.0],
+      "color": [0.12, 0.14, 0.18, 1.0],
+      "channels": ["*"],
+      "tags": ["terrain", "ground"],
+      "physics": { "body": "static", "collider": "box", "collision": "solid" }
+    },
+    {
+      "name": "target",
+      "position": [0.1, 0.0, 0.25],
+      "rotation": [0.0, -90.0, 0.0],
+      "channels": ["default"],
+      "tags": ["combat_actor", "target"]
+    },
+    {
+      "name": "target_body",
+      "parent": "target",
+      "mesh": "cube",
+      "position": [0.0, 0.9, 0.0],
+      "scale": [0.75, 1.7, 0.48],
+      "color": [0.42, 0.45, 0.52, 1.0],
+      "channels": ["*"],
+      "tags": ["visual"],
+      "physics": { "body": "static", "collider": "box", "collision": "solid" }
+    },
+    { "name": "hero_prev", "position": [-1.5, 0.0, 0.0], "visible": false },
+    { "name": "hero_ik", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_state", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_face", "position": [0.0, 1.0, 0.0], "visible": false },
+    { "name": "hero_cam", "position": [-58.0, 17.0, 6.4], "visible": false },
+    { "name": "hero_lock", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_demo", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_evt", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_evt2", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "hero_attack", "position": [0.0, 0.0, 0.0], "visible": false },
+    { "name": "sys_state", "position": [0.0, -50.0, 0.0], "visible": false },
+    { "name": "sys_view", "position": [0.0, -50.0, 0.0], "visible": false },
+    { "name": "sys_fx", "position": [0.0, -50.0, 0.0], "visible": false }
+  ],
+  "materials": [],
+  "assets": [
+    {
+      "path": "../assets/anim/GreatSword/WeaponMaster_GreatSword.air.bin",
+      "spawn": true,
+      "position": [-1.25, 0.0, 0.25],
+      "scale": [1.0, 1.0, 1.0],
+      "anim": {
+        "clip": "Common_Idle",
+        "speed": 1.0,
+        "looping": true,
+        "time": 0.0,
+        "play": true,
+        "fps": 30,
+        "ik": {
+          "enabled": false,
+          "chains": [
+            {
+              "hip": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_l",
+              "knee": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_l/calf_l",
+              "foot": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_l/calf_l/foot_l",
+              "ground_offset": 0.02,
+              "weight": 1.0
+            },
+            {
+              "hip": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_r",
+              "knee": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_r/calf_r",
+              "foot": "node0/WeaponMaster_GreatSword/root/pelvis/thigh_r/calf_r/foot_r",
+              "ground_offset": 0.02,
+              "weight": 1.0
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

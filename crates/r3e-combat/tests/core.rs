@@ -655,3 +655,85 @@ fn determinism_order_independence_and_nan_rejection() {
     assert!(w.stats().rejected_inputs > rejected);
     assert!(hits(&ev)[0].raw_damage.is_finite());
 }
+
+#[test]
+fn greatsword_hitboxes_cover_full_weapon_local_bounds() {
+    let spec = CombatSpec::from_json(include_str!("../../../assets/combat/greatsword_hero.json"))
+        .expect("greatsword_hero.json 必须通过校验");
+    // AIR 资产中 GreatSword01_M 在 ik_hand_r 局部空间的包围盒（米，X 为刀身轴）：
+    // X ∈ [-0.596, 2.052]、Y ∈ [-0.034, 0.034]、Z ∈ [-0.138, 0.138]。
+    let blade_min = [-0.596_f32, -0.034, -0.138];
+    let blade_max = [2.052_f32, 0.034, 0.138];
+    for id in [
+        "slash_1", "slash_2", "slash_3", "slash_4", "slash_5", "slash_6", "slash_7", "slash_8",
+        "slash_9", "slash_10", "slash_11", "slash_12", "slash_13",
+    ] {
+        let hb = spec.hitbox(id).unwrap();
+        assert_eq!(hb.attach, "bone:ik_hand_r", "{id} 必须挂在武器骨骼");
+        let CombatShapeDef::Box { half_extents } = hb.shape else {
+            panic!("{id} 必须是 box");
+        };
+        let min = [
+            hb.offset[0] - half_extents[0],
+            hb.offset[1] - half_extents[1],
+            hb.offset[2] - half_extents[2],
+        ];
+        let max = [
+            hb.offset[0] + half_extents[0],
+            hb.offset[1] + half_extents[1],
+            hb.offset[2] + half_extents[2],
+        ];
+        for i in 0..3 {
+            assert!(
+                min[i] <= blade_min[i] + 1e-6 && max[i] >= blade_max[i] - 1e-6,
+                "{id} 轴 {i} 未覆盖完整刀身：hitbox=[{}, {}] blade=[{}, {}]",
+                min[i],
+                max[i],
+                blade_min[i],
+                blade_max[i]
+            );
+            // 贴合但不虚胖：不得超过刀身包围盒 1 cm。
+            assert!(
+                blade_min[i] - min[i] < 0.01 && max[i] - blade_max[i] < 0.01,
+                "{id} 轴 {i} 超出刀身包围盒 1 cm 以上"
+            );
+        }
+    }
+    // 连招全 13 段（combo_01..combo_13）每段都必须有窗口 hitbox，避免连招后半段无判定/无特效。
+    for idx in 1..=13 {
+        let action = format!("combo_{idx:02}");
+        let hitboxes: Vec<_> = spec
+            .hitboxes
+            .iter()
+            .filter(|hb| hb.action.as_deref() == Some(action.as_str()))
+            .collect();
+        assert_eq!(hitboxes.len(), 1, "{action} 应绑定 1 个 hitbox");
+        let hb = hitboxes[0];
+        let [s, e] = hb.window.expect("动作 hitbox 必须有窗口");
+        assert!(s >= 0.0 && s < e, "{action} window 非法: {s}..{e}");
+        assert!(
+            hb.fx.contains_key("hit") && spec.fx_profiles.contains_key(&hb.fx["hit"]),
+            "{action} 应配置有效命中表现档，保证 combat 击中特效"
+        );
+    }
+    // 旋风动作（Start / Loop / End / PowerEnd1 / PowerEnd2）都必须有 hitbox；
+    // Loop 为持续可重复命中（max_hits_per_target=0 + rehit_interval > 0）。
+    for action in [
+        "whirl_start",
+        "whirl_loop",
+        "whirl_end",
+        "whirl_p1",
+        "whirl_p2",
+    ] {
+        let hb = spec
+            .hitboxes
+            .iter()
+            .find(|hb| hb.action.as_deref() == Some(action))
+            .unwrap_or_else(|| panic!("{action} 缺少 hitbox"));
+        assert!(hb.fx.contains_key("hit"), "{action} 应配置命中表现档");
+        if action == "whirl_loop" {
+            assert_eq!(hb.max_hits_per_target, 0);
+            assert!(hb.rehit_interval > 0.0 && hb.rehit_interval < 1.0);
+        }
+    }
+}

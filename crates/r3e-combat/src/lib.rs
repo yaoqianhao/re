@@ -23,6 +23,7 @@
 //! 任意阶段常驻。`CombatWorld::set_phase(actor, Some("p2"))` 切换阶段会清命中台账与显式
 //! 激活并发出 `phase_changed` 通知，资源/防御条/计时器/累计计数保留。
 
+pub mod fx_combo;
 pub mod resolve;
 mod resolve_frame;
 pub mod schema;
@@ -31,6 +32,7 @@ pub mod state;
 pub mod validate;
 pub mod world;
 
+pub use fx_combo::{ComboFxCue, ElementFxDef, ElementFxTable, FxReactionDef, FxSide};
 pub use schema::{
     CameraShakeDef, CombatShapeDef, CombatSpec, ComboScalingDef, DurabilityDef, FxProfileDef,
     GuardDef, HitboxDef, HurtboxDef, ResourceDef, ResponseDef, ResponseOverride, RumbleDef, SfxDef,

@@ -46,14 +46,14 @@
 //       可触发脉冲增强或开关
 //   命中/格挡/克制/破防时由模板 `fx_profiles` 自动触发火花粒子、3D 音效、
 //   镜头震屏与手柄震动（无需脚本干预）；HUD 底部 `FX` 行显示探针统计。
-//   开场第 1 帧自动演示一次手动表现，第 24 帧通过 hero_skill 向控制器请求一次剑气斩（走完整状态机）。
+//   所有动作（连招 / 旋风 / 剑气 / 手动特效演示）均需手动按键触发，无开场自动动作。
 //
 // 隐藏节点（Rhai 函数内读不到顶层变量，用隐藏节点 position 存 3 个 f64/节点）：
 //   sys_state  = [channel_idx, target_idx, guard_flag]
 //   sys_timer  = [phase_idx, boss_timer, 0]
 //   sys_fx     = [last_event_code(1 hit/2 block/4 notice), last_value, last_guard]
-//   sys_aux    = [last_broken, invuln_flag, fx_demo_done]
-//   sys_qi     = [qi_phase(0待机/1控制器蓄力/2飞行/3命中爆裂), qi_timer, auto_demo_done]
+//   sys_aux    = [last_broken, invuln_flag, 0]
+//   sys_qi     = [qi_phase(0待机/1控制器蓄力/2飞行/3命中爆裂), qi_timer, 0]
 //   sys_qi_aux = [dir_x, dir_z, trail_timer]
 //   sys_view   = [hide_debug_volumes, trail_enabled, aura_enabled]
 //   sys_trail  = [trail_phase(0待机/1跟随刀刃/2收尾), fade_t, history_count]
@@ -1035,10 +1035,8 @@ fn on_update(dt) {
     let last_guard = fx[2];
     let last_broken = ax[0].to_int();
     let invuln_flag = ax[1].to_int();
-    let fx_demo_done = ax[2];
     let qi_phase = qs[0].to_int();
     let qi_t = qs[1];
-    let qi_auto = qs[2];
     let qi_dx = qa[0];
     let qi_dz = qa[1];
     let qi_trail = qa[2];
@@ -1138,17 +1136,6 @@ fn on_update(dt) {
     }
 
     // ---------- 命中特效手动演示 / 总开关（H4） ----------
-    // 开场自动演示一次：直接启动窗口即可看到接触点火花 + 音效 + 镜头震动 + 手柄震动。
-    if fx_demo_done < 0.5 {
-        let dp = get_pos("target");
-        // 火花放在目标胸口朝相机一侧（相机在 -X/+Z 方向：x-0.15 / z+0.7），避免被木桩本体遮住。
-        fx_particle_ex("assets/combat/fx/hit_spark.ron", dp[0] - 0.15, dp[1] + 1.05, dp[2] + 0.7, "cpu", 1.6);
-        fx_sound("assets/audio/blip.wav", dp[0] - 0.15, dp[1] + 1.05, dp[2] + 0.7);
-        fx_shake(0.45, 0.22);
-        fx_rumble(0.65, 0.35, 110);
-        fx_demo_done = 1.0;
-        log("[CV] FX 开场自动演示：粒子 + 音效 + 震屏 + 手柄震动（X 可再次手动触发）");
-    }
     if key_pressed("x") {
         let p = get_pos("target");
         let ok1 = fx_particle_ex("assets/combat/fx/hit_spark.ron", p[0] - 0.15, p[1] + 1.05, p[2] + 0.7, "cpu", 1.6);
@@ -1204,20 +1191,13 @@ fn on_update(dt) {
     }
 
     // ---------- GreatSword 远程剑气斩（控制器 SwordQi 状态驱动） ----------
-    // 自动演示：开场第 24 帧（处于 Idle）向控制器写 hero_skill 请求，等价按下 Z；
-    // 手动按 Z 由控制器 keymap(sword_qi) 直接触发状态 53。本脚本监听状态与 AIR qi_release notify。
-    if root != "" && qi_phase == 0 && qi_auto < 0.5 && frame() >= 24 && hero_sid == 0 {
-        set_pos("hero_skill", 1.0, 0.0, 0.0);
-        qi_auto = 1.0;
-        log("[CV] 剑气斩自动演示：向控制器请求 SwordQi（状态 53）");
-    }
+    // 按 Z 由控制器 keymap(sword_qi) 直接触发状态 53；本脚本监听状态与 AIR qi_release notify。
     if root != "" && qi_phase == 0 && hero_sid == 53 {
         let d = qi_begin(root);
         qi_dx = d[0];
         qi_dz = d[1];
         qi_phase = 1;
         qi_t = 0.0;
-        qi_auto = 1.0;
         qi_trail = 0.0;
         let dir_txt = fmt2(qi_dx, qi_dz);
         log("[CV] 控制器进入 SwordQi（状态 53），等待 AIR notify qi_release 释放剑气波 方向=" + dir_txt);
@@ -1383,8 +1363,8 @@ fn on_update(dt) {
     set_pos("sys_state", channel_idx.to_float(), target_idx.to_float(), guard_flag.to_float());
     set_pos("sys_timer", phase_idx.to_float(), boss_t, 0.0);
     set_pos("sys_fx", last_code.to_float(), last_value, last_guard);
-    set_pos("sys_aux", last_broken.to_float(), invuln_flag.to_float(), fx_demo_done);
-    set_pos("sys_qi", qi_phase.to_float(), qi_t, qi_auto);
+    set_pos("sys_aux", last_broken.to_float(), invuln_flag.to_float(), 0.0);
+    set_pos("sys_qi", qi_phase.to_float(), qi_t, 0.0);
     set_pos("sys_qi_aux", qi_dx, qi_dz, qi_trail);
     set_pos("sys_view", hide_dbg.to_float(), trail_enabled.to_float(), aura_enabled.to_float());
     set_pos("sys_trail", trail_phase.to_float(), trail_t, trail_count.to_float());

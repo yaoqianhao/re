@@ -183,6 +183,47 @@ impl CombatHost {
                         };
                         let crit =
                             h.affinity_multiplier > 1.0 + 1e-4 || h.hitzone_multiplier > 1.0 + 1e-4;
+                        if spec.has_combo_fx() {
+                            let trigger = if crit { "crit" } else { "hit" };
+                            let hurt_element = world
+                                .template_id(&h.target)
+                                .and_then(|id| self.templates.get(id))
+                                .and_then(|tspec| {
+                                    tspec
+                                        .hurtbox(&h.hurtbox_id)
+                                        .and_then(|hb| hb.element.clone())
+                                });
+                            let plan =
+                                spec.resolve_combo_fx_for(hitbox, hurt_element.as_deref(), trigger);
+                            for item in plan {
+                                let Some(def) = spec.fx_profiles.get(&item.profile_id) else {
+                                    continue;
+                                };
+                                let scaled = scale_profile(
+                                    compile_profile(&item.profile_id, def),
+                                    item.scale,
+                                );
+                                cues.push(FxCueDto {
+                                    trigger: trigger.to_string(),
+                                    attacker: h.attacker.clone(),
+                                    target: h.target.clone(),
+                                    hitbox_id: h.hitbox_id.clone(),
+                                    hurtbox_id: h.hurtbox_id.clone(),
+                                    point: vec3_to_f64(h.point),
+                                    normal: vec3_to_f64(h.normal),
+                                    damage_type: h.damage_type.clone(),
+                                    element: h.element.clone().unwrap_or_default(),
+                                    hurt_element: hurt_element.clone().unwrap_or_default(),
+                                    side: item.side.as_str().to_string(),
+                                    relation: item.relation.clone(),
+                                    fx_scale: f64::from(item.scale),
+                                    amount: f64::from(h.damage),
+                                    combo_hits: h.target_combo_hits,
+                                    profile: scaled,
+                                });
+                            }
+                            continue;
+                        }
                         let picked = if crit {
                             hitbox
                                 .fx
@@ -208,6 +249,10 @@ impl CombatHost {
                             normal: vec3_to_f64(h.normal),
                             damage_type: h.damage_type.clone(),
                             element: h.element.clone().unwrap_or_default(),
+                            hurt_element: String::new(),
+                            side: "hit".to_string(),
+                            relation: String::new(),
+                            fx_scale: 1.0,
                             amount: f64::from(h.damage),
                             combo_hits: h.target_combo_hits,
                             profile: compile_profile(profile_id, def),
@@ -248,6 +293,10 @@ impl CombatHost {
                             normal: vec3_to_f64(b.normal),
                             damage_type: b.damage_type.clone(),
                             element: b.element.clone().unwrap_or_default(),
+                            hurt_element: String::new(),
+                            side: "hit".to_string(),
+                            relation: String::new(),
+                            fx_scale: 1.0,
                             amount: f64::from(if b.guard_broken {
                                 b.guard_damage
                             } else {
@@ -294,6 +343,26 @@ fn vec3_to_f64(v: Vec3) -> [f64; 3] {
     [f64::from(v.x), f64::from(v.y), f64::from(v.z)]
 }
 
+/// 按组合/反应倍率缩放表现档（各通道独立夹紧到各自合法范围）。
+fn scale_profile(mut profile: FxProfileDto, scale: f32) -> FxProfileDto {
+    let scale = f64::from(scale.max(0.0));
+    if let Some(vfx) = &mut profile.vfx {
+        vfx.scale = (vfx.scale * scale).clamp(0.05, 20.0);
+    }
+    if let Some(sfx) = &mut profile.sfx {
+        sfx.volume = (sfx.volume * scale).clamp(0.0, 2.0);
+    }
+    if let Some(shake) = &mut profile.camera_shake {
+        shake.trauma = (shake.trauma * scale).clamp(0.0, 1.0);
+        shake.fov_punch = (shake.fov_punch * scale).clamp(-20.0, 20.0);
+    }
+    if let Some(rumble) = &mut profile.rumble {
+        rumble.low = (rumble.low * scale).clamp(0.0, 1.0);
+        rumble.high = (rumble.high * scale).clamp(0.0, 1.0);
+    }
+    profile
+}
+
 fn compile_profile(id: &str, def: &FxProfileDef) -> FxProfileDto {
     FxProfileDto {
         id: id.to_string(),
@@ -303,6 +372,7 @@ fn compile_profile(id: &str, def: &FxProfileDef) -> FxProfileDto {
             ttl_sec: f64::from(v.ttl_sec),
             max_active: v.max_active,
             scale: f64::from(v.scale),
+            tint: v.tint.map(|t| t.map(f64::from)),
         }),
         sfx: def.sfx.as_ref().map(|s| FxSfxDto {
             path: s.path.clone(),

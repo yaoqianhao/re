@@ -561,3 +561,49 @@ fn action_blocked_interrupt_respects_keep_progress_flag() {
     assert!(ended && !saw_cancel);
     assert_eq!(rt.state().action, None);
 }
+
+#[test]
+fn blocked_action_keeps_animation_rate_hint_from_desired_speed() {
+    let world = FakeWorld::new().with_boxes([BoxObj::solid(
+        Vec3::new(-1.0, 0.0, 2.0),
+        Vec3::new(1.0, 3.0, 4.0),
+    )]);
+    let mut spec = test_spec();
+    spec.actions.insert(
+        "swing".into(),
+        MotionProfile {
+            drive: MotionDrive::Velocity {
+                speed: 2.0,
+                ramp: 0.0,
+            },
+            base_speed: Some(2.0),
+            lock_facing: true,
+            cancel_policy: CancelPolicy::Freeze,
+            ..MotionProfile::default()
+        },
+    );
+    let mut rt = MotionRuntime::new(spec, Vec3::ZERO, 0.0).unwrap();
+    rt.set_rule_override(Some(RuleOverride {
+        id: "keep".into(),
+        apply_to: RuleSelector::CharacterId("x".into()),
+        keep_action_progress_on_block: Some(true),
+        ..Default::default()
+    }));
+    settle(&mut rt, &world);
+    let mut c = cmd(DT);
+    c.action = Some(ActionRequest::new("swing"));
+    let out = rt.step(&c, &world);
+    assert!(out.events.contains(&MotionEvent::ActionStart));
+    let mut blocked_out = None;
+    for _ in 0..120 {
+        let out = rt.step(&cmd(DT), &world);
+        if out.collision.blocked {
+            blocked_out = Some(out);
+            break;
+        }
+    }
+    let out = blocked_out.expect("动作应撞到木桩/墙");
+    assert!(out.speed < 0.1, "撞墙后实际速度被裁剪：{}", out.speed);
+    approx(out.anim_rate_hint, 1.0, 1e-3);
+    assert!(rt.state().action.is_some(), "keep=true 时动作应继续推进");
+}

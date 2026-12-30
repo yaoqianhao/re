@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "id": "element_matrix",
+  "phases": ["none", "fire", "water", "lightning"],
+  "response": {
+    "hitstun": 0.2,
+    "blockstun": 0.1,
+    "hitstop": 0.02,
+    "block_hitstop": 0.01,
+    "knockback_speed": 0.0,
+    "blockable": false,
+    "hitstop_scope": "target"
+  },
+  "fx_profiles": {
+    "hit_fire": {
+      "vfx": { "effect": "assets/combat/fx/hit_spark.ron", "scale": 1.0, "tint": [1.0, 0.32, 0.08, 1.0] },
+      "rumble": { "low": 0.4, "high": 0.4, "duration_ms": 80 }
+    },
+    "hit_water": {
+      "vfx": { "effect": "assets/combat/fx/hit_spark.ron", "scale": 1.0, "tint": [0.12, 0.52, 1.0, 1.0] },
+      "rumble": { "low": 0.4, "high": 0.4, "duration_ms": 80 }
+    },
+    "hit_lightning": {
+      "vfx": { "effect": "assets/combat/fx/hit_spark.ron", "scale": 1.0, "tint": [0.98, 0.84, 0.16, 1.0] },
+      "rumble": { "low": 0.4, "high": 0.4, "duration_ms": 80 }
+    },
+    "hurt_fire": {
+      "vfx": { "effect": "assets/combat/fx/hit_spark.ron", "scale": 1.0, "tint": [1.0, 0.32, 0.08, 1.0] },
+      "rumble": { "low": 0.4, "high": 0.4, "duration_ms": 80 }
+    },
+    "hurt_water": {
+      "vfx": { "effect": "assets/combat/fx/hit_spark.ron", "scale": 1.0, "tint": [0.12, 0.52, 1.0, 1.0] },
+      "rumble": { "low": 0.4, "high": 0.4, "duration_ms": 80 }
+    },
+    "hurt_lightning": {
+      "vfx": { "effect": "assets/combat/fx/hit_spark.ron", "scale": 1.0, "tint": [0.98, 0.84, 0.16, 1.0] },
+      "rumble": { "low": 0.4, "high": 0.4, "duration_ms": 80 }
+    },
+    "reaction_steam": {
+      "vfx": { "effect": "assets/combat/fx/hit_spark.ron", "scale": 1.0, "tint": [0.72, 0.90, 1.0, 1.0] },
+      "rumble": { "low": 0.4, "high": 0.4, "duration_ms": 80 }
+    },
+    "reaction_spark": {
+      "vfx": { "effect": "assets/combat/fx/hit_spark.ron", "scale": 1.0, "tint": [0.78, 0.45, 1.0, 1.0] },
+      "rumble": { "low": 0.4, "high": 0.4, "duration_ms": 80 }
+    }
+  },
+  "element_fx": {
+    "fire": { "hit_profile": "hit_fire", "hurt_profile": "hurt_fire" },
+    "water": { "hit_profile": "hit_water", "hurt_profile": "hurt_water" },
+    "lightning": { "hit_profile": "hit_lightning", "hurt_profile": "hurt_lightning" }
+  },
+  "fx_reactions": [
+    {
+      "id": "water_over_fire",
+      "hit_element": "water",
+      "hurt_element": "fire",
+      "trigger": "hit",
+      "relation": "overcome",
+      "hit_scale": 1.5,
+      "hurt_scale": 1.5,
+      "reaction_profile": "reaction_steam",
+      "reaction_scale": 1.5,
+      "priority": 10
+    },
+    {
+      "id": "lightning_on_water",
+      "hit_element": "lightning",
+      "hurt_element": "water",
+      "trigger": "hit",
+      "relation": "generate",
+      "hit_scale": 1.25,
+      "hurt_scale": 1.25,
+      "reaction_profile": "reaction_spark",
+      "reaction_scale": 1.25,
+      "priority": 10
+    },
+    {
+      "id": "fire_vs_water_cancel",
+      "hit_element": "fire",
+      "hurt_element": "water",
+      "trigger": "hit",
+      "relation": "cancel",
+      "hit_scale": 0.5,
+      "hurt_scale": 0.5,
+      "reaction_profile": null,
+      "reaction_scale": 0.0,
+      "priority": 10
+    }
+  ],
+  "hitboxes": [
+    {
+      "id": "hit_none",
+      "shape": { "kind": "sphere", "radius": 0.5 },
+      "offset": [0.0, 1.0, 0.8],
+      "base_damage": 10.0,
+      "damage_type": "slash",
+      "tags": ["element_sample", "none"]
+    },
+    {
+      "id": "hit_fire",
+      "shape": { "kind": "sphere", "radius": 0.5 },
+      "offset": [0.0, 1.0, 0.8],
+      "base_damage": 10.0,
+      "damage_type": "slash",
+      "element": "fire",
+      "tags": ["element_sample", "fire"]
+    },
+    {
+      "id": "hit_water",
+      "shape": { "kind": "sphere", "radius": 0.5 },
+      "offset": [0.0, 1.0, 0.8],
+      "base_damage": 10.0,
+      "damage_type": "slash",
+      "element": "water",
+      "tags": ["element_sample", "water"]
+    },
+    {
+      "id": "hit_lightning",
+      "shape": { "kind": "sphere", "radius": 0.5 },
+      "offset": [0.0, 1.0, 0.8],
+      "base_damage": 10.0,
+      "damage_type": "slash",
+      "element": "lightning",
+      "tags": ["element_sample", "lightning"]
+    }
+  ],
+  "hurtboxes": [
+    {
+      "id": "hurt_none",
+      "phase": "none",
+      "shape": { "kind": "sphere", "radius": 0.5 },
+      "offset": [0.0, 1.0, 0.0],
+      "multiplier": 1.0,
+      "hitzones": { "slash": 1.0 },
+      "tags": ["element_sample", "none"]
+    },
+    {
+      "id": "hurt_fire",
+      "phase": "fire",
+      "shape": { "kind": "sphere", "radius": 0.5 },
+      "offset": [0.0, 1.0, 0.0],
+      "multiplier": 1.0,
+      "element": "fire",
+      "hitzones": { "slash": 1.0 },
+      "tags": ["element_sample", "fire"]
+    },
+    {
+      "id": "hurt_water",
+      "phase": "water",
+      "shape": { "kind": "sphere", "radius": 0.5 },
+      "offset": [0.0, 1.0, 0.0],
+      "multiplier": 1.0,
+      "element": "water",
+      "hitzones": { "slash": 1.0 },
+      "tags": ["element_sample", "water"]
+    },
+    {
+      "id": "hurt_lightning",
+      "phase": "lightning",
+      "shape": { "kind": "sphere", "radius": 0.5 },
+      "offset": [0.0, 1.0, 0.0],
+      "multiplier": 1.0,
+      "element": "lightning",
+      "hitzones": { "slash": 1.0 },
+      "tags": ["element_sample", "lightning"]
+    }
+  ]
+}

@@ -37,6 +37,7 @@ fn fx_profiles_parse_with_defaults_and_hitbox_refs() {
     assert_eq!(vfx.ttl_sec, 0.22);
     assert_eq!(vfx.max_active, 4);
     assert_eq!(vfx.scale, 1.0);
+    assert_eq!(vfx.tint, None);
     let sfx = p.sfx.as_ref().expect("sfx");
     assert_eq!(sfx.volume, 1.0);
     assert_eq!(sfx.min_dist, 1.0);
@@ -56,6 +57,15 @@ fn fx_profiles_parse_with_defaults_and_hitbox_refs() {
     let fx = &s.hitboxes[0].fx;
     assert_eq!(fx.get("hit").map(String::as_str), Some("hit_default"));
     assert_eq!(fx.len(), 4);
+
+    // vfx.tint 颜色参数入口：可指定 RGBA，越界/NaN 拒绝由下方案例覆盖。
+    let tinted = valid_with_fx().replace(
+        r#""effect": "assets/combat/fx/hit_spark.ron""#,
+        r#""effect": "assets/combat/fx/hit_spark.ron", "tint": [0.12, 0.52, 1.0, 1.0]"#,
+    );
+    let s = spec(&tinted);
+    let vfx = s.fx_profiles["hit_default"].vfx.as_ref().unwrap();
+    assert_eq!(vfx.tint, Some([0.12, 0.52, 1.0, 1.0]));
 }
 
 #[test]
@@ -102,6 +112,10 @@ fn fx_profile_ranges_and_tokens_are_validated() {
         (
             r#""vfx": { "effect": "a.ron", "max_active": 0 }"#,
             "max_active",
+        ),
+        (
+            r#""vfx": { "effect": "a.ron", "tint": [1.0, 0.2, 0.0, 3.0] }"#,
+            "tint[3]",
         ),
         (
             r#""sfx": { "path": "a.wav", "min_dist": 10.0, "max_dist": 5.0 }"#,

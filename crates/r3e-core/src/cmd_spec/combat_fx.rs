@@ -3,6 +3,7 @@
 //! 十一条唯一命令全部只有脚本侧入口（不新增对外 RPC），挂 [`Domain::Physics`]
 //! （与战斗判定同域）；自动命中表现由模板 `fx_profiles` 驱动，脚本侧只保留
 //! 手动触发（震屏 / 手柄震动 / 粒子 / 音效）、开关与统计探针。
+//! `fx_particle_ex` 有两处注册（6 参 / 追加 RGBA 颜色覆盖的 10 参重载）。
 
 use super::{CommandSpec, Cost, Domain};
 
@@ -43,7 +44,11 @@ pub(super) static ALL: &[CommandSpec] = &[
         name: "fx_particle_ex",
         rpc: None,
         domain: Domain::Physics,
-        params: &["&str", "f64", "f64", "f64", "&str", "f64"],
+        // 重载一：(effect, x, y, z, backend, scale)；重载二：追加 RGBA 颜色覆盖
+        params: &[
+            "&str", "f64", "f64", "f64", "&str", "f64", "|", "&str", "f64", "f64", "f64", "&str",
+            "f64", "f64", "f64", "f64", "f64",
+        ],
         returns: "bool",
         reversible: false,
         cost: Cost::Cheap,

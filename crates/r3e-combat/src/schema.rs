@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
+use crate::fx_combo::{ElementFxDef, FxReactionDef};
+
 /// 战斗体积 JSON 定义。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -81,6 +83,12 @@ pub struct CombatSpec {
     /// 命中表现档表（id → 表现配置）；hitbox.fx 通过 id 引用。
     #[serde(default)]
     pub fx_profiles: BTreeMap<String, FxProfileDef>,
+    /// 元素基础特效表：element → hit（攻击方）/ hurt（受击方）默认表现档。
+    #[serde(default)]
+    pub element_fx: BTreeMap<String, ElementFxDef>,
+    /// Hit / Hurt 元素组合反应规则（放大 / 抵消 / 独立反应特效）。
+    #[serde(default)]
+    pub fx_reactions: Vec<FxReactionDef>,
     #[serde(default)]
     pub hitboxes: Vec<HitboxDef>,
     #[serde(default)]
@@ -155,6 +163,10 @@ pub struct VfxDef {
     /// 世界缩放（1.0 = 资产原尺寸）。
     #[serde(default = "default_vfx_scale")]
     pub scale: f32,
+    /// 粒子颜色参数入口：RGBA（0..=2，省略/`null` = 沿用粒子资产自带颜色）；
+    /// 指定时覆盖粒子 emitter 的初始颜色（配合白色渐变资产即可按元素/反应着色）。
+    #[serde(default)]
+    pub tint: Option<[f32; 4]>,
 }
 
 /// 命中音效（3D 空间化 + key 池循环复用）。
@@ -442,6 +454,9 @@ pub struct HurtboxDef {
     pub attach: String,
     #[serde(default = "default_one")]
     pub multiplier: f32,
+    /// 受击方元素属性（用于 hit/hurt 组合特效与反应；省略 / null = 无属性）。
+    #[serde(default)]
+    pub element: Option<String>,
     #[serde(default)]
     pub hitzones: BTreeMap<String, f32>,
     #[serde(default)]

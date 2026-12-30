@@ -126,14 +126,15 @@ fn 统计与测绘口径一致() {
     // phase / activate / debug_boxes），唯一名 412 → 433、注册次数 427 → 453。
     // H4：`combat_fx` 域并入（+11 唯一名 / +12 次注册，`fx_shake` 一处重载），
     // 唯一名 433 → 444、注册次数 453 → 465。
+    // 颜色参数入口：`fx_particle_ex` 追加 10 参（含 RGBA）重载 +1 次注册 → 466，唯一名不变 444。
     assert_eq!(
         counts.len(),
         444,
         "唯一命令数应为 444（H4 fx_* 十一条后：433 + 11）"
     );
     assert_eq!(
-        total, 465,
-        "注册次数应为 465（H4 combat_fx 域十二次注册后：453 + 12）"
+        total, 466,
+        "注册次数应为 466（H4 十二次 + fx_particle_ex 颜色重载一次）"
     );
     assert_eq!(
         cmd_spec::script_names().count(),

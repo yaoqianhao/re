@@ -18,6 +18,8 @@ pub struct FxVfxDto {
     pub ttl_sec: f64,
     pub max_active: u32,
     pub scale: f64,
+    /// 粒子颜色覆盖（RGBA 0..=2）；None = 沿用粒子资产自带颜色。
+    pub tint: Option<[f64; 4]>,
 }
 
 /// 音效表现描述（3D 空间化 + key 池）。
@@ -71,7 +73,16 @@ pub struct FxCueDto {
     pub point: [f64; 3],
     pub normal: [f64; 3],
     pub damage_type: String,
+    /// 命中方（hitbox）元素属性；无属性为空串。
     pub element: String,
+    /// 受击方（hurtbox）元素属性；无属性为空串。
+    pub hurt_element: String,
+    /// 组合特效所属侧：`hit` / `hurt` / `reaction`（旧 hitbox.fx 路径固定 `hit`）。
+    pub side: String,
+    /// 组合反应语义标签（`overcome` / `generate` / `cancel` 等；无则空串）。
+    pub relation: String,
+    /// 组合/反应倍率（写入 profile 各通道缩放；旧路径固定 1.0）。
+    pub fx_scale: f64,
     pub amount: f64,
     pub combo_hits: u32,
     pub profile: FxProfileDto,
@@ -124,12 +135,13 @@ pub enum CombatFxReq<'a> {
         high: f64,
         duration_ms: u32,
     },
-    /// 手动生成世界坐标粒子特效（`backend` 为空 = cpu）。
+    /// 手动生成世界坐标粒子特效（`backend` 为空 = cpu；`tint` 可选 RGBA 颜色覆盖）。
     Vfx {
         effect: &'a str,
         pos: [f64; 3],
         backend: Option<&'a str>,
         scale: f64,
+        tint: Option<[f64; 4]>,
     },
     /// 手动播放 3D 音效。
     Sfx {
@@ -195,12 +207,25 @@ pub trait CombatFxHost {
     }
 
     fn vfx(&self, effect: &str, pos: [f64; 3], backend: Option<&str>, scale: f64) -> bool {
+        self.vfx_tinted(effect, pos, backend, scale, None)
+    }
+
+    /// 带颜色参数的手动粒子请求（`tint = Some([r, g, b, a])` 覆盖粒子初始色）。
+    fn vfx_tinted(
+        &self,
+        effect: &str,
+        pos: [f64; 3],
+        backend: Option<&str>,
+        scale: f64,
+        tint: Option<[f64; 4]>,
+    ) -> bool {
         matches!(
             self.execute(CombatFxReq::Vfx {
                 effect,
                 pos,
                 backend,
                 scale,
+                tint,
             }),
             CombatFxRsp::Bool(true)
         )

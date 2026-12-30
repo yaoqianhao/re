@@ -103,7 +103,16 @@ impl FxParticlePool {
         let transform = Mat4::from_translation(Vec3::from_array(req.pos))
             * Mat4::from_scale(Vec3::splat(req.scale.max(0.01)));
         let backend = ParticleBackend::parse(&req.backend).unwrap_or_default();
-        let id = particles.spawn_cached_effect(effect, scene, None, transform, backend)?;
+        let id = if let Some(tint) = req.tint {
+            // 颜色参数入口：缓存资产只读共享，染色在实例副本上覆盖 emitter 初始色。
+            let mut tinted = (*effect).clone();
+            for emitter in &mut tinted.emitters {
+                emitter.initial_color = tint;
+            }
+            particles.spawn_effect_with_backend(tinted, scene, None, transform, backend)?
+        } else {
+            particles.spawn_cached_effect(effect, scene, None, transform, backend)?
+        };
         self.entries.push(PoolEntry {
             id,
             key: req.key.clone(),
@@ -167,6 +176,7 @@ mod tests {
             ttl_sec: 0.2,
             max_active: 2,
             scale: 1.0,
+            tint: None,
         }
     }
 
@@ -185,6 +195,23 @@ mod tests {
         let alive = pool.tick(&mut particles, 0.25);
         assert_eq!(alive, 0);
         assert_eq!(particles.len(), 0);
+    }
+
+    #[test]
+    fn pool_tint_override_keeps_asset_cache_and_spawns() {
+        let mut particles = ParticleSystem::default();
+        let scene = empty_scene();
+        let path = effect_path();
+        let mut pool = FxParticlePool::new();
+        let mut tinted = req();
+        tinted.key = "hit_water:spark".to_string();
+        tinted.tint = Some([0.12, 0.52, 1.0, 1.0]);
+        pool.spawn(&mut particles, &scene, &tinted, &path)
+            .expect("tinted spawn");
+        pool.spawn(&mut particles, &scene, &req(), &path)
+            .expect("untinted spawn");
+        assert_eq!(pool.len(), 2);
+        assert_eq!(pool.cached_assets(), 1, "染色不应重复解析粒子资产");
     }
 
     #[test]
