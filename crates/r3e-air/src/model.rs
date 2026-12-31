@@ -302,6 +302,10 @@ pub mod slot {
     pub const DIFFUSE_TRANSMISSION: &str = "diffuseTransmissionTexture";
     pub const DIFFUSE_TRANSMISSION_COLOR: &str = "diffuseTransmissionColorTexture";
     pub const RETROREFLECTION: &str = "retroreflectionTexture";
+    /// 毛发专用槽（AIR `material_extensions[].hair` 的可选索引）。
+    pub const HAIR_DEPTH: &str = "hairDepthTexture";
+    pub const HAIR_ROOT: &str = "hairRootTexture";
+    pub const HAIR_ID: &str = "hairIdTexture";
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -598,4 +602,11 @@ pub struct AirHairProfile {
     pub transmission: f32,
     pub root_darkening: f32,
     pub root_at_v0: bool,
+    /// 毛发专用贴图（贴图表索引）；缺省省略，旧包 / 旧消费方零迁移。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_texture: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_texture: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_texture: Option<u32>,
 }

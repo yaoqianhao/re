@@ -291,6 +291,9 @@ fn convert_materials(doc: &AirDoc, textures: &[TextureInfo]) -> Vec<MaterialInfo
                     profile.root_darkening = hair.root_darkening;
                     profile.root_at_v0 = hair.root_at_v0;
                 }
+                profile.depth_texture = hair.depth_texture;
+                profile.root_texture = hair.root_texture;
+                profile.id_texture = hair.id_texture;
                 profile.sanitized()
             }),
             ..Default::default()

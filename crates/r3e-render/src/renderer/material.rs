@@ -494,6 +494,7 @@ impl MaterialCache {
             TextureColorSpace::Linear,
             self.white.clone(),
         );
+        let hair_maps = self.resolve_hair_maps(device, queue, &data, library);
         // S4-A：自发光贴图是颜色图（sRGB），与上面三张数据图的色彩空间不同。
         let (emissive_view, emissive_map) = self.resolve_pbr_map(
             device,
@@ -788,9 +789,14 @@ impl MaterialCache {
         let hair_bind_group = super::hair_support::material_bind_group(
             device,
             &buffer,
-            &view,
-            &normal_view,
-            &ext_maps.views[4],
+            super::hair_support::HairMaps {
+                base_color: &view,
+                normal: &normal_view,
+                specular: &ext_maps.views[4],
+                depth: &hair_maps.depth,
+                root: &hair_maps.root,
+                id: &hair_maps.id,
+            },
             self.wrap.clamp_sampler(),
         );
         // 建材质时把「这一份材质哪些槽会被动画」的静态值抓下来（见 `uv_static` 字段）。

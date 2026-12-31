@@ -26,7 +26,50 @@ pub(crate) struct ExtMaps {
     pub(crate) flags: [f32; EXT_MAP_SLOTS],
 }
 
+/// 毛发专用图解析结果（缺省时是白图视图，着色器里采样值为 1 = 恒等）。
+pub(crate) struct HairMapViews {
+    pub(crate) depth: wgpu::TextureView,
+    pub(crate) root: wgpu::TextureView,
+    pub(crate) id: wgpu::TextureView,
+}
+
 impl MaterialCache {
+    /// 解析毛发三张专用图（Depth / Root / ID）。
+    pub(crate) fn resolve_hair_maps(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        data: &MaterialData,
+        library: Option<&Arc<dyn MeshProvider>>,
+    ) -> HairMapViews {
+        let white = self.white.clone();
+        let (depth, _) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.hair_depth_texture,
+            library,
+            TextureColorSpace::Linear,
+            white.clone(),
+        );
+        let (root, _) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.hair_root_texture,
+            library,
+            TextureColorSpace::Linear,
+            white.clone(),
+        );
+        let (id, _) = self.resolve_pbr_map(
+            device,
+            queue,
+            data.hair_id_texture,
+            library,
+            TextureColorSpace::Linear,
+            white,
+        );
+        HairMapViews { depth, root, id }
+    }
+
     /// 解析一张 PBR 数据贴图：成功返回 (视图, true)，否则返回 (兜底视图, false)。
     ///
     /// 兜底视图的作用只是把 bind group 填满 —— 开关为 false 时着色器根本不采样，

@@ -538,6 +538,7 @@ pub fn import(
                     transmission: 0.22,
                     root_darkening: 0.35,
                     root_at_v0: true,
+                    ..Default::default()
                 }
             });
         let has_clearcoat =

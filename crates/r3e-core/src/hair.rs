@@ -36,6 +36,15 @@ pub struct HairProfile {
     pub root_darkening: f32,
     /// `true` 表示 UV 的 v=0 是发根（否则 v=1 是发根）。
     pub root_at_v0: bool,
+    /// 深度贴图（资产贴图表索引）：模拟发束层间深浅 / 自遮蔽。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_texture: Option<u32>,
+    /// 发根贴图（资产贴图表索引）：按发根遮罩细化根梢压暗。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_texture: Option<u32>,
+    /// 发束 ID 贴图（资产贴图表索引）：逐发束随机明暗变化。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_texture: Option<u32>,
 }
 
 impl Default for HairProfile {
@@ -47,6 +56,9 @@ impl Default for HairProfile {
             transmission: 0.22,
             root_darkening: 0.35,
             root_at_v0: true,
+            depth_texture: None,
+            root_texture: None,
+            id_texture: None,
         }
     }
 }
@@ -66,6 +78,9 @@ impl HairProfile {
             transmission: 0.35,
             root_darkening: 0.3,
             root_at_v0: true,
+            depth_texture: None,
+            root_texture: None,
+            id_texture: None,
         }
     }
 
@@ -85,6 +100,9 @@ impl HairProfile {
             transmission: fin(self.transmission, 0.0, 2.0, 0.22),
             root_darkening: fin(self.root_darkening, 0.0, 1.0, 0.35),
             root_at_v0: self.root_at_v0,
+            depth_texture: self.depth_texture,
+            root_texture: self.root_texture,
+            id_texture: self.id_texture,
         }
     }
 }

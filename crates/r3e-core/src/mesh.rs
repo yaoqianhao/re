@@ -559,6 +559,10 @@ pub struct MaterialData {
     pub unlit: bool,
     /// H0 毛发契约：显式声明该材质走独立前向毛发管线；`None` = 普通 PBR。
     pub hair: Option<crate::hair::HairProfile>,
+    /// 毛发专用贴图解析结果：深度 / 发根 / 发束 ID（缺省 None 零迁移）。
+    pub hair_depth_texture: Option<(AssetId, u32)>,
+    pub hair_root_texture: Option<(AssetId, u32)>,
+    pub hair_id_texture: Option<(AssetId, u32)>,
 }
 
 impl Default for MaterialData {
@@ -613,6 +617,9 @@ impl Default for MaterialData {
             alpha_blend: false,
             unlit: false,
             hair: None,
+            hair_depth_texture: None,
+            hair_root_texture: None,
+            hair_id_texture: None,
         }
     }
 }

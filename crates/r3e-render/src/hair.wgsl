@@ -86,6 +86,16 @@ var t_normal_map: texture_2d<f32>;
 @group(1) @binding(4)
 var t_specular_map: texture_2d<f32>;
 
+// 毛发专用图（Depth / Root / ID）：缺省绑定白图，采样值恒为 1 → 恒等因子。
+@group(1) @binding(5)
+var t_hair_depth: texture_2d<f32>;
+
+@group(1) @binding(6)
+var t_hair_root: texture_2d<f32>;
+
+@group(1) @binding(7)
+var t_hair_id: texture_2d<f32>;
+
 @group(2) @binding(0)
 var<storage, read> u_joints: array<mat4x4<f32>>;
 
@@ -289,6 +299,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         discard;
     }
 
+    // 毛发专用图：Depth 做层间自遮蔽、Root 细化根梢压暗、ID 给逐发束明暗变化。
+    // 三张图都缺省绑白图（采样 = 1），以下因子退化为 1，未带图的老材质画面不变。
+    let hair_depth = clamp(textureSample(t_hair_depth, s_base_color, uv).r, 0.0, 1.0);
+    let hair_root = clamp(textureSample(t_hair_root, s_base_color, uv).r, 0.0, 1.0);
+    let hair_id = clamp(textureSample(t_hair_id, s_base_color, uv).r, 0.0, 1.0);
+    albedo *= 1.0 - 0.12 * (1.0 - hair_id);
+
     // 发丝切线：优先用网格切线，否则按 UV 的 V 方向从屏幕导数重建（发卡无 TANGENT 属性）。
     var t = in.world_tangent;
     if length(t) <= 1e-6 {
@@ -353,7 +370,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         0.0,
         1.0,
     );
-    let root_shade = mix(1.0 - root_darkening, 1.0, strand_v);
+    let root_shade =
+        mix(1.0 - root_darkening, 1.0, strand_v) * mix(1.0, hair_root, root_darkening);
+    let depth_shade = mix(0.78, 1.0, hair_depth);
 
     // 环境漫射：天空-地面渐变。
     let sky = mix(
@@ -370,7 +389,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let rim = pow(clamp(1.0 - abs(dot(n, v)), 0.0, 1.0), 2.5) * 0.25;
         color += albedo * light * rim;
     }
-    color *= root_shade;
+    color *= root_shade * depth_shade;
 
     return vec4<f32>(color, alpha);
 }

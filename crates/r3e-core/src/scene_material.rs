@@ -354,6 +354,9 @@ impl SceneMaterialDecl {
             alpha_blend: false,
             unlit: false,
             hair: None,
+            hair_depth_texture: None,
+            hair_root_texture: None,
+            hair_id_texture: None,
         }
     }
 

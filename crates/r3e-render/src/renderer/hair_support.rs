@@ -203,21 +203,34 @@ pub(crate) fn material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             },
             tex(3),
             tex(4),
+            tex(5),
+            tex(6),
+            tex(7),
         ],
     })
 }
 
 /// 为一个材质创建毛发专用 bind group。
 #[allow(clippy::too_many_arguments)]
+pub(crate) struct HairMaps<'a> {
+    pub(crate) base_color: &'a wgpu::TextureView,
+    pub(crate) normal: &'a wgpu::TextureView,
+    pub(crate) specular: &'a wgpu::TextureView,
+    /// 深度 / 发根 / 发束 ID（缺省时由调用方传白图，着色器里是恒等因子）。
+    pub(crate) depth: &'a wgpu::TextureView,
+    pub(crate) root: &'a wgpu::TextureView,
+    pub(crate) id: &'a wgpu::TextureView,
+}
+
+/// 为一个材质创建毛发专用 bind group。
 pub(crate) fn material_bind_group(
     device: &wgpu::Device,
     uniform: &wgpu::Buffer,
-    base_color: &wgpu::TextureView,
-    normal: &wgpu::TextureView,
-    specular: &wgpu::TextureView,
+    maps: HairMaps<'_>,
     sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
     let layout = material_layout(device);
+    // 逐条列出（闭包返回带借用期的 BindGroupEntry 会触发生命周期推断失败）。
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("r3e-hair-material-bg"),
         layout: &layout,
@@ -228,7 +241,7 @@ pub(crate) fn material_bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::TextureView(base_color),
+                resource: wgpu::BindingResource::TextureView(maps.base_color),
             },
             wgpu::BindGroupEntry {
                 binding: 2,
@@ -236,11 +249,23 @@ pub(crate) fn material_bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 3,
-                resource: wgpu::BindingResource::TextureView(normal),
+                resource: wgpu::BindingResource::TextureView(maps.normal),
             },
             wgpu::BindGroupEntry {
                 binding: 4,
-                resource: wgpu::BindingResource::TextureView(specular),
+                resource: wgpu::BindingResource::TextureView(maps.specular),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(maps.depth),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(maps.root),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(maps.id),
             },
         ],
     })

@@ -198,6 +198,8 @@ fn slot_name(slot: TextureSlot) -> &'static str {
 /// `AssetLibrary::material` 只留一行委派，`lib.rs` 也不会为了四个 `map(|t| (asset, t))`
 /// 继续变长（该文件挂在体量门禁的债务白名单上）。
 pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData {
+    let hair = info.hair.map(|p| p.sanitized());
+    let hair_map = |index: Option<u32>| index.map(|i| (asset, i));
     MaterialData {
         name: info.name.clone(),
         pbr_extras: info.pbr_extras,
@@ -254,7 +256,10 @@ pub(crate) fn material_data(asset: AssetId, info: &MaterialInfo) -> MaterialData
         double_sided: info.double_sided,
         alpha_blend: info.alpha_blend,
         unlit: info.unlit,
-        hair: info.hair.map(|p| p.sanitized()),
+        hair,
+        hair_depth_texture: hair_map(info.hair.and_then(|p| p.depth_texture)),
+        hair_root_texture: hair_map(info.hair.and_then(|p| p.root_texture)),
+        hair_id_texture: hair_map(info.hair.and_then(|p| p.id_texture)),
     }
 }
 
