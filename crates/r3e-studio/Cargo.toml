@@ -20,3 +20,6 @@ nh-body = { path = "../../vendor/neohuman/crates/nh-body" }
 nh-io = { path = "../../vendor/neohuman/crates/nh-io" }
 serde.workspace = true
 serde_json.workspace = true
+glam.workspace = true
+# 瞳色贴图反算虹膜圆盘（整颗眼球资产）与皮肤槽分类要解码内嵌 PNG/JPEG。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

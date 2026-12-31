@@ -13,8 +13,10 @@ use nh_customize::face_shape::{FaceSex, FaceShapeCatalog, FaceShapeRecipe};
 use r3e_runtime::preview_host::PreviewLights;
 use serde::{Deserialize, Serialize};
 
+use crate::face_looks::{RecipeDimension, RecipeEye, RecipeLip, RecipeNails, RecipeSkin};
+
 pub const RECIPE_FORMAT: &str = "r3e-studio-recipe";
-pub const RECIPE_VERSION: u32 = 2;
+pub const RECIPE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StudioRecipe {
@@ -45,6 +47,27 @@ pub struct StudioRecipe {
     /// 默认表情（morph 片段名，驱动 r3e 视口动画实例）。
     #[serde(default)]
     pub expression_clip: Option<String>,
+    /// 眼皮类型下标：0 自然 + 五种类型（`nh_customize::eyelid::choice_label`）。
+    #[serde(default)]
+    pub eyelid_type: usize,
+    /// 瞳色 / 虹膜花纹 / 瞳孔形状。
+    #[serde(default)]
+    pub eye: RecipeEye,
+    /// 肤色（贴图染色 + 材质标量）。
+    #[serde(default)]
+    pub skin: RecipeSkin,
+    /// 唇色目标色 sRGB（混色强度仍走 `face_shape.lip_color`；预览替换贴图、烘焙回写贴图）。
+    #[serde(default)]
+    pub lip: RecipeLip,
+    /// 指甲真彩色覆盖（底色 / 花纹色；`None` 走 `face_shape` 的标量色轴）。
+    #[serde(default)]
+    pub nails: RecipeNails,
+    /// 细节层配方（`nh-customize` `appearance.detail` 的规范配方形式）。
+    #[serde(default = "default_detail")]
+    pub detail: serde_json::Value,
+    /// 维度页（人种 / 年龄 / 基础预设）。
+    #[serde(default)]
+    pub dimension: RecipeDimension,
     /// 肤色 / 外观色（线性 RGB）。
     #[serde(default = "default_look")]
     pub look_color: [f32; 3],
@@ -74,6 +97,9 @@ fn default_amplitude() -> f32 {
 fn default_look() -> [f32; 3] {
     [0.78, 0.64, 0.56]
 }
+fn default_detail() -> serde_json::Value {
+    serde_json::json!({})
+}
 fn default_fill_intensity() -> f32 {
     0.7
 }
@@ -96,6 +122,13 @@ impl Default for StudioRecipe {
             body_shape: BTreeMap::new(),
             morphs: BTreeMap::new(),
             expression_clip: None,
+            eyelid_type: 0,
+            eye: RecipeEye::default(),
+            skin: RecipeSkin::default(),
+            lip: RecipeLip::default(),
+            nails: RecipeNails::default(),
+            detail: default_detail(),
+            dimension: RecipeDimension::default(),
             look_color: default_look(),
             lights: RecipeLights::default(),
             postfx: RecipePostFx::default(),
@@ -304,6 +337,23 @@ impl StudioRecipe {
         if FaceSex::parse(&self.sex).is_none() {
             self.sex = "unisex".to_owned();
         }
+        // 外观段 / 细节段 / 维度段：收敛越界值与坏枚举，保证面板回读不炸。
+        self.eyelid_type = self
+            .eyelid_type
+            .min(nh_customize::eyelid::CHOICE_COUNT.saturating_sub(1));
+        self.eye.normalize();
+        self.dimension.normalize();
+        if !self.detail.is_object() {
+            self.detail = default_detail();
+            notes.push("细节段不是对象，已重置为空配方".to_owned());
+        }
+        // 清理形态键覆盖里的非有限值。
+        for (name, weight) in self.morphs.iter_mut() {
+            if !weight.is_finite() {
+                *weight = 0.0;
+                notes.push(format!("morph 覆盖 `{name}` 非有限值，已归零"));
+            }
+        }
         self.format = RECIPE_FORMAT.to_owned();
         self.version = RECIPE_VERSION;
         notes
@@ -343,6 +393,46 @@ impl StudioRecipe {
         for value in self.look_color {
             if !(0.0..=1.0).contains(&value) || !value.is_finite() {
                 return Err(format!("外观色超出 0..1：{value}"));
+            }
+        }
+        if self.eyelid_type >= nh_customize::eyelid::CHOICE_COUNT {
+            return Err(format!(
+                "眼皮类型下标 {} 超出 0..{}",
+                self.eyelid_type,
+                nh_customize::eyelid::CHOICE_COUNT - 1
+            ));
+        }
+        if nh_customize::IrisWeave::parse(&self.eye.weave).is_none() {
+            return Err(format!("未知虹膜花纹：{}", self.eye.weave));
+        }
+        if nh_customize::PupilForm::parse(&self.eye.form).is_none() {
+            return Err(format!("未知瞳孔形状：{}", self.eye.form));
+        }
+        if !(0.0..=1.0).contains(&self.eye.weave_strength)
+            || !(0.0..=1.0).contains(&self.eye.sclera_mix)
+        {
+            return Err("瞳色花纹/眼白强度超出 0..1".to_owned());
+        }
+        if !(0.5..=1.8).contains(&self.eye.pupil_scale) {
+            return Err(format!(
+                "瞳孔大小倍率 {} 超出 0.5..1.8",
+                self.eye.pupil_scale
+            ));
+        }
+        if let Some(age) = self.dimension.age_years {
+            let (lo, hi) = nh_customize::AGE_YEARS_RANGE;
+            if !age.is_finite() || !(lo..=hi).contains(&age) {
+                return Err(format!("维度年龄 {age} 超出 {lo}..{hi}"));
+            }
+        }
+        if let Some(ethnic) = self.dimension.ethnic.as_deref() {
+            if nh_customize::ethnic_item(ethnic).is_none() {
+                return Err(format!("未知人种维度：{ethnic}"));
+            }
+        }
+        if let Some(preset) = self.dimension.base_preset.as_deref() {
+            if !nh_customize::presets().iter().any(|p| p.id == preset) {
+                return Err(format!("未知维度基础预设：{preset}"));
             }
         }
         Ok(())
@@ -454,6 +544,13 @@ impl StudioRecipe {
         if let Some(param) = body.param(id) {
             let applied = param.clamp(value);
             self.body_shape.insert(id.to_owned(), applied);
+            return Ok(applied);
+        }
+        if id == "eyelid_type" {
+            let applied = value
+                .round()
+                .clamp(0.0, (nh_customize::eyelid::CHOICE_COUNT - 1) as f32);
+            self.eyelid_type = applied as usize;
             return Ok(applied);
         }
         Err(format!("参数 `{id}` 不在捏脸/体型参数表里"))

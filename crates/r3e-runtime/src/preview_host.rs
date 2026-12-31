@@ -207,7 +207,6 @@ impl PreviewHost {
         })
     }
 
-    /// 特效贴图加载器：模型 / 场景预览时为 `None`（那条路走资产库自带的贴图）。
     pub fn image_provider(&self) -> Option<Arc<dyn r3e_render::UiImageProvider>> {
         self.particles.as_ref()?;
         let base = self

@@ -5,11 +5,11 @@ use r3e_tool_kit::eframe;
 use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, RichText};
-use nh_customize::face_shape::FaceSex;
+use r3e_tool_kit::ViewPreset;
 
 use crate::app::StudioApp;
 use crate::bake;
-use crate::recipe::{body_value, face_value, to_scene_postfx};
+use crate::recipe::{body_value, to_scene_postfx};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tab {
@@ -55,6 +55,7 @@ pub(crate) fn right_panel(app: &mut StudioApp, ui: &mut egui::Ui) {
                 for tab in Tab::ALL {
                     if ui.selectable_label(app.tab == tab, tab.label()).clicked() {
                         app.tab = tab;
+                        app.focus_current_panel();
                     }
                 }
             });
@@ -216,68 +217,7 @@ fn base_tab(app: &mut StudioApp, ui: &mut egui::Ui) {
 }
 
 fn face_tab(app: &mut StudioApp, ui: &mut egui::Ui) {
-    ui.heading("neohuman 捏脸预设（8 套，FacePreset）");
-    ui.horizontal_wrapped(|ui| {
-        for preset in nh_customize::presets() {
-            let label = format!("{}（{}）", preset.label, preset.style);
-            if ui
-                .button(label)
-                .on_hover_text(format!("id={} · sex={}", preset.id, preset.sex.as_str()))
-                .clicked()
-            {
-                app.recipe.apply_face_preset(preset, &app.face_catalog);
-                app.status = format!("已套用捏脸预设「{}」", preset.label);
-            }
-        }
-    });
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.label("性别域");
-        egui::ComboBox::from_id_salt("face-sex")
-            .selected_text(app.recipe.sex.clone())
-            .show_ui(ui, |ui| {
-                for sex in ["unisex", "female", "male"] {
-                    ui.selectable_value(&mut app.recipe.sex, sex.to_owned(), sex);
-                }
-            });
-        ui.label("幅度");
-        ui.add(
-            egui::Slider::new(&mut app.recipe.amplitude, 0.0..=2.0)
-                .text("amplitude")
-                .step_by(0.05),
-        );
-        if ui.button("恢复默认").clicked() {
-            let sex = FaceSex::parse(&app.recipe.sex).unwrap_or(FaceSex::Unisex);
-            app.recipe.face_shape = app.face_catalog.default_recipe_for(sex).values;
-            app.status = "捏脸已恢复默认".to_owned();
-        }
-    });
-    ui.separator();
-    let catalog = app.face_catalog.clone();
-    let sex = FaceSex::parse(&app.recipe.sex).unwrap_or(FaceSex::Unisex);
-    let defaults = catalog.default_recipe_for(sex).values;
-    for group in catalog.groups() {
-        egui::CollapsingHeader::new(group.to_string())
-            .default_open(group == "轮廓")
-            .show(ui, |ui| {
-                for param in catalog.group(group) {
-                    let mut value = face_value(
-                        &app.recipe,
-                        &param.id,
-                        defaults.get(&param.id).copied().unwrap_or(param.default),
-                    );
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{}（{}）", param.label, param.id));
-                        if ui
-                            .add(egui::Slider::new(&mut value, param.min..=param.max))
-                            .changed()
-                        {
-                            app.recipe.face_shape.insert(param.id.clone(), value);
-                        }
-                    });
-                }
-            });
-    }
+    crate::panels_face::face_tab(app, ui);
 }
 
 fn body_tab(app: &mut StudioApp, ui: &mut egui::Ui) {
@@ -285,6 +225,7 @@ fn body_tab(app: &mut StudioApp, ui: &mut egui::Ui) {
     if ui.button("恢复默认体型").clicked() {
         app.recipe.body_shape.clear();
         app.status = "体型已恢复默认".to_owned();
+        app.focus_preview(ViewPreset::FullBody);
     }
     ui.separator();
     let catalog = app.body_catalog.clone();
@@ -309,6 +250,7 @@ fn body_tab(app: &mut StudioApp, ui: &mut egui::Ui) {
                             .changed()
                         {
                             app.recipe.body_shape.insert(param.id.to_owned(), value);
+                            app.focus_preview(crate::focus::body_param_region(param.id));
                         }
                     });
                 }
@@ -353,15 +295,52 @@ fn expression_tab(app: &mut StudioApp, ui: &mut egui::Ui) {
         app.recipe.expression_clip = Some(clip.clone());
         app.status = format!("表情片段切换为 {clip}");
         app.apply_view_controls();
+        app.focus_preview(ViewPreset::Head);
+    }
+    ui.separator();
+    ui.heading("ARKit 52 面部通道（实时驱动 morph target）");
+    ui.small("通道写入 `morphs` 覆盖并立即下发到视口；烘焙时一并写进 GLB 权重。");
+    let mut arkit_changed = false;
+    egui::CollapsingHeader::new("52 通道滑杆")
+        .default_open(false)
+        .show(ui, |ui| {
+            egui::Grid::new("arkit-52-grid")
+                .num_columns(2)
+                .striped(true)
+                .show(ui, |ui| {
+                    for name in crate::face_looks::ARKIT_52 {
+                        let mut value = app.recipe.morphs.get(name).copied().unwrap_or(0.0);
+                        ui.label(name);
+                        if ui.add(egui::Slider::new(&mut value, 0.0..=1.0)).changed() {
+                            if value.abs() < 1e-6 {
+                                app.recipe.morphs.remove(name);
+                            } else {
+                                app.recipe.morphs.insert(name.to_owned(), value);
+                            }
+                            arkit_changed = true;
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    if ui.button("清空 ARKit 52 通道").clicked() {
+        for name in crate::face_looks::ARKIT_52 {
+            app.recipe.morphs.remove(name);
+        }
+        arkit_changed = true;
     }
     ui.separator();
     ui.heading("morph 权重覆盖（保存进配方）");
-    morph_map_editor(
+    let map_changed = morph_map_editor(
         ui,
         "recipe-morphs",
         &mut app.recipe.morphs,
         &mut app.new_slider_name,
     );
+    if arkit_changed || map_changed {
+        app.apply_face_live();
+        app.focus_preview(ViewPreset::Head);
+    }
 }
 
 fn morph_map_editor(
@@ -369,7 +348,8 @@ fn morph_map_editor(
     id: &str,
     morphs: &mut BTreeMap<String, f32>,
     new_name: &mut String,
-) {
+) -> bool {
+    let mut changed = false;
     let mut remove: Option<String> = None;
     let keys: Vec<String> = morphs.keys().cloned().collect();
     egui::Grid::new(format!("{id}-grid"))
@@ -379,7 +359,9 @@ fn morph_map_editor(
             for key in &keys {
                 ui.label(key);
                 if let Some(value) = morphs.get_mut(key) {
-                    ui.add(egui::Slider::new(value, 0.0..=1.0));
+                    if ui.add(egui::Slider::new(value, 0.0..=1.0)).changed() {
+                        changed = true;
+                    }
                 }
                 if ui.small_button("×").clicked() {
                     remove = Some(key.clone());
@@ -389,6 +371,7 @@ fn morph_map_editor(
         });
     if let Some(key) = remove {
         morphs.remove(&key);
+        changed = true;
     }
     ui.horizontal(|ui| {
         ui.add(
@@ -399,8 +382,10 @@ fn morph_map_editor(
         if ui.button("添加覆盖").clicked() && !new_name.trim().is_empty() {
             morphs.insert(new_name.trim().to_owned(), 0.0);
             new_name.clear();
+            changed = true;
         }
     });
+    changed
 }
 
 fn lights_tab(app: &mut StudioApp, ui: &mut egui::Ui) {
@@ -460,6 +445,7 @@ fn lights_tab(app: &mut StudioApp, ui: &mut egui::Ui) {
         });
     if touched {
         app.apply_lights();
+        app.focus_preview(ViewPreset::FullBody);
     }
     ui.horizontal(|ui| {
         if ui.button("应用灯光").clicked() {
@@ -521,6 +507,7 @@ fn postfx_tab(app: &mut StudioApp, ui: &mut egui::Ui) {
         });
     let clicked = ui.button("应用后期").clicked();
     if touched || clicked {
+        app.focus_preview(ViewPreset::FullBody);
         app.viewport
             .set_postfx(Some(to_scene_postfx(&app.recipe.postfx)));
         if clicked {

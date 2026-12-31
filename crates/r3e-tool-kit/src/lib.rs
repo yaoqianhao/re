@@ -12,6 +12,7 @@ pub mod filepick;
 pub mod font;
 pub mod paths;
 pub mod viewport;
+mod viewport_focus;
 
 pub use eframe;
 pub use r3e_runtime;

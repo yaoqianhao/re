@@ -10,6 +10,7 @@ use nh_body::{solve_body, BodyCatalog, BodyRecipe};
 use nh_customize::face_shape::FaceShapeCatalog;
 use nh_io::glb::GlbFile;
 
+use crate::bake_looks::{apply_look_pipeline, LookBakeSummary};
 use crate::recipe::StudioRecipe;
 
 /// 一次烘焙的结果摘要（面板与 `--bake` 共用）。
@@ -22,22 +23,88 @@ pub struct BakeSummary {
     pub body_morphs: usize,
     pub body_morphs_pending: usize,
     pub root_scale: f32,
+    /// 骨骼轴向对齐是否发生了改动。
+    pub bone_space_aligned: bool,
+    pub look: LookBakeSummary,
     pub bytes: u64,
 }
 
 impl BakeSummary {
     pub fn describe(&self) -> String {
-        format!(
-            "骨骼 {}（缺失 {}）· 捏脸 morph {}（未命中 {}）· 体型 morph {}（未命中 {}）· 根缩放 {:.3} · {} B",
+        let mut text = format!(
+            "骨骼 {}（缺失 {}）· 捏脸 morph {}（未命中 {}）· 体型 morph {}（未命中 {}）· 根缩放 {:.3}",
             self.bones_applied,
             self.bones_missing,
             self.face_morphs,
             self.face_morphs_pending,
             self.body_morphs,
             self.body_morphs_pending,
-            self.root_scale,
-            self.bytes
-        )
+            self.root_scale
+        );
+        let look = &self.look;
+        let mut extras: Vec<String> = Vec::new();
+        if self.bone_space_aligned {
+            extras.push("骨骼轴向已对齐".to_owned());
+        }
+        if look.canthus_changed > 0 {
+            extras.push(format!("内外眦 {} 顶点", look.canthus_changed));
+        }
+        if look.eyelid_changed > 0 {
+            extras.push(format!("眼皮 {} 顶点", look.eyelid_changed));
+        }
+        if look.lip_weights_reshaped > 0 {
+            extras.push(format!("唇骨权重 {} 顶点", look.lip_weights_reshaped));
+        }
+        if look.lip_changed > 0 {
+            extras.push(format!("唇形 {} 顶点", look.lip_changed));
+        }
+        if look.lip_textures_baked > 0 {
+            extras.push("唇色贴图已回写".to_owned());
+        }
+        if look.detail_layers > 0 {
+            extras.push(format!("细节 {} 层已回写", look.detail_layers));
+        }
+        if look.morph_overrides > 0 {
+            extras.push(format!(
+                "morph 覆盖 {}（未命中 {}）",
+                look.morph_overrides, look.morph_overrides_pending
+            ));
+        }
+        if look.eye_slots > 0 {
+            extras.push(format!(
+                "眼球槽 {}{}",
+                look.eye_slots,
+                if look.eye_baked {
+                    "（贴图已回写）"
+                } else if look.eye_tinted {
+                    "（因子）"
+                } else {
+                    ""
+                }
+            ));
+        }
+        if look.skin_materials > 0 {
+            extras.push(format!(
+                "肤色 {} 槽{}",
+                look.skin_materials,
+                if look.skin_baked > 0 {
+                    "（贴图已回写）"
+                } else {
+                    ""
+                }
+            ));
+        }
+        if look.nail_patches > 0 {
+            extras.push(format!("指甲 {} 片", look.nail_patches));
+        }
+        if !extras.is_empty() {
+            text.push_str(&format!(" · {}", extras.join(" · ")));
+        }
+        for note in &look.notes {
+            text.push_str(&format!(" · {note}"));
+        }
+        text.push_str(&format!(" · {} B", self.bytes));
+        text
     }
 }
 
@@ -46,16 +113,24 @@ fn shape_bake(recipe: &StudioRecipe, base_path: &Path) -> Result<(GlbFile, BakeS
     if !base_path.is_file() {
         return Err(format!("基座模型不存在：{}", base_path.display()));
     }
-    let file = GlbFile::from_path(base_path).map_err(|error| format!("读取基座失败：{error}"))?;
+    let mut file =
+        GlbFile::from_path(base_path).map_err(|error| format!("读取基座失败：{error}"))?;
     let (skeleton, _) =
         nh_io::skeleton_from_glb(&file).map_err(|error| format!("解析骨架失败：{error}"))?;
 
-    let face_catalog = FaceShapeCatalog::default_human();
-    let face_recipe = recipe.face_recipe(&face_catalog);
-    let face_out = face_catalog.evaluate(&face_recipe);
-    let (file, face_report) = nh_io::apply_face_shape(&file, &face_out)
-        .map_err(|error| format!("捏脸落地失败：{error}"))?;
+    // 女性基座（Tifa）：清掉底肤贴图里的旧衣物痕迹（失败只告警，不中断导出）。
+    let female_base = base_path
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .contains("female");
+    if female_base {
+        if let Err(error) = nh_io::tifa_clean::apply_clean_tifa_skin(&mut file) {
+            eprintln!("女性基座素肤贴图未写入产物：{error}");
+        }
+    }
 
+    // 体型落地必须在捏脸 rest 烘焙之前：它只写形态键权重与根缩放，要求网格仍是
+    // 资产原 rest；`apply_face_shape` 会改 POSITION 并重算 IBM。
     let body_catalog = BodyCatalog::default_human();
     let body_recipe = BodyRecipe {
         values: recipe.body_shape.clone(),
@@ -63,6 +138,23 @@ fn shape_bake(recipe: &StudioRecipe, base_path: &Path) -> Result<(GlbFile, BakeS
     let body_out = solve_body(&skeleton, &body_catalog, &body_recipe);
     let (file, body_report) = nh_io::apply_body_shape(&file, &body_out)
         .map_err(|error| format!("体型落地失败：{error}"))?;
+
+    // 骨骼轴向统一：必须发生在捏脸骨骼偏移之前，否则偏移会按原生轴转到错误方向。
+    let (file, bone_space) =
+        nh_io::align_bone_frames(file).map_err(|error| format!("统一骨骼轴向失败：{error}"))?;
+
+    let face_catalog = FaceShapeCatalog::default_human();
+    let face_recipe = recipe.face_recipe(&face_catalog);
+    let mut face_out = face_catalog.evaluate(&face_recipe);
+    // 眼部只烘焙骨骼偏移（与 neohuman 导出口径一致）：`shape_eye_*` 由骨骼驱动，
+    // 保留会把「眼皮动了、眼球不动」写进产物。
+    face_out
+        .morphs
+        .retain(|(name, _)| !name.starts_with("shape_eye"));
+    let (file, face_report) = nh_io::apply_face_shape(&file, &face_out)
+        .map_err(|error| format!("捏脸落地失败：{error}"))?;
+
+    let (file, look) = apply_look_pipeline(file, recipe, &face_recipe.values)?;
 
     Ok((
         file,
@@ -74,6 +166,8 @@ fn shape_bake(recipe: &StudioRecipe, base_path: &Path) -> Result<(GlbFile, BakeS
             body_morphs: body_report.morphs_applied.len(),
             body_morphs_pending: body_report.morphs_pending.len(),
             root_scale: body_report.root_scale,
+            bone_space_aligned: bone_space.changed,
+            look,
             bytes: 0,
         },
     ))

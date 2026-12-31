@@ -18,8 +18,30 @@ use r3e_runtime::{PreviewComponent, PreviewHost};
 pub enum ViewPreset {
     /// 全身：把当前网格包围盒完整收进画面。
     FullBody,
+    /// 上半身：颈肩到胯部。
+    UpperBody,
+    /// 躯干：胸到胯。
+    Torso,
     /// 头部特写：对准头顶下方的头部区域。
     Head,
+    /// 面部：额头到下巴。
+    Face,
+    /// 眼部特写：眉眼区域。
+    Eyes,
+    /// 鼻部特写。
+    Nose,
+    /// 唇部特写。
+    Lips,
+    /// 耳部特写（微侧机位）。
+    Ears,
+    /// 双臂：肩到腕。
+    Arms,
+    /// 单手特写（指甲 / 手长）。
+    Hands,
+    /// 双腿：胯到踝。
+    Legs,
+    /// 双脚特写（微俯视）。
+    Feet,
 }
 
 struct Active {
@@ -44,6 +66,8 @@ pub struct ToolViewport {
     elevation: f32,
     distance: f32,
     target: [f32; 3],
+    /// 模型装载时的基准视场角（特写被近裁平面挡近时用缩视场代替贴脸）。
+    base_fov: f32,
     last_sent: Option<[f32; 6]>,
     /// 动画控制/换片段后需要一次零步长重采样（暂停态也要刷新姿势）。
     anim_dirty: bool,
@@ -67,6 +91,7 @@ impl Default for ToolViewport {
             elevation: 18.0,
             distance: 2.5,
             target: [0.0, 0.0, 0.0],
+            base_fov: 60.0,
             last_sent: None,
             anim_dirty: true,
             frames: 0,
@@ -310,7 +335,7 @@ impl ToolViewport {
         }
     }
 
-    /// 切到全身 / 头部镜头预设：按当前网格世界包围盒和相机视场角自动取景。
+    /// 切到镜头预设：按当前网格世界包围盒、骨骼锚点与相机视场角自动取景。
     pub fn set_view_preset(&mut self, preset: ViewPreset) {
         let Some(active) = self.active.as_ref() else {
             return;
@@ -319,42 +344,39 @@ impl ToolViewport {
             .host
             .frame_bounds()
             .unwrap_or(([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]));
-        let fov_deg = active
-            .host
-            .with_scene(|scene| scene.camera.fov_deg)
-            .clamp(10.0, 150.0);
-        let tan_half = (fov_deg * 0.5).to_radians().tan().max(0.01);
         let aspect = (active.size.0.max(1) as f32) / (active.size.1.max(1) as f32);
-        let size = [
-            (max[0] - min[0]).max(1e-3),
-            (max[1] - min[1]).max(1e-3),
-            (max[2] - min[2]).max(1e-3),
-        ];
-        let center = [
-            (min[0] + max[0]) * 0.5,
-            (min[1] + max[1]) * 0.5,
-            (min[2] + max[2]) * 0.5,
-        ];
-        match preset {
-            ViewPreset::FullBody => {
-                let span = size[1].max(size[0] / aspect) * 1.28;
-                self.target = center;
-                self.distance = (span / (2.0 * tan_half)).max(0.05);
-                self.azimuth = 0.0;
-                self.elevation = 4.0;
-            }
-            ViewPreset::Head => {
-                // 头顶下 12.5% 身高 ≈ 头部中心；视野纵向跨 30% 身高容纳头 + 颈肩。
-                let height = size[1];
-                self.target = [center[0], max[1] - 0.125 * height, center[2]];
-                let span = 0.30 * height;
-                self.distance = (span / (2.0 * tan_half)).max(0.05);
-                self.azimuth = 0.0;
-                self.elevation = 2.0;
-            }
-        }
+        let scene = crate::viewport_focus::FocusScene { min, max, aspect };
+        let positions = active
+            .host
+            .bone_world_positions(&crate::viewport_focus::ANCHOR_BONES);
+        let frame = crate::viewport_focus::frame_for(preset, &scene, &positions);
+        let znear = active.host.with_scene(|scene| scene.camera.znear.max(0.0));
+        let base_fov = self.base_fov.clamp(10.0, 150.0);
+        let tan_half = (base_fov * 0.5).to_radians().tan().max(0.01);
+        // 特写时目标点在骨骼/体内，镜头不能贴进近裁平面，否则脸皮会被切开。
+        let height = (max[1] - min[1]).max(1e-3);
+        let min_distance = (znear + 0.035 * height).max(0.05);
+        let wanted = (frame.span / (2.0 * tan_half)).max(0.05);
+        let (distance, fov_deg) = if wanted >= min_distance {
+            (wanted, base_fov)
+        } else {
+            // 近裁挡路时固定安全距离，改用更窄视场角放大特写。
+            let fov = 2.0
+                * (frame.span / (2.0 * min_distance))
+                    .clamp(0.02, 0.98)
+                    .atan()
+                    .to_degrees();
+            (min_distance, fov.clamp(10.0, base_fov))
+        };
+        self.target = frame.target;
+        self.distance = distance;
+        self.azimuth = frame.azimuth;
+        self.elevation = frame.elevation;
         self.last_sent = None;
         self.apply_camera();
+        if let Some(active) = self.active.as_mut() {
+            active.host.set_camera_fov(fov_deg);
+        }
     }
 
     fn install(
@@ -407,12 +429,14 @@ impl ToolViewport {
             &view,
             wgpu::FilterMode::Linear,
         );
-        let (position, target) = host.with_scene(|scene| {
+        let (position, target, base_fov) = host.with_scene(|scene| {
             (
                 scene.camera.position.to_array(),
                 scene.camera.target.to_array(),
+                scene.camera.fov_deg.clamp(10.0, 150.0),
             )
         });
+        self.base_fov = base_fov;
         self.set_orbit(position, target);
         self.active = Some(Active {
             host,

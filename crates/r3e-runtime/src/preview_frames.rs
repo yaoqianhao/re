@@ -71,4 +71,28 @@ impl PreviewHost {
     pub fn frame_bounds(&self) -> Option<([f32; 3], [f32; 3])> {
         self.with_scene(|scene| scene_frame_bounds(scene, &self.library))
     }
+
+    /// 设置预览相机的垂直视场角（特写变焦用；运行期视图状态，同为运行期写点、不落盘）。
+    pub fn set_camera_fov(&mut self, fov_deg: f32) {
+        self.document.borrow_mut().write(|scene| {
+            scene.camera.fov_deg = fov_deg.clamp(1.0, 179.0);
+        });
+    }
+
+    /// 按骨骼短名批量查询场景节点的世界位置（与 `names` 同序；缺失项为 `None`）。
+    ///
+    /// 供工具视口做部位聚焦取景；骨骼节点按名字最后一段匹配（与捏脸形变同口径）。
+    pub fn bone_world_positions(&self, names: &[&str]) -> Vec<Option<[f32; 3]>> {
+        self.with_scene(|scene| {
+            names
+                .iter()
+                .map(|name| {
+                    scene.iter().find_map(|node| {
+                        let last = node.name.rsplit('/').next().unwrap_or(node.name.as_str());
+                        (last == *name).then(|| node.world.w_axis.truncate().to_array())
+                    })
+                })
+                .collect()
+        })
+    }
 }

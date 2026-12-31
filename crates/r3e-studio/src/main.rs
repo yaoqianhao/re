@@ -14,8 +14,29 @@ use r3e_tool_kit::eframe;
 
 mod app;
 mod bake;
+mod bake_looks;
+mod color_editor;
+mod detail_draw;
+mod detail_fx;
+mod detail_layers;
+mod detail_map;
+mod detail_paint;
+#[cfg(test)]
+mod detail_paint_tests;
+mod eye_detect;
+mod face_audit;
+mod face_live;
+mod face_looks;
+mod focus;
+mod lip_bake;
+mod lip_shape_live;
+mod look_live;
+mod model_prep;
 mod panels;
+mod panels_face;
+mod panels_looks;
 mod recipe;
+mod skin_palette;
 
 use std::path::PathBuf;
 
@@ -26,7 +47,7 @@ neohuman-studio — r3e 角色工作台（独立 GUI/exe，兼容 nh-recipe/1）
 
 用法:
   neohuman-studio [模型.glb | 配方.json]
-  neohuman-studio --asset <基座.glb> [--preset <id|下标>] [--recipe <配方.json>] [--set <id=值>]... [--view full|head] [--capture <输出.png>]
+  neohuman-studio --asset <基座.glb> [--preset <id|下标>] [--recipe <配方.json>] [--set <id=值>]... [--view full|head|eyes|lips|ears|hands|...] [--capture <输出.png>]
   neohuman-studio --smoke <配方.json>
   neohuman-studio --bake [--asset <基座.glb>] [--preset <id|下标>] [--recipe <配方.json>] [--set <id=值>]... --out <输出目录>
   neohuman-studio --bake <配方.json> --base <基座.glb> --out <输出.glb>
