@@ -635,6 +635,68 @@ impl FaceShapeCatalog {
                 ))
                 .morph("shape_forehead_slope", 1.0),
         );
+
+        // ---------- 眉骨 (4)：眉弓专用轴（高度 / 前突 / 宽度 / 弧度）
+        // 只驱动 `face_brow_l/r` 两根眉骨：男基座约 3 千顶点带权、女基座约 1.2 千
+        // 顶点带权，主权重都 >= 1.0，动骨即可真实带动眉弓处皮肤与挂在骨上的眉毛。
+        // 轴映射沿用文件顶约定：局部 +X = 网格 +Y（上）、+Y = 网格 -Z（后）、
+        // +Z = 网格 -X（左）；幅度与额倾/眼窝深同量级（2~3.5 mm 局部平移、4° 旋转）。
+        c.add(
+            FaceShapeParam::new("brow_ridge_height", "眉弓高度", "眉骨", 0.8, 1.2)
+                .bone(BoneDriver::new(
+                    "face_brow_l",
+                    O::translate(-0.0025, 0.0, 0.0),
+                    O::translate(0.0030, 0.0, 0.0),
+                ))
+                .bone(BoneDriver::new(
+                    "face_brow_r",
+                    O::translate(-0.0025, 0.0, 0.0),
+                    O::translate(0.0030, 0.0, 0.0),
+                )),
+        );
+        // 前突方向在局部 -Y（网格 +Z）；加大 = 眉弓更凸出，减小 = 更平。
+        c.add(
+            FaceShapeParam::new("brow_ridge_protrude", "眉弓前突", "眉骨", 0.8, 1.2)
+                .bone(BoneDriver::new(
+                    "face_brow_l",
+                    O::translate(0.0, 0.0025, 0.0),
+                    O::translate(0.0, -0.0035, 0.0),
+                ))
+                .bone(BoneDriver::new(
+                    "face_brow_r",
+                    O::translate(0.0, 0.0025, 0.0),
+                    O::translate(0.0, -0.0035, 0.0),
+                )),
+        );
+        // 左骨向外是局部 +Z（网格 -X），右骨向外是局部 -Z（网格 +X），两骨反号平移。
+        c.add(
+            FaceShapeParam::new("brow_ridge_width", "眉弓宽度", "眉骨", 0.85, 1.15)
+                .bone(BoneDriver::new(
+                    "face_brow_l",
+                    O::translate(0.0, 0.0, -0.0020),
+                    O::translate(0.0, 0.0, 0.0020),
+                ))
+                .bone(BoneDriver::new(
+                    "face_brow_r",
+                    O::translate(0.0, 0.0, 0.0020),
+                    O::translate(0.0, 0.0, -0.0020),
+                )),
+        );
+        // 绕局部 Y（前后轴）旋转：正角抬局部 +Z 端。左骨 +Z 是外侧（抬外眉弓），
+        // 右骨 +Z 是内侧，所以「外端上挑」要左右反号，否则两侧会朝相反方向歪。
+        c.add(
+            FaceShapeParam::new("brow_ridge_arch", "眉弓弧度", "眉骨", 0.8, 1.2)
+                .bone(BoneDriver::new(
+                    "face_brow_l",
+                    BoneOffsetSpec::rot_y(-4.0),
+                    BoneOffsetSpec::rot_y(4.0),
+                ))
+                .bone(BoneDriver::new(
+                    "face_brow_r",
+                    BoneOffsetSpec::rot_y(4.0),
+                    BoneOffsetSpec::rot_y(-4.0),
+                )),
+        );
         // 下颌线角度（需求「骨骼轮廓级调节：下颌线角度」）：
         // 与 jaw_width 的「横向宽度」不同，这里调的是下颌角的开合，走 face_jaw 绕 Y 旋转。
         // 幅度保持 ±1.7°：E2-a 曾试提到 ±3.6°，当时"实测顶点位移为 0"的判断是在默认
@@ -1548,6 +1610,37 @@ mod tests {
     }
 
     #[test]
+    fn brow_ridge_params_drive_brow_bones_on_expected_axes() {
+        let c = FaceShapeCatalog::default_human();
+        let mut r = c.default_recipe();
+        r.set("brow_ridge_height", 1.2);
+        r.set("brow_ridge_protrude", 1.2);
+        r.set("brow_ridge_width", 1.15);
+        r.set("brow_ridge_arch", 1.2);
+        let out = c.evaluate(&r);
+        let left = out
+            .bones
+            .iter()
+            .find(|(n, _)| n == "face_brow_l")
+            .map(|(_, t)| *t)
+            .expect("眉弓应驱动 face_brow_l");
+        let right = out
+            .bones
+            .iter()
+            .find(|(n, _)| n == "face_brow_r")
+            .map(|(_, t)| *t)
+            .expect("眉弓应驱动 face_brow_r");
+        // 高度：局部 +X = 网格上，两侧都抬高。
+        assert!(left.translation.x > 0.0029 && right.translation.x > 0.0029);
+        // 前突：局部 -Y = 网格前，两侧都往前。
+        assert!(left.translation.y < -0.0034 && right.translation.y < -0.0034);
+        // 宽度：左骨局部 +Z 向外、右骨局部 -Z 向外。
+        assert!(left.translation.z > 0.0019 && right.translation.z < -0.0019);
+        // 弧度：绕局部 Y 左右反号，保证两侧外端同时上挑。
+        assert!(left.rotation.y > 0.0 && right.rotation.y < 0.0);
+    }
+
+    #[test]
     fn recipe_round_trips_through_json() {
         let c = FaceShapeCatalog::default_human();
         let mut r = c.default_recipe();
@@ -1558,12 +1651,12 @@ mod tests {
     }
 
     #[test]
-    fn catalog_has_59_params_in_8_groups() {
+    fn catalog_has_63_params_in_9_groups() {
         let c = FaceShapeCatalog::default_human();
         assert_eq!(
             c.params().len(),
-            59,
-            "捏脸参数应为 59 项（眼型眼眶 2 项 + 指甲 5 项）"
+            63,
+            "捏脸参数应为 63 项（眉骨 4 项 + 眼型眼眶 2 项 + 指甲 5 项）"
         );
         let counts = c.group_counts();
         let got: Vec<(&str, usize)> = counts.iter().map(|(g, n)| (g.as_str(), *n)).collect();
@@ -1573,13 +1666,14 @@ mod tests {
                 ("嘴", 10),
                 ("指甲", 5),
                 ("材质", 4),
+                ("眉骨", 4),
                 ("眼", 10),
                 ("眼型", 6),
                 ("耳", 9),
                 ("轮廓", 9),
                 ("鼻", 6)
             ],
-            "分组数量应与路线图 P2 参数规划 + M3 补口（额宽/额倾/下颌线角度/眼睛高低/瞳孔）\n+ 眼型细化（内外眦高低/上下睑弧度/眼眶宽高，共 6 项；眼裂高宽与眼角上挑沿用「眼」组既有轴，\n不另造与高宽重复的 `eye_roundness`）
+            "分组数量应与路线图 P2 参数规划 + M3 补口（额宽/额倾/下颌线角度/眼睛高低/瞳孔）\n+ 眉骨（眉弓高度/前突/宽度/弧度，共 4 项，自成一「眉骨」组；专属驱动 face_brow_l/r）\n+ 眼型细化（内外眦高低/上下睑弧度/眼眶宽高，共 6 项；眼裂高宽与眼角上挑沿用「眼」组既有轴，\n不另造与高宽重复的 `eye_roundness`）
 + 唇形细化（唇峰/上唇弧度/下唇弧度/唇前突，共 4 项；唇厚与嘴宽沿用「嘴」组既有轴，
 不另造与厚薄重复的唇比率、与嘴宽重复的唇宽）
 + 耳形细化（耳尖/耳长/耳廓外张/耳垂/耳轮，共 5 项；耳尺度与外张沿用「耳」组既有轴，

@@ -9,15 +9,16 @@
 //! - 上/下唇中段（`face_lip_upper_l/r`、`face_lip_lower_l/r`）：嘴线处权重最高，
 //!   向外缘（唇红外缘）平滑衰减；左右以中线 6mm 过渡带平滑分给左右骨；
 //! - 嘴角（`face_lip_corner_l/r`）：在左右嘴角外侧各自一个椭圆 Gaussian 窗；
-//! - 不属于唇部区域的皮肤不挂任何唇骨权重，旧权重里的串位一并清掉。
+//! - 不属于唇部区域的皮肤不挂任何唇骨权重，旧权重里的串位一并清掉；
+//!   非脸皮图元落在嘴部窗口外却挂着唇骨权重（旧包串位到身体/脖子）也一并剥离。
 //!
-//! 只处理脸皮 section，不碰牙齿、口腔、眼球、睫毛或头发。
+//! 只重分脸皮 section 的权重，不重分牙齿、口腔、眼球、睫毛或头发的权重。
 
 use std::collections::HashMap;
 
 use glam::Vec3;
 use nh_mesh::{SkeletalMesh, SkinWeights};
-use nh_skeleton::Skeleton;
+use nh_skeleton::{Bone, Skeleton};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LipReshapeReport {
@@ -52,6 +53,42 @@ fn is_lip_name(name: &str) -> bool {
             | "face_lip_corner_l"
             | "face_lip_corner_r"
     )
+}
+
+/// 去掉顶点上的六根唇骨权重，其余骨骼权重按原比例归一。
+fn strip_lip_weights(
+    weight: &mut SkinWeights,
+    lip_bones: &[u16; 6],
+    bones_all: &[Bone],
+    jaw_fallback: Option<u16>,
+) {
+    let mut others: Vec<(u16, f32)> = Vec::new();
+    let mut other_sum = 0.0f32;
+    for influence in weight.iter() {
+        if influence.weight <= 1e-5 {
+            continue;
+        }
+        let Some(bone) = bones_all.get(influence.bone as usize) else {
+            continue;
+        };
+        if is_lip_name(&bone.name) || lip_bones.contains(&influence.bone) {
+            continue;
+        }
+        others.push((influence.bone, influence.weight));
+        other_sum += influence.weight;
+    }
+    let mut next: Vec<(u16, f32)> = Vec::with_capacity(others.len() + 1);
+    if other_sum > 1e-6 {
+        for (bone, w) in others {
+            let scaled = w / other_sum;
+            if scaled > 1e-5 {
+                next.push((bone, scaled));
+            }
+        }
+    } else if let Some(jaw) = jaw_fallback {
+        next.push((jaw, 1.0));
+    }
+    *weight = SkinWeights::from_pairs(&next);
 }
 
 /// 返回嘴部开口边界环的 `(中心 x, 上唇内缘 y, 下唇内缘 y, 半宽, 中心 z)`。
@@ -102,7 +139,10 @@ pub(crate) fn mouth_opening_loop(
                 }
             }
         }
-        if positions.len() < 12 || positions.len() > 96 {
+        // 男基座嘴裂环实测 136 点（女基座 34 点）：原 96 点上限会把男基座整段拒掉，
+        // 退化到用唇角骨定中心；而男基座六根唇骨本身就偏在下方，权重于是整块落到
+        // 下巴。放到 256 点同时兼容男女基座。
+        if positions.len() < 12 || positions.len() > 256 {
             continue;
         }
         let mut lo = Vec3::splat(f32::INFINITY);
@@ -221,7 +261,36 @@ pub fn reshape_lip_weights(mesh: &mut SkeletalMesh, skeleton: &Skeleton) -> LipR
     let mut report = LipReshapeReport::default();
     let lod = mesh.lod0_mut();
     for (vi, weight) in lod.weights.iter_mut().enumerate() {
-        if !face_skin.get(vi).copied().unwrap_or(false) {
+        let is_face = face_skin.get(vi).copied().unwrap_or(false);
+        let had_lip = weight.iter().any(|influence| {
+            influence.weight > 1e-4
+                && bones_all
+                    .get(influence.bone as usize)
+                    .is_some_and(|bone| is_lip_name(&bone.name))
+        });
+        if !is_face {
+            // 旧打包把唇骨权重串位到身体/脖子等非脸皮图元（男基座 lambert14 有 88 个
+            // 顶点落在嘴部窗口外、y≈1.49..1.60）；不清理的话拖唇形轴会连胸颈一起动。
+            // 嘴部窗口内的口腔/牙齿图元保留原权重（跟随嘴唇是既有行为）。
+            if !had_lip {
+                continue;
+            }
+            let Some(position) = lod.vertices.get(vi).map(|v| v.position) else {
+                continue;
+            };
+            // 用比脸皮更宽的嘴部窗口：口腔深处/牙齿等近邻图元的原权重保留不动，
+            // 只剥离明显不在嘴部（身体/脖子）的串位权重。
+            let u = position.x - center_x;
+            let v = position.y - center_y;
+            let near_mouth = position.z >= center_z - 0.080
+                && u.abs() <= half_w * 2.5
+                && v >= bottom_v - 0.020
+                && v <= top_v + 0.020;
+            if near_mouth {
+                continue;
+            }
+            strip_lip_weights(weight, &bones, bones_all, jaw_fallback);
+            report.adjusted += 1;
             continue;
         }
         let Some(position) = lod.vertices.get(vi).map(|v| v.position) else {
@@ -236,11 +305,7 @@ pub fn reshape_lip_weights(mesh: &mut SkeletalMesh, skeleton: &Skeleton) -> LipR
             || v > top_v + h_up * 1.45
         {
             // 仍清掉可能串位到这里的旧唇骨权重，交给其它面骨承接
-            if !weight.iter().any(|i| {
-                bones_all
-                    .get(i.bone as usize)
-                    .is_some_and(|bone| is_lip_name(&bone.name))
-            }) {
+            if !had_lip {
                 continue;
             }
         }
@@ -303,12 +368,6 @@ pub fn reshape_lip_weights(mesh: &mut SkeletalMesh, skeleton: &Skeleton) -> LipR
             corner_r_w *= scale;
         }
         let total_lip = (raw_total).min(0.94);
-        let had_lip = weight.iter().any(|influence| {
-            influence.weight > 1e-4
-                && bones_all
-                    .get(influence.bone as usize)
-                    .is_some_and(|bone| is_lip_name(&bone.name))
-        });
         if total_lip < 1e-4 && !had_lip {
             continue;
         }

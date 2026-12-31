@@ -12,6 +12,7 @@ fn spec() -> EyeTintSpec {
         weave_strength: 0.55,
         form: nh_customize::PupilForm::Slit,
         pupil_scale: 1.2,
+        highlight: 0.0,
         slots: vec![
             EyeSlotTarget {
                 material: 0,

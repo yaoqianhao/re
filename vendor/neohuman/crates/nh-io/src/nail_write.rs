@@ -34,7 +34,7 @@ use crate::lash_write::push_blob_view;
 pub const NAIL_WRITE_SCHEMA: &str = "nh-nail-write/1";
 /// 指甲材质名（手指甲 / 脚趾甲）。名字来自资产的 `lambertXX` 命名，不按槽号猜：
 /// 槽号是 UV 图集分区，材质索引会随其它通道（眼球拆分等）变动。
-pub const NAIL_MATERIAL_NAMES: [&str; 2] = ["lambert19", "lambert26"];
+pub const NAIL_MATERIAL_NAMES: [&str; 4] = ["lambert19", "lambert26", "fingernail", "toenail"];
 /// 新图 / 新纹理的命名后缀。
 pub const PAINTED_SUFFIX: &str = "_nail";
 /// 默认 JPEG 质量，与 `brow_mask` 保持一致。

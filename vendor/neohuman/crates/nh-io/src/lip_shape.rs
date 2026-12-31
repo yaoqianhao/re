@@ -164,7 +164,8 @@ fn detect_lip_region(
                     }
                 }
             }
-            if points.len() < 12 || points.len() > 96 {
+            // 男基座嘴裂环是 136 点：上限须覆盖它，否则唇形程序化位移在男基座上整段失效。
+            if points.len() < 12 || points.len() > 256 {
                 continue;
             }
             let mut lo = Vec3::splat(f32::INFINITY);

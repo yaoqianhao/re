@@ -36,6 +36,7 @@ pub mod import;
 pub mod lash_apply;
 pub mod lash_write;
 pub mod lip_shape;
+pub mod lip_weights_write;
 pub mod material_apply;
 pub mod morph_bake;
 pub mod morph_weights;
@@ -66,7 +67,7 @@ pub use bone_space::{
     align_bone_frames, align_skeleton_frames, align_to_reference, BoneSpaceReport,
     BONE_SPACE_SCHEMA, CANONICAL_JOINT_FRAMES,
 };
-pub use canthus::{apply_canthus_shape, apply_eye_fit};
+pub use canthus::{apply_canthus_shape, apply_eye_fit, expand_eye_opening, EyeOpeningReport};
 pub use export::{
     face_profile, skeleton_spec, skeleton_to_json, ue_import_checklist, write_face_profile_json,
     write_skeleton_json,
@@ -108,6 +109,7 @@ pub use import::{
     import_glb, import_path, import_with_face, ImageRef, ImportOptions, ImportedAsset,
 };
 pub use lip_shape::apply_lip_shape;
+pub use lip_weights_write::apply_lip_weights;
 pub use material_apply::{
     apply_material_params, MaterialApplyReport, MaterialParamWrite, MATERIAL_SCHEMA,
 };

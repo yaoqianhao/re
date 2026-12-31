@@ -50,6 +50,8 @@ pub struct ToolViewport {
     frames: u64,
     fps_mark: (u64, Instant),
     measured_fps: f32,
+    /// 捏脸/表情实时形变的骨骼 rest 基线（模型重载 / 停止预览时在 `stop` 清空）。
+    deform_state: r3e_runtime::preview_deform::DeformState,
 }
 
 impl Default for ToolViewport {
@@ -70,6 +72,7 @@ impl Default for ToolViewport {
             frames: 0,
             fps_mark: (0, Instant::now()),
             measured_fps: 0.0,
+            deform_state: Default::default(),
         }
     }
 }
@@ -182,6 +185,69 @@ impl ToolViewport {
         result
     }
 
+    /// 按材质名替换底色贴图像素（实时唇色等，重载资产库后下一帧生效）。
+    pub fn set_material_base_color_rgba(
+        &mut self,
+        materials: &[String],
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<usize, String> {
+        let Some(active) = self.active.as_mut() else {
+            return Err("当前没有活动预览".to_owned());
+        };
+        let Active { host, renderer, .. } = active;
+        renderer.release_asset_library();
+        let result = host.set_material_base_color_rgba(materials, width, height, rgba);
+        renderer.refresh_asset_library(host.asset_library());
+        result
+    }
+
+    /// 当前预览各材质的本底色因子快照（线性 RGBA）。
+    pub fn material_base_colors(&self) -> Vec<(String, [f32; 4])> {
+        self.active
+            .as_ref()
+            .map(|active| active.host.material_base_colors())
+            .unwrap_or_default()
+    }
+
+    /// 按材质名写回本底色因子（实时肤色，重载资产库后下一帧生效）。
+    pub fn set_material_base_color_factors(
+        &mut self,
+        entries: &[(String, [f32; 4])],
+    ) -> Result<usize, String> {
+        let Some(active) = self.active.as_mut() else {
+            return Err("当前没有活动预览".to_owned());
+        };
+        let Active { host, renderer, .. } = active;
+        renderer.release_asset_library();
+        let result = host.set_material_base_color_factors(entries);
+        renderer.refresh_asset_library(host.asset_library());
+        result
+    }
+
+    /// 当前预览全部资产网格的几何快照（程序化顶点位移用）。
+    pub fn mesh_geometries(&self) -> Vec<r3e_runtime::preview_geometry::PreviewMeshGeometry> {
+        self.active
+            .as_ref()
+            .map(|active| active.host.mesh_geometries())
+            .unwrap_or_default()
+    }
+
+    /// 原地刷新已上传网格的顶点位置（顶点数不变）；网格尚未上传时返回 false。
+    pub fn update_mesh_positions(
+        &mut self,
+        update: &r3e_runtime::preview_geometry::MeshPositionUpdate,
+    ) -> bool {
+        self.active.as_mut().is_some_and(|active| {
+            active.renderer.update_asset_mesh_positions(
+                update.key.asset,
+                update.key.mesh,
+                &update.positions,
+            )
+        })
+    }
+
     /// 当前预览的动画实例快照。
     pub fn animations(&self) -> Vec<PreviewAnimation> {
         self.active
@@ -200,6 +266,20 @@ impl ToolViewport {
             self.anim_dirty = true;
         }
         hit
+    }
+
+    /// 下发角色捏脸的实时形变（按名改写形态键权重 + 骨骼局部偏移）；无活动预览时返回 `None`。
+    pub fn apply_deform(
+        &mut self,
+        morphs: &[(String, f32)],
+        bones: &[(String, r3e_runtime::preview_deform::BoneDelta)],
+    ) -> Option<r3e_runtime::preview_deform::DeformReport> {
+        let active = self.active.as_mut()?;
+        Some(
+            active
+                .host
+                .apply_deform(morphs, bones, &mut self.deform_state),
+        )
     }
 
     /// 修改视口后处理（交给场景 `postfx` 段）。

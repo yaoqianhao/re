@@ -175,7 +175,12 @@ pub fn bake_eye_texture(
     let mut bin = file.bin.clone();
 
     let (source_image, source_texture) = source_slot_image(&json, spec)?;
-    if json["images"][source_image]["name"].as_str() == Some(PAINTED_IMAGE_NAME) {
+    // 打包基座的原图被覆写成自指的 `nh_eye_painted`（extras.source_image == 自身）时，
+    // 贴图里仍是可归一化换色的虹膜纹理，允许以它为底重绘；只有「已经是另一次回写的
+    // 产物」（source_image 指向别处）才拒绝，避免在产物上再压一遍花纹。
+    let self_painted = json["images"][source_image]["extras"]["source_image"].as_u64()
+        == Some(source_image as u64);
+    if json["images"][source_image]["name"].as_str() == Some(PAINTED_IMAGE_NAME) && !self_painted {
         return Err(Error::Gltf(format!(
             "眼球贴图回写：image {source_image} 已经是回写产物（{PAINTED_IMAGE_NAME}），\
              再回写一次会把花纹压第二遍；请从原始资产导出"

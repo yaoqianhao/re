@@ -622,6 +622,35 @@ impl Renderer {
         self.material_cache.textures.clear();
     }
 
+    /// 原地刷新已上传资产网格的顶点位置（顶点数不变；程序化顶点位移实时预览用）。
+    ///
+    /// 只重写该网格的 vertex_buffer：不重建索引 / 材质 / 形变表，也不影响其它网格缓存。
+    /// 网格尚未上传时返回 `false`（调用方下一帧重试即可）。
+    pub fn update_asset_mesh_positions(
+        &self,
+        asset: r3e_core::AssetId,
+        mesh: u32,
+        positions: &[[f32; 3]],
+    ) -> bool {
+        let key = r3e_core::MeshRef::Asset { asset, mesh };
+        let Some(data) = self.mesh_cache.provider.mesh_data(key) else {
+            return false;
+        };
+        if data.vertices.len() != positions.len() {
+            return false;
+        }
+        let Some(gpu) = self.mesh_cache.meshes.get(&key) else {
+            return false;
+        };
+        let mut vertices = data.vertices;
+        for (vertex, position) in vertices.iter_mut().zip(positions) {
+            vertex.position = *position;
+        }
+        self.queue
+            .write_buffer(&gpu.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
+        true
+    }
+
     pub fn mesh_cache(&self) -> &MeshCache {
         &self.mesh_cache
     }

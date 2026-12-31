@@ -93,6 +93,8 @@ pub struct EyeTintSpec {
     pub form: nh_customize::PupilForm,
     /// 瞳孔大小倍率。
     pub pupil_scale: f32,
+    /// 虹膜高光点强度（细节层 `iris.highlight`；0 = 关闭）。
+    pub highlight: f32,
     pub slots: Vec<EyeSlotTarget>,
 }
 
@@ -213,6 +215,7 @@ impl EyeTintSpec {
             weave_strength: self.weave_strength.clamp(0.0, 1.0),
             form: self.form,
             pupil_scale: self.pupil_scale,
+            highlight: self.highlight.clamp(0.0, 1.0),
         }
     }
 

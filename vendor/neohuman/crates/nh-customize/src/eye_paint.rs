@@ -248,6 +248,11 @@ pub struct EyeFrame {
     /// 这种资产的 UV 覆盖整张眼球贴图，`r > 1` 的像素是眼白而不是「圆外余量」；
     /// 着色时必须严格停在 `r = 1`，否则眼白会被染出一圈虹膜色。
     pub whole_eye: bool,
+    /// 三槽分体（男基座）径向映射：瞳孔槽贴图半径上限（归一化到虹膜半径）。
+    /// 0 表示 UV 连续（整眼贴图 / 常规分槽），不做映射。
+    pub pupil_uv_limit: f32,
+    /// 虹膜槽贴图内径（归一化到虹膜半径）；与 `pupil_uv_limit` 不等时两槽 UV 不连续。
+    pub iris_uv_min: f32,
 }
 
 impl Default for EyeFrame {
@@ -259,6 +264,8 @@ impl Default for EyeFrame {
             pupil_ratio: 0.16,
             ref_lum: 0.008,
             whole_eye: false,
+            pupil_uv_limit: 0.0,
+            iris_uv_min: 0.0,
         }
     }
 }
@@ -291,6 +298,32 @@ impl EyeFrame {
             }
         }
         best
+    }
+
+    /// 把 UV 归一化位移换算到「3D 虹膜平面」半径。
+    ///
+    /// 三槽分体的资产（男基座）里，瞳孔槽网格只采贴图内圈（UV 半径 ≤
+    /// `pupil_uv_limit`），却铺在 3D 虹膜内径 `iris_uv_min` 的整块圆盘上；虹膜槽从
+    /// `iris_uv_min` 起采样。若直接按贴图半径画形状，瞳孔槽会把形状放大
+    /// `iris_uv_min / pupil_uv_limit` 倍并截断在槽边界上（竖缝/横缝/星形全变形），
+    /// 与整眼贴图（女基座）对不上。这里把瞳孔槽区域线性扩张到 `iris_uv_min`，隐藏环
+    /// 保持在内径，虹膜槽区域恒等 —— 两槽在接缝处连续，所见形状与整眼贴图一致。
+    pub fn iris_plane(&self, p: Vec2) -> Vec2 {
+        if self.pupil_uv_limit <= 1e-4 || self.iris_uv_min <= self.pupil_uv_limit {
+            return p;
+        }
+        let t = p.length();
+        if t <= 1e-6 {
+            return p;
+        }
+        let d = if t <= self.pupil_uv_limit {
+            t * (self.iris_uv_min / self.pupil_uv_limit)
+        } else if t < self.iris_uv_min {
+            self.iris_uv_min
+        } else {
+            t
+        };
+        p * (d / t)
     }
 }
 
@@ -329,6 +362,8 @@ pub struct EyePaint {
     pub form: PupilForm,
     /// 瞳孔大小倍率（0.5–1.8）。
     pub pupil_scale: f32,
+    /// 虹膜高光点强度（0 = 不画；细节层 `iris.highlight` 映射）。
+    pub highlight: f32,
 }
 
 impl Default for EyePaint {
@@ -343,6 +378,7 @@ impl Default for EyePaint {
             weave_strength: 0.55,
             form: PupilForm::Round,
             pupil_scale: 1.0,
+            highlight: 0.0,
         }
     }
 }
@@ -359,6 +395,15 @@ impl EyePaint {
     /// 不设上限的话亮环会被乘到过曝，看着像虹膜上有个洞；压到 2.0 之后
     /// 亮环表现为"比虹膜亮一档的高光"，仍看得见层次。
     const MAX_GAIN: f32 = 2.0;
+
+    /// 换色时允许的亮度压缩下限。
+    ///
+    /// 贴图里旧瞳孔几乎是纯黑（不同槽位/左右眼会在 0–6/255 之间浮动）。如果让
+    /// `gain` 随亮度一路降到 0，新画瞳孔形状之外会残留一块旧瞳孔的黑斑：男基座
+    /// 左眼旧瞳孔是纯黑、右眼略灰，换亮色虹膜后左右就会一边黑一块、一边没有，
+    /// 看起来瞳孔形状左右不对称。把最暗档压到 0.20 之后，旧瞳孔残留统一呈暗虹膜
+    /// 色，新形状（竖缝/星形/空心环等）才是唯一可见的瞳孔轮廓。
+    const MIN_GAIN: f32 = 0.20;
 
     /// 实际生效的瞳孔色。
     pub fn pupil_color(&self) -> Vec3 {
@@ -388,6 +433,7 @@ impl EyePaint {
         let Some(p) = frame.local(uv) else {
             return base;
         };
+        let p = frame.iris_plane(p);
         let r = p.length();
         if frame.whole_eye && r > 1.0 {
             // 整颗眼球：虹膜圆外就是眼白，原样保留（不能染出虹膜色环）。
@@ -411,7 +457,16 @@ impl EyePaint {
         // 花纹：只在虹膜环内生效，按压暗量乘下去（`Solid` 的压暗量恒为 0 → 逐像素恒等）。
         let weave = self.weave.mask(r, p.y.atan2(p.x));
         let strength = self.weave_strength.clamp(0.0, 1.0);
-        let iris = tinted * (1.0 - strength * weave);
+        let mut iris = tinted * (1.0 - strength * weave);
+
+        // 高光点：左上方一枚软白点（瞳孔之外），强度由细节层 `iris.highlight` 给。
+        let highlight = self.highlight.clamp(0.0, 1.0);
+        if highlight > 1e-4 {
+            let spot_center = Vec2::new(-0.38, -0.36);
+            let d = (p - spot_center).length() / 0.24;
+            let spot = (1.0 - d).clamp(0.0, 1.0).powf(1.4) * highlight;
+            iris = iris.lerp(Vec3::splat(0.94), spot);
+        }
 
         // 瞳孔边缘：形状掩码没吃满的像素按覆盖度混到瞳孔色，边缘不会出现硬阶梯。
         if pupil_mask > 0.0 {
@@ -426,7 +481,7 @@ impl EyePaint {
     /// 所以"用户选的色"就是虹膜主体的颜色，±环纹明暗都在。
     fn recolor_iris(&self, frame: &EyeFrame, base: Vec3) -> Vec3 {
         let lum = luma(base);
-        let gain = (lum / frame.ref_lum.max(1e-5)).clamp(0.0, Self::MAX_GAIN);
+        let gain = (lum / frame.ref_lum.max(1e-5)).clamp(Self::MIN_GAIN, Self::MAX_GAIN);
         // 0.85 次幂：压一下中间调的对比，避免纹理过脏。
         self.iris * gain.powf(0.85)
     }
@@ -453,6 +508,8 @@ mod tests {
             pupil_ratio: 0.162,
             ref_lum: 0.0069,
             whole_eye: false,
+            pupil_uv_limit: 0.0,
+            iris_uv_min: 0.0,
         }
     }
 
@@ -512,6 +569,57 @@ mod tests {
         assert!(PupilForm::Star.coverage(y_up, 0.16) > 0.5, "星形尖端朝上");
         // 圆外一律不覆盖。
         assert_eq!(PupilForm::Round.coverage(Vec2::new(0.30, 0.0), 0.16), 0.0);
+    }
+
+    #[test]
+    fn dark_old_pupil_does_not_leave_black_patch_outside_new_shape() {
+        let paint = EyePaint {
+            iris: Vec3::new(0.8, 0.55, 0.02),
+            form: PupilForm::Slit,
+            ..EyePaint::default()
+        };
+        // 虹膜内、竖缝之外：旧瞳孔位置（p.x = 0.10 虹膜半径）。
+        let uv = Vec2::new(0.748 + 0.10 * 0.196, 0.745);
+        let pure_black = paint.shade_iris(&frame(), uv, Vec3::ZERO);
+        let near_black = paint.shade_iris(&frame(), uv, Vec3::splat(0.0010));
+        assert!(
+            pure_black.x > 0.1,
+            "纯黑旧瞳孔不应把新瞳孔形状之外压成黑块：{pure_black:?}"
+        );
+        assert!(
+            (pure_black - near_black).length() < 1e-5,
+            "旧瞳孔底色 0 与近黑不应造成左右差异：{pure_black:?} vs {near_black:?}"
+        );
+    }
+
+    #[test]
+    fn split_slot_uv_maps_pupil_slot_to_iris_plane() {
+        // 三槽分体（男基座）：瞳孔槽盖贴图半径 0..0.17，虹膜槽从 0.42 起；
+        // 瞳孔槽在 3D 上铺满 0..0.42 的圆盘，着色必须按 3D 半径判定形状。
+        let f = EyeFrame {
+            centers: [[0.5, 0.5], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+            count: 1,
+            radius: 0.2,
+            pupil_ratio: 0.16,
+            ref_lum: 0.0069,
+            whole_eye: false,
+            pupil_uv_limit: 0.17,
+            iris_uv_min: 0.42,
+        };
+        let mapped = f.iris_plane(Vec2::new(0.085, 0.0));
+        assert!((mapped.length() - 0.21).abs() < 1e-5, "{mapped:?}");
+        assert!((f.iris_plane(Vec2::new(0.5, 0.0)).length() - 0.5).abs() < 1e-6);
+        // 竖缝：贴图半径 0.06 → 虹膜平面 0.148；纵向落在缝内（黑），横向落在缝外（虹膜色）。
+        let paint = EyePaint {
+            iris: Vec3::new(0.02, 0.05, 0.30),
+            pupil_follow: false,
+            form: PupilForm::Slit,
+            ..EyePaint::default()
+        };
+        let up = paint.shade_iris(&f, Vec2::new(0.5, 0.5 + 0.06 * 0.2), base_iris());
+        assert!(up.max_element() < 0.03, "竖缝内应为瞳孔色：{up:?}");
+        let side = paint.shade_iris(&f, Vec2::new(0.5 + 0.06 * 0.2, 0.5), base_iris());
+        assert!(side.z > 0.1, "竖缝外应为虹膜色：{side:?}");
     }
 
     #[test]

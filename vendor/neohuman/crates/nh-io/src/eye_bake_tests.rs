@@ -42,6 +42,8 @@ fn test_frame() -> EyeFrame {
         pupil_ratio: 0.16,
         ref_lum: 0.09,
         whole_eye: false,
+        pupil_uv_limit: 0.0,
+        iris_uv_min: 0.0,
     }
 }
 
@@ -99,6 +101,7 @@ fn spec(weave: IrisWeave, form: PupilForm) -> EyeTintSpec {
         weave_strength: 0.7,
         form,
         pupil_scale: 1.0,
+        highlight: 0.0,
         slots: vec![
             EyeSlotTarget {
                 material: 0,
@@ -397,6 +400,8 @@ fn real_asset_bakes() {
         pupil_ratio: 0.16,
         ref_lum: 0.01,
         whole_eye: false,
+        pupil_uv_limit: 0.0,
+        iris_uv_min: 0.0,
     };
     let mut s = spec(IrisWeave::Starburst, PupilForm::Slit);
     s.slots = vec![

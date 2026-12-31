@@ -302,6 +302,101 @@ impl PreviewHost {
         }
         Ok(())
     }
+
+    /// 按材质名把底色贴图替换成新像素（实时唇色预览等），返回改写的材质数。
+    ///
+    /// 要求 `self.library` 当前为唯一强引用（调用方先释放渲染器引用）。新贴图同步写进
+    /// `texture_backup`，后续卸载/装载贴图时不会把替换结果回滚成旧图。
+    pub fn set_material_base_color_rgba(
+        &mut self,
+        materials: &[String],
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<usize, String> {
+        let Some(asset) = self.component_asset else {
+            return Ok(0);
+        };
+        let Some(library) = Arc::get_mut(&mut self.library) else {
+            return Err(
+                "资产库仍被渲染器引用，无法替换贴图（请先调用 release_asset_library）".to_owned(),
+            );
+        };
+        let Some(entry) = library.entry_mut(asset) else {
+            return Err("组件所属资产条目已不存在".to_owned());
+        };
+        let image = Arc::new(TextureImage::new(width, height, rgba));
+        let mut updated = 0usize;
+        for material in &entry.materials {
+            if !materials
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&material.name))
+            {
+                continue;
+            }
+            let Some(slot) = material.base_color_texture else {
+                continue;
+            };
+            let Some(texture) = entry.textures.get_mut(slot as usize) else {
+                continue;
+            };
+            texture.image = Some(image.clone());
+            texture.ktx2 = None;
+            if let Some(backup) = self.texture_backup.get_mut(slot as usize) {
+                backup.0 = Some(image.clone());
+                backup.1 = None;
+            }
+            updated += 1;
+        }
+        Ok(updated)
+    }
+
+    /// 当前资产库各材质的本底色因子（线性 RGBA；实时肤色预览还原基准用）。
+    pub fn material_base_colors(&self) -> Vec<(String, [f32; 4])> {
+        let Some(asset) = self.component_asset else {
+            return Vec::new();
+        };
+        let Some(entry) = self.library.get(asset) else {
+            return Vec::new();
+        };
+        entry
+            .materials
+            .iter()
+            .map(|material| (material.name.clone(), material.base_color))
+            .collect()
+    }
+
+    /// 按材质名写回本底色因子（实时肤色因子通路），返回改写的材质数。
+    ///
+    /// 要求 `self.library` 当前为唯一强引用（调用方先释放渲染器引用）。
+    pub fn set_material_base_color_factors(
+        &mut self,
+        entries: &[(String, [f32; 4])],
+    ) -> Result<usize, String> {
+        let Some(asset) = self.component_asset else {
+            return Ok(0);
+        };
+        let Some(library) = Arc::get_mut(&mut self.library) else {
+            return Err(
+                "资产库仍被渲染器引用，无法替换材质因子（请先调用 release_asset_library）"
+                    .to_owned(),
+            );
+        };
+        let Some(entry) = library.entry_mut(asset) else {
+            return Err("组件所属资产条目已不存在".to_owned());
+        };
+        let mut updated = 0usize;
+        for material in &mut entry.materials {
+            if let Some((_, factor)) = entries
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&material.name))
+            {
+                material.base_color = *factor;
+                updated += 1;
+            }
+        }
+        Ok(updated)
+    }
 }
 
 #[cfg(test)]

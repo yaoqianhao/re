@@ -125,6 +125,15 @@ pub const REQUIREMENT_COVERAGE: &[(&str, &[&str])] = &[
     ("下颌棱角 / 下颌线角度", &["jaw_width", "jaw_angle"]),
     ("下巴", &["chin_protrude", "chin_point"]),
     ("额头", &["forehead_width", "forehead_slope"]),
+    (
+        "眉骨 / 眉弓：高度 / 前突 / 宽度 / 弧度",
+        &[
+            "brow_ridge_height",
+            "brow_ridge_protrude",
+            "brow_ridge_width",
+            "brow_ridge_arch",
+        ],
+    ),
     ("面颊", &["face_fullness"]),
     ("眼睛大小", &["eye_size", "eye_width"]),
     ("眼球深度（实现延伸，非需求原文）", &["eye_depth"]),
@@ -479,7 +488,11 @@ mod tests {
     #[test]
     fn audit_covers_every_param_and_none_is_dead() {
         let rows = audit_face(&catalog());
-        assert_eq!(rows.len(), 59, "眼眶 + 耳形 + 指甲细化后参数表应为 59 项");
+        assert_eq!(
+            rows.len(),
+            63,
+            "眉骨 + 眼眶 + 耳形 + 指甲细化后参数表应为 63 项"
+        );
         let issues = audit_issues(&rows);
         assert!(issues.is_empty(), "存在死滑杆 / 断链: {issues:?}");
     }

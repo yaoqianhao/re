@@ -343,3 +343,79 @@ pub fn apply_eye_fit(file: &mut GlbFile) -> Result<usize> {
         fit_offset(sides, position)
     })
 }
+
+/// 眼裂开口实测/调整报告（[`expand_eye_opening`] 用）。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct EyeOpeningReport {
+    pub changed: usize,
+    pub width_before: f32,
+    pub height_before: f32,
+    pub width_after: f32,
+    pub height_after: f32,
+    pub scale_x: f32,
+    pub scale_y: f32,
+}
+
+/// 把眼裂开口放大到至少 `target_width × target_height`（米），只放大不缩小。
+///
+/// 女性基座（Tifa）原始睑裂约 23.5 × 9.9 mm，却配 37 mm 直径的大眼球；如果资产
+/// 里再被 `apply_eye_fit` 收过一轮（21.7 × 9.3 mm），虹膜几乎铺满开口，眼睛会变
+/// 成两条黑缝。这里按与 `fit_offset` 同一套径向剖面把眼眶周围脸皮 / 眼窝 / 睫毛
+/// 朝外推，让 `2·half_w × 2·half_h` 达到目标值；已达到或超过目标时不做任何改动，
+/// 因此重复调用是幂等的。
+pub fn expand_eye_opening(
+    file: &mut GlbFile,
+    target_width: f32,
+    target_height: f32,
+) -> Result<EyeOpeningReport> {
+    let prims = gather_eye_prims(file);
+    if prims.is_empty() {
+        return Ok(EyeOpeningReport::default());
+    }
+    let sides = detect_eye_sides(file, &prims)?;
+    if sides.is_empty() {
+        return Ok(EyeOpeningReport::default());
+    }
+    let count = sides.len() as f32;
+    let avg_hw = sides.iter().map(|s| s.half_w).sum::<f32>() / count;
+    let avg_hh = sides.iter().map(|s| s.half_h).sum::<f32>() / count;
+    if avg_hw <= 1e-4 || avg_hh <= 1e-4 {
+        return Ok(EyeOpeningReport::default());
+    }
+    let kx = (target_width * 0.5 / avg_hw).clamp(1.0, 1.6);
+    let ky = (target_height * 0.5 / avg_hh).clamp(1.0, 2.0);
+    let mut report = EyeOpeningReport {
+        changed: 0,
+        width_before: avg_hw * 2.0,
+        height_before: avg_hh * 2.0,
+        width_after: avg_hw * 2.0 * kx,
+        height_after: avg_hh * 2.0 * ky,
+        scale_x: kx,
+        scale_y: ky,
+    };
+    if kx <= 1.005 && ky <= 1.005 {
+        report.width_after = report.width_before;
+        report.height_after = report.height_before;
+        report.scale_x = 1.0;
+        report.scale_y = 1.0;
+        return Ok(report);
+    }
+    report.changed = apply_offsets(file, &prims, &sides, false, |position, sides| {
+        let mut offset = Vec3::ZERO;
+        for side in sides {
+            let u = (position.x - side.center.x) * side.outward.x;
+            let v = position.y - side.center.y;
+            let r =
+                ((u / side.half_w.max(1e-4)).powi(2) + (v / side.half_h.max(1e-4)).powi(2)).sqrt();
+            if r >= 1.9 {
+                continue;
+            }
+            let t = ((r - 1.0) / 0.9).clamp(0.0, 1.0);
+            let falloff = 1.0 - t * t * (3.0 - 2.0 * t);
+            offset.x += side.outward.x * ((kx - 1.0) * u * falloff);
+            offset.y += (ky - 1.0) * v * falloff;
+        }
+        offset
+    })?;
+    Ok(report)
+}
