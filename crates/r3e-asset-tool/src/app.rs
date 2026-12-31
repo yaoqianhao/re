@@ -9,6 +9,7 @@ use r3e_tool_kit::{FilePicker, PickFilter, ToolViewport};
 use serde_json::Value;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use crate::hair_ui::{HairPick, HairState};
 use crate::report;
 
 #[derive(Clone, Default)]
@@ -29,10 +30,11 @@ enum Tab {
     Problems,
     Retarget,
     Assemble,
+    Hair,
 }
 
 impl Tab {
-    const ALL: [Tab; 9] = [
+    const ALL: [Tab; 10] = [
         Tab::Overview,
         Tab::Components,
         Tab::Materials,
@@ -42,6 +44,7 @@ impl Tab {
         Tab::Problems,
         Tab::Retarget,
         Tab::Assemble,
+        Tab::Hair,
     ];
 
     fn label(self) -> &'static str {
@@ -55,6 +58,7 @@ impl Tab {
             Self::Problems => "问题",
             Self::Retarget => "重定向",
             Self::Assemble => "组装",
+            Self::Hair => "毛发",
         }
     }
 }
@@ -86,6 +90,9 @@ pub struct AssetToolApp {
     pub(crate) assemble_dir: String,
     pub(crate) assemble_exts: Vec<(PathBuf, bool, String)>,
     pub(crate) assemble_status: String,
+    pub(crate) hair: HairState,
+    pub(crate) hair_picker: FilePicker,
+    pub(crate) hair_pending: Option<HairPick>,
 }
 
 impl AssetToolApp {
@@ -119,6 +126,9 @@ impl AssetToolApp {
             assemble_dir: "assets/extensions".to_owned(),
             assemble_exts: Vec::new(),
             assemble_status: "选择基座与扩展（nh-extension/1）后点击“组装预览”".to_owned(),
+            hair: HairState::new(),
+            hair_picker: FilePicker::default(),
+            hair_pending: None,
         };
         app.scan_extensions();
         if let Some(model) = startup.model {
@@ -137,7 +147,22 @@ impl AssetToolApp {
         self.entry = None;
         self.source = None;
         self.bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-        match r3e_asset::ImporterRegistry::with_builtin().import(path) {
+        let imported = match r3e_asset::ImporterRegistry::with_builtin().import(path) {
+            Ok(entry) => Ok(entry),
+            Err(error) => {
+                let lower = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if lower.ends_with(".air.bin") || lower.ends_with(".air.json") {
+                    r3e_asset::load_air_file(path).map_err(|air| format!("{error}；AIR：{air}"))
+                } else {
+                    Err(error.to_string())
+                }
+            }
+        };
+        match imported {
             Ok(entry) => {
                 let count = entry.meshes.len();
                 self.status = format!(
@@ -333,6 +358,10 @@ impl AssetToolApp {
             self.assemble_tab(ui);
             return;
         }
+        if self.tab == Tab::Hair {
+            self.hair_tab(ui);
+            return;
+        }
         if self.tab == Tab::Components {
             self.components_tab(ui);
             return;
@@ -342,7 +371,7 @@ impl AssetToolApp {
             return;
         };
         match self.tab {
-            Tab::Retarget | Tab::Assemble | Tab::Components => {}
+            Tab::Retarget | Tab::Assemble | Tab::Components | Tab::Hair => {}
             Tab::Overview => {
                 let path = self.source.as_deref().unwrap_or(Path::new("?"));
                 let overview = report::overview(entry, path, self.bytes);
@@ -663,6 +692,9 @@ impl eframe::App for AssetToolApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(path) = self.picker.show(ctx) {
             self.open_model(&path);
+        }
+        if let Some(path) = self.hair_picker.show(ctx) {
+            self.on_hair_picked(path);
         }
         if self.retarget_job.is_some() {
             self.poll_retarget();

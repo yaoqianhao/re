@@ -11,6 +11,7 @@ use r3e_tool_kit::eframe;
 
 mod app;
 mod assemble_ui;
+mod hair_ui;
 
 use std::path::PathBuf;
 
@@ -21,11 +22,12 @@ const USAGE: &str = "\
 asset3d-gui — r3e 资产检查器（独立 GUI/exe，视口走 r3e 渲染器）
 
 用法:
-  asset3d-gui [模型.glb|gltf|fbx]
+  asset3d-gui [模型.glb|gltf|fbx|obj|air]
   asset3d-gui --model <模型> [--capture <输出.png>]
   asset3d-gui --smoke <模型> [--out <报告.json>]
 
-面板：概览 / 材质 / 贴图 / 动画 / 骨架 / 问题 / 重定向；右侧引擎实时视口与报告导出。
+面板：概览 / 材质 / 贴图 / 动画 / 骨架 / 问题 / 重定向 / 组装 / 毛发；右侧引擎实时视口与报告导出。
+毛发页：加载 OBJ 发卡 + 手动插入贴图 → 组装毛发资产 → 导出 AIR（引擎毛发管线直接消费）。
 重定向结果自动切到新 GLB 预览。
 ";
 

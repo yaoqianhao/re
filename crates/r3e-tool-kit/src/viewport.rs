@@ -152,6 +152,15 @@ impl ToolViewport {
         self.install(host, base, (960, 720))
     }
 
+    /// 以内存里的 AIR 字节起预览（毛发组装面板复用引擎 AIR 导入口径）。
+    pub fn start_air_bytes(&mut self, bytes: &[u8], label: &Path) -> Result<(), String> {
+        let host =
+            r3e_runtime::preview_assembled::load_air_bytes(bytes, label).inspect_err(|error| {
+                self.error = Some(error.clone());
+            })?;
+        self.install(host, label, (960, 720))
+    }
+
     /// 以单个 RON 粒子特效起预览。
     pub fn start_effect(&mut self, path: &Path) -> Result<(), String> {
         let host = PreviewHost::load_effect(path).inspect_err(|error| {
