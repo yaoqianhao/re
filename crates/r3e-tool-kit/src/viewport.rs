@@ -165,6 +165,9 @@ impl ToolViewport {
         self.source = None;
         self.last_sent = None;
         self.measured_fps = 0.0;
+        // 骨骼 rest 基线按 NodeId 记录，而新模型的节点编号会从 1 重新开始：
+        // 换模型时不清掉，旧模型 rest 会被写到新模型同号节点上，导致姿态/朝向错乱。
+        self.deform_state = Default::default();
     }
 
     /// 可变粒子实例（播放控制用）。
