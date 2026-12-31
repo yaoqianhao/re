@@ -45,6 +45,8 @@ pub struct ToolViewport {
     distance: f32,
     target: [f32; 3],
     last_sent: Option<[f32; 6]>,
+    /// 动画控制/换片段后需要一次零步长重采样（暂停态也要刷新姿势）。
+    anim_dirty: bool,
     frames: u64,
     fps_mark: (u64, Instant),
     measured_fps: f32,
@@ -64,6 +66,7 @@ impl Default for ToolViewport {
             distance: 2.5,
             target: [0.0, 0.0, 0.0],
             last_sent: None,
+            anim_dirty: true,
             frames: 0,
             fps_mark: (0, Instant::now()),
             measured_fps: 0.0,
@@ -189,9 +192,14 @@ impl ToolViewport {
 
     /// 下发动画控制（播放 / 切片段 / 跳时间 / 速度 / 循环）。
     pub fn control_animation(&mut self, command: PreviewAnimCommand) -> bool {
-        self.active
+        let hit = self
+            .active
             .as_mut()
-            .is_some_and(|active| active.host.control_animation(&command))
+            .is_some_and(|active| active.host.control_animation(&command));
+        if hit {
+            self.anim_dirty = true;
+        }
+        hit
     }
 
     /// 修改视口后处理（交给场景 `postfx` 段）。
@@ -337,6 +345,7 @@ impl ToolViewport {
         self.source = Some(source.to_path_buf());
         self.frames = 0;
         self.last_sent = None;
+        self.anim_dirty = true;
         self.fps_mark = (0, Instant::now());
         Ok(())
     }
@@ -391,12 +400,27 @@ impl ToolViewport {
         let Some(active) = self.active.as_mut() else {
             return dt;
         };
-        active.host.advance_animation(dt);
+        // 静态模型 / 暂停动画不做每帧重采样；只有真的在播放或刚被控制过才写场景。
+        if (self.anim_enabled && active.host.has_playing_animation()) || self.anim_dirty {
+            active
+                .host
+                .advance_animation(if self.anim_enabled { dt } else { 0.0 });
+            self.anim_dirty = false;
+        }
         let errors = active.host.advance_particles(dt);
         if let Some(error) = errors.first() {
             self.error = Some(error.clone());
         }
         dt
+    }
+
+    /// 是否需要连续出帧：有动画在播、或粒子在跑；否则让 egui 空闲休眠。
+    fn wants_continuous_repaint(&self) -> bool {
+        let Some(active) = self.active.as_ref() else {
+            return false;
+        };
+        (self.anim_enabled && active.host.has_playing_animation())
+            || active.host.particles_playing()
     }
 
     /// 画视口并推进渲染：`height` 为期望高度（像素）。每帧调用。
@@ -470,7 +494,11 @@ impl ToolViewport {
             self.measured_fps = self.frames.saturating_sub(mark_count) as f32 / elapsed;
             self.fps_mark = (self.frames, Instant::now());
         }
-        context.request_repaint_after(Duration::from_millis(16));
+        // 只有动画/粒子真的在动时才请求 60fps；静态预览空闲时不再空转 GPU，
+        // 点击、拖动、滑杆等交互仍由 egui 事件驱动重绘。
+        if self.wants_continuous_repaint() {
+            context.request_repaint_after(Duration::from_millis(16));
+        }
     }
 
     /// 命令行抓帧：渲染帧数达到 `frames` 后写出 PNG，返回进程退出码（0 成功 / 3 失败）；

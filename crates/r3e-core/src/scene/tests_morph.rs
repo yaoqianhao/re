@@ -102,7 +102,7 @@ fn scene_mask_defaults_to_all_enabled() {
 /// 契约二：整块写掩码时越界位**整次拒绝**，状态不动（扩展四十 / B4 修订）。
 ///
 /// 旧口径是「裁掉越界位、回显生效值」。问题是调用方拿到的是一个看起来成功的值，
-/// 以为 `0xFFFF` 全开写上了 —— 静默裁剪和「门面只覆盖前 32 槽」是同一种说谎。
+/// 以为 `0xFFFF` 全开写上了 —— 静默裁剪和「门面只覆盖前 64 槽」是同一种说谎。
 #[test]
 fn scene_mask_write_rejects_out_of_range_bits() {
     let mut scene = face_scene(3);
@@ -160,7 +160,7 @@ fn scene_mask_toggle_affects_normalized_weights() {
 ///
 /// 这是扩展四十存在的理由：三十九之前 `count` 是网格级的，同网格所有实例
 /// 共享同一套形状，想「这个实例只开两个形状」只能把权重置 0 假装 ——
-/// 顶点照样过 8 次乘法。
+/// 顶点照样走满形状槽循环。
 #[test]
 fn mask_is_per_instance_not_per_mesh() {
     let mut scene = Scene::new();

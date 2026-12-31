@@ -265,7 +265,7 @@ fn mask_hides_a_shape_that_still_carries_weight() {
 /// 掩码整块写 0 时，该实例彻底不参与形变：`morph=` 实例数掉到 0、画面回到基线。
 ///
 /// 这是扩展四十相对「权重置 0」唯一能省下真金白银的路径 —— 着色器在
-/// `imeta.w == 0` 处提前返回，8 次权重比较全不做。
+/// `imeta.w == 0` 处提前返回，槽循环整段不进。
 #[test]
 fn fully_closed_mask_drops_the_morph_path() {
     if !env_flag("R3E_VISUAL_REGRESSION") {

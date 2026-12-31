@@ -36,6 +36,7 @@ pub mod light;
 pub mod material;
 pub mod material_anim;
 pub mod mesh;
+mod mip;
 pub mod morph;
 pub mod morph_anim;
 pub mod morph_mask;

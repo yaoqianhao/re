@@ -125,7 +125,7 @@ impl Scene {
     /// 扩展四十 / B4：读某个实例的生效形状掩码；没有绑定返回 `None`。
     ///
     /// 返回值已按 `target_count` 裁剪 —— 脚本写进去的越界位不会回显。
-    /// B4 起位图是 `u64`（与 64 槽等宽），不再有 33+ 槽无法表达的缺口。
+    /// B4 起位图是 `u64`：覆盖前 64 槽，第 64 槽以后由槽列表管理（位图写不会误伤高槽）。
     pub fn morph_mask_by_name(&self, name: &str) -> Option<u64> {
         let node = self.find_id(name)?;
         Some(self.morph_of(node)?.shape_mask())

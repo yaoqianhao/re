@@ -9,10 +9,10 @@ pub use r3e_core::{MORPH_SLOT_CAPACITY, MORPH_WEIGHT_GROUPS};
 
 pub use r3e_core::mesh::{MeshData as CoreMeshData, Vertex as CoreVertex};
 
-/// 形变权重在实例缓冲里的字节偏移：`model(64) + color(16) + 元数据(16)`。
+/// 历史遗留：形变权重曾经走实例缓冲，它的字节偏移是 `model(64) + color(16) + 元数据(16)`。
 ///
-/// 扩展三十九把它提成常量，是因为权重从 1 组变成 N 组后，着色器侧的
-/// `@location(12 + 组号)` 与这里的偏移必须由同一个数推出来，两处手抄必错。
+/// B4 起权重与槽序号都搬进 `morph_weights` / `morph_slots` storage，实例表不再自带
+/// 权重；这个常量只保留给仍按旧布局算偏移的调用方（`InstanceRaw` 仍是 96 B）。
 pub const MORPH_WEIGHT_OFFSET: u32 = 96;
 
 /// 槽序号在 storage 里每实例占的 `u32` 字数：每字装 4 个 `u8` 序号（槽容量按 4 向上取整）。
@@ -71,7 +71,7 @@ pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
 ///
 /// 未用到的槽填 0；`morph_count` 之外的字节着色器不会读，所以「0」不会被误解成
 /// 「形状 0 启用」—— 循环上界是 `morph_count`，不是字数。
-/// 把「扁平槽权重」切成按组排布的 ec4（保留给测试/离线工具；GPU 走 storage 表）。
+/// 把「扁平槽权重」切成按组排布的 vec4（保留给测试/离线工具；GPU 走 storage 表）。
 pub fn group_morph_weights(flat: &[f32; MORPH_SLOT_CAPACITY]) -> [[f32; 4]; MORPH_WEIGHT_GROUPS] {
     let mut grouped = [[0.0f32; 4]; MORPH_WEIGHT_GROUPS];
     for (group, chunk) in flat.chunks_exact(4).enumerate().take(MORPH_WEIGHT_GROUPS) {
@@ -94,7 +94,7 @@ pub fn pack_morph_slots(shapes: &[u8]) -> [u32; MORPH_SLOT_ATTR_WORDS] {
 /// 总长 = 64（`model`）+ 16（`color`）+ 16（`meta_x` / `morph_base` / `morph_stride` /
 /// `morph_count` 四个 `u32`）= **96 B**。B4 起形变权重与形状序号全走
 /// `morph_weights` / `morph_slots` 两块 storage（按实例槽位索引），**不再进实例属性**
-/// —— 所以槽数 32 → 64 时这条记录一个字节都没变。历史值 112 / 128 / 132 / 148 / 160
+/// —— 所以槽数 32 → 64 → 128 时这条记录一个字节都没变。历史值 112 / 128 / 132 / 148 / 160
 /// 都是「权重还在顶点属性里」时的旧口径，不要再按它们推算。
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -295,8 +295,8 @@ mod tests {
         );
         assert_eq!(
             &words[1..],
-            &[0u32; 15],
-            "槽 3..64 没用，必须留 0（B4 起每实例 16 字）"
+            &[0u32; MORPH_SLOT_ATTR_WORDS - 1],
+            "槽 3..128 没用，必须留 0（每实例 MORPH_SLOT_ATTR_WORDS 字）"
         );
 
         // 单字四槽逐字节校验（含上界 255，形状序号不会到这么大但字节序必须对）

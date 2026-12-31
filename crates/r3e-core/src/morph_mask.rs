@@ -1,7 +1,7 @@
 //! 掩码整块写入（位图门面）与它被拒的理由（扩展四十 / B4 修订）。
 //!
 //! 单独成文件是因为 [`crate::morph`] 已经贴着行数债务上限：这里只放「越界位怎么办」
-//! 这一件事 —— 静默裁掉高位会让调用方以为写成功了，与「门面只覆盖前 32 槽」是同一类
+//! 这一件事 —— 静默裁掉高位会让调用方以为写成功了，与「门面只覆盖前 64 槽」是同一类
 //! API 说谎。拒绝必须是**可解释的**：越界的是哪些位、这个实例有几个形状，都带回去。
 
 use crate::morph::{shape_mask_bits, MorphInstance, ShapeSlots, MAX_MORPH_TARGETS};
@@ -47,7 +47,15 @@ impl MorphInstance {
                 shapes: shapes as u32,
             });
         }
-        self.slots = ShapeSlots::from_mask(mask, shapes);
+        // 位图门面宽度是 u64：写入只覆盖前 64 槽，`64..target_count` 的槽位
+        // 保持原样（默认全启用时不会被一次 `set_shape_mask(u64::MAX)` 静默关掉）。
+        let mut slots = ShapeSlots::from_mask(mask, shapes);
+        for &index in self.slots.indices() {
+            if index >= 64 && (index as usize) < shapes {
+                slots.insert(index);
+            }
+        }
+        self.slots = slots;
         Ok(self.shape_mask())
     }
 }

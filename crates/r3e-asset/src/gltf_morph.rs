@@ -60,6 +60,39 @@ pub(crate) fn default_weights(node_weights: Option<&[f32]>, targets: usize) -> V
     out
 }
 
+/// 从 glTF `extras.targetNames` 读取形态键名称（先看 mesh，再看 primitive）。
+///
+/// 规范把 `targetNames` 放在 `mesh.extras`，但 Blender / 部分导出器写在
+/// `primitive.extras`，两处都认；内容不是字符串数组时直接忽略（回落到 `target{t}`）。
+pub(crate) fn target_names(mesh: &gltf::Mesh<'_>) -> Vec<String> {
+    fn names_of(raw: Option<&serde_json::value::RawValue>) -> Vec<String> {
+        let Some(raw) = raw else {
+            return Vec::new();
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(raw.get()) else {
+            return Vec::new();
+        };
+        value
+            .get("targetNames")
+            .and_then(|names| names.as_array())
+            .map(|names| {
+                names
+                    .iter()
+                    .map(|name| name.as_str().unwrap_or_default().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    let mesh_names = names_of(mesh.extras().as_deref());
+    if !mesh_names.is_empty() {
+        return mesh_names;
+    }
+    mesh.primitives()
+        .next()
+        .map(|primitive| names_of(primitive.extras().as_deref()))
+        .unwrap_or_default()
+}
+
 /// 把组装结果挂到网格数据上，并把计数记进 `stats`（方案 §4.6 的导入期出口）。
 ///
 /// 调用点必须在换轴 / 烘变换**之前**（`bake_transform` 要连增量一起过线性部分）。
@@ -67,9 +100,11 @@ pub(crate) fn attach(
     data: &mut r3e_core::MeshData,
     prim_morphs: &[MorphChunk],
     mesh_name: &str,
+    target_names: &[String],
     stats: &mut crate::gltf_morph_stats::MorphImportStats,
 ) {
-    let Some(assembled) = assemble(prim_morphs, data.vertices.len(), mesh_name) else {
+    let Some(assembled) = assemble(prim_morphs, data.vertices.len(), mesh_name, target_names)
+    else {
         return;
     };
     let kept = assembled.set.len() as u32;
@@ -130,13 +165,14 @@ pub(crate) fn frame_aabb(
 ///
 /// 形状下标以 glTF 的 `targets` 顺序为准：脚本里 `morph_set(name, t, w)` 的 `t`
 /// 就是这里的下标，所以**不能跳过全零形状**（跳过会让后面的下标整体前移）。
-/// 超过 [`MAX_MORPH_TARGETS`] 的形状直接丢弃 —— 每实例权重只有 2 组 `vec4`
-/// （扩展三十九），第 9 个形状起没有分量可写；丢弃数量由调用方记进
-/// `MorphImportStats::targets_truncated`（这里只报数，不打日志）。
+/// 超过 [`MAX_MORPH_TARGETS`] 的形状直接丢弃 —— 每实例最多启用 32 组 `vec4`
+/// 权重 = 128 个形状槽（`MORPH_SLOT_CAPACITY`），第 129 个形状起没有槽位可写；
+/// 丢弃数量由调用方记进 `MorphImportStats::targets_truncated`（这里只报数，不打日志）。
 pub(crate) fn assemble(
     prim_morphs: &[MorphChunk],
     vertex_count: usize,
     _mesh_name: &str,
+    target_names: &[String],
 ) -> Option<AssembledMorph> {
     let seen = prim_morphs
         .iter()
@@ -184,7 +220,15 @@ pub(crate) fn assemble(
                 }
             }
         }
-        let mut target = MorphTarget::new(format!("target{t}"), positions);
+        // 资产在 `mesh.extras.targetNames` / `primitive.extras.targetNames` 里声明的名字
+        // 必须保留：捏脸/表情互斥都按名字寻址（`shape_*` / `nh_body_*` / ARKit 52 通道），
+        // 只留 `target{t}` 等于把可读语义丢掉。没声明名字时沿用旧的下标名。
+        let name = target_names
+            .get(t)
+            .filter(|name| !name.is_empty())
+            .cloned()
+            .unwrap_or_else(|| format!("target{t}"));
+        let mut target = MorphTarget::new(name, positions);
         if has_normals {
             target.normals = normals;
         }
@@ -200,4 +244,35 @@ pub(crate) fn assemble(
         min: min as u32,
         primitives: prim_morphs.len(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assemble_keeps_declared_target_names_and_falls_back_to_index() {
+        let chunk = MorphChunk {
+            base: 0,
+            count: 1,
+            positions: vec![vec![[0.1, 0.0, 0.0]], vec![[0.0, 0.2, 0.0]]],
+            normals: Vec::new(),
+            tangents: Vec::new(),
+        };
+        let declared = vec!["shape_face_width".to_owned(), String::new()];
+        let assembled = assemble(&[chunk], 1, "mesh", &declared).unwrap();
+        assert_eq!(assembled.set.len(), 2);
+        assert_eq!(assembled.set.targets[0].name, "shape_face_width");
+        assert_eq!(assembled.set.targets[1].name, "target1");
+
+        let chunk = MorphChunk {
+            base: 0,
+            count: 1,
+            positions: vec![vec![[0.1, 0.0, 0.0]]],
+            normals: Vec::new(),
+            tangents: Vec::new(),
+        };
+        let assembled = assemble(&[chunk], 1, "mesh", &[]).unwrap();
+        assert_eq!(assembled.set.targets[0].name, "target0");
+    }
 }

@@ -109,7 +109,7 @@ fn default_weights_come_from_the_asset_declaration() {
 fn target_count_is_clamped_to_engine_limit() {
     let mut scene = scene_of(r#"[ { "name": "Face", "mesh": "asset:face.glb#0" } ]"#);
     let face = scene.find_id("Face").expect("Face 存在");
-    attach_morph_bindings_with(&mut scene, |_| Some(64));
+    attach_morph_bindings_with(&mut scene, |_| Some(r3e_core::MAX_MORPH_TARGETS + 50));
     assert_eq!(
         scene.morph_of(face).map(|m| m.target_count),
         Some(r3e_core::MAX_MORPH_TARGETS)

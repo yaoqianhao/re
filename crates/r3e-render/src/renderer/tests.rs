@@ -84,7 +84,7 @@ mod morph_table_tests {
         assert_eq!(cache.morph_version(), 1, "被拒的网格不动版本号");
     }
 
-    /// 形状数超上限只取前 `MAX_MORPH_TARGETS` 个：每实例权重是 2 组 vec4（扩展三十九）。
+    /// 形状数超上限只取前 `MAX_MORPH_TARGETS` 个：每实例最多 32 组 vec4 = 128 个形状槽。
     #[test]
     pub(crate) fn target_count_is_capped_at_max() {
         let mut cache = MeshCache::new();

@@ -730,10 +730,10 @@ fn import_mesh<'a>(
         ));
     }
 
-    // 扩展三十六：形变形状必须在换轴 / 烘变换**之前**挂上 `data.morph`，
-    // 这样 `bake_transform` 才会把增量一起过一遍线性部分（见 `air::normalize`）。
+    // 扩展三十六：形变形状必须在换轴 / 烘变换**之前**挂上 `data.morph`（否则增量不过线性部分）。
     let mesh_name = mesh.name().unwrap_or("<unnamed>");
-    crate::gltf_morph::attach(&mut data, &prim_morphs, mesh_name, stats);
+    let target_names = crate::gltf_morph::target_names(mesh);
+    crate::gltf_morph::attach(&mut data, &prim_morphs, mesh_name, &target_names, stats);
 
     // 形变权默认值（glTF `node.weights ?? mesh.weights`）：口径见
     // `gltf_morph::default_weights` —— 参考渲染器会把默认权重直接写进实例。

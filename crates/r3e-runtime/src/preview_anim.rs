@@ -40,3 +40,28 @@ pub enum PreviewAnimCommand {
     /// 换片段（时间归零并恢复播放，与 `Scene::set_anim_clip` 同口径）。
     Clip { instance: String, clip: String },
 }
+
+impl super::preview_host::PreviewHost {
+    /// 是否有正在播放的动画实例（不分配、不克隆快照；视口空闲降频用）。
+    ///
+    /// `speed == 0` 的实例画面上不会变化，不算「需要连续重绘」。
+    pub fn has_playing_animation(&self) -> bool {
+        self.with_scene(|scene| {
+            scene
+                .animations
+                .iter()
+                .any(|inst| inst.playing && inst.speed.abs() > 1e-6)
+                || scene
+                    .morph_anims
+                    .iter()
+                    .any(|inst| inst.playing && inst.speed.abs() > 1e-6)
+        })
+    }
+
+    /// 粒子是否处于播放态（存在特效实例且未暂停）。
+    pub fn particles_playing(&self) -> bool {
+        self.particles
+            .as_ref()
+            .is_some_and(|particles| !particles.paused())
+    }
+}

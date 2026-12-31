@@ -269,7 +269,7 @@ var<storage, read> u_joints: array<mat4x4<f32>>;
 @group(2) @binding(1)
 var<storage, read> morph_table: array<f32>;
 
-// B4：per-instance 64 slot weights（flat f32）与 16 个序号字（每字按 u8 小端装 4 个槽）。
+// B4：per-instance 128 slot weights（flat f32）与 32 个序号字（每字按 u8 小端装 4 个槽）。
 @group(2) @binding(2)
 var<storage, read> morph_weights: array<f32>;
 @group(2) @binding(3)
@@ -348,17 +348,17 @@ fn slot_uv(uv: vec2<f32>, slot: u32) -> vec2<f32> {
     return vec2<f32>(scaled.x * c + scaled.y * s, -scaled.x * s + scaled.y * c) + head.xy;
 }
 
-/// 单实例可同时生效的形状**槽**数 —— 必须与 `r3e_core::MORPH_SLOT_CAPACITY` 一致（64）。
+/// 单实例可同时生效的形状**槽**数 —— 必须与 `r3e_core::MORPH_SLOT_CAPACITY` 一致（128）。
 ///
 /// 扩展四十二之后这个数不再是「网格形状数上限」：形状总数可以超过槽数，
 /// 槽只是「这个实例同时启用的形状」的容量上限。权重与序号都在 storage 里，
 /// 按实例偏移 `offset * MORPH_SLOTS` / `offset * (MORPH_SLOTS / 4)` 取。
 /// `tests/morph_shader_parity.rs` 会把这里与 Rust 常量逐字比对，改一处漏另一处会直接红。
-const MORPH_SLOTS: u32 = 64u;
+const MORPH_SLOTS: u32 = 128u;
 
 /// 累加单个形状的增量。`at` = 该形状在本顶点上的浮点起点，`w` = 权重。
 ///
-/// 抽成函数是因为槽循环要按 `morph_count` 重复调用 —— 每形状三行内联在 64 槽下
+/// 抽成函数是因为槽循环要按 `morph_count` 重复调用 —— 每形状三行内联在 128 槽下
 /// 会写成一整屏，且「哪个分量配哪个形状」的对应关系会散进缩进里看不见。
 fn morph_accumulate(delta: ptr<function, MorphDelta>, at: u32, w: f32) {
     (*delta).position += w * vec3<f32>(morph_table[at], morph_table[at + 1u], morph_table[at + 2u]);
@@ -587,9 +587,8 @@ struct ShadowVsIn {
     @location(7) m2: vec4<f32>,
     @location(8) m3: vec4<f32>,
     @location(10) instance_meta: vec4<u32>,
-    // 扩展三十九：形变权重两组，口径与主通道的 `VsIn` 完全一致
-    // 扩展四十一：第三组权重，口径与主通道一致
-    // 扩展四十：口径与主通道一致
+    // 形变权重与槽序号和主通道一样走 `morph_weights` / `morph_slots` storage，
+    // 这里只带 `instance_meta` 入口参数（口径与主通道的 `VsIn` 一致）
 };
 
 // 深度 pass 专用：只含光源正交矩阵，故意不复用阴影贴图那一组绑定，
