@@ -13,7 +13,9 @@ use std::path::Path;
 use r3e_core::air::{validate_parts, validate_with, AirIssue};
 use r3e_core::mesh::MeshPartData;
 
+use crate::air_import::AirImporter;
 use crate::gltf_import::GltfImporter;
+use crate::obj_import::ObjImporter;
 use crate::{import_fbx, AssetEntry, AssetError};
 
 /// 一个格式的导入器。
@@ -86,6 +88,8 @@ impl ImporterRegistry {
         let mut registry = Self::empty();
         registry.register(Box::new(FbxImporter));
         registry.register(Box::new(GltfImporter));
+        registry.register(Box::new(ObjImporter));
+        registry.register(Box::new(AirImporter));
         registry
     }
 
@@ -255,7 +259,7 @@ mod tests {
     fn unknown_extension_is_rejected_explicitly() {
         let registry = ImporterRegistry::with_builtin();
         let err = registry
-            .import(&PathBuf::from("model.obj"))
+            .import(&PathBuf::from("model.abc"))
             .expect_err("未知扩展名必须显式报错");
         match err {
             AssetError::UnsupportedFormat {
@@ -263,7 +267,7 @@ mod tests {
                 supported,
                 ..
             } => {
-                assert_eq!(extension, "obj");
+                assert_eq!(extension, "abc");
                 assert!(supported.contains(&"fbx".to_string()));
             }
             other => panic!("意外的错误类型: {other:?}"),
@@ -279,7 +283,14 @@ mod tests {
         assert!(registry.find("GLTF").is_some());
         assert_eq!(
             registry.supported_extensions(),
-            vec!["fbx".to_string(), "glb".to_string(), "gltf".to_string()]
+            vec![
+                "air".to_string(),
+                "airb".to_string(),
+                "fbx".to_string(),
+                "glb".to_string(),
+                "gltf".to_string(),
+                "obj".to_string()
+            ]
         );
     }
 

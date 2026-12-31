@@ -40,6 +40,16 @@ pub(crate) fn validate_model_format(path: &Path) -> Result<(), String> {
             path.display()
         ));
     }
+    // AIR 落盘文件允许 `.air.bin` / `.air.json` 双扩展名：不靠扩展名分派，
+    // 由 `load_assets` / `load_air` 按内容嗅探。
+    let lower = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if lower.ends_with(".air.bin") || lower.ends_with(".air.json") {
+        return Ok(());
+    }
     let library = AssetLibrary::new();
     let importers = library.importers();
     if importers.find(&extension).is_some() {
@@ -144,7 +154,16 @@ mod tests {
 
     #[test]
     fn model_format_gate_accepts_registered_formats() {
-        for name in ["mesh.glb", "mesh.GLTF", "mesh.fbx"] {
+        for name in [
+            "mesh.glb",
+            "mesh.GLTF",
+            "mesh.fbx",
+            "hair.obj",
+            "hair.air",
+            "hair.airb",
+            "hair.air.bin",
+            "hair.air.json",
+        ] {
             assert!(validate_model_format(Path::new(name)).is_ok(), "{name}");
         }
     }
@@ -154,7 +173,7 @@ mod tests {
         let blend = validate_model_format(Path::new("character.blend"))
             .expect_err("blend 不应直接进入资产解析");
         assert!(blend.contains("Blender") && blend.contains("导出") && blend.contains("FBX"));
-        let unknown = validate_model_format(Path::new("mesh.obj")).expect_err("obj 未注册");
+        let unknown = validate_model_format(Path::new("mesh.abc")).expect_err("abc 未注册");
         assert!(unknown.contains("fbx") && unknown.contains("glb") && unknown.contains("gltf"));
     }
 }

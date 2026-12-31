@@ -10,8 +10,12 @@ use eframe::egui;
 pub enum PickFilter {
     /// RON 粒子特效。
     Effect,
-    /// 可预览的 3D 模型（与引擎导入注册表一致：glb / gltf / fbx）。
+    /// 可预览的 3D 模型（与引擎导入注册表一致：glb / gltf / fbx / obj / air）。
     Model,
+    /// Wavefront OBJ（毛发发卡等静态网格）。
+    Obj,
+    /// 贴图图片（png / jpg / tga / bmp / webp）。
+    Texture,
     /// 动画工程（`.json` / `.a3d-anim.json`）。
     AnimProject,
     /// 动画源资产（AIR `.air.bin/.air.json` 或 GLB/glTF/FBX，对齐 anim-app `import_asset`）。
@@ -25,6 +29,8 @@ impl PickFilter {
         match self {
             Self::Effect => "选择粒子特效（.ron）",
             Self::Model => "选择 3D 模型",
+            Self::Obj => "选择 OBJ 网格（.obj）",
+            Self::Texture => "选择贴图（PNG / JPG / TGA / BMP / WEBP）",
             Self::AnimProject => "选择动画工程",
             Self::Air => "选择动画资产（AIR / GLB / glTF / FBX）",
             Self::Recipe => "选择角色配方（.json）",
@@ -39,7 +45,23 @@ impl PickFilter {
         match self {
             Self::Effect => lower.ends_with(".ron"),
             Self::Model => {
-                lower.ends_with(".glb") || lower.ends_with(".gltf") || lower.ends_with(".fbx")
+                lower.ends_with(".glb")
+                    || lower.ends_with(".gltf")
+                    || lower.ends_with(".fbx")
+                    || lower.ends_with(".obj")
+                    || lower.ends_with(".air")
+                    || lower.ends_with(".airb")
+                    || lower.ends_with(".air.bin")
+                    || lower.ends_with(".air.json")
+            }
+            Self::Obj => lower.ends_with(".obj"),
+            Self::Texture => {
+                lower.ends_with(".png")
+                    || lower.ends_with(".jpg")
+                    || lower.ends_with(".jpeg")
+                    || lower.ends_with(".tga")
+                    || lower.ends_with(".bmp")
+                    || lower.ends_with(".webp")
             }
             Self::AnimProject => lower.ends_with(".json"),
             Self::Air => {
@@ -198,8 +220,16 @@ mod tests {
         assert!(PickFilter::Model.accepts(Path::new("a.glb")));
         assert!(PickFilter::Model.accepts(Path::new("A.GLTF")));
         assert!(PickFilter::Model.accepts(Path::new("a.fbx")));
+        assert!(PickFilter::Model.accepts(Path::new("a.obj")));
+        assert!(PickFilter::Model.accepts(Path::new("a.air")));
+        assert!(PickFilter::Model.accepts(Path::new("a.air.bin")));
         assert!(!PickFilter::Model.accepts(Path::new("a.vrm")));
         assert!(!PickFilter::Model.accepts(Path::new("a.ron")));
         assert!(PickFilter::Effect.accepts(Path::new("fire.ron")));
+        assert!(PickFilter::Obj.accepts(Path::new("card.OBJ")));
+        assert!(!PickFilter::Obj.accepts(Path::new("card.glb")));
+        assert!(PickFilter::Texture.accepts(Path::new("color.PNG")));
+        assert!(PickFilter::Texture.accepts(Path::new("alpha.jpg")));
+        assert!(!PickFilter::Texture.accepts(Path::new("card.obj")));
     }
 }
