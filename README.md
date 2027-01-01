@@ -4178,3 +4178,22 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
   - `1` 开关风洞、`2` 开关水池暗流、`R` 重置箱子；HUD 实时显示介质参数、采样流速与箱子坐标。
 - 测试：`r3e-physics` 的 `fluid::tests`（体积/受力/浮力上浮）、`r3e-core` 的
   `fluid_volume::tests`、`r3e-script` 的 `tests/fluid_api.rs`；`assets/scene.schema.json` 已重新生成。
+
+## 环境介质（Phase 2：水视觉层与光 / 声耦合）
+
+- 介质体积新增字段（全部带缺省值，旧场景零迁移）：
+  - `channels`（C20 口径：`channels ∩ active ≠ ∅`，`"*"` 全频道共享，缺省 `["default"]`）；
+  - `optical`（`tint` / `extinction` / `underwaterFog` / `refraction` / `waveHeight` / `waveScale` / `foam`）；
+  - `acoustic`（`absorptionPerM` / `lowpassHz` / `speedOfSound` / `muffle`）。
+- 水视觉层（`r3e-render`）：`water.wgsl` + `water.rs`，按视图 `ViewFilter` 频道过滤 `kind = water`
+  体积（单帧最多 8 个），在透明通道内绘制水面（程序波 + 解析法线 + 天空反射 + `scene_snapshot`
+  屏幕折射 + 吸收染色 + 浪尖/边界泡沫）；相机进入水体后追加水下整屏染色与边缘压暗（`underwaterFog`）。
+- 声学耦合（`r3e-audio` + `r3e-runtime/src/medium.rs`）：空间音频按听者生效频道筛选介质，沿听者—声源路径采样
+  `absorptionPerM`（增益乘 `1 - absorption`）、`lowpassHz`（直达成与反射低通取 min）、`muffle` /
+  `speedOfSound`（探针反射能量、延迟与低通）；声学能量场按介质透射衰减并统计水下采样点。
+- 脚本：`fluid_volume_info` 增加 `channels` / `optical` / `acoustic` 字段（命令总数保持 543）。
+- 样例场景：`fluid_wind_water_demo` 新增水池光学/声学参数与 `zone_a` / `zone_b` 频道；
+  `3` 切换听者频道（切到 `zone_a` 时水池被频道过滤），WASD/QE 飞入水池可观察水下效果。
+- 测试：`r3e-core` 的 `fluid_volume::tests`（光声采样/频道）、`r3e-audio` 的介质增益/低通单测、
+  `r3e-runtime` 的 `medium::tests`、`r3e-render` 的 `water::tests`（shader 校验/布局/水下检测）、
+  `r3e-script` 的 `tests/fluid_api.rs`；`assets/scene.schema.json` 已重新生成。
