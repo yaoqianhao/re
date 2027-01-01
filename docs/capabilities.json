@@ -4,11 +4,11 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 552,
+    "commands": 557,
     "rpc": 97,
-    "script_only": 455,
+    "script_only": 460,
     "domains": 19,
-    "invariants": 48
+    "invariants": 53
   },
   "domains": [
     "scene",
@@ -2190,6 +2190,28 @@
       "since": "M0-backfill"
     },
     {
+      "name": "fluid_add",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "Map"
+      ],
+      "returns": "i64",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Phase6"
+    },
+    {
+      "name": "fluid_clear",
+      "domain": "physics",
+      "rpc": null,
+      "params": [],
+      "returns": "i64",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Phase6"
+    },
+    {
       "name": "fluid_count",
       "domain": "physics",
       "rpc": null,
@@ -2212,6 +2234,18 @@
       "reversible": true,
       "cost": "cheap",
       "since": "Phase2"
+    },
+    {
+      "name": "fluid_remove",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "i64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Phase6"
     },
     {
       "name": "fluid_sample_acoustic",
@@ -2295,6 +2329,19 @@
       "since": "Phase2"
     },
     {
+      "name": "fluid_set_simulation",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "i64",
+        "Map"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Phase6"
+    },
+    {
       "name": "fluid_set_smoke",
       "domain": "physics",
       "rpc": null,
@@ -2320,6 +2367,19 @@
       "reversible": false,
       "cost": "cheap",
       "since": "Phase1"
+    },
+    {
+      "name": "fluid_set_volume",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "i64",
+        "Map"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Phase6"
     },
     {
       "name": "fluid_sim_info",
@@ -6885,6 +6945,31 @@
     {
       "code": "character.ground.penetration",
       "layer": "character",
+      "severity": "error"
+    },
+    {
+      "code": "fluid.channels.invalid",
+      "layer": "fluid",
+      "severity": "error"
+    },
+    {
+      "code": "fluid.shape.invalid",
+      "layer": "fluid",
+      "severity": "error"
+    },
+    {
+      "code": "fluid.simulation.invalid",
+      "layer": "fluid",
+      "severity": "error"
+    },
+    {
+      "code": "fluid.volume.non_finite",
+      "layer": "fluid",
+      "severity": "error"
+    },
+    {
+      "code": "fluid.volume.out_of_range",
+      "layer": "fluid",
       "severity": "error"
     },
     {

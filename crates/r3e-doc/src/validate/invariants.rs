@@ -282,6 +282,32 @@ pub const ISSUE_CODES: &[IssueCode] = &[
         layer: "prefab",
         severity: Severity::Error,
     },
+    // ------------------------------------------------------ fluid.rs（介质体积，Phase 6）
+    IssueCode {
+        code: "fluid.shape.invalid",
+        layer: "fluid",
+        severity: Severity::Error,
+    },
+    IssueCode {
+        code: "fluid.volume.non_finite",
+        layer: "fluid",
+        severity: Severity::Error,
+    },
+    IssueCode {
+        code: "fluid.volume.out_of_range",
+        layer: "fluid",
+        severity: Severity::Error,
+    },
+    IssueCode {
+        code: "fluid.simulation.invalid",
+        layer: "fluid",
+        severity: Severity::Error,
+    },
+    IssueCode {
+        code: "fluid.channels.invalid",
+        layer: "fluid",
+        severity: Severity::Error,
+    },
 ];
 
 /// 按 `code` 查表。查不到返回 `None`（代表上报了一个没登记的字面量，属于缺陷）。
@@ -331,6 +357,7 @@ mod tests {
                         | "character"
                         | "terrain"
                         | "prefab"
+                        | "fluid"
                 ),
                 "未知校验层 {}（新增校验模块须同步本表）",
                 ic.layer

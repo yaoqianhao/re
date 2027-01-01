@@ -8,20 +8,21 @@
 //   * 1：风洞开关（wind_over_pool 流速 5.5 ↔ 0 m/s）；
 //   * 2：示踪粒子开关（fluid_set_smoke particleEmitRate 32 ↔ 0，用来把风画出来）；
 //   * 3：风力档位（强 5.5 ↔ 弱 2.5 m/s，观察风应力对水面流/浮标的强弱变化）；
+//   * 4：风应力开关（fluid_set_simulation 改 windStress 0.06 ↔ 0.0，Phase 6 脚本写入）；
 //   * R：重置三个浮标；
 //   * WASD/QE：移动相机。
 //
 // 观察点：
-//   * 风洞（kind=wind）覆盖整个水池上方，网格水体 `simulation.windStress = 2.2` 让表层流速
+//   * 风洞（kind=wind）覆盖整个水池上方，网格水体 `simulation.windStress = 0.06` 让表层流速
 //     向风洞速度松弛：水面出现顺风波动/下风侧壅水，水面渲染读取模拟高度与流速纹理；
 //   * 三个浮标同时受风洞阻力（Phase 1 解析受力）与风生水流拖曳（Phase 3 网格双向耦合），
 //     被吹向 +X 并随波起伏；
-//   * 示踪粒子（Phase 5，densityScale=0 只显示粒子不跑烟雾 compute）从左侧发射，被风吹过水面，
-//     直观标出风的方向与强弱；
+//   * 示踪粒子（Phase 5）从左侧发射，被风吹过水面，直观标出风的方向与强弱；
 //   * HUD 显示风洞参数、网格场统计（maxAbsEta / maxSpeed）、水面采样流速与浮标位置。
 
 let wind_on = true;
 let tracer_on = true;
+let stress_on = true;
 let strong = true;
 let wind_speed = 5.5;
 let reset_count = 0;
@@ -48,6 +49,17 @@ fn apply_wind(on, speed) {
         fluid_set_velocity(0, 0.0, 0.0, 0.0);
         log("[wind_water] 风洞关：v=(0, 0, 0)");
     }
+}
+
+fn apply_wind_stress(on) {
+    let ws = 0.0;
+    if on {
+        ws = 0.06;
+    }
+    fluid_set_simulation(1, #{ windStress: ws });
+    let state = "关";
+    if on { state = "开"; }
+    log("[wind_water] 风应力" + state + "：windStress=" + f1(ws));
 }
 
 fn apply_tracer(on) {
@@ -83,10 +95,10 @@ fn setup_hud() {
     text_add("ww_buoys", "", 36.0, 180.0, 16.0, 0.86, 0.9, 0.98);
     text_add("ww_legend", "风应力：表层流速向风洞速度松弛 k=clamp(windStress·h·weight, 0, 1)；浮标同时受风阻与水流拖曳", 36.0, 212.0, 15.0, 0.72, 0.78, 0.88);
     text_add("ww_log", "", 36.0, 240.0, 15.0, 0.62, 0.70, 0.80);
-    text_add("ww_hint", "1 风洞开关 · 2 示踪粒子 · 3 风力档位 · R 重置浮标 · WASD/QE 移动相机", 36.0, 668.0, 17.0, 0.62, 0.68, 0.78);
+    text_add("ww_hint", "1 风洞开关 · 2 示踪粒子 · 3 风力档位 · 4 风应力开关 · R 重置浮标 · WASD/QE 移动相机", 36.0, 668.0, 17.0, 0.62, 0.68, 0.78);
 }
 
-fn update_hud(w_on, t_on, strong_on, r_count, msg) {
+fn update_hud(w_on, t_on, strong_on, s_on, r_count, msg) {
     let ws = 5.5;
     if !strong_on {
         ws = 2.5;
@@ -97,7 +109,9 @@ fn update_hud(w_on, t_on, strong_on, r_count, msg) {
     if t_on { t_state = "开"; }
     let tier = "强";
     if !strong_on { tier = "弱"; }
-    let st = "风洞：" + w_state + "（1） · 示踪粒子：" + t_state + "（2） · 风力档位：" + tier + "(" + f1(ws) + " m/s)（3）";
+    let s_state = "关";
+    if s_on { s_state = "开"; }
+    let st = "风洞：" + w_state + "（1） · 示踪粒子：" + t_state + "（2） · 风力档位：" + tier + "(" + f1(ws) + " m/s)（3） · 风应力：" + s_state + "（4）";
     st = st + " · 重置次数：" + r_count.to_string() + " · 介质数：" + fluid_count().to_string();
     text_set("ww_status", st);
 
@@ -138,8 +152,9 @@ fn on_start() {
     physics_set_enabled(true);
     setup_hud();
     apply_wind(wind_on, wind_speed);
+    apply_wind_stress(stress_on);
     apply_tracer(tracer_on);
-    update_hud(wind_on, tracer_on, strong, reset_count, log_msg);
+    update_hud(wind_on, tracer_on, strong, stress_on, reset_count, log_msg);
     let sm = fluid_smoke_info();
     let start = "[wind_water] start fluids=" + fluid_count().to_string();
     start = start + " windStress=" + f1(fluid_sim_info(1).windStress);
@@ -180,6 +195,15 @@ fn on_update(dt) {
         }
         log_msg = "切换风力档位：" + f1(wind_speed) + " m/s";
     }
+    if key_pressed("4") {
+        stress_on = !stress_on;
+        apply_wind_stress(stress_on);
+        if stress_on {
+            log_msg = "风应力开启（fluid_set_simulation windStress=0.06）：水面被风驱动";
+        } else {
+            log_msg = "风应力关闭（windStress=0）：风洞只吹浮标，水面保持静水";
+        }
+    }
     if key_pressed("r") {
         reset_buoys();
         reset_count = reset_count + 1;
@@ -216,5 +240,5 @@ fn on_update(dt) {
         line = line + " flowDown=(" + f3(down.x) + "," + f3(down.y) + "," + f3(down.z) + ")";
         print(line);
     }
-    update_hud(wind_on, tracer_on, strong, reset_count, log_msg);
+    update_hud(wind_on, tracer_on, strong, stress_on, reset_count, log_msg);
 }

@@ -4344,3 +4344,40 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
   （关闭零开销 / 风拖曳 / 耦合场构建 / 确定性 / 容量上限）、`r3e-script` 的 `tests/fluid_api.rs`
   （`fluid_smoke_info` / `fluid_set_smoke` / 样例场景解析）、`r3e-doc` 的 `tests/state_hash.rs`
   （体积雾 / 烟雾全字段逐一改哈希）。
+
+## 环境介质（Phase 6：工具链与脚本写入）
+
+- 脚本写入（`r3e-script/src/api/fluid_write.rs`，新增 5 条命令，命令总数 552 → 557、唯一 502 → 507、
+  注册 524 → 529，全部纯脚本无 RPC、`reversible = false`）：
+  - `fluid_set_volume(index, map)`：部分更新体积基础字段 `name` / `kind` / `shape` / `center` /
+    `extents` / `velocity` / `feather` / `density` / `drag` / `buoyancy` / `viscosity`；
+  - `fluid_set_simulation(index, map)`：部分更新 `mode`（`analytic` / `grid`）/ `resolution` /
+    `damping` / `gravity` / `windStress`；
+  - `fluid_add(map) -> i64`：按缺省值创建新体积并返回下标（失败返回 `-1`），支持嵌套
+    `optical` / `acoustic` / `simulation` Map 与 `channels` 数组；
+  - `fluid_remove(index) -> bool`、`fluid_clear() -> i64`：运行期删除 / 清空 `fluids[]`
+    （后续下标前移；物理侧 `FluidSolver` 按数量对齐槽位、按几何签名自动重建网格场）；
+  - 写入口收敛为 `edit_volume`（克隆 → 应用 → `sanitized()` → 写回，解析 / 校验失败整条拒绝且不改场景），
+    `fluid_set_velocity` / `fluid_set_optical` / `fluid_set_acoustic` / `fluid_set_channels` 同步改走该入口，
+    `r3e-script` 写点台账保持 171 处不变。
+- 物理（`r3e-physics/src/fluid_solver.rs`）：`FieldSignature` 只保留 `center` / `extents` / `resolution`；
+  脚本用 `fluid_set_simulation` 调 `damping` / `gravity` / `windStress` 不再清空当前水面状态
+  （单测 `simulation_tuning_keeps_field_state` 守护；改分辨率 / 中心 / 尺寸才重建网格场）。
+- 校验器（`r3e-doc/src/validate/fluid.rs`，`Category::Fluid` 归静态层）新增 5 条不变量码：
+  `fluid.shape.invalid`（非中性体积 center / extents 非有限或 extents 非正）、
+  `fluid.volume.non_finite`、`fluid.volume.out_of_range`（feather 越出 0..=1 或系数为负）、
+  `fluid.simulation.invalid`（resolution 8..=128 / damping 0..=0.5 / gravity 0..=50 /
+  windStress 0..=8）、`fluid.channels.invalid`（非法频道名 / 超 64 个）；`validate` /
+  `validate_geometry` / `validate_in_dir` 三入口一致调用，`docs/capabilities.json` 同步收录。
+- 验证样例（`scenes/fluid_script_write_demo.r3e.json` + `.rhai`）：
+  - 场景文件 `fluids: []`，`on_start` 完全用 `fluid_add` 写入风洞 + 40×40 网格水池（含嵌套
+    `optical` / `acoustic` / `simulation`），与 `wind_over_water_demo` 同套参数；
+  - `1` 风洞开关（`fluid_set_volume` 改 velocity）、`2` 风应力开关（`fluid_set_simulation` 改 windStress）、
+    `3` grid ↔ analytic 模式切换、`4` `fluid_clear` + `fluid_add` 清空重建、`R` 重置浮标；
+    HUD 显示介质数 / 风洞 / 水池网格统计 / 表层流采样 / 浮标位置，每 60 帧打印 `[script_fluid]` 日志；
+  - `wind_over_water_demo` 同步增加按键 `4`（风应力开关），演示运行期 `fluid_set_simulation`。
+- 测试：`r3e-script` 的 `tests/fluid_api.rs`（`fluid_set_volume` / `fluid_set_simulation` 部分更新、
+  越界收敛、非法类型整条拒绝、`fluid_add` 嵌套 Map 与缺省值、`fluid_remove` / `fluid_clear`、
+  样例场景零预置校验）、`r3e-doc` 的 `tests/fluid_issues.rs`（5 条不变量码反例 + 合法体积不误报 +
+  `Category::Fluid`）、`r3e-physics` 的 `simulation_tuning_keeps_field_state`；
+  `assets/scene.schema.json` 与 `docs/capabilities.json` 已重新生成。

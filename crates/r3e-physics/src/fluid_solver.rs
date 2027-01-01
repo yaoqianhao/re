@@ -65,19 +65,17 @@ struct FieldSignature {
     center: [u32; 3],
     extents: [u32; 3],
     resolution: u32,
-    damping: u32,
-    gravity: u32,
 }
 
 impl FieldSignature {
+    /// 只包含决定网格分配 / 几何的字段：damping / gravity / windStress 每步从体积读取，
+    /// 脚本调参不应清空当前水面状态（Phase 6）。
     fn of(v: &FluidVolume) -> Self {
         let sim = v.simulation.sanitized();
         Self {
             center: v.center.map(f32::to_bits),
             extents: v.extents.map(f32::to_bits),
             resolution: sim.resolution,
-            damping: sim.damping.to_bits(),
-            gravity: sim.gravity.to_bits(),
         }
     }
 }
@@ -527,6 +525,31 @@ mod tests {
             field.origin[1] + 11.0 * field.cell_size[1],
         );
         assert!(ring.abs() > 1.0e-5, "wave should reach ring: {ring}");
+    }
+
+    #[test]
+    fn simulation_tuning_keeps_field_state() {
+        let mut scene = Scene::new();
+        scene.fluids.push(pool(FluidSimMode::Grid));
+        let mut solver = FluidSolver::new();
+        let mut backend = NullBackend::new();
+        let g = Vec3::new(0.0, -9.81, 0.0);
+        solver.step(&mut backend, g, &scene, 1.0 / 60.0);
+        solver.slots[0].as_mut().unwrap().field.eta[10] = 0.25;
+        // 只改模拟参数：不重建场，已注入的水面扰动保留。
+        scene.fluids[0].simulation.damping = 0.2;
+        scene.fluids[0].simulation.gravity = 5.0;
+        scene.fluids[0].simulation.wind_stress = 2.0;
+        solver.step(&mut backend, g, &scene, 1.0 / 60.0);
+        assert!(
+            solver.field(0).unwrap().stats().max_abs_eta > 0.1,
+            "tuning simulation must not rebuild field"
+        );
+        // 改分辨率 / 中心 / 尺寸：重建网格场。
+        scene.fluids[0].simulation.resolution = 32;
+        solver.step(&mut backend, g, &scene, 1.0 / 60.0);
+        assert_eq!(solver.field(0).unwrap().cols, 32);
+        assert!(solver.field(0).unwrap().stats().max_abs_eta < 1.0e-6);
     }
 
     #[test]

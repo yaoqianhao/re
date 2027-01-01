@@ -408,6 +408,119 @@ fn smoke_coupling_demo_scene_parses_with_phase5_fields() {
 }
 
 #[test]
+fn fluid_phase6_set_volume_and_simulation() {
+    let mut host = fixture();
+    // 体积基础字段部分更新：kind / shape / center / extents / feather / 系数
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_volume(0, #{ name: "gale", kind: "water", shape: "sphere", center: [1.0, 2.0, 3.0], extents: [2.5, 0.5, 0.5], feather: 0.4, density: 0.8, drag: 0.5, buoyancy: 0.3, viscosity: 0.2 })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let v = fluid_volume_info(0); v.name == "gale" && v.kind == "water" && v.shape == "sphere" && v.center[2] > 2.9 && v.extents[0] > 2.4 && v.feather > 0.39 && v.density > 0.79 && v.drag > 0.49 && v.buoyancy > 0.29 && v.viscosity > 0.19"#
+    ));
+    // 越界收敛（负系数夹 0、feather 夹 1、extents 取绝对值）
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_volume(0, #{ feather: 9.0, density: -2.0, extents: [-3.0, 1.0, 1.0] })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let v = fluid_volume_info(0); v.feather == 1.0 && v.density == 0.0 && v.extents[0] > 2.99 && v.name == "gale""#
+    ));
+    // 非法类型 / 未知枚举整条拒绝且不改场景
+    assert!(eval_bool(
+        &mut host,
+        r#"!fluid_set_volume(0, #{ feather: "bad" }) && !fluid_set_volume(0, #{ kind: "plasma" }) && !fluid_set_volume(0, #{ shape: "cone" }) && !fluid_set_volume(0, #{ center: [1.0, 2.0] }) && !fluid_set_volume(9, #{ feather: 0.1 })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_volume_info(0).feather == 1.0 && fluid_volume_info(0).kind == "water""#
+    ));
+    // 模拟配置部分更新：mode / resolution / damping / gravity / windStress
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_simulation(1, #{ mode: "grid", resolution: 24, damping: 0.1, gravity: 12.5, windStress: 0.5 })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let s = fluid_sim_info(1); s.mode == "grid" && s.gridCapable && s.resolution == 24 && s.damping > 0.09 && s.gravity > 12.4 && s.windStress > 0.49 && s.windStress < 0.51"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_simulation(1, #{ resolution: 999, windStress: 99.0, damping: -1.0, gravity: 100.0 })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let s = fluid_sim_info(1); s.resolution == 128 && s.windStress == 8.0 && s.damping == 0.0 && s.gravity == 50.0"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"!fluid_set_simulation(1, #{ mode: "nope" }) && !fluid_set_simulation(1, #{ windStress: "bad" }) && !fluid_set_simulation(9, #{ damping: 0.1 })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_sim_info(1).mode == "grid" && fluid_sim_info(1).windStress == 8.0"#
+    ));
+}
+
+#[test]
+fn fluid_phase6_add_remove_clear() {
+    let mut host = fixture();
+    // fluid_add：默认值 + 基础字段 + 嵌套 optical/acoustic/simulation/channels
+    assert!(eval_bool(
+        &mut host,
+        r#"let i = fluid_add(#{ name: "smoke_wind", kind: "wind", shape: "box", center: [0.0, 4.0, 0.0], extents: [6.0, 2.0, 4.0], velocity: [4.0, 0.0, 0.0], density: 0.0, drag: 0.2, channels: ["default", "zone_a"], optical: #{ waveHeight: 0.3, foam: 0.6 }, acoustic: #{ muffle: 0.4 }, simulation: #{ mode: "grid", resolution: 16, windStress: 0.2 } }); i == 2 && fluid_count() == 3"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let v = fluid_volume_info(2); v.found && v.name == "smoke_wind" && v.kind == "wind" && v.shape == "box" && v.velocity[0] > 3.99 && v.channels.len() == 2 && v.channels[1] == "zone_a" && v.optical.waveHeight > 0.29 && v.optical.foam > 0.59 && v.acoustic.muffle > 0.39 && v.simulation.mode == "grid" && v.simulation.resolution == 16 && v.simulation.windStress > 0.19 && v.simulation.windStress < 0.21"#
+    ));
+    // 缺省字段（shape 缺省 none、kind 缺省 wind、channels 缺省 default）
+    assert!(eval_bool(
+        &mut host,
+        r#"let i = fluid_add(#{}); i == 3 && fluid_volume_info(3).shape == "none" && fluid_volume_info(3).kind == "wind" && fluid_volume_info(3).channels[0] == "default""#
+    ));
+    // 非法字段整条拒绝且不追加
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_add(#{ kind: "plasma" }) == -1 && fluid_add(#{ simulation: #{ mode: "nope" } }) == -1 && fluid_add(#{ optical: 5 }) == -1 && fluid_add(#{ channels: ["bad name"] }) == -1 && fluid_count() == 4"#
+    ));
+    // fluid_remove：删除后后续下标前移；越界返回 false
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_remove(3) && fluid_count() == 3 && fluid_volume_info(2).name == "smoke_wind" && !fluid_remove(9) && !fluid_remove(-1)"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_remove(2) && fluid_count() == 2 && fluid_volume_info(1).name == "pool""#
+    ));
+    // fluid_clear：清空并返回删除数量
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_clear() == 2 && fluid_count() == 0 && fluid_clear() == 0 && !fluid_volume_info(0).found"#
+    ));
+}
+
+#[test]
+fn fluid_phase6_script_write_demo_scene_starts_empty() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scenes/fluid_script_write_demo.r3e.json");
+    let src = std::fs::read_to_string(&path).expect("读取 Phase 6 样例场景");
+    let scene = r3e_doc::parse_scene(&src).expect("Phase 6 样例场景应可解析");
+    assert!(
+        scene.fluids.is_empty(),
+        "脚本写入样例的场景文件不应预置 fluids[]（全部由脚本 fluid_add 构建）"
+    );
+    let fog = scene.volumetric_fog.expect("样例应包含示踪粒子 / 薄雾配置");
+    assert!(fog.fluid.enabled && fog.fluid.particle_emit_rate > 0.0);
+    let script_path = path.with_file_name("fluid_script_write_demo.rhai");
+    let script = std::fs::read_to_string(&script_path).expect("读取样例脚本");
+    assert!(script.contains("fluid_add(") && script.contains("fluid_clear("));
+    assert!(script.contains("fluid_set_simulation(") && script.contains("fluid_set_volume("));
+}
+
+#[test]
 fn wind_over_water_demo_scene_parses_wind_stress_and_tracers() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../scenes/wind_over_water_demo.r3e.json");

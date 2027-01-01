@@ -25,6 +25,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("combat_fx", include_str!("../src/api/combat_fx.rs")),
     ("env", include_str!("../src/api/env.rs")),
     ("fluid", include_str!("../src/api/fluid.rs")),
+    ("fluid_write", include_str!("../src/api/fluid_write.rs")),
     ("graph", include_str!("../src/api/graph.rs")),
     ("input", include_str!("../src/api/input.rs")),
     ("light", include_str!("../src/api/light.rs")),
@@ -145,16 +146,16 @@ fn 统计与测绘口径一致() {
     // P6：`audio_hrtf_clear` / `audio_hrtf_choice` / `audio_spatial_debug` 三条 → 唯一名 472、注册次数 494。
     assert_eq!(
         counts.len(),
-        502,
-        "唯一命令数应为 502（H4 444 + SETTINGS 五条 + SETTINGS-2 八条 + SETTINGS-3 两条 + SETTINGS-4 五条 + P3 一条 + P4 一条 + P5 三条 + P6 三条 + P7 七条 + P8 六条 + P9 四条 + Phase1 四条 + Phase2 六条 + Phase3 一条 + Phase5 两条）"
+        507,
+        "唯一命令数应为 507（H4 444 + SETTINGS 五条 + SETTINGS-2 八条 + SETTINGS-3 两条 + SETTINGS-4 五条 + P3 一条 + P4 一条 + P5 三条 + P6 三条 + P7 七条 + P8 六条 + P9 四条 + Phase1 四条 + Phase2 六条 + Phase3 一条 + Phase5 两条 + Phase6 五条）"
     );
     assert_eq!(
-        total, 524,
-        "注册次数应为 524（H4 466 + SETTINGS 五条 + SETTINGS-2 八条 + SETTINGS-3 两条 + SETTINGS-4 五条 + P3 一条 + P4 一条 + P5 三条 + P6 三条 + P7 七条 + P8 六条 + P9 四条 + Phase1 四条 + Phase2 六条 + Phase3 一条 + Phase5 两条）"
+        total, 529,
+        "注册次数应为 529（H4 466 + SETTINGS 五条 + SETTINGS-2 八条 + SETTINGS-3 两条 + SETTINGS-4 五条 + P3 一条 + P4 一条 + P5 三条 + P6 三条 + P7 七条 + P8 六条 + P9 四条 + Phase1 四条 + Phase2 六条 + Phase3 一条 + Phase5 两条 + Phase6 五条）"
     );
     assert_eq!(
         cmd_spec::script_names().count(),
-        502,
+        507,
         "命令表脚本条目数应与注册唯一名一致"
     );
 }

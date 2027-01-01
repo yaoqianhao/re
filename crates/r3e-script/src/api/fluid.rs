@@ -4,6 +4,7 @@
 //! 走唯一写入入口，与材质表 / 声学 API 同一套路；物理受力由 `r3e-physics` 在每帧
 //! `step` 前施加，水面与光声耦合由 `r3e-render` / `r3e-audio` / `r3e-runtime` 消费。
 
+use super::fluid_write::{apply_acoustic, apply_optical, edit_volume, parse_channels_list};
 use super::*;
 
 fn vec3_array(v: [f32; 3]) -> Array {
@@ -117,21 +118,21 @@ fn smoke_map(s: &r3e_core::FluidSmokeSettings) -> Map {
     out
 }
 
-fn dyn_f32(d: &Dynamic) -> Option<f32> {
+pub(super) fn dyn_f32(d: &Dynamic) -> Option<f32> {
     if let Ok(v) = d.as_float() {
         return v.is_finite().then_some(v as f32);
     }
     d.as_int().ok().map(|v| v as f32)
 }
 
-fn opt_float(fields: &Map, key: &str) -> Result<Option<f32>, ()> {
+pub(super) fn opt_float(fields: &Map, key: &str) -> Result<Option<f32>, ()> {
     match fields.get(key) {
         None => Ok(None),
         Some(d) => dyn_f32(d).map(Some).ok_or(()),
     }
 }
 
-fn opt_vec3(fields: &Map, key: &str) -> Result<Option<[f32; 3]>, ()> {
+pub(super) fn opt_vec3(fields: &Map, key: &str) -> Result<Option<[f32; 3]>, ()> {
     let Some(d) = fields.get(key) else {
         return Ok(None);
     };
@@ -428,13 +429,9 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
             let Ok(idx) = usize::try_from(index) else {
                 return false;
             };
-            c.write(|scene| {
-                let Some(v) = scene.fluids.get_mut(idx) else {
-                    return false;
-                };
+            edit_volume(&c, idx, |v| {
                 v.velocity = [x as f32, y as f32, z as f32];
-                *v = v.clone().sanitized();
-                true
+                Ok(())
             })
         },
     );
@@ -446,72 +443,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
             let Ok(idx) = usize::try_from(index) else {
                 return false;
             };
-            let tint = match opt_vec3(&fields, "tint") {
-                Ok(v) => v,
-                Err(()) => return false,
-            };
-            let mut scalars = [None; 11];
-            for (slot, key) in scalars.iter_mut().zip([
-                "extinction",
-                "underwaterFog",
-                "refraction",
-                "waveHeight",
-                "waveScale",
-                "foam",
-                "caustics",
-                "lightShafts",
-                "dispersion",
-                "spray",
-                "shoreline",
-            ]) {
-                *slot = match opt_float(&fields, key) {
-                    Ok(v) => v,
-                    Err(()) => return false,
-                };
-            }
-            c.write(|scene| {
-                let Some(v) = scene.fluids.get_mut(idx) else {
-                    return false;
-                };
-                if let Some(t) = tint {
-                    v.optical.tint = t;
-                }
-                if let Some(x) = scalars[0] {
-                    v.optical.extinction = x;
-                }
-                if let Some(x) = scalars[1] {
-                    v.optical.underwater_fog = x;
-                }
-                if let Some(x) = scalars[2] {
-                    v.optical.refraction = x;
-                }
-                if let Some(x) = scalars[3] {
-                    v.optical.wave_height = x;
-                }
-                if let Some(x) = scalars[4] {
-                    v.optical.wave_scale = x;
-                }
-                if let Some(x) = scalars[5] {
-                    v.optical.foam = x;
-                }
-                if let Some(x) = scalars[6] {
-                    v.optical.caustics = x;
-                }
-                if let Some(x) = scalars[7] {
-                    v.optical.light_shafts = x;
-                }
-                if let Some(x) = scalars[8] {
-                    v.optical.dispersion = x;
-                }
-                if let Some(x) = scalars[9] {
-                    v.optical.spray = x;
-                }
-                if let Some(x) = scalars[10] {
-                    v.optical.shoreline = x;
-                }
-                *v = v.clone().sanitized();
-                true
-            })
+            edit_volume(&c, idx, |v| apply_optical(&mut v.optical, &fields))
         },
     );
 
@@ -522,36 +454,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
             let Ok(idx) = usize::try_from(index) else {
                 return false;
             };
-            let mut scalars = [None; 4];
-            for (slot, key) in
-                scalars
-                    .iter_mut()
-                    .zip(["absorptionPerM", "lowpassHz", "speedOfSound", "muffle"])
-            {
-                *slot = match opt_float(&fields, key) {
-                    Ok(v) => v,
-                    Err(()) => return false,
-                };
-            }
-            c.write(|scene| {
-                let Some(v) = scene.fluids.get_mut(idx) else {
-                    return false;
-                };
-                if let Some(x) = scalars[0] {
-                    v.acoustic.absorption_per_m = x;
-                }
-                if let Some(x) = scalars[1] {
-                    v.acoustic.lowpass_hz = x;
-                }
-                if let Some(x) = scalars[2] {
-                    v.acoustic.speed_of_sound = x;
-                }
-                if let Some(x) = scalars[3] {
-                    v.acoustic.muffle = x;
-                }
-                *v = v.clone().sanitized();
-                true
-            })
+            edit_volume(&c, idx, |v| apply_acoustic(&mut v.acoustic, &fields))
         },
     );
 
@@ -563,34 +466,12 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
                 return false;
             };
             // C20 口径：空表回退 ["default"]，"*" 归一为全频道，非法名直接拒绝。
-            let mut names: Vec<String> = Vec::with_capacity(channels.len());
-            for item in channels {
-                let Ok(s) = item.clone().into_string() else {
-                    return false;
-                };
-                let trimmed = s.trim();
-                if trimmed == r3e_core::ALL_CHANNEL_NAME {
-                    names = vec![trimmed.to_string()];
-                    break;
-                }
-                if !r3e_core::is_valid_channel_name(trimmed) {
-                    return false;
-                }
-                if !names.iter().any(|n| n == trimmed) {
-                    names.push(trimmed.to_string());
-                }
-            }
-            let resolved = r3e_core::resolve_node_channels(Some(&names));
-            if resolved.len() > r3e_core::MAX_CHANNELS {
+            let Ok(resolved) = parse_channels_list(&channels) else {
                 return false;
-            }
-            c.write(|scene| {
-                let Some(v) = scene.fluids.get_mut(idx) else {
-                    return false;
-                };
+            };
+            edit_volume(&c, idx, |v| {
                 v.channels = resolved;
-                *v = v.clone().sanitized();
-                true
+                Ok(())
             })
         },
     );

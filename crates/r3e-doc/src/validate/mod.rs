@@ -15,6 +15,7 @@ use r3e_core::Scene;
 
 mod bounds;
 mod character;
+mod fluid;
 mod geom;
 mod invariants;
 mod material;
@@ -70,6 +71,8 @@ pub enum Category {
     Terrain,
     /// Prefab（覆盖字段写回模板 / 指向不存在的模板，M2-E04）
     Prefab,
+    /// 环境介质（体积几何 / 数值越界 / 模拟配置 / 频道，Phase 6）
+    Fluid,
 }
 
 impl Category {
@@ -85,6 +88,7 @@ impl Category {
             Self::Character => "character",
             Self::Terrain => "terrain",
             Self::Prefab => "prefab",
+            Self::Fluid => "fluid",
         }
     }
 
@@ -103,6 +107,7 @@ impl Category {
             "character" => Self::Character,
             "terrain" => Self::Terrain,
             "prefab" => Self::Prefab,
+            "fluid" => Self::Fluid,
             _ => Self::Bounds,
         }
     }
@@ -239,6 +244,8 @@ pub fn validate(scene: &Scene) -> Vec<Issue> {
     // Prefab 族（M2-E04）：模板存在性与「覆盖是否抄回模板值」同样是**确定结论**，
     // 与地形族同理三入口一致，所以加载期 / 验证期 / 带目录三处都调。
     prefab::check(scene, &mut out);
+    // 介质族（Phase 6）：体积几何 / 系数 / 模拟配置 / 频道都是场景内真值，三入口一致。
+    fluid::check(scene, &mut out);
     sort_issues(&mut out);
     out
 }
@@ -271,6 +278,7 @@ pub fn validate_geometry(scene: &Scene) -> Vec<Issue> {
     // Prefab 族（M2-E04）：模板存在性与「覆盖是否抄回模板值」同样是**确定结论**，
     // 与地形族同理三入口一致，所以加载期 / 验证期 / 带目录三处都调。
     prefab::check(scene, &mut out);
+    fluid::check(scene, &mut out);
     sort_issues(&mut out);
     dedup_superseded(out)
 }
@@ -388,6 +396,7 @@ pub fn validate_in_dir(scene: &Scene, dir: &std::path::Path) -> Vec<Issue> {
     // Prefab 族（M2-E04）：模板存在性与「覆盖是否抄回模板值」同样是**确定结论**，
     // 与地形族同理三入口一致，所以加载期 / 验证期 / 带目录三处都调。
     prefab::check(scene, &mut out);
+    fluid::check(scene, &mut out);
     sort_issues(&mut out);
     out
 }

@@ -242,6 +242,9 @@ fn layer_of(category: Category) -> Layer {
         // `Scene` 里的模板表与实例表，不碰物理 / 导航后端。归静态层，`verify` 才不必
         // 为了「有没有白覆盖」去启动后端。
         Category::Prefab => Layer::Static,
+        // 介质体积配置（Phase 6）：几何 / 系数 / 模拟配置 / 频道都只吃 `Scene::fluids`，
+        // 不需要物理后端复核，归静态层。
+        Category::Fluid => Layer::Static,
         Category::Support | Category::Overlap => Layer::Physics,
         Category::Reachability => Layer::Nav,
     }

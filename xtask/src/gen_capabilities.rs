@@ -114,8 +114,10 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// `fluid_set_optical` / `fluid_set_acoustic` / `fluid_set_channels` 六条纯脚本无 RPC，
 /// `script_only` 相应 +6）。Phase3：549 → 550（`fluid_sim_info` 一条纯脚本无 RPC，
 /// `script_only` +1）。Phase5：550 → 552（`fluid_smoke_info` / `fluid_set_smoke`
-/// 两条纯脚本无 RPC，`script_only` +2）。
-const EXPECTED_COMMANDS: usize = 552;
+/// 两条纯脚本无 RPC，`script_only` +2）。Phase6：552 → 557（`fluid_set_volume` /
+/// `fluid_set_simulation` / `fluid_add` / `fluid_remove` / `fluid_clear` 五条纯脚本无 RPC，
+/// `script_only` +5）。
+const EXPECTED_COMMANDS: usize = 557;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[
