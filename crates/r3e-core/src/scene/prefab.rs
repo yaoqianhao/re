@@ -315,4 +315,5 @@ fn apply_desc_to_node(node: &mut Node, desc: &ObjectDesc) {
     node.material_ref = normalize_material_ref(desc.material_ref.clone());
     node.tags = desc.tags.as_deref().map(normalize_tags).unwrap_or_default();
     node.interact_radius = desc.interact_radius.and_then(normalize_interact_radius);
+    node.acoustics = desc.acoustics.map(|a| a.sanitized());
 }

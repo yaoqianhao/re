@@ -710,6 +710,9 @@ fn material_upsert_from(params: &Value) -> Result<MaterialUpsert, RpcFailure> {
         uv_rotation: opt_num(params, "uvRotation")?,
         // D6：animations 是对象（camelCase 的 12 通道声明），原样交给宿主校验。
         animations: params.get("animations").cloned(),
+        // P8：可选声学材质覆盖（对象 {absorption, reflection} 或 null），原样交给宿主校验。
+        acoustics: params.get("acoustics").cloned(),
+        acoustics_mode: params.get("acousticsMode").cloned(),
     })
 }
 

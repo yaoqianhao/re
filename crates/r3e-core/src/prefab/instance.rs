@@ -164,7 +164,7 @@ macro_rules! object_override {
     ($($label:literal => $field:ident : $ty:ty),* $(,)?) => {
         /// 实例相对模板的字段级差异（本卡只冻结外形，语义在 E03）。
         ///
-        /// 只包含**可覆盖**的 14 个字段：[`ObjectDesc`] 的 15 个字段里去掉 `name`。
+        /// 只包含**可覆盖**的 17 个字段：[`ObjectDesc`] 的 18 个字段里去掉 `name`。
         /// 未知字段（含 `name`）一律反序列化失败——覆盖里写 `name` 是调用方的错，
         /// 静默忽略会让人以为改了实例名。
         #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -239,6 +239,7 @@ object_override! {
     "channels" => channels: Vec<String>,
     "character" => character: crate::CharacterSpec,
     "interact_radius" => interact_radius: f32,
+    "acoustics" => acoustics: crate::AcousticsMaterial,
 }
 
 /// 场景里对模板的一次引用。

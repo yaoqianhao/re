@@ -56,4 +56,9 @@ pub struct MaterialUpsert {
     /// 形状校验在宿主侧用 `serde_json::from_value::<MaterialAnimations>` 做。
     /// `None` = 取缺省（全静态，零迁移）。
     pub animations: Option<serde_json::Value>,
+    /// P8：可选声学材质覆盖（`{"absorption": 0..1, "reflection": 0..1}`）；
+    /// `None` / `null` = 不显式覆盖，由光学参数 `metallic / roughness` 推导。
+    pub acoustics: Option<serde_json::Value>,
+    /// P9：声学方案（`"auto"` 光学自动推导 / `"defined"` 按材质定义 / `null` 兼容旧场景）。
+    pub acoustics_mode: Option<serde_json::Value>,
 }

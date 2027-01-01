@@ -242,6 +242,8 @@ pub struct Node {
     /// 写入前必须经过 [`crate::CharacterSpec::validate`]；改它走 `r3e-doc` 的
     /// `SetCharacter` 命令（可撤销、进 `StateHash`）。
     pub character: Option<crate::CharacterSpec>,
+    /// 声学表面材质显式覆盖（P8）：`None` = 由光学材质推导（见 `Scene::acoustics_of`）。
+    pub acoustics: Option<crate::AcousticsMaterial>,
     /// 每帧由 `Scene::update_world_transforms` 计算的缓存。
     pub world: Mat4,
     /// 世界法线矩阵缓存。
@@ -269,6 +271,7 @@ impl Node {
             channels: vec![crate::channel::DEFAULT_CHANNEL_NAME.to_string()],
             interact_radius: None,
             character: None,
+            acoustics: None,
             world: Mat4::IDENTITY,
             world_normal: glam::Mat3::IDENTITY,
         }

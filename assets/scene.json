@@ -1,5 +1,45 @@
 {
   "name": "r3e-tech-demo",
+  "materials": [
+    {
+      "name": "concrete",
+      "metallic": 0.0,
+      "roughness": 0.85,
+      "acousticsMode": "defined",
+      "acoustics": {
+        "absorption": 0.12,
+        "reflection": 0.95
+      }
+    },
+    {
+      "name": "stone_pillar",
+      "metallic": 0.0,
+      "roughness": 0.75,
+      "acousticsMode": "defined",
+      "acoustics": {
+        "absorption": 0.25,
+        "reflection": 0.75
+      }
+    },
+    {
+      "name": "brushed_metal",
+      "metallic": 0.9,
+      "roughness": 0.2,
+      "acousticsMode": "auto"
+    },
+    {
+      "name": "matte_wood",
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "acousticsMode": "auto"
+    },
+    {
+      "name": "gloss_ceramic",
+      "metallic": 0.0,
+      "roughness": 0.15,
+      "acousticsMode": "auto"
+    }
+  ],
   "background": [
     0.043,
     0.049,
@@ -69,7 +109,8 @@
       "physics": {
         "body": "static",
         "collider": "box"
-      }
+      },
+      "materialRef": "concrete"
     },
     {
       "name": "spinner",
@@ -89,7 +130,8 @@
         0.45,
         0.25,
         1.0
-      ]
+      ],
+      "materialRef": "brushed_metal"
     },
     {
       "name": "orbiter",
@@ -109,7 +151,8 @@
         0.72,
         0.95,
         1.0
-      ]
+      ],
+      "materialRef": "matte_wood"
     },
     {
       "name": "pillar_left",
@@ -133,7 +176,8 @@
       "physics": {
         "body": "static",
         "collider": "cylinder"
-      }
+      },
+      "materialRef": "stone_pillar"
     },
     {
       "name": "pillar_right",
@@ -157,7 +201,8 @@
       "physics": {
         "body": "static",
         "collider": "cylinder"
-      }
+      },
+      "materialRef": "stone_pillar"
     },
     {
       "name": "sky_cube",
@@ -177,6 +222,90 @@
         0.85,
         0.62,
         1.0
+      ],
+      "materialRef": "gloss_ceramic"
+    },
+    {
+      "name": "audio_emitter_left",
+      "mesh": "sphere",
+      "position": [
+        -6.0,
+        1.2,
+        -1.0
+      ],
+      "scale": [
+        0.55,
+        0.55,
+        0.55
+      ],
+      "color": [
+        0.25,
+        0.85,
+        0.95,
+        1.0
+      ]
+    },
+    {
+      "name": "audio_emitter_right",
+      "mesh": "sphere",
+      "position": [
+        6.0,
+        1.2,
+        -1.0
+      ],
+      "scale": [
+        0.55,
+        0.55,
+        0.55
+      ],
+      "color": [
+        0.95,
+        0.55,
+        0.25,
+        1.0
+      ]
+    },
+    {
+      "name": "audio_emitter_back",
+      "mesh": "sphere",
+      "position": [
+        -8.2,
+        1.0,
+        -6.2
+      ],
+      "scale": [
+        0.65,
+        0.65,
+        0.65
+      ],
+      "color": [
+        0.95,
+        0.85,
+        0.3,
+        1.0
+      ]
+    },
+    {
+      "name": "audio_emitter_ghost",
+      "mesh": "sphere",
+      "position": [
+        0.0,
+        1.2,
+        -8.5
+      ],
+      "scale": [
+        0.55,
+        0.55,
+        0.55
+      ],
+      "color": [
+        0.85,
+        0.35,
+        0.95,
+        1.0
+      ],
+      "channels": [
+        "other"
       ]
     }
   ],

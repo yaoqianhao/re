@@ -42,6 +42,7 @@ pub mod morph_anim;
 pub mod morph_mask;
 pub mod node;
 pub mod occlusion;
+pub mod pad_layout;
 mod parallel;
 pub mod pbr_extras;
 pub mod pick;
@@ -210,6 +211,8 @@ pub use scene::{
     AnimDecl, AssetDecl, CollisionClass, GraphInstance, JointDesc, MaterialVariantSet,
     NodeSubtreeSnapshot, ObjectDesc, PhysicsDesc, PhysicsSceneDesc, Scene, SceneFile, ShadowDesc,
 };
+pub use scene_desc::{AcousticsMaterial, AcousticsMode, AcousticsSource};
+mod acoustics_material;
 pub use scene_fog::{scene_fog_factor, SceneFogMode, SceneFogSettings};
 pub use scene_input::{CameraInputMode, InputSettings};
 pub use splat::{

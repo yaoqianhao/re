@@ -139,6 +139,18 @@ pub struct SceneMaterialDecl {
     /// 缺省全 None = 完全静态，老场景逐像素一致。
     /// 注意：通道不进 `SceneMaterialKey`，动态变化不触发 bind group 重建。
     pub animations: crate::material_anim::MaterialAnimations,
+    /// 声学材质显式覆盖（P8）：缺省 `None` = 由光学参数 `metallic / roughness` 推导。
+    /// 与 `animations` 同口径：不进 `SceneMaterialKey`，不影响渲染合批与画面。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acoustics: Option<crate::AcousticsMaterial>,
+    /// 声学方案（P9）：`auto` = 光学参数自动推导，`defined` = 按材质定义。
+    /// 缺省 `None` 兼容旧场景：有 `acoustics` 按材质定义，否则自动推导。
+    #[serde(
+        default,
+        rename = "acousticsMode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub acoustics_mode: Option<crate::AcousticsMode>,
 }
 
 impl Default for SceneMaterialDecl {
@@ -167,6 +179,8 @@ impl Default for SceneMaterialDecl {
             edge_softness: 0.05,
             edge_speed: 0.0,
             animations: crate::material_anim::MaterialAnimations::default(),
+            acoustics: None,
+            acoustics_mode: None,
         }
     }
 }
@@ -189,6 +203,22 @@ impl SceneMaterialDecl {
             metallic: self.metallic,
             roughness: self.roughness,
             emissive: self.emissive,
+        }
+    }
+
+    /// 按材质表声学方案解析出生效声学材质与来源（P9 唯一入口）。
+    pub fn resolved_acoustics(&self) -> (crate::AcousticsMaterial, crate::AcousticsSource) {
+        let derived = crate::AcousticsMaterial::from_optical(self.params());
+        match self.acoustics_mode {
+            Some(crate::AcousticsMode::Auto) => (derived, crate::AcousticsSource::MaterialDerived),
+            Some(crate::AcousticsMode::Defined) => match self.acoustics {
+                Some(a) => (a.sanitized(), crate::AcousticsSource::Material),
+                None => (derived, crate::AcousticsSource::MaterialDerived),
+            },
+            None => match self.acoustics {
+                Some(a) => (a.sanitized(), crate::AcousticsSource::Material),
+                None => (derived, crate::AcousticsSource::MaterialDerived),
+            },
         }
     }
 
@@ -223,6 +253,8 @@ impl SceneMaterialDecl {
             alpha_cutoff: sanitize_alpha_cutoff(self.alpha_cutoff),
             rim_intensity: sanitize_rim_intensity(self.rim_intensity),
             rim_power: sanitize_rim_power(self.rim_power),
+            acoustics: self.acoustics.map(|a| a.sanitized()),
+            acoustics_mode: self.acoustics_mode,
             edge_mode: self.edge_mode.min(4),
             edge_threshold: sanitize_rim_intensity(self.edge_threshold),
             edge_softness: if !self.edge_softness.is_finite() || self.edge_softness < 0.0 {

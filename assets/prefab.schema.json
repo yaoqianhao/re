@@ -1,5 +1,21 @@
 {
   "$defs": {
+    "AcousticsMaterial": {
+      "description": "声学表面材质（P7）：决定几何声学探针命中该表面时的反射强度与高频吸收。\n\n* `absorption`：吸声系数（0 = 全反射，1 = 全吸收）；\n* `reflection`：反射系数（0 = 不反射，1 = 满反射）。\n\n反射能量按 `reflection * (1 - absorption)` 衰减，反射路径低通随 `absorption`\n升高而更闷（高频先被吸掉）。缺省值为常见硬表面（`absorption = 0.1`、\n`reflection = 1.0`），旧场景不写该字段时行为与无材质时一致。",
+      "properties": {
+        "absorption": {
+          "default": 0.10000000149011612,
+          "format": "float",
+          "type": "number"
+        },
+        "reflection": {
+          "default": 1.0,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "CharacterAttributes": {
       "description": "基础属性（C11=C）：质量 / 力量等角色固有属性，进 core 基础属性层。\n\n参考值 `mass = 1.0` / `strength = 1.0`；两者都必须有限且 `> 0`。\n`extra` 存放后续扩展属性（键非空、值有限）。",
       "properties": {
@@ -135,6 +151,17 @@
     "ObjectDesc": {
       "description": "单个物件在场景文件 / 脚本 `spawn` 中的描述。",
       "properties": {
+        "acoustics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcousticsMaterial"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "声学表面材质（P7）：几何声学探针命中该表面时的反射强度 / 高频吸收；\n省略表示缺省硬表面材质。"
+        },
         "channels": {
           "description": "频道列表（C20）：缺省 `[\"default\"]`（不序列化）；`\"*\"` = 全频道共享。\n\n写入前经 [`crate::channel::normalize_channels`] 收敛；空列表回退 `[\"default\"]`。",
           "items": {

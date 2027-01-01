@@ -557,9 +557,8 @@ impl Scene {
         node.hoverable = desc.hoverable.unwrap_or(true);
         node.selectable = desc.selectable.unwrap_or(true);
         node.physics = desc.physics;
-        // 场景文件里的材质在写入前收敛：NaN / inf / 超界值不进场景
+        // 场景文件里的材质 / 材质引用在写入前收敛：NaN / inf / 超界值不进场景，空引用归一成 None
         node.material = desc.material.map(|m| m.sanitized());
-        // 材质引用同理：去空白、空串即「不引用」。表里有没有这份材质由校验器判（可跨文件改）。
         node.material_ref = scene_material::normalize_material_ref(desc.material_ref);
         // 标签与交互半径同理：收敛在唯一入口做，查询面看到的就是文件里语义上的那部分
         node.tags = desc
@@ -572,6 +571,7 @@ impl Scene {
         node.interact_radius = desc
             .interact_radius
             .and_then(crate::normalize_interact_radius);
+        node.acoustics = desc.acoustics.map(|a| a.sanitized());
         if let Some(parent_name) = desc.parent {
             let pid = *self
                 .name_index

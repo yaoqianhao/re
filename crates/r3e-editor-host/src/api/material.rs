@@ -52,6 +52,11 @@ fn material_row_value(scene: &Scene, decl: &SceneMaterialDecl) -> Value {
             textures.insert(slot.to_string(), json!(path));
         }
     }
+    let (acoustics, source) = decl.resolved_acoustics();
+    let acoustics_source = match source {
+        r3e_core::AcousticsSource::Material => "explicit",
+        _ => "derived",
+    };
     json!({
         "name": decl.name,
         "metallic": decl.metallic,
@@ -65,6 +70,13 @@ fn material_row_value(scene: &Scene, decl: &SceneMaterialDecl) -> Value {
         "parallaxStrength": decl.parallax_strength,
         "alphaCutoff": decl.alpha_cutoff,
         "animations": animations_value(&decl.animations),
+        // P8/P9：声学视图——按材质表方案解析出生效值，并回显方案与来源
+        "acousticsMode": decl.acoustics_mode.map(|m| m.as_str()),
+        "acoustics": {
+            "absorption": acoustics.absorption,
+            "reflection": acoustics.reflection,
+            "source": acoustics_source,
+        },
         "users": users,
     })
 }
@@ -126,6 +138,8 @@ pub(super) fn upsert_from_args(args: &Value) -> Result<MaterialUpsert, RpcFailur
         uv_offset: optional_array::<2>(args, "uvOffset")?,
         uv_rotation: optional_f32(args, "uvRotation")?,
         animations: args.get("animations").cloned(),
+        acoustics: args.get("acoustics").cloned(),
+        acoustics_mode: args.get("acousticsMode").cloned(),
     })
 }
 
@@ -175,6 +189,28 @@ pub(super) fn decl_from_upsert(decl: MaterialUpsert) -> Result<SceneMaterialDecl
                     .sanitized()
             }
             None => defaults.animations,
+        },
+        // P8：可选声学材质覆盖；形状校验 + core 侧 sanitize（缺省 / null = 光学推导）。
+        acoustics: match decl.acoustics {
+            Some(ref value) if !value.is_null() => Some(
+                serde_json::from_value::<r3e_core::AcousticsMaterial>(value.clone())
+                    .map_err(|e| RpcFailure::invalid_params(format!("acoustics 格式错误：{e}")))?
+                    .sanitized(),
+            ),
+            _ => None,
+        },
+        // P9：声学方案（auto / defined / null）；非法字符串判参数错误。
+        acoustics_mode: match decl.acoustics_mode {
+            Some(ref value) if !value.is_null() => {
+                let text = value.as_str().ok_or_else(|| {
+                    RpcFailure::invalid_params("acousticsMode 必须是字符串（auto / defined）")
+                })?;
+                let mode = r3e_core::AcousticsMode::parse(text).ok_or_else(|| {
+                    RpcFailure::invalid_params("acousticsMode 只能是 auto 或 defined")
+                })?;
+                Some(mode)
+            }
+            _ => None,
         },
     }
     .sanitized();

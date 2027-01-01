@@ -66,6 +66,7 @@ fn full_proto() -> ObjectDesc {
             "grabbable".to_string(),
         ]),
         interact_radius: Some(1.2),
+        acoustics: None,
     }
 }
 

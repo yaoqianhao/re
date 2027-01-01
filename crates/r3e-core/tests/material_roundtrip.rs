@@ -188,6 +188,8 @@ fn scene_material_table_survives_json_roundtrip() {
         edge_softness: 0.05,
         edge_speed: 0.0,
         animations: r3e_core::MaterialAnimations::default(),
+        acoustics: None,
+        acoustics_mode: None,
     }));
     assert!(scene.set_node_material_ref("wall", Some("brick")));
 

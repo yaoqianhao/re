@@ -343,6 +343,121 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         out
     });
 
+    // ---------------- P8：光学 ↔ 声学材质打通 ----------------
+    // 节点显式声学覆盖 / 清除；材质表显式声学覆盖 / 清除；解析结果（含来源）只读查询。
+    let c = ctx.clone();
+    engine.register_fn(
+        "set_acoustics",
+        move |name: &str, absorption: f64, reflection: f64| -> bool {
+            c.write(|s| {
+                s.set_node_acoustics(
+                    name,
+                    AcousticsMaterial {
+                        absorption: f32_of(absorption),
+                        reflection: f32_of(reflection),
+                    },
+                )
+            })
+        },
+    );
+
+    let c = ctx.clone();
+    engine.register_fn("clear_acoustics", move |name: &str| -> bool {
+        c.write(|s| s.clear_node_acoustics(name))
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("acoustics_of", move |name: &str| -> Map {
+        let mut out = Map::new();
+        let doc = c.doc.borrow();
+        let Some((a, source)) = doc.acoustics_by_name(name) else {
+            out.insert("found".into(), Dynamic::from(false));
+            return out;
+        };
+        let node = doc.find(name);
+        let material_name = node
+            .and_then(|n| n.material_ref.clone())
+            .unwrap_or_default();
+        let optical: SurfaceMaterial = if !material_name.is_empty() {
+            doc.scene_material(&material_name)
+                .map(|d| d.params())
+                .unwrap_or_else(|| node.and_then(|n| n.material).unwrap_or_default())
+        } else {
+            node.and_then(|n| n.material).unwrap_or_default()
+        };
+        out.insert("found".into(), Dynamic::from(true));
+        out.insert("absorption".into(), Dynamic::from(a.absorption as f64));
+        out.insert("reflection".into(), Dynamic::from(a.reflection as f64));
+        out.insert("source".into(), Dynamic::from(source.as_str()));
+        out.insert("sourceLabel".into(), Dynamic::from(source.label()));
+        out.insert("material".into(), Dynamic::from(material_name));
+        out.insert("metallic".into(), Dynamic::from(optical.metallic as f64));
+        out.insert("roughness".into(), Dynamic::from(optical.roughness as f64));
+        out
+    });
+
+    let c = ctx.clone();
+    engine.register_fn(
+        "set_material_acoustics",
+        move |name: &str, absorption: f64, reflection: f64| -> bool {
+            c.write(|s| {
+                s.set_material_acoustics(
+                    name,
+                    AcousticsMaterial {
+                        absorption: f32_of(absorption),
+                        reflection: f32_of(reflection),
+                    },
+                )
+            })
+        },
+    );
+
+    let c = ctx.clone();
+    engine.register_fn("clear_material_acoustics", move |name: &str| -> bool {
+        c.write(|s| s.clear_material_acoustics(name))
+    });
+
+    let c = ctx.clone();
+    engine.register_fn(
+        "set_material_acoustics_mode",
+        move |name: &str, mode: &str| -> bool {
+            let Some(parsed) = AcousticsMode::parse(mode) else {
+                return false;
+            };
+            c.write(|s| s.set_material_acoustics_mode(name, parsed))
+        },
+    );
+
+    let c = ctx.clone();
+    engine.register_fn("material_acoustics", move |name: &str| -> Map {
+        let mut out = Map::new();
+        let doc = c.doc.borrow();
+        let Some(decl) = doc.scene_material(name) else {
+            out.insert("found".into(), Dynamic::from(false));
+            return out;
+        };
+        let Some((a, source)) = doc.material_acoustics_detail(name) else {
+            out.insert("found".into(), Dynamic::from(false));
+            return out;
+        };
+        let optical = decl.params();
+        let mode = decl.acoustics_mode.unwrap_or(match source {
+            AcousticsSource::Material => AcousticsMode::Defined,
+            _ => AcousticsMode::Auto,
+        });
+        out.insert("found".into(), Dynamic::from(true));
+        out.insert("name".into(), Dynamic::from(decl.name.clone()));
+        out.insert("absorption".into(), Dynamic::from(a.absorption as f64));
+        out.insert("reflection".into(), Dynamic::from(a.reflection as f64));
+        out.insert("source".into(), Dynamic::from(source.as_str()));
+        out.insert("sourceLabel".into(), Dynamic::from(source.label()));
+        out.insert("mode".into(), Dynamic::from(mode.as_str()));
+        out.insert("modeLabel".into(), Dynamic::from(mode.label()));
+        out.insert("metallic".into(), Dynamic::from(optical.metallic as f64));
+        out.insert("roughness".into(), Dynamic::from(optical.roughness as f64));
+        out
+    });
+
     let c = ctx.clone();
     engine.register_fn("set_mesh", move |name: &str, mesh: &str| -> bool {
         match MeshRef::parse(mesh) {

@@ -1,5 +1,36 @@
 {
   "$defs": {
+    "AcousticsMaterial": {
+      "description": "声学表面材质（P7）：决定几何声学探针命中该表面时的反射强度与高频吸收。\n\n* `absorption`：吸声系数（0 = 全反射，1 = 全吸收）；\n* `reflection`：反射系数（0 = 不反射，1 = 满反射）。\n\n反射能量按 `reflection * (1 - absorption)` 衰减，反射路径低通随 `absorption`\n升高而更闷（高频先被吸掉）。缺省值为常见硬表面（`absorption = 0.1`、\n`reflection = 1.0`），旧场景不写该字段时行为与无材质时一致。",
+      "properties": {
+        "absorption": {
+          "default": 0.10000000149011612,
+          "format": "float",
+          "type": "number"
+        },
+        "reflection": {
+          "default": 1.0,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "AcousticsMode": {
+      "description": "材质表声学方案（P9）：光学参数自动推导，或按材质定义显式取值。",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "光学参数自动推导（忽略显式 `acoustics`）。",
+          "type": "string"
+        },
+        {
+          "const": "defined",
+          "description": "按材质定义（使用显式 `acoustics`；缺失时回退光学推导）。",
+          "type": "string"
+        }
+      ]
+    },
     "Anchor": {
       "description": "锚点：元素矩形在屏幕上的对齐方式。",
       "oneOf": [
@@ -801,6 +832,16 @@
         }
       },
       "type": "object"
+    },
+    "FieldOverride_AcousticsMaterial": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AcousticsMaterial"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "FieldOverride_Array_of_string": {
       "items": {
@@ -1684,6 +1725,17 @@
     "ObjectDesc": {
       "description": "单个物件在场景文件 / 脚本 `spawn` 中的描述。",
       "properties": {
+        "acoustics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcousticsMaterial"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "声学表面材质（P7）：几何声学探针命中该表面时的反射强度 / 高频吸收；\n省略表示缺省硬表面材质。"
+        },
         "channels": {
           "description": "频道列表（C20）：缺省 `[\"default\"]`（不序列化）；`\"*\"` = 全频道共享。\n\n写入前经 [`crate::channel::normalize_channels`] 收敛；空列表回退 `[\"default\"]`。",
           "items": {
@@ -1843,8 +1895,19 @@
     },
     "ObjectOverride": {
       "additionalProperties": false,
-      "description": "实例相对模板的字段级差异（本卡只冻结外形，语义在 E03）。\n\n只包含**可覆盖**的 14 个字段：[`ObjectDesc`] 的 15 个字段里去掉 `name`。\n未知字段（含 `name`）一律反序列化失败——覆盖里写 `name` 是调用方的错，\n静默忽略会让人以为改了实例名。",
+      "description": "实例相对模板的字段级差异（本卡只冻结外形，语义在 E03）。\n\n只包含**可覆盖**的 17 个字段：[`ObjectDesc`] 的 18 个字段里去掉 `name`。\n未知字段（含 `name`）一律反序列化失败——覆盖里写 `name` 是调用方的错，\n静默忽略会让人以为改了实例名。",
       "properties": {
+        "acoustics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FieldOverride_AcousticsMaterial"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "模板 `acoustics` 字段的覆盖态。"
+        },
         "channels": {
           "anyOf": [
             {
@@ -2776,6 +2839,28 @@
     },
     "SceneMaterialDecl": {
       "properties": {
+        "acoustics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcousticsMaterial"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "声学材质显式覆盖（P8）：缺省 `None` = 由光学参数 `metallic / roughness` 推导。\n与 `animations` 同口径：不进 `SceneMaterialKey`，不影响渲染合批与画面。"
+        },
+        "acousticsMode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcousticsMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "声学方案（P9）：`auto` = 光学参数自动推导，`defined` = 按材质定义。\n缺省 `None` 兼容旧场景：有 `acoustics` 按材质定义，否则自动推导。"
+        },
         "albedo": {
           "default": null,
           "description": "反照率贴图路径（相对场景文件所在目录）。",

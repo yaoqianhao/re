@@ -56,6 +56,167 @@ impl CollisionClass {
     }
 }
 
+/// 声学表面材质（P7）：决定几何声学探针命中该表面时的反射强度与高频吸收。
+///
+/// * `absorption`：吸声系数（0 = 全反射，1 = 全吸收）；
+/// * `reflection`：反射系数（0 = 不反射，1 = 满反射）。
+///
+/// 反射能量按 `reflection * (1 - absorption)` 衰减，反射路径低通随 `absorption`
+/// 升高而更闷（高频先被吸掉）。缺省值为常见硬表面（`absorption = 0.1`、
+/// `reflection = 1.0`），旧场景不写该字段时行为与无材质时一致。
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct AcousticsMaterial {
+    #[serde(default = "default_acoustics_absorption")]
+    pub absorption: f32,
+    #[serde(default = "default_acoustics_reflection")]
+    pub reflection: f32,
+}
+
+fn default_acoustics_absorption() -> f32 {
+    0.1
+}
+
+fn default_acoustics_reflection() -> f32 {
+    1.0
+}
+
+impl Default for AcousticsMaterial {
+    fn default() -> Self {
+        Self {
+            absorption: default_acoustics_absorption(),
+            reflection: default_acoustics_reflection(),
+        }
+    }
+}
+
+impl AcousticsMaterial {
+    /// 收敛非法值（NaN / inf 回默认，越界夹到 0..=1）。
+    pub fn sanitized(self) -> Self {
+        let absorption = if self.absorption.is_finite() {
+            self.absorption.clamp(0.0, 1.0)
+        } else {
+            default_acoustics_absorption()
+        };
+        let reflection = if self.reflection.is_finite() {
+            self.reflection.clamp(0.0, 1.0)
+        } else {
+            default_acoustics_reflection()
+        };
+        Self {
+            absorption,
+            reflection,
+        }
+    }
+
+    /// 是否就是缺省值（用于「缺省不序列化」）。
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// 单次反射的有效能量系数：`reflection * (1 - absorption)`。
+    pub fn energy_factor(&self) -> f32 {
+        let s = self.sanitized();
+        (s.reflection * (1.0 - s.absorption)).clamp(0.0, 1.0)
+    }
+
+    /// 由光学材质推导声学材质（P8）：一份材质两个视图，渲染侧不改。
+    ///
+    /// 锚点：缺省光学材质（`roughness = 0.6, metallic = 0`）精确映射到旧声学缺省
+    /// `(0.10, 1.0)`，保证旧场景不写 `acoustics` 时行为不漂移。粗糙度越高越吸声，
+    /// 金属表面吸声更少、镜面反射略强；自发光 / 颜色不参与推导（材质可跨颜色复用）。
+    pub fn from_optical(material: SurfaceMaterial) -> Self {
+        let m = material.sanitized();
+        let r = m.roughness.clamp(0.0, 1.0);
+        let metal = m.metallic.clamp(0.0, 1.0);
+        let absorption = (0.10 + 0.35 * (r * r - 0.36) - 0.05 * metal).clamp(0.0, 1.0);
+        let reflection =
+            (1.0 - 0.80 * (absorption - 0.10).max(0.0) - 0.15 * (0.10 - absorption).max(0.0)
+                + 0.05 * metal)
+                .clamp(0.0, 1.0);
+        Self {
+            absorption,
+            reflection,
+        }
+    }
+}
+
+/// 材质表声学方案（P9）：光学参数自动推导，或按材质定义显式取值。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AcousticsMode {
+    /// 光学参数自动推导（忽略显式 `acoustics`）。
+    #[default]
+    Auto,
+    /// 按材质定义（使用显式 `acoustics`；缺失时回退光学推导）。
+    Defined,
+}
+
+impl AcousticsMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Defined => "defined",
+        }
+    }
+
+    /// 中文标签（推导表 / 设置显示）。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "光学自动推导",
+            Self::Defined => "材质定义",
+        }
+    }
+
+    /// 解析方案名（大小写不敏感，`auto|derived|optical` 与 `defined|material`）。
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "auto" | "derived" | "optical" => Some(Self::Auto),
+            "defined" | "material" | "explicit" => Some(Self::Defined),
+            _ => None,
+        }
+    }
+}
+
+/// 声学材质的来源（P8 推导表 / 调试显示用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcousticsSource {
+    /// 节点显式覆盖（`Node.acoustics`）。
+    Node,
+    /// 材质表显式声学（`materials[].acoustics`）。
+    Material,
+    /// 由材质表光学参数推导（`materials[].metallic / roughness`）。
+    MaterialDerived,
+    /// 由节点内联光学材质推导（`Node.material`）。
+    InlineDerived,
+    /// 无任何材质，回退缺省硬表面。
+    Default,
+}
+
+impl AcousticsSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Node => "node",
+            Self::Material => "material",
+            Self::MaterialDerived => "material_derived",
+            Self::InlineDerived => "inline_derived",
+            Self::Default => "default",
+        }
+    }
+
+    /// 中文标签（演示场景推导表直接展示）。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Node => "节点覆盖",
+            Self::Material => "材质定义",
+            Self::MaterialDerived => "光学自动推导",
+            Self::InlineDerived => "内联光学推导",
+            Self::Default => "缺省",
+        }
+    }
+}
+
 /// 单个物件在场景文件 / 脚本 `spawn` 中的描述。
 #[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct ObjectDesc {
@@ -118,6 +279,10 @@ pub struct ObjectDesc {
     /// 非有限值与 `<= 0` 一律按「不声明」处理（经 [`crate::normalize_interact_radius`]）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interact_radius: Option<f32>,
+    /// 声学表面材质（P7）：几何声学探针命中该表面时的反射强度 / 高频吸收；
+    /// 省略表示缺省硬表面材质。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acoustics: Option<AcousticsMaterial>,
 }
 
 /// 物理刚体描述（预留）。当前 `NullBackend` 会忽略，`rapier` 后端会消费。

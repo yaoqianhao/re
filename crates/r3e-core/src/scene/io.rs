@@ -418,6 +418,7 @@ impl Scene {
                 .then(|| node.channels.clone()),
             character: node.character.clone(),
             interact_radius: node.interact_radius,
+            acoustics: node.acoustics,
         }
     }
 }

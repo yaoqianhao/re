@@ -157,6 +157,7 @@ fn degenerate_full_snapshot_breaks_the_budget() {
         channels: None,
         character: None,
         interact_radius: Some(2.5),
+        acoustics: None,
     };
 
     let snapshot = diff(&template.proto, &target);
