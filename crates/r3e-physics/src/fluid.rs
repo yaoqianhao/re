@@ -51,6 +51,9 @@ pub fn fluid_force_at(
 }
 
 /// 对场景内所有绑定了动态刚体的节点施加介质受力，返回施加了非零冲量的刚体数。
+///
+/// 网格求解水体（`uses_grid_solver`）由 [`crate::fluid_solver::FluidSolver`] 负责
+/// 双向受力，这里跳过以免重复计入。
 pub fn apply_fluid_forces(
     backend: &mut dyn PhysicsBackend,
     gravity: Vec3,
@@ -58,6 +61,15 @@ pub fn apply_fluid_forces(
     dt: f32,
 ) -> usize {
     if scene.fluids.is_empty() || !dt.is_finite() || dt <= 0.0 {
+        return 0;
+    }
+    let analytic: Vec<FluidVolume> = scene
+        .fluids
+        .iter()
+        .filter(|v| !v.uses_grid_solver())
+        .cloned()
+        .collect();
+    if analytic.is_empty() {
         return 0;
     }
     let mut impulses: Vec<(BodyHandle, Vec3)> = Vec::new();
@@ -74,7 +86,7 @@ pub fn apply_fluid_forces(
         let vel = backend.body_linear_velocity(handle);
         let desc = BodyDesc::from_node(node).unwrap_or_else(|| BodyDesc::infer(node));
         let volume = body_volume(desc.shape, desc.half_extents);
-        let force = fluid_force_at(&scene.fluids, pos, vel, gravity, volume);
+        let force = fluid_force_at(&analytic, pos, vel, gravity, volume);
         if force.length_squared() > 1.0e-12 {
             impulses.push((handle, force * dt));
         }
@@ -104,6 +116,7 @@ mod tests {
             drag: 0.5,
             buoyancy: 1.8,
             viscosity: 0.0,
+            ..FluidVolume::default()
         }
     }
 
@@ -131,6 +144,7 @@ mod tests {
             drag: 1.2,
             buoyancy: 0.0,
             viscosity: 0.0,
+            ..FluidVolume::default()
         };
         let f = fluid_force_at(&[wind], Vec3::ZERO, Vec3::ZERO, gravity, 1.0);
         assert!(f.x > 0.0 && f.y.abs() < 1e-5 && f.z.abs() < 1e-5);

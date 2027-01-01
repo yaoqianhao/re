@@ -3,8 +3,10 @@
 //! 覆盖 C19 碰撞门类、C20 频道与 C11 基础属性；全部沿用「缺省不混」口径，
 //! 保证旧场景金标不漂移。
 
-use super::{mix_f32, mix_str, mix_u64};
-use r3e_core::{CharacterAttributes, CharacterSpec, Node, PhysicsDesc};
+use super::{mix_f32, mix_f32s, mix_str, mix_u64};
+use r3e_core::{
+    CharacterAttributes, CharacterSpec, FluidKind, FluidVolume, FogVolumeShape, Node, PhysicsDesc,
+};
 
 /// 节点碰撞门类段的域标签（仅显式声明 collision 时混入）。
 const COLLISION_SEGMENT_TAG: u64 = 0x636f_6c6c;
@@ -16,6 +18,74 @@ const CHARACTER_SEGMENT_TAG: u64 = 0x6368_6172;
 const LIGHT_CHANNEL_SEGMENT_TAG: u64 = 0x6c68_636e;
 /// 局部光频道段的域标签（仅非缺省频道时混入）。
 const LOCAL_LIGHT_CHANNEL_SEGMENT_TAG: u64 = 0x6c6c_636e;
+/// 环境介质体积段的域标签（仅 `fluids` 非空时混入）。
+const FLUID_SEGMENT_TAG: u64 = 0x666c_7569;
+
+/// 环境介质体积段（Phase 1 受力参数 + Phase 2 频道/光学/声学）：仅非空时混入，
+/// 空表一个位都不混，旧场景金标不漂。改任一字段都必须改变 `StateHash`。
+pub(super) fn mix_fluids_segment(h: &mut u64, fluids: &[FluidVolume]) {
+    if fluids.is_empty() {
+        return;
+    }
+    mix_u64(h, FLUID_SEGMENT_TAG);
+    mix_u64(h, fluids.len() as u64);
+    for v in fluids {
+        mix_str(h, &v.name);
+        mix_u64(
+            h,
+            match v.kind {
+                FluidKind::Wind => 0,
+                FluidKind::Water => 1,
+            },
+        );
+        mix_u64(
+            h,
+            match v.shape {
+                FogVolumeShape::None => 0,
+                FogVolumeShape::Box => 1,
+                FogVolumeShape::Sphere => 2,
+            },
+        );
+        mix_f32s(h, &v.center);
+        mix_f32s(h, &v.extents);
+        mix_f32(h, v.feather);
+        mix_f32s(h, &v.velocity);
+        mix_f32(h, v.density);
+        mix_f32(h, v.drag);
+        mix_f32(h, v.buoyancy);
+        mix_f32(h, v.viscosity);
+        // 频道（C20）：按列表内容混（含长度），改频道名或增减频道都会变哈希。
+        mix_u64(h, v.channels.len() as u64);
+        for c in &v.channels {
+            mix_str(h, c);
+        }
+        let o = &v.optical;
+        mix_f32s(h, &o.tint);
+        mix_f32(h, o.extinction);
+        mix_f32(h, o.underwater_fog);
+        mix_f32(h, o.refraction);
+        mix_f32(h, o.wave_height);
+        mix_f32(h, o.wave_scale);
+        mix_f32(h, o.foam);
+        let a = &v.acoustic;
+        mix_f32(h, a.absorption_per_m);
+        mix_f32(h, a.lowpass_hz);
+        mix_f32(h, a.speed_of_sound);
+        mix_f32(h, a.muffle);
+        // Phase 3：模拟配置（模式 / 分辨率 / 阻尼 / 重力）。
+        let sim = &v.simulation;
+        mix_u64(
+            h,
+            match sim.mode {
+                r3e_core::FluidSimMode::Analytic => 0,
+                r3e_core::FluidSimMode::Grid => 1,
+            },
+        );
+        mix_u64(h, sim.resolution as u64);
+        mix_f32(h, sim.damping);
+        mix_f32(h, sim.gravity);
+    }
+}
 
 pub(super) fn mix_node_tail(h: &mut u64, n: &Node) {
     // 语义标签：先混条数再逐条混，`["a","b"]` 与 `["ab"]` 不会撞车

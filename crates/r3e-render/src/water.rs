@@ -10,7 +10,9 @@
 //! [`ViewFilter`]: crate::view::ViewFilter
 
 use bytemuck::{Pod, Zeroable};
-use r3e_core::{Camera, FluidKind, FluidOpticalSample, FluidVolume, FogVolumeShape, Light, Scene};
+use r3e_core::{
+    Camera, FluidField, FluidKind, FluidOpticalSample, FluidVolume, FogVolumeShape, Light, Scene,
+};
 
 use crate::view::ViewFilter;
 
@@ -36,6 +38,10 @@ struct WaterUniform {
     volume_c: [[f32; 4]; MAX_WATER_VOLUMES],
     volume_d: [[f32; 4]; MAX_WATER_VOLUMES],
     volume_e: [[f32; 4]; MAX_WATER_VOLUMES],
+    /// Phase 3 网格求解场：`[has_field, cols, rows, base_surface_y]`。
+    sim_a: [[f32; 4]; MAX_WATER_VOLUMES],
+    /// `[origin_x, origin_z, cell_x, cell_z]`。
+    sim_b: [[f32; 4]; MAX_WATER_VOLUMES],
 }
 
 /// 相机位置若在可见水体内，返回该处光学参数（供水下整屏叠加；渲染侧按 ViewFilter 采样）。
@@ -54,16 +60,21 @@ pub(crate) fn has_visible_water(scene: &Scene, filter: &ViewFilter) -> bool {
     })
 }
 
-/// 收集当前视图可见的水体体积（最多 [`MAX_WATER_VOLUMES`] 个，已收敛非法值）。
-pub(crate) fn collect_visible_water(scene: &Scene, filter: &ViewFilter) -> Vec<FluidVolume> {
+/// 收集当前视图可见的水体体积（最多 [`MAX_WATER_VOLUMES`] 个，已收敛非法值），
+/// 同时带回其在 `Scene::fluids` 中的下标（用于匹配 Phase 3 求解场）。
+pub(crate) fn collect_visible_water(
+    scene: &Scene,
+    filter: &ViewFilter,
+) -> Vec<(usize, FluidVolume)> {
     scene
         .fluids
         .iter()
-        .filter(|f| {
+        .enumerate()
+        .filter(|(_, f)| {
             f.kind == FluidKind::Water && !f.is_neutral() && filter.channels_visible(&f.channels)
         })
         .take(MAX_WATER_VOLUMES)
-        .map(|f| f.clone().sanitized())
+        .map(|(i, f)| (i, f.clone().sanitized()))
         .collect()
 }
 
@@ -75,14 +86,16 @@ impl crate::renderer::Renderer {
         filter: &ViewFilter,
         camera: &Camera,
         light: &Light,
+        fields: &[FluidField],
     ) {
         if self.water_pass.is_none() && !has_visible_water(scene, filter) {
             return;
         }
-        let volumes = collect_visible_water(scene, filter);
+        let entries = collect_visible_water(scene, filter);
         if self.water_pass.is_none() {
             self.water_pass = Some(WaterPass::new(&self.device, &self.queue));
         }
+        let volumes: Vec<FluidVolume> = entries.iter().map(|(_, v)| v.clone()).collect();
         let underwater = camera_underwater(&volumes, camera.position);
         if let Some(pass) = &mut self.water_pass {
             pass.prepare(
@@ -93,7 +106,8 @@ impl crate::renderer::Renderer {
                 (self.size.0.max(1), self.size.1.max(1)),
                 scene.time,
                 light,
-                &volumes,
+                &entries,
+                fields,
                 underwater,
             );
         }
@@ -119,6 +133,10 @@ pub(crate) struct WaterPass {
     index_count: u32,
     surface_instances: u32,
     underwater_strength: f32,
+    /// Phase 3 网格求解场纹理：`MAX_WATER_VOLUMES` 层 Rgba32Float（η, vx, vz, vy）。
+    sim_texture: wgpu::Texture,
+    sim_view: wgpu::TextureView,
+    sim_size: (u32, u32),
 }
 
 impl WaterPass {
@@ -150,6 +168,16 @@ impl WaterPass {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -260,6 +288,7 @@ impl WaterPass {
             ..Default::default()
         });
         let (vertices, indices, index_count) = build_grid(device, queue);
+        let (sim_texture, sim_view) = create_sim_texture(device, 1, 1);
         Self {
             surface_pipeline,
             overlay_pipeline,
@@ -272,10 +301,13 @@ impl WaterPass {
             index_count,
             surface_instances: 0,
             underwater_strength: 0.0,
+            sim_texture,
+            sim_view,
+            sim_size: (1, 1),
         }
     }
 
-    /// 写入本帧 uniform 与绑定组。`volumes` 为空时退化为「本帧不画」。
+    /// 写入本帧 uniform 与绑定组。`entries` 为空时退化为「本帧不画」。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         &mut self,
@@ -286,10 +318,11 @@ impl WaterPass {
         size: (u32, u32),
         time: f32,
         light: &Light,
-        volumes: &[FluidVolume],
+        entries: &[(usize, FluidVolume)],
+        fields: &[FluidField],
         underwater: Option<FluidOpticalSample>,
     ) {
-        let count = volumes.len().min(MAX_WATER_VOLUMES);
+        let count = entries.len().min(MAX_WATER_VOLUMES);
         self.surface_instances = count as u32;
         let mut uniform = WaterUniform::zeroed();
         uniform.view_proj = camera.view_projection().to_cols_array_2d();
@@ -323,7 +356,24 @@ impl WaterPass {
                 uniform.underwater_fog = [sample.underwater_fog, 0.0, 0.0, 0.0];
             }
         }
-        for (i, volume) in volumes.iter().take(count).enumerate() {
+        // Phase 3：为带网格求解场的可见水体分配纹理尺寸（取最大格数，按层上传）。
+        let mut sim_dims = (1_u32, 1_u32);
+        for (scene_index, _) in entries.iter().take(count) {
+            if let Some(field) = fields
+                .iter()
+                .find(|f| f.volume_index == *scene_index as u32)
+            {
+                sim_dims.0 = sim_dims.0.max(field.cols);
+                sim_dims.1 = sim_dims.1.max(field.rows);
+            }
+        }
+        if sim_dims != self.sim_size {
+            let (texture, view) = create_sim_texture(device, sim_dims.0, sim_dims.1);
+            self.sim_texture = texture;
+            self.sim_view = view;
+            self.sim_size = sim_dims;
+        }
+        for (i, (scene_index, volume)) in entries.iter().take(count).enumerate() {
             let optical = volume.optical.clone().sanitized();
             uniform.volume_a[i] = [
                 volume.center[0],
@@ -358,6 +408,24 @@ impl WaterPass {
                 optical.tint[2],
                 volume.feather,
             ];
+            if let Some(field) = fields
+                .iter()
+                .find(|f| f.volume_index == *scene_index as u32)
+            {
+                uniform.sim_a[i] = [
+                    1.0,
+                    field.cols as f32,
+                    field.rows as f32,
+                    field.base_surface_y,
+                ];
+                uniform.sim_b[i] = [
+                    field.origin[0],
+                    field.origin[1],
+                    field.cell_size[0],
+                    field.cell_size[1],
+                ];
+                upload_sim_field(queue, &self.sim_texture, i as u32, field);
+            }
         }
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         if count == 0 {
@@ -379,6 +447,10 @@ impl WaterPass {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.sim_view),
                 },
             ],
         }));
@@ -411,6 +483,80 @@ impl WaterPass {
         pass.set_bind_group(0, bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+/// 创建网格求解场纹理（`MAX_WATER_VOLUMES` 层 Rgba32Float，供 `textureLoad` 采样）。
+fn create_sim_texture(
+    device: &wgpu::Device,
+    cols: u32,
+    rows: u32,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("r3e-water-sim-tex"),
+        size: wgpu::Extent3d {
+            width: cols.max(1),
+            height: rows.max(1),
+            depth_or_array_layers: MAX_WATER_VOLUMES as u32,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        label: Some("r3e-water-sim-view"),
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        base_array_layer: 0,
+        array_layer_count: Some(MAX_WATER_VOLUMES as u32),
+        ..Default::default()
+    });
+    (texture, view)
+}
+
+/// 把单块求解场打包成 `(η, vx, vz, vy)` 行并上传到纹理指定层（行对齐 256 字节）。
+fn upload_sim_field(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: u32, field: &FluidField) {
+    let cols = field.cols as usize;
+    let rows = field.rows as usize;
+    if cols == 0 || rows == 0 || field.eta.len() < cols * rows {
+        return;
+    }
+    let row_bytes = cols * 16;
+    let aligned_row = row_bytes.div_ceil(256) * 256;
+    let mut data = vec![0u8; aligned_row * rows];
+    for iz in 0..rows {
+        for ix in 0..cols {
+            let i = iz * cols + ix;
+            let texel = [field.eta[i], field.vx[i], field.vz[i], field.vy[i]];
+            let off = iz * aligned_row + ix * 16;
+            data[off..off + 16].copy_from_slice(bytemuck::cast_slice(&texel));
+        }
+    }
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d {
+                x: 0,
+                y: 0,
+                z: layer,
+            },
+            aspect: wgpu::TextureAspect::All,
+        },
+        &data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(aligned_row as u32),
+            rows_per_image: Some(rows as u32),
+        },
+        wgpu::Extent3d {
+            width: cols as u32,
+            height: rows as u32,
+            depth_or_array_layers: 1,
+        },
+    );
 }
 
 /// 生成水面单位网格（角点坐标 ∈ [-1, 1]）与索引缓冲。
@@ -468,9 +614,32 @@ mod tests {
 
     #[test]
     fn water_uniform_layout_is_16_byte_aligned() {
-        // mat4（64）+ 8 个 vec4（128）+ 5 组体积数组（5 × 8 × 16 = 640）
-        assert_eq!(std::mem::size_of::<WaterUniform>(), 64 + 128 + 640);
+        // mat4（64）+ 8 个 vec4（128）+ 5 组体积数组（640）+ 2 组求解场数组（256）
+        assert_eq!(std::mem::size_of::<WaterUniform>(), 64 + 128 + 640 + 256);
         assert_eq!(std::mem::size_of::<WaterUniform>() % 16, 0);
+    }
+
+    #[test]
+    fn sim_field_packing_keeps_texel_layout() {
+        let mut f = FluidField::new(0, 3, 2, [0.0, 0.0], [1.0, 1.0], 2.0, 0.0);
+        f.eta[4] = 0.25;
+        f.vx[4] = 1.5;
+        f.vz[4] = -0.5;
+        f.vy[4] = 0.75;
+        // 行宽 3*16=48 → 对齐到 256 字节
+        let aligned = (3usize * 16).div_ceil(256) * 256;
+        assert_eq!(aligned, 256);
+        // 打包逻辑与 upload_sim_field 一致：第 2 行第 2 列 texel 偏移 = 1*aligned + 1*16
+        let texel = [f.eta[4], f.vx[4], f.vz[4], f.vy[4]];
+        let bytes = bytemuck::cast_slice::<f32, u8>(&texel);
+        assert_eq!(bytes.len(), 16);
+        let mut data = vec![0u8; aligned * 2];
+        let off = aligned + 16;
+        data[off..off + 16].copy_from_slice(bytes);
+        let back: [f32; 4] = bytemuck::cast_slice(&data[off..off + 16])
+            .try_into()
+            .unwrap();
+        assert_eq!(back, [0.25, 1.5, -0.5, 0.75]);
     }
 
     #[test]

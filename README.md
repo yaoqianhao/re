@@ -4191,9 +4191,50 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
 - 声学耦合（`r3e-audio` + `r3e-runtime/src/medium.rs`）：空间音频按听者生效频道筛选介质，沿听者—声源路径采样
   `absorptionPerM`（增益乘 `1 - absorption`）、`lowpassHz`（直达成与反射低通取 min）、`muffle` /
   `speedOfSound`（探针反射能量、延迟与低通）；声学能量场按介质透射衰减并统计水下采样点。
-- 脚本：`fluid_volume_info` 增加 `channels` / `optical` / `acoustic` 字段（命令总数保持 543）。
+- 脚本：`fluid_volume_info` 增加 `channels` / `optical` / `acoustic` 字段；新增
+  `fluid_sample_optical` / `fluid_sample_acoustic` / `fluid_is_underwater` 采样与
+  `fluid_set_optical` / `fluid_set_acoustic` / `fluid_set_channels` 写入（命令总数 543 → 549）；
+  `StateHash` 覆盖 `fluids` 全字段（空表零混入，旧金标不漂）。
 - 样例场景：`fluid_wind_water_demo` 新增水池光学/声学参数与 `zone_a` / `zone_b` 频道；
   `3` 切换听者频道（切到 `zone_a` 时水池被频道过滤），WASD/QE 飞入水池可观察水下效果。
 - 测试：`r3e-core` 的 `fluid_volume::tests`（光声采样/频道）、`r3e-audio` 的介质增益/低通单测、
   `r3e-runtime` 的 `medium::tests`、`r3e-render` 的 `water::tests`（shader 校验/布局/水下检测）、
   `r3e-script` 的 `tests/fluid_api.rs`；`assets/scene.schema.json` 已重新生成。
+
+## 环境介质（Phase 3：网格求解器与刚体双向耦合）
+
+- 介质体积新增 `simulation` 配置（全部带缺省值，旧场景零迁移）：
+  `mode`（`analytic` 默认 / `grid`）、`resolution`（8..=128，默认 32）、`damping`（默认 0.04）、
+  `gravity`（默认 9.81）。仅 `kind = water` + `shape = box` + `mode = grid` 的体积进入求解器。
+- CPU 浅水求解器（`r3e-physics/src/fluid_solver.rs`）：确定性通量式离散
+  （`∂v/∂t = -g∇η - damping·v + ν∇²v`，`∂η/∂t = -∇·(h v)`），壁面零通量、体积守恒，
+  按 CFL 自动切子步（上限 16）；同位网格加数值粘性抑制棋盘振荡。
+- 刚体双向耦合：
+  - 入水扰动：动态刚体相对水面的下降速度 × 足迹面积排开水体，以环形高斯注入 η；
+    足迹附近流体速度向刚体速度松弛（刚体拖曳水体）。
+  - 双向受力：刚体足迹四角采样局部水面高度与流速，按浸没比例计算浮力 / 阻力 / 粘性；
+    四角浮力差产生浮心力矩，经后端新增 `apply_torque_impulse` 施加（Rapier 真实实现）。
+  - 解析体积仍走 Phase 1 受力路径，网格水体不重复计入。
+- 场快照（`r3e-core/src/fluid_field.rs`）：`FluidField` 保存 η / vx / vy / vz 与网格几何，
+  提供双线性采样（`surface_y` / `velocity_at`）、场统计与体积偏移；`FluidSimMode` /
+  `FluidSimulation` 在 `fluid_sim.rs`。
+- 渲染接入（`r3e-render/src/water.rs` + `water.wgsl`）：水面 pass 增加 8 层 Rgba32Float
+  求解场纹理与 uniform 描述；存在求解场时顶点按 η 位移、法线改用高度梯度、泡沫叠加
+  流速与垂向冲击；无求解场的体积仍走 Phase 2 程序波。
+- 脚本与运行时：`app` 在物理推进后把求解场写入共享槽（`ScriptHost::fluid_fields_handle`），
+  脚本与渲染同帧可读。`fluid_volume_info` 增加 `simulation` 段；`fluid_sample_velocity`
+  优先采样模拟场并返回 `source = "grid" | "analytic" | "none"`；新增
+  `fluid_sim_info(index)`（返回模式 / 网格尺寸 / 场统计 / 体积偏移，命令总数 549 → 550）；
+  `StateHash` 覆盖 `simulation` 全字段（空 `fluids` 表零混入）。
+- 验证样例：`scenes/fluid_grid_solver_demo.r3e.json` + 伴生脚本
+  `scenes/fluid_grid_solver_demo.rhai`：
+  - 40×40 网格水池（`grid_pool`）+ 重箱（质量 3.0 下沉）+ 两个浮箱（质量 0.35 / 0.5）；
+  - 重箱入水产生环形水花并向外扩散，浮箱随波起伏并受浮心力矩作用；
+  - `1` 重箱重新落水、`2` 轻箱抬到水面重放、`R` 重置箱子；
+  - HUD 实时显示 `mode / resolution / active / 场统计（η min/max/mean、最大流速、体积偏移）`
+    与采样点 `source=grid` 的模拟流速；每 60 帧打印一行 `[grid_demo]` 日志。
+- 测试：`r3e-core` 的 `fluid_sim::tests` / `fluid_field::tests`、`r3e-physics` 的
+  `fluid_solver::tests`（体积守恒 / 波传播 / 确定性 / 入水扰动 / 浮力与浮力矩 / Rapier 上浮与扰动）、
+  `r3e-render` 的 `water::tests`（shader 校验 / uniform 布局 / 求解场打包）、
+  `r3e-script` 的 `tests/fluid_api.rs`、`r3e-doc` 的 `tests/state_hash.rs`；
+  `assets/scene.schema.json` 与 `docs/capabilities.json` 已重新生成。

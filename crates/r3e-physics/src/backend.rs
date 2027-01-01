@@ -144,6 +144,12 @@ pub trait PhysicsBackend {
 
     fn apply_impulse(&mut self, handle: BodyHandle, impulse: Vec3);
 
+    /// 可选：对刚体施加世界空间角冲量（力矩 × dt），Phase 3 浮心力矩用。
+    ///
+    /// 默认实现什么都不做；支持旋转动力学的后端（Rapier）需要覆盖它，
+    /// 否则浮心力矩在高层看来「算了但没生效」。
+    fn apply_torque_impulse(&mut self, _handle: BodyHandle, _impulse: Vec3) {}
+
     fn set_gravity(&mut self, gravity: Vec3);
 
     /// 推进模拟。

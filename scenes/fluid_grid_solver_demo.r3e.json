@@ -1,0 +1,359 @@
+{
+  "name": "r3e-fluid-grid-solver-demo",
+  "background": [
+    0.026,
+    0.032,
+    0.05,
+    1.0
+  ],
+  "camera": {
+    "position": [
+      0.0,
+      6.4,
+      12.6
+    ],
+    "target": [
+      0.0,
+      1.5,
+      0.0
+    ],
+    "fov": 55.0
+  },
+  "light": {
+    "direction": [
+      -0.4,
+      -0.85,
+      -0.35
+    ],
+    "color": [
+      0.82,
+      0.88,
+      1.0
+    ],
+    "intensity": 1.05,
+    "ambient": [
+      0.14,
+      0.16,
+      0.22
+    ],
+    "shadow": {
+      "enabled": true,
+      "size": 2048
+    }
+  },
+  "physics": {
+    "enabled": true,
+    "backend": "rapier",
+    "gravity": [
+      0.0,
+      -9.81,
+      0.0
+    ],
+    "ground": 0.0
+  },
+  "fluids": [
+    {
+      "name": "grid_pool",
+      "channels": [
+        "default"
+      ],
+      "kind": "water",
+      "shape": "box",
+      "center": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "extents": [
+        4.5,
+        1.0,
+        3.5
+      ],
+      "feather": 0.0,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "density": 1.0,
+      "drag": 1.0,
+      "buoyancy": 1.8,
+      "viscosity": 0.15,
+      "optical": {
+        "tint": [
+          0.07,
+          0.34,
+          0.54
+        ],
+        "extinction": 0.4,
+        "underwaterFog": 0.5,
+        "refraction": 0.03,
+        "waveHeight": 0.08,
+        "waveScale": 1.4,
+        "foam": 0.55
+      },
+      "acoustic": {
+        "absorptionPerM": 0.5,
+        "lowpassHz": 900.0,
+        "speedOfSound": 1480.0,
+        "muffle": 0.7
+      },
+      "simulation": {
+        "mode": "grid",
+        "resolution": 40,
+        "damping": 0.05,
+        "gravity": 9.81
+      }
+    }
+  ],
+  "objects": [
+    {
+      "name": "ground",
+      "mesh": "cube",
+      "position": [
+        0.0,
+        -0.25,
+        0.0
+      ],
+      "scale": [
+        30.0,
+        0.5,
+        30.0
+      ],
+      "color": [
+        0.22,
+        0.23,
+        0.26,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "pool_floor",
+      "mesh": "cube",
+      "position": [
+        0.0,
+        0.03,
+        0.0
+      ],
+      "scale": [
+        9.0,
+        0.06,
+        7.0
+      ],
+      "color": [
+        0.1,
+        0.32,
+        0.62,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "pool_wall_l",
+      "mesh": "cube",
+      "position": [
+        -4.7,
+        1.2,
+        0.0
+      ],
+      "scale": [
+        0.2,
+        2.4,
+        7.4
+      ],
+      "color": [
+        0.2,
+        0.55,
+        0.9,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "pool_wall_r",
+      "mesh": "cube",
+      "position": [
+        4.7,
+        1.2,
+        0.0
+      ],
+      "scale": [
+        0.2,
+        2.4,
+        7.4
+      ],
+      "color": [
+        0.2,
+        0.55,
+        0.9,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "pool_wall_b",
+      "mesh": "cube",
+      "position": [
+        0.0,
+        1.2,
+        -3.7
+      ],
+      "scale": [
+        9.6,
+        2.4,
+        0.2
+      ],
+      "color": [
+        0.2,
+        0.55,
+        0.9,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "pool_wall_f",
+      "mesh": "cube",
+      "position": [
+        0.0,
+        1.2,
+        3.7
+      ],
+      "scale": [
+        9.6,
+        2.4,
+        0.2
+      ],
+      "color": [
+        0.2,
+        0.55,
+        0.9,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "drop_box",
+      "mesh": "cube",
+      "position": [
+        -1.6,
+        5.2,
+        0.2
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "color": [
+        0.96,
+        0.42,
+        0.28,
+        1.0
+      ],
+      "physics": {
+        "body": "dynamic",
+        "mass": 3.0,
+        "collider": "box",
+        "friction": 0.5,
+        "restitution": 0.12
+      },
+      "channels": [
+        "default"
+      ]
+    },
+    {
+      "name": "float_box",
+      "mesh": "cube",
+      "position": [
+        1.5,
+        1.6,
+        0.9
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "color": [
+        0.35,
+        0.9,
+        0.85,
+        1.0
+      ],
+      "physics": {
+        "body": "dynamic",
+        "mass": 0.35,
+        "collider": "box",
+        "friction": 0.4,
+        "restitution": 0.1
+      },
+      "channels": [
+        "default"
+      ]
+    },
+    {
+      "name": "float_box_b",
+      "mesh": "cube",
+      "position": [
+        0.4,
+        1.9,
+        -1.2
+      ],
+      "scale": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "color": [
+        0.98,
+        0.82,
+        0.36,
+        1.0
+      ],
+      "physics": {
+        "body": "dynamic",
+        "mass": 0.5,
+        "collider": "box",
+        "friction": 0.4,
+        "restitution": 0.1
+      },
+      "channels": [
+        "default"
+      ]
+    }
+  ]
+}

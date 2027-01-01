@@ -124,6 +124,92 @@ fn fluid_api_count_info_sample_and_set_velocity() {
 }
 
 #[test]
+fn fluid_phase2_sample_and_set_optical_acoustic_channels() {
+    let mut host = fixture();
+    // 采样：水池中心读到默认光学/声学参数，外部读到 found=false
+    assert!(eval_bool(
+        &mut host,
+        r#"let o = fluid_sample_optical(0.0, 1.0, 8.0); o.found && o.kind == "water" && o.weight > 0.99 && o.tint[2] > 0.5 && o.extinction > 0.3 && o.waveHeight > 0.0"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let o = fluid_sample_optical(20.0, 1.0, 8.0); !o.found && o.kind == "none" && o.weight == 0.0"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let a = fluid_sample_acoustic(0.0, 1.0, 8.0); a.found && a.kind == "water" && a.absorptionPerM == 0.0 && a.muffle == 0.0"#
+    ));
+    // 点在水池内 → underwater；风洞内 / 外部 → false
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_is_underwater(0.0, 1.0, 8.0)"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"!fluid_is_underwater(0.0, 1.0, 0.0)"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"!fluid_is_underwater(20.0, 1.0, 8.0)"#
+    ));
+
+    // 写入光学：只更新给出的字段，其余保持缺省
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_optical(1, #{ tint: [0.2, 0.4, 0.6], extinction: 0.75, waveHeight: 0.15, foam: 0.9 })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let w = fluid_volume_info(1); w.optical.tint[1] > 0.39 && w.optical.tint[1] < 0.41 && w.optical.extinction > 0.74 && w.optical.extinction < 0.76 && w.optical.waveHeight > 0.14 && w.optical.waveHeight < 0.16 && w.optical.foam > 0.89 && w.optical.foam < 0.91 && w.optical.refraction > 0.0"#
+    ));
+    // 写入声学：吸收 / 低通 / 声速 / 闷化
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_acoustic(1, #{ absorptionPerM: 0.6, lowpassHz: 850.0, speedOfSound: 1480.0, muffle: 0.7 })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let a = fluid_sample_acoustic(0.0, 1.0, 8.0); a.found && a.absorptionPerM > 0.59 && a.absorptionPerM < 0.61 && a.lowpassHz == 850.0 && a.speedOfSound == 1480.0 && a.muffle > 0.69 && a.muffle < 0.71"#
+    ));
+    // 非法值 / 越界索引拒绝写入，已有值不被破坏
+    assert!(eval_bool(
+        &mut host,
+        r#"!fluid_set_optical(1, #{ extinction: "bad" }) && !fluid_set_optical(9, #{ foam: 0.2 }) && !fluid_set_acoustic(1, #{ muffle: [1.0] })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let w = fluid_volume_info(1); w.optical.extinction > 0.74 && w.optical.extinction < 0.76 && w.acoustic.muffle > 0.69 && w.acoustic.muffle < 0.71"#
+    ));
+    // 频道：合法写入并去重；非法名 / 越界拒绝；空数组回退 ["default"]；"*" 全频道
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_channels(1, ["default", "zone_b", "zone_b"])"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let w = fluid_volume_info(1); w.channels.len() == 2 && w.channels[1] == "zone_b""#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"!fluid_set_channels(1, ["bad name"]) && !fluid_set_channels(9, ["zone_a"])"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let w = fluid_volume_info(1); w.channels.len() == 2"#
+    ));
+    assert!(eval_bool(&mut host, r#"fluid_set_channels(1, [])"#));
+    assert!(eval_bool(
+        &mut host,
+        r#"let w = fluid_volume_info(1); w.channels.len() == 1 && w.channels[0] == "default""#
+    ));
+    assert!(eval_bool(&mut host, r#"fluid_set_channels(1, ["*"])"#));
+    assert!(eval_bool(
+        &mut host,
+        r#"let w = fluid_volume_info(1); w.channels.len() == 1 && w.channels[0] == "*""#
+    ));
+}
+
+#[test]
 fn demo_scene_has_wind_and_water_volumes() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../scenes/fluid_wind_water_demo.r3e.json");
@@ -143,4 +229,65 @@ fn demo_scene_has_wind_and_water_volumes() {
     assert!(pool.acoustic.absorption_per_m > 0.0);
     assert!(pool.acoustic.lowpass_hz > 0.0);
     assert!(pool.acoustic.speed_of_sound > 0.0);
+}
+
+#[test]
+fn fluid_phase3_simulation_config_and_grid_field_sampling() {
+    let mut host = fixture();
+    // Phase 3：默认 analytic，fluid_volume_info 带 simulation 段；fluid_sim_info 在未求解时 active=false
+    assert!(eval_bool(
+        &mut host,
+        r#"let w = fluid_volume_info(1); w.simulation.mode == "analytic" && w.simulation.resolution == 32 && w.simulation.damping > 0.0 && w.simulation.gravity > 9.0"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let s = fluid_sim_info(1); s.found && s.name == "pool" && s.mode == "analytic" && !s.gridCapable && !s.active && s.cells == 0"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"!fluid_sim_info(9).found && !fluid_sim_info(-1).found"#
+    ));
+    // 分析模式采样带 source 标记
+    assert!(eval_bool(
+        &mut host,
+        r#"let s = fluid_sample_velocity(0.0, 1.0, 0.0); s.found && s.source == "analytic" && s.kind == "wind""#
+    ));
+    // 注入网格求解场：脚本读到实时高度 / 流速，fluid_sample_velocity 优先走模拟场
+    let field = r3e_core::FluidField::new(1, 8, 8, [-1.5, 6.5], [0.4286, 0.4286], 2.5, 0.0);
+    let mut field = field;
+    field.eta.fill(0.05);
+    field.vx.fill(1.25);
+    field.vz.fill(-0.5);
+    field.vy.fill(0.25);
+    host.fluid_fields_handle().borrow_mut().push(field);
+    assert!(eval_bool(
+        &mut host,
+        r#"let s = fluid_sim_info(1); s.found && s.active && s.cols == 8 && s.rows == 8 && s.cells == 64 && s.maxEta > 0.049 && s.maxEta < 0.051 && s.maxSpeed > 1.3 && s.maxSpeed < 1.4 && s.baseSurfaceY > 2.4 && s.bottomY < 0.01"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let v = fluid_sample_velocity(0.0, 1.0, 8.0); v.found && v.source == "grid" && v.kind == "water" && v.x > 1.24 && v.x < 1.26 && v.y > 0.24 && v.y < 0.26 && v.z < -0.49"#
+    ));
+    // 水面上方（y=5）不在模拟场内，回退到分析采样（水池 box 顶面 2.5 → 也不在 → found=false）
+    assert!(eval_bool(
+        &mut host,
+        r#"let v = fluid_sample_velocity(0.0, 5.0, 8.0); !v.found && v.source == "none""#
+    ));
+}
+
+#[test]
+fn grid_solver_demo_scene_parses_with_grid_water() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scenes/fluid_grid_solver_demo.r3e.json");
+    let src = std::fs::read_to_string(&path).expect("读取 Phase 3 样例场景");
+    let scene = r3e_doc::parse_scene(&src).expect("Phase 3 样例场景应可解析");
+    let water = scene
+        .fluids
+        .iter()
+        .find(|f| f.uses_grid_solver())
+        .expect("样例场景应包含网格水体");
+    assert_eq!(water.simulation.mode, r3e_core::FluidSimMode::Grid);
+    assert!(water.simulation.resolution >= 16);
+    assert!(water.buoyancy > 0.0 && water.drag > 0.0);
+    assert!(scene.iter().any(|n| n.physics.is_some()));
 }

@@ -324,7 +324,9 @@ fn state_hash_cache_follows_version() {
 #[test]
 fn legacy_scene_state_hash_unchanged_by_event_tracks() {
     const GOLDEN: [(&str, &str); 6] = [
-        ("assets/scene.json", "b75907ff51486044"),
+        // P8/P9（69c459be）给 assets/scene.json 加了 `materials` 段；材质表在 M1-S4-A
+        // 已纳入内容哈希，此处金标随场景内容更新（其余 5 个场景仍逐位不动）。
+        ("assets/scene.json", "8b3acc65ba7e299e"),
         ("assets/scene_anim.json", "95a3aa2b5bbea837"),
         (
             "assets/labs/character_stairs/stairs_lab.r3e.json",
@@ -392,4 +394,158 @@ fn legacy_scene_state_hash_unchanged_by_event_tracks() {
         hash_of(r#"[{"frame":12,"name":"hit"}]"#, r#","fps":30"#),
         "改事件名必须改哈希"
     );
+}
+
+/// Phase 2 覆盖守卫：介质体积的每个字段（含频道 / 光学 / 声学）都必须进内容哈希；
+/// 空 `fluids` 表零混入（旧场景金标不漂）。
+#[test]
+fn fluid_volume_fields_change_hash() {
+    fn base_scene() -> Scene {
+        let mut scene = Scene::new();
+        scene.fluids.push(r3e_core::FluidVolume {
+            name: "pool".into(),
+            kind: r3e_core::FluidKind::Water,
+            shape: r3e_core::FogVolumeShape::Box,
+            center: [0.0, 1.0, 0.0],
+            extents: [2.0, 1.0, 2.0],
+            feather: 0.1,
+            velocity: [0.5, 0.0, -0.25],
+            density: 1.0,
+            drag: 0.8,
+            buoyancy: 1.5,
+            viscosity: 0.2,
+            channels: vec!["default".into(), "zone_b".into()],
+            optical: r3e_core::FluidOptical {
+                tint: [0.1, 0.3, 0.5],
+                extinction: 0.4,
+                underwater_fog: 0.5,
+                refraction: 0.03,
+                wave_height: 0.08,
+                wave_scale: 1.5,
+                foam: 0.4,
+            },
+            acoustic: r3e_core::FluidAcoustic {
+                absorption_per_m: 0.5,
+                lowpass_hz: 900.0,
+                speed_of_sound: 1480.0,
+                muffle: 0.7,
+            },
+            simulation: r3e_core::FluidSimulation::default(),
+        });
+        scene
+    }
+    let base = scene_hash(&base_scene());
+    let cases: Vec<Mutation> = vec![
+        ("name", Box::new(|s: &mut Scene| s.fluids[0].name.push('x'))),
+        (
+            "kind",
+            Box::new(|s: &mut Scene| s.fluids[0].kind = r3e_core::FluidKind::Wind),
+        ),
+        (
+            "shape",
+            Box::new(|s: &mut Scene| s.fluids[0].shape = r3e_core::FogVolumeShape::Sphere),
+        ),
+        (
+            "center",
+            Box::new(|s: &mut Scene| s.fluids[0].center[0] += 1.0),
+        ),
+        (
+            "extents",
+            Box::new(|s: &mut Scene| s.fluids[0].extents[1] += 1.0),
+        ),
+        (
+            "feather",
+            Box::new(|s: &mut Scene| s.fluids[0].feather += 0.1),
+        ),
+        (
+            "velocity",
+            Box::new(|s: &mut Scene| s.fluids[0].velocity[0] += 1.0),
+        ),
+        (
+            "density",
+            Box::new(|s: &mut Scene| s.fluids[0].density += 0.5),
+        ),
+        ("drag", Box::new(|s: &mut Scene| s.fluids[0].drag += 0.5)),
+        (
+            "buoyancy",
+            Box::new(|s: &mut Scene| s.fluids[0].buoyancy += 0.5),
+        ),
+        (
+            "viscosity",
+            Box::new(|s: &mut Scene| s.fluids[0].viscosity += 0.5),
+        ),
+        (
+            "channels",
+            Box::new(|s: &mut Scene| s.fluids[0].channels = vec!["zone_a".into()]),
+        ),
+        (
+            "optical.tint",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.tint[1] += 0.1),
+        ),
+        (
+            "optical.extinction",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.extinction += 0.1),
+        ),
+        (
+            "optical.underwater_fog",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.underwater_fog += 0.1),
+        ),
+        (
+            "optical.refraction",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.refraction += 0.01),
+        ),
+        (
+            "optical.wave_height",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.wave_height += 0.01),
+        ),
+        (
+            "optical.wave_scale",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.wave_scale += 0.1),
+        ),
+        (
+            "optical.foam",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.foam += 0.1),
+        ),
+        (
+            "acoustic.absorption_per_m",
+            Box::new(|s: &mut Scene| s.fluids[0].acoustic.absorption_per_m += 0.1),
+        ),
+        (
+            "acoustic.lowpass_hz",
+            Box::new(|s: &mut Scene| s.fluids[0].acoustic.lowpass_hz += 100.0),
+        ),
+        (
+            "acoustic.speed_of_sound",
+            Box::new(|s: &mut Scene| s.fluids[0].acoustic.speed_of_sound += 10.0),
+        ),
+        (
+            "acoustic.muffle",
+            Box::new(|s: &mut Scene| s.fluids[0].acoustic.muffle += 0.1),
+        ),
+        (
+            "simulation.mode",
+            Box::new(|s: &mut Scene| s.fluids[0].simulation.mode = r3e_core::FluidSimMode::Grid),
+        ),
+        (
+            "simulation.resolution",
+            Box::new(|s: &mut Scene| s.fluids[0].simulation.resolution = 64),
+        ),
+        (
+            "simulation.damping",
+            Box::new(|s: &mut Scene| s.fluids[0].simulation.damping += 0.05),
+        ),
+        (
+            "simulation.gravity",
+            Box::new(|s: &mut Scene| s.fluids[0].simulation.gravity += 1.0),
+        ),
+    ];
+    for (label, mutate) in cases {
+        let mut s = base_scene();
+        mutate(&mut s);
+        assert_ne!(base, scene_hash(&s), "介质字段 `{label}` 改动后哈希应变化");
+    }
+    // 空 fluids 表零混入：与没有任何介质的空场景同哈希。
+    let mut empty = base_scene();
+    empty.fluids.clear();
+    assert_eq!(scene_hash(&Scene::new()), scene_hash(&empty));
 }

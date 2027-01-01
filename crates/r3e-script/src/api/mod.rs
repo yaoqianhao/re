@@ -106,6 +106,8 @@ pub struct ScriptContext {
     /// 与 `ui_interaction` 同样是两边共用的 `Rc`：宿主负责填充，脚本只读。
     /// 表里查不到的网格一律当「不可拾取」——绝不退回原点盒，否则会点中空气。
     pub pick_bounds: Rc<RefCell<MeshAabbCache>>,
+    /// 网格水体求解场快照（Phase 3）：`app` 每帧物理推进后填充，脚本只读。
+    pub fluid_fields: Rc<RefCell<Vec<r3e_core::FluidField>>>,
     /// 用户设置会话表（`settings_set` / `settings_get`）：跨场景切换与脚本重建保留。
     pub settings: Rc<RefCell<std::collections::BTreeMap<String, String>>>,
     /// 动作键位绑定表（`bind_get` / `bind_set` / `action_*`）：动作名 → 规范输入名。

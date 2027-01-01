@@ -20,11 +20,39 @@ struct WaterUniform {
     volume_c: array<vec4<f32>, 8>, // xyz = velocity，w = wave_height
     volume_d: array<vec4<f32>, 8>, // x = wave_scale，y = foam，z = refraction，w = extinction
     volume_e: array<vec4<f32>, 8>, // rgb = tint，w = feather
+    sim_a: array<vec4<f32>, 8>,    // x = has_field，y = cols，z = rows，w = base_surface_y
+    sim_b: array<vec4<f32>, 8>,    // xy = origin_xz，zw = cell_size_xz
 };
 
 @group(0) @binding(0) var<uniform> water: WaterUniform;
 @group(0) @binding(1) var scene_snapshot: texture_2d<f32>;
 @group(0) @binding(2) var scene_sampler: sampler;
+// Phase 3 网格求解场：8 层 Rgba32Float（η, vx, vz, vy），按整数格点 textureLoad 双线性采样。
+@group(0) @binding(3) var sim_tex: texture_2d_array<f32>;
+
+fn sim_enabled(idx: u32) -> bool {
+    return water.sim_a[idx].x > 0.5;
+}
+
+// 在网格层 idx 上采样世界 xz 处的 (η, vx, vz, vy)，手动双线性（纹理不可过滤）。
+fn sim_sample(idx: u32, xz: vec2<f32>) -> vec4<f32> {
+    let a = water.sim_a[idx];
+    let b = water.sim_b[idx];
+    let dims = vec2<i32>(i32(a.y), i32(a.z));
+    let max_i = dims - vec2<i32>(1);
+    let u = clamp((xz - b.xy) / max(b.zw, vec2<f32>(1.0e-4)), vec2<f32>(0.0), vec2<f32>(max_i));
+    let i0 = vec2<i32>(floor(u));
+    let i1 = min(i0 + vec2<i32>(1), max_i);
+    let f = fract(u);
+    let layer = i32(idx);
+    let c00 = textureLoad(sim_tex, i0, layer, 0);
+    let c10 = textureLoad(sim_tex, vec2<i32>(i1.x, i0.y), layer, 0);
+    let c01 = textureLoad(sim_tex, vec2<i32>(i0.x, i1.y), layer, 0);
+    let c11 = textureLoad(sim_tex, i1, layer, 0);
+    let x0 = mix(c00, c10, f.x);
+    let x1 = mix(c01, c11, f.x);
+    return mix(x0, x1, f.y);
+}
 
 // 程序波高度：三组正弦叠加，流向 velocity.xz 平移波形相位。
 fn wave_height_at(xz: vec2<f32>, vel: vec2<f32>, t: f32, scale: f32, amp: f32) -> f32 {
@@ -83,7 +111,11 @@ fn vs_surface(
         xz = center.xz + corner * extents.x;
         base_y = center.y;
     }
-    let h = wave_height_at(xz, c.xz, time, d.x, c.w);
+    var h = wave_height_at(xz, c.xz, time, d.x, c.w);
+    if (sim_enabled(idx)) {
+        // Phase 3：网格求解场直接给水面高度偏移（相对 base_surface_y）。
+        h = sim_sample(idx, xz).x;
+    }
     let world = vec3<f32>(xz.x, base_y + h, xz.y);
     var out: SurfaceOut;
     out.clip = water.view_proj * vec4<f32>(world, 1.0);
@@ -113,8 +145,20 @@ fn fs_surface(in: SurfaceOut) -> @location(0) vec4<f32> {
     let extinction = d.w;
     let tint = e.rgb;
 
-    // 解析法线 + 高频细碎涟漪（让高光更活泼）。
-    let base_normal = wave_normal_at(in.world.xz, c.xz, time, wave_scale, wave_h);
+    // 解析法线 + 高频细碎涟漪（让高光更活泼）；网格求解场改用高度梯度法线。
+    var base_normal = wave_normal_at(in.world.xz, c.xz, time, wave_scale, wave_h);
+    var sim_flow = vec4<f32>(0.0);
+    if (sim_enabled(idx)) {
+        let sb = water.sim_b[idx];
+        sim_flow = sim_sample(idx, in.world.xz);
+        let cell = max(sb.zw, vec2<f32>(1.0e-4));
+        let hx = sim_sample(idx, in.world.xz + vec2<f32>(cell.x, 0.0)).x
+            - sim_sample(idx, in.world.xz - vec2<f32>(cell.x, 0.0)).x;
+        let hz = sim_sample(idx, in.world.xz + vec2<f32>(0.0, cell.y)).x
+            - sim_sample(idx, in.world.xz - vec2<f32>(0.0, cell.y)).x;
+        let grad = vec2<f32>(hx, hz) / (2.0 * cell);
+        base_normal = normalize(vec3<f32>(-grad.x, 1.0, -grad.y));
+    }
     let ripple = vec2<f32>(
         sin(in.world.x * 7.3 + time * 3.1),
         cos(in.world.z * 6.7 - time * 2.7),
@@ -161,9 +205,12 @@ fn fs_surface(in: SurfaceOut) -> @location(0) vec4<f32> {
         * 4.0;
     let reflection = sky + sun_spec;
 
-    // 泡沫：浪尖 + 体积边界。
-    let crest_raw = wave_height_at(in.world.xz, c.xz, time, wave_scale, wave_h)
+    // 泡沫：浪尖 + 体积边界；网格场再叠加流速 / 垂向冲击泡沫。
+    var crest_raw = wave_height_at(in.world.xz, c.xz, time, wave_scale, wave_h)
         / max(wave_h, 1.0e-4);
+    if (sim_enabled(idx)) {
+        crest_raw = sim_flow.x / max(wave_h, 1.0e-4);
+    }
     let crest = smoothstep(0.55, 1.0, crest_raw * 0.5 + 0.5);
     let axis = max(abs(in.local.x), abs(in.local.y));
     var edge: f32;
@@ -172,7 +219,13 @@ fn fs_surface(in: SurfaceOut) -> @location(0) vec4<f32> {
     } else {
         edge = smoothstep(0.82, 1.0, length(in.local));
     }
-    let foam = clamp(foam_amt * (crest * 0.8 + edge * 0.9), 0.0, 1.0);
+    var foam = clamp(foam_amt * (crest * 0.8 + edge * 0.9), 0.0, 1.0);
+    if (sim_enabled(idx)) {
+        let speed = length(sim_flow.yz);
+        let churn = smoothstep(0.35, 2.2, speed) * 0.55
+            + smoothstep(0.12, 0.9, abs(sim_flow.w)) * 0.75;
+        foam = clamp(foam + foam_amt * churn, 0.0, 1.0);
+    }
     let foam_color = vec3<f32>(0.86, 0.93, 0.96);
 
     var color = mix(refracted, reflection, fresnel);

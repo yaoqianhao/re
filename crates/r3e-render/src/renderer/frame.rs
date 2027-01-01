@@ -621,7 +621,9 @@ impl Renderer {
                 );
             }
             // 水模拟视觉层：透明通道开始前写好水面 uniform 与绑定组（采样 scene_snapshot）。
-            self.prepare_water(scene, &filter, &view_camera, &light);
+            let fluid_fields = std::mem::take(&mut self.fluid_fields);
+            self.prepare_water(scene, &filter, &view_camera, &light, &fluid_fields);
+            self.fluid_fields = fluid_fields;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("r3e-transparent-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

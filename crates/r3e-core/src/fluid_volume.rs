@@ -188,6 +188,9 @@ pub struct FluidVolume {
     /// 声学参数（Phase 2）：吸收/低通/声速/水下调音。
     #[serde(default)]
     pub acoustic: FluidAcoustic,
+    /// 模拟配置（Phase 3）：解析波 / CPU 网格求解。
+    #[serde(default)]
+    pub simulation: crate::fluid_sim::FluidSimulation,
 }
 
 fn default_center() -> [f32; 3] {
@@ -220,6 +223,7 @@ impl Default for FluidVolume {
             viscosity: 0.0,
             optical: FluidOptical::default(),
             acoustic: FluidAcoustic::default(),
+            simulation: crate::fluid_sim::FluidSimulation::default(),
         }
     }
 }
@@ -260,12 +264,21 @@ impl FluidVolume {
             viscosity: nonneg(self.viscosity, 0.0),
             optical: self.optical.sanitized(),
             acoustic: self.acoustic.sanitized(),
+            simulation: self.simulation.sanitized(),
         }
     }
 
     /// 关闭态：形状 `none`（不生效）。
     pub fn is_neutral(&self) -> bool {
         self.shape == FogVolumeShape::None
+    }
+
+    /// 是否走 CPU 网格求解器（Phase 3）：仅 Box 水体 + `simulation.mode = grid`。
+    pub fn uses_grid_solver(&self) -> bool {
+        self.kind == FluidKind::Water
+            && self.shape == FogVolumeShape::Box
+            && !self.is_neutral()
+            && self.simulation.is_grid()
     }
 }
 

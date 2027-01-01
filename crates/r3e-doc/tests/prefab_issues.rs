@@ -178,6 +178,7 @@ fn real_sample_prefab_scene_is_silent() {
                     "breakable".to_string(),
                 ]),
                 interact_radius: Some(1.2),
+                acoustics: None,
             },
         ))
         .expect("样例模板 ID 形状合法");

@@ -314,6 +314,8 @@ pub struct EngineApp {
     /// 网格包围盒表（扩展三十四）：同样是**宿主独占写**——每帧把场景实际引用到的网格
     /// 登记进来，脚本的 `pick_at` 只读；盒子走渲染层缓存，所以是查表不是扫顶点。
     pick_bounds: Rc<RefCell<MeshAabbCache>>,
+    /// 网格水体求解场快照（Phase 3）：物理推进后填充，脚本与渲染共用同一份。
+    fluid_fields: Rc<RefCell<Vec<r3e_core::FluidField>>>,
 
     last_frame: Instant,
     last_watch: Instant,

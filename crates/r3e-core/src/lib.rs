@@ -51,6 +51,8 @@ pub mod uv_anim;
 pub mod visibility_anim;
 
 pub use planar::{oblique_projection, reflection_matrix, reflection_normal, Vec4Plane};
+pub mod fluid_field;
+pub mod fluid_sim;
 pub mod fluid_smoke;
 pub mod fluid_volume;
 pub mod god_rays;
@@ -131,6 +133,8 @@ pub use envmap::{
     MAX_EQUIRECT_PIXELS, MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES, MAX_SPECULAR_MIPS,
     PREFILTER_SAMPLES,
 };
+pub use fluid_field::{FluidField, FluidFieldStats};
+pub use fluid_sim::{FluidSimMode, FluidSimulation};
 pub use fluid_smoke::{
     fluid_backtrace, fluid_cell_index, fluid_curl, fluid_divergence, fluid_grid_coord,
     fluid_pressure_jacobi, fluid_sample_scalar, fluid_subtract_gradient, fluid_vorticity_force,

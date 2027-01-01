@@ -195,6 +195,8 @@ impl EngineApp {
 
         // 包围盒表（扩展三十四）：宿主每帧填充，脚本 `pick_at` 读同一个 `Rc`。
         let pick_bounds = scripts.pick_bounds_handle();
+        // 网格水体求解场快照（Phase 3）：物理推进后填充，脚本 / 渲染读同一个 `Rc`。
+        let fluid_fields = scripts.fluid_fields_handle();
 
         {
             // 起始场景就是第 0 层：这样 `scene_back()` 在"还没切过"时有确定的语义
@@ -326,6 +328,7 @@ impl EngineApp {
             ui_interaction,
             scene_stack,
             pick_bounds,
+            fluid_fields,
             last_frame: now,
             last_watch: now,
             time: 0.0,

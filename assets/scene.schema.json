@@ -1020,6 +1020,44 @@
       },
       "type": "object"
     },
+    "FluidSimMode": {
+      "description": "模拟模式：`analytic` = 程序正弦波（默认）；`grid` = CPU 浅水网格求解。",
+      "enum": [
+        "analytic",
+        "grid"
+      ],
+      "type": "string"
+    },
+    "FluidSimulation": {
+      "description": "单个介质体积的模拟配置（Phase 3）。",
+      "properties": {
+        "damping": {
+          "default": 0.03999999910593033,
+          "description": "速度阻尼（0..=0.5，默认 0.04；越大波纹越快平息）。",
+          "format": "float",
+          "type": "number"
+        },
+        "gravity": {
+          "default": 9.8100004196167,
+          "description": "浅水波动重力加速度（0..=50，默认 9.81 m/s²）。",
+          "format": "float",
+          "type": "number"
+        },
+        "mode": {
+          "$ref": "#/$defs/FluidSimMode",
+          "default": "analytic",
+          "description": "模拟模式：`analytic`（默认）/ `grid`（网格求解，仅 Box 水体生效）。"
+        },
+        "resolution": {
+          "default": 32,
+          "description": "网格每边格数（8..=128，默认 32）。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "FluidSmokeSettings": {
       "description": "B13 3D 流体烟雾配置。缺省 `enabled=false`，旧场景零迁移。",
       "properties": {
@@ -1256,6 +1294,16 @@
           "$ref": "#/$defs/FogVolumeShape",
           "default": "none",
           "description": "体积形状：`none` / `box` / `sphere`；缺省 `none` 表示不生效。"
+        },
+        "simulation": {
+          "$ref": "#/$defs/FluidSimulation",
+          "default": {
+            "damping": 0.03999999910593033,
+            "gravity": 9.8100004196167,
+            "mode": "analytic",
+            "resolution": 32
+          },
+          "description": "模拟配置（Phase 3）：解析波 / CPU 网格求解。"
         },
         "velocity": {
           "default": [

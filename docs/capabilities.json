@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 543,
+    "commands": 550,
     "rpc": 97,
-    "script_only": 446,
+    "script_only": 453,
     "domains": 19,
     "invariants": 48
   },
@@ -2200,6 +2200,48 @@
       "since": "Phase1"
     },
     {
+      "name": "fluid_is_underwater",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "Phase2"
+    },
+    {
+      "name": "fluid_sample_acoustic",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "Phase2"
+    },
+    {
+      "name": "fluid_sample_optical",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "Phase2"
+    },
+    {
       "name": "fluid_sample_velocity",
       "domain": "physics",
       "rpc": null,
@@ -2212,6 +2254,45 @@
       "reversible": true,
       "cost": "cheap",
       "since": "Phase1"
+    },
+    {
+      "name": "fluid_set_acoustic",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "i64",
+        "Map"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Phase2"
+    },
+    {
+      "name": "fluid_set_channels",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "i64",
+        "Array"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Phase2"
+    },
+    {
+      "name": "fluid_set_optical",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "i64",
+        "Map"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Phase2"
     },
     {
       "name": "fluid_set_velocity",
@@ -2227,6 +2308,18 @@
       "reversible": false,
       "cost": "cheap",
       "since": "Phase1"
+    },
+    {
+      "name": "fluid_sim_info",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "i64"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "Phase3"
     },
     {
       "name": "fluid_volume_info",

@@ -42,6 +42,7 @@
 //! | `materials`（M1-S4-A：名字 / 三标量 / 5 贴图槽 / uv 缩放） | `UpsertMaterial` / `RemoveMaterial` 直接改，引用解析随之变化 |
 //! | `spawns`（M1-S4-B：名字 / 位置 / yaw） | 出生点是导航验证的起点；移动出生点会改变「可达 / 不可达」的结论，必须可被差分哈希看见 |
 //! | `instances`（M2-E05 / `P3`：名字 / 模板 ID / 父级 / 覆盖三态） | 「实例跟着模板走」是设置，不是派生：改一条覆盖就是改文档真值，必须被差分哈希看见（判据④前半） |
+//! | `fluids`（Phase 2：名字 / 类型 / 形状 / 位置 / 尺寸 / 羽毛 / 速度 / 密度 / 阻力 / 浮力 / 粘性 / 频道 / 光学 / 声学） | 介质体积是文档真值：改参数会改物理受力、水面着色与声学介质，必须被差分哈希看见；空表零混入，旧金标不漂 |
 //!
 //! | 不覆盖 | 理由 |
 //! |---|---|
@@ -743,6 +744,7 @@ pub fn scene_hash(scene: &Scene) -> StateHash {
             mix_instance(&mut h, i);
         }
     }
+    state_hash_fields::mix_fluids_segment(&mut h, &scene.fluids);
 
     // 节点：按插入序，顺序稳定。
     for n in scene.iter() {

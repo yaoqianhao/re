@@ -47,6 +47,7 @@ fn full_proto() -> ObjectDesc {
         channels: None,
         character: None,
         interact_radius: Some(1.2),
+        acoustics: None,
     }
 }
 

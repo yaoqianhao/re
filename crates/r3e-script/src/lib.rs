@@ -67,6 +67,8 @@ pub struct ScriptHost {
     /// 与 `ui_interaction` 同一模式——两边共用同一个 `Rc`，宿主不需要「通知」脚本，
     /// 因为根本没有副本可以不同步。
     pick_bounds: Rc<RefCell<MeshAabbCache>>,
+    /// 网格水体求解场快照（Phase 3）：`app` 每帧物理推进后填充、脚本只读。
+    fluid_fields: Rc<RefCell<Vec<r3e_core::FluidField>>>,
     /// 窗口尺寸请求槽（`window_set_size`）：宿主每帧取走执行。
     window_req: Rc<RefCell<Option<(u32, u32)>>>,
     /// Esc 是否仍由引擎直接退出（脚本 `set_escape_exit(false)` 可接管 Esc）。
@@ -221,6 +223,12 @@ impl ScriptHost {
     /// 出现时登记一次（渲染层的盒子本身有缓存），不是每帧全量重算。
     pub fn pick_bounds_handle(&self) -> Rc<RefCell<MeshAabbCache>> {
         self.pick_bounds.clone()
+    }
+
+    /// 网格水体求解场快照的共享句柄（Phase 3）：`app` 每帧物理推进后写入，
+    /// 脚本 `fluid_sample_velocity` / `fluid_sim_info` 读同一份。
+    pub fn fluid_fields_handle(&self) -> Rc<RefCell<Vec<r3e_core::FluidField>>> {
+        self.fluid_fields.clone()
     }
 
     /// 取走脚本申请的场景命令（每帧一次；没有则返回 `None`）。

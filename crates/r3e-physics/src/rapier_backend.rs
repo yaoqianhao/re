@@ -345,6 +345,14 @@ impl PhysicsBackend for RapierBackend {
         }
     }
 
+    fn apply_torque_impulse(&mut self, handle: BodyHandle, impulse: Vec3) {
+        if let Some(rec) = self.records.get(&handle) {
+            if let Some(body) = self.bodies.get_mut(rec.body) {
+                body.apply_torque_impulse(to_rapier(impulse), true);
+            }
+        }
+    }
+
     fn set_gravity(&mut self, gravity: Vec3) {
         self.gravity = gravity;
         // Rapier 的重力在 step 时按值传入，这里只需唤醒所有刚体让它们重新响应

@@ -1,5 +1,4 @@
 //! Renderer 的资源/管线一次性装配（`build`）。构造入口见 `init_entry.rs`。
-
 use super::*;
 
 impl Renderer {
@@ -732,6 +731,7 @@ impl Renderer {
             trail_ribbon_vertices: Vec::new(),
             trail_ribbon_indices: Vec::new(),
             water_pass: None,
+            fluid_fields: Vec::new(),
             splat_pass: None,
             splat_stats: crate::splat::SplatStats::default(),
             view_channels: r3e_core::ChannelMask::DEFAULT,

@@ -109,7 +109,12 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// 归 `Domain::Audio`，纯脚本无 RPC，`script_only` 419 → 422）。
 /// P6：519 → 522（`audio_hrtf_clear` / `audio_hrtf_choice` / `audio_spatial_debug`
 /// 归 `Domain::Audio`，纯脚本无 RPC，`script_only` 422 → 425）。
-const EXPECTED_COMMANDS: usize = 543;
+/// Phase1：522 → 543（介质体积四条 + 声学能量可视化三条 + 其他）；Phase2：543 → 549
+/// （`fluid_sample_optical` / `fluid_sample_acoustic` / `fluid_is_underwater` /
+/// `fluid_set_optical` / `fluid_set_acoustic` / `fluid_set_channels` 六条纯脚本无 RPC，
+/// `script_only` 相应 +6）。Phase3：549 → 550（`fluid_sim_info` 一条纯脚本无 RPC，
+/// `script_only` +1）。
+const EXPECTED_COMMANDS: usize = 550;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[

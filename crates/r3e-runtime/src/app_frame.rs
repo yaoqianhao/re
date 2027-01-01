@@ -138,6 +138,11 @@ impl EngineApp {
                         .borrow_mut()
                         .write(|scene| physics.step(dt, scene));
                 }
+                // Phase 3：网格水体求解场快照写回共享槽（脚本 / 渲染同帧可读）。
+                {
+                    let fields = self.physics.borrow().fluid_fields();
+                    *self.fluid_fields.borrow_mut() = fields;
+                }
 
                 // 4) 重算世界矩阵
                 self.scene
@@ -195,6 +200,8 @@ impl EngineApp {
             let view = r3e_render::ViewFilter::for_scene(&scene, renderer.view_channels());
             let (sprites, mut additive_sprites) = self.particles.sprites_in_view(&scene, &view);
             renderer.set_particle_sprites(sprites);
+            // Phase 3：网格水体求解场交给渲染层（水面 pass 上传高度 / 流速纹理）。
+            renderer.set_fluid_fields(self.fluid_fields.borrow().clone());
             if self.audio.borrow().energy_viz_enabled() {
                 additive_sprites.extend_from_slice(&self.acoustic_viz_sprites);
             }
