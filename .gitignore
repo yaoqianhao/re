@@ -66,3 +66,15 @@ android/build/
 android/app/build/
 android/local.properties
 android/.idea/
+
+# 本机大体积角色 / 武器素材源（只作本地验证，不入版本库）
+assets/extensions/
+assets/eyebrow/
+assets/greatsword/
+assets/hair/
+assets/humanbase/
+assets/lash/
+
+# 本机临时预览截图
+assemble_preview.png
+base_preview.png
