@@ -823,6 +823,9 @@ impl Audio {
                 if let Some(hz) = src.reflection_lowpass_hz {
                     render.reflection_lowpass_hz = hz;
                 }
+                render.lowpass_hz = render.lowpass_hz.min(settings.medium_lowpass_hz);
+                render.reflection_lowpass_hz =
+                    render.reflection_lowpass_hz.min(settings.medium_lowpass_hz);
                 render
             }
             _ => SpatialRender::neutral(),
@@ -837,7 +840,11 @@ impl Audio {
         match self.spatial.get(key) {
             Some(src) if src.gain.is_finite() => {
                 let env = src.channel_gain.clamp(0.0, 1.0);
-                (src.gain.clamp(0.0, 1.0) * occlusion_gain(src.settings.occlusion) * env)
+                let medium_gain = (1.0 - src.settings.medium_absorption.clamp(0.0, 1.0)).max(0.0);
+                (src.gain.clamp(0.0, 1.0)
+                    * occlusion_gain(src.settings.occlusion)
+                    * env
+                    * medium_gain)
                     .clamp(0.0, 1.0)
             }
             _ => 1.0,
@@ -922,6 +929,34 @@ impl Audio {
     /// 读取某条空间化声源的遮挡程度；未注册返回 `None`。
     pub fn spatial_occlusion(&self, key: &str) -> Option<f32> {
         self.spatial.get(key).map(|src| src.settings.occlusion)
+    }
+
+    /// Phase 2：写入介质（风 / 水体积）声学参数：吸收 0..=1 与低通截止 Hz。
+    /// `lowpass_hz <= 0` 或非有限按中性 20kHz；未注册返回 `false`。
+    pub fn set_spatial_medium(&mut self, key: &str, absorption: f32, lowpass_hz: f32) -> bool {
+        let Some(src) = self.spatial.get_mut(key) else {
+            return false;
+        };
+        let mut settings = src.settings;
+        settings.medium_absorption = absorption;
+        settings.medium_lowpass_hz = if lowpass_hz.is_finite() && lowpass_hz > 0.0 {
+            lowpass_hz
+        } else {
+            crate::spatial_fx::NEUTRAL_LOWPASS_HZ
+        };
+        src.settings = settings.sanitized();
+        self.push_spatial_to_backend(key);
+        true
+    }
+
+    /// 读取某条空间化声源的介质参数 `(absorption, lowpass_hz)`；未注册返回 `None`。
+    pub fn spatial_medium(&self, key: &str) -> Option<(f32, f32)> {
+        self.spatial.get(key).map(|src| {
+            (
+                src.settings.medium_absorption,
+                src.settings.medium_lowpass_hz,
+            )
+        })
     }
 
     /// 设置某条空间化声源的多路径反射能量（0..1，叠加进混响湿声与早期反射 tap）；未注册返回 `false`。

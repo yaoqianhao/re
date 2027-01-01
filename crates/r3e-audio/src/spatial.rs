@@ -110,6 +110,10 @@ pub struct SpatialSettings {
     pub occlusion: f32,
     /// 多路径反射能量（0..1）：由几何声学探针或脚本写入，叠加到混响湿声。
     pub reflection: f32,
+    /// 介质吸收（Phase 2，0..=1）：由风/水体积采样写入，乘到最终增益上。
+    pub medium_absorption: f32,
+    /// 介质低通截止频率 Hz（Phase 2）：与水/雾体积耦合，缺省 20kHz 中性。
+    pub medium_lowpass_hz: f32,
 }
 
 impl Default for SpatialSettings {
@@ -126,6 +130,8 @@ impl Default for SpatialSettings {
             hrtf: true,
             occlusion: 0.0,
             reflection: 0.0,
+            medium_absorption: 0.0,
+            medium_lowpass_hz: crate::spatial_fx::NEUTRAL_LOWPASS_HZ,
         }
     }
 }
@@ -216,6 +222,15 @@ pub fn sanitize_settings(settings: SpatialSettings) -> SpatialSettings {
     } else {
         0.0
     };
+    let medium_absorption = if settings.medium_absorption.is_finite() {
+        settings.medium_absorption.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let medium_lowpass_hz = match settings.medium_lowpass_hz {
+        v if v.is_finite() && v > 0.0 => v.clamp(200.0, crate::spatial_fx::NEUTRAL_LOWPASS_HZ),
+        _ => crate::spatial_fx::NEUTRAL_LOWPASS_HZ,
+    };
     SpatialSettings {
         min_distance: min,
         max_distance: max,
@@ -228,6 +243,8 @@ pub fn sanitize_settings(settings: SpatialSettings) -> SpatialSettings {
         hrtf: settings.hrtf,
         occlusion,
         reflection,
+        medium_absorption,
+        medium_lowpass_hz,
     }
 }
 
@@ -613,9 +630,16 @@ mod tests {
             hrtf: true,
             occlusion: 5.0,
             reflection: -3.0,
+            medium_absorption: f32::NAN,
+            medium_lowpass_hz: -1.0,
         });
         assert!((s.occlusion - 1.0).abs() < 1e-6, "遮挡应夹到 1");
         assert_eq!(s.reflection, 0.0, "反射应夹到 0");
+        assert_eq!(s.medium_absorption, 0.0);
+        assert!(close(
+            s.medium_lowpass_hz,
+            crate::spatial_fx::NEUTRAL_LOWPASS_HZ
+        ));
         assert!(close(s.min_distance, DEFAULT_MIN_DISTANCE));
         assert!(s.max_distance > s.min_distance, "max 必须大于 min");
         assert!(close(s.doppler_factor, 1.0));

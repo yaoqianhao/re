@@ -380,7 +380,9 @@ pub fn spatial_render(
     settings: SpatialSettings,
 ) -> SpatialRender {
     let s = settings.sanitized();
-    let lp = lowpass_cutoff(distance, s).min(occlusion_lowpass(s.occlusion));
+    let lp = lowpass_cutoff(distance, s)
+        .min(occlusion_lowpass(s.occlusion))
+        .min(s.medium_lowpass_hz);
     let pan = if pan.is_finite() {
         pan.clamp(-1.0, 1.0)
     } else {
@@ -392,7 +394,7 @@ pub fn spatial_render(
             (EARLY_REFLECTION_SCALE * refl).clamp(0.0, 1.0),
             reflection_delay_ms(distance),
             (-pan * 0.6).clamp(-1.0, 1.0),
-            reflection_lowpass(distance, s),
+            reflection_lowpass(distance, s).min(s.medium_lowpass_hz),
         )
     } else {
         (0.0, 0.0, 0.0, NEUTRAL_LOWPASS_HZ)

@@ -483,3 +483,35 @@ fn reflection_geometry_gain_and_listener_channel_override() {
     assert_eq!(audio.listener_channel_override(), None);
     assert_eq!(audio.listener_channel_text(), "default");
 }
+
+#[test]
+fn medium_absorption_and_lowpass_reach_gain_and_render() {
+    use crate::audio_tests::mock_audio;
+    let (mut audio, _state) = mock_audio();
+    audio.set_listener(ListenerPose::from_position([0.0, 0.0, 0.0]));
+    assert!(audio.attach_spatial("s", SpatialSettings::new(1.0, 30.0)));
+    audio.set_source_position("s", [3.0, 0.0, 0.0]);
+    audio.tick_spatial(0.016);
+    let dry_gain = audio.spatial_gain("s");
+    let dry_render = audio.spatial_render_of("s");
+
+    // 介质：吸收 0.5 → 增益减半；低通 800 Hz 压低直达成与反射低通
+    assert!(audio.set_spatial_medium("s", 0.5, 800.0));
+    assert_eq!(audio.spatial_medium("s"), Some((0.5, 800.0)));
+    let wet_gain = audio.spatial_gain("s");
+    assert!(
+        (wet_gain - dry_gain * 0.5).abs() < 1e-4,
+        "wet={wet_gain} dry={dry_gain}"
+    );
+    let wet_render = audio.spatial_render_of("s");
+    assert!(wet_render.lowpass_hz <= 800.0 + 1e-3);
+    assert!(wet_render.lowpass_hz <= dry_render.lowpass_hz + 1e-3);
+    assert!(wet_render.reflection_lowpass_hz <= 800.0 + 1e-3);
+
+    // 非法低通回落中性，吸收夹到 0..1
+    assert!(audio.set_spatial_medium("s", 2.0, -5.0));
+    let (abs, lp) = audio.spatial_medium("s").unwrap();
+    assert_eq!(abs, 1.0);
+    assert_eq!(lp, NEUTRAL_LOWPASS_HZ);
+    assert!(!audio.set_spatial_medium("missing", 0.5, 800.0));
+}
