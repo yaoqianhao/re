@@ -153,6 +153,11 @@ impl FluidField {
         sum * self.cell_size[0] * self.cell_size[1]
     }
 
+    /// 最大水面高度偏移绝对值（Phase 7：求解器逐帧只用它，避免 `stats()` 的逐格 sqrt）。
+    pub fn max_abs_eta(&self) -> f32 {
+        self.eta.iter().fold(0.0_f32, |m, e| m.max(e.abs()))
+    }
+
     /// 场统计。
     pub fn stats(&self) -> FluidFieldStats {
         let mut stats = FluidFieldStats::default();
@@ -251,5 +256,15 @@ mod tests {
         assert!((min[1] - 1.5).abs() < 1e-5);
         assert!((max[1] - 5.5).abs() < 1e-5);
         assert_eq!(f.cell_count(), 32);
+    }
+
+    #[test]
+    fn max_abs_eta_matches_stats() {
+        let mut f = field();
+        assert_eq!(f.max_abs_eta(), 0.0);
+        f.eta[5] = -0.7;
+        f.eta[9] = 0.4;
+        assert!((f.max_abs_eta() - 0.7).abs() < 1e-6);
+        assert!((f.max_abs_eta() - f.stats().max_abs_eta).abs() < 1e-6);
     }
 }

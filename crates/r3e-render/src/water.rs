@@ -139,15 +139,15 @@ pub(crate) struct WaterPass {
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
     bind_group: Option<wgpu::BindGroup>,
+    /// Phase 7：绑定组缓存键 `(snapshot_view 指针, sim_view 指针)`；仅视图变化时重建。
+    bg_key: (usize, usize),
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
     surface_instances: u32,
     underwater_strength: f32,
     /// Phase 3 网格求解场纹理：`MAX_WATER_VOLUMES` 层 Rgba32Float（η, vx, vz, vy）。
-    sim_texture: wgpu::Texture,
-    sim_view: wgpu::TextureView,
-    sim_size: (u32, u32),
+    sim: crate::water_sim::WaterSimTextures,
 }
 
 impl WaterPass {
@@ -352,7 +352,6 @@ impl WaterPass {
             ..Default::default()
         });
         let (vertices, indices, index_count) = build_grid(device, queue);
-        let (sim_texture, sim_view) = create_sim_texture(device, 1, 1);
         Self {
             surface_pipeline,
             caustics_pipeline,
@@ -361,14 +360,13 @@ impl WaterPass {
             uniform,
             sampler,
             bind_group: None,
+            bg_key: (0, 0),
             vertices,
             indices,
             index_count,
             surface_instances: 0,
             underwater_strength: 0.0,
-            sim_texture,
-            sim_view,
-            sim_size: (1, 1),
+            sim: crate::water_sim::WaterSimTextures::new(device),
         }
     }
 
@@ -464,12 +462,7 @@ impl WaterPass {
                 sim_dims.1 = sim_dims.1.max(field.rows);
             }
         }
-        if sim_dims != self.sim_size {
-            let (texture, view) = create_sim_texture(device, sim_dims.0, sim_dims.1);
-            self.sim_texture = texture;
-            self.sim_view = view;
-            self.sim_size = sim_dims;
-        }
+        self.sim.ensure_size(device, sim_dims.0, sim_dims.1);
         for (i, (scene_index, volume)) in entries.iter().take(count).enumerate() {
             let optical = volume.optical.clone().sanitized();
             uniform.volume_a[i] = [
@@ -527,7 +520,7 @@ impl WaterPass {
                     field.cell_size[0],
                     field.cell_size[1],
                 ];
-                upload_sim_field(queue, &self.sim_texture, i as u32, field);
+                self.sim.upload(queue, i as u32, field);
             }
         }
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
@@ -535,28 +528,36 @@ impl WaterPass {
             self.bind_group = None;
             return;
         }
-        self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("r3e-water-bg"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(snapshot_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&self.sim_view),
-                },
-            ],
-        }));
+        // Phase 7：视图指针未变时复用绑定组（窗口未缩放 / 场尺寸未变 → 每帧零重建）。
+        let key = (
+            snapshot_view as *const wgpu::TextureView as usize,
+            self.sim.view() as *const wgpu::TextureView as usize,
+        );
+        if self.bind_group.is_none() || self.bg_key != key {
+            self.bg_key = key;
+            self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("r3e-water-bg"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(snapshot_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(self.sim.view()),
+                    },
+                ],
+            }));
+        }
     }
 
     /// 画水面（透明通道内：BLEND 之后、粒子之前）。
@@ -601,80 +602,6 @@ impl WaterPass {
         pass.set_bind_group(0, bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
-}
-
-/// 创建网格求解场纹理（`MAX_WATER_VOLUMES` 层 Rgba32Float，供 `textureLoad` 采样）。
-fn create_sim_texture(
-    device: &wgpu::Device,
-    cols: u32,
-    rows: u32,
-) -> (wgpu::Texture, wgpu::TextureView) {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("r3e-water-sim-tex"),
-        size: wgpu::Extent3d {
-            width: cols.max(1),
-            height: rows.max(1),
-            depth_or_array_layers: MAX_WATER_VOLUMES as u32,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba32Float,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor {
-        label: Some("r3e-water-sim-view"),
-        dimension: Some(wgpu::TextureViewDimension::D2Array),
-        base_array_layer: 0,
-        array_layer_count: Some(MAX_WATER_VOLUMES as u32),
-        ..Default::default()
-    });
-    (texture, view)
-}
-
-/// 把单块求解场打包成 `(η, vx, vz, vy)` 行并上传到纹理指定层（行对齐 256 字节）。
-fn upload_sim_field(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: u32, field: &FluidField) {
-    let cols = field.cols as usize;
-    let rows = field.rows as usize;
-    if cols == 0 || rows == 0 || field.eta.len() < cols * rows {
-        return;
-    }
-    let row_bytes = cols * 16;
-    let aligned_row = row_bytes.div_ceil(256) * 256;
-    let mut data = vec![0u8; aligned_row * rows];
-    for iz in 0..rows {
-        for ix in 0..cols {
-            let i = iz * cols + ix;
-            let texel = [field.eta[i], field.vx[i], field.vz[i], field.vy[i]];
-            let off = iz * aligned_row + ix * 16;
-            data[off..off + 16].copy_from_slice(bytemuck::cast_slice(&texel));
-        }
-    }
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d {
-                x: 0,
-                y: 0,
-                z: layer,
-            },
-            aspect: wgpu::TextureAspect::All,
-        },
-        &data,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(aligned_row as u32),
-            rows_per_image: Some(rows as u32),
-        },
-        wgpu::Extent3d {
-            width: cols as u32,
-            height: rows as u32,
-            depth_or_array_layers: 1,
-        },
-    );
 }
 
 /// 生成水面单位网格（角点坐标 ∈ [-1, 1]）与索引缓冲。

@@ -4381,3 +4381,34 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
   样例场景零预置校验）、`r3e-doc` 的 `tests/fluid_issues.rs`（5 条不变量码反例 + 合法体积不误报 +
   `Category::Fluid`）、`r3e-physics` 的 `simulation_tuning_keeps_field_state`；
   `assets/scene.schema.json` 与 `docs/capabilities.json` 已重新生成。
+
+## 环境介质（Phase 7：GPU / 性能优化）
+
+- CPU 浅水求解器（`r3e-physics/src/fluid_step.rs` / `fluid_solver.rs` / `fluid_wind.rs`）：
+  - 逐帧复用 `FluidScratch`（`eta_next` / `vx_next` / `vz_next` / `depth` / 风强迫缓冲）
+    与 `SolvedFluid::splat_scratch`、`FluidSolver::bodies`，稳态下每帧零 `Vec` 分配；
+  - 速度梯度 / 数值粘性 / 连续性三个热循环拆成「内部格无边界分支 + 边界闭包」，
+    深度场每子步只算一次，倒数预计算，内层只做乘加与直接下标；
+  - 风强迫不再克隆风洞体积、不再走 `sample_fluid` 的密度 / 阻力 / 浮力 / 粘性分支，
+    只遍历 `kind = wind` 体积并只累计风速 xz + 权重（单测
+    `wind_forcing_matches_sample_fluid_reference` 逐格对照 `sample_fluid`）；
+  - 求解器逐帧统计改用 `FluidField::max_abs_eta()`（只扫 η，不再为求最大流速对每格做 `sqrt`）；
+  - 刚体冲量改为逐体积即时施加（去掉每帧 `pending` 缓冲），`bodies` 采样缓冲跨帧复用。
+- 烟雾耦合场构建（`r3e-core/src/fluid_coupling.rs`）：
+  - `VolumePrep` / `FieldPrep` 把解析体积的羽化参数、网格场包围盒与池深提到循环外；
+  - 逐格共享一次双线性坐标与权重，同时采样 `eta / vx / vy / vz`（原先每格 4 次独立
+    `bilinear` 与 2 次 `contains_xz` 包围盒重算）；
+  - 单测 `optimized_coupling_field_matches_reference_sampler` 在风 + 网格水混合场上逐格对照
+    `sample_combined_velocity`（误差 < 1e-5）。
+- GPU / 渲染提交（`r3e-render/src/water.rs` / `water_sim.rs` / `fluid_smoke.rs`）：
+  - 水面网格求解场纹理与上传打包缓冲抽到 `water_sim.rs`（`WaterSimTextures`），
+    打包缓冲跨帧复用（稳态零分配），逐格按 f32 直接写入行对齐缓冲；
+  - 水面 pass 绑定组按 `(snapshot_view 指针, sim_view 指针)` 缓存，窗口未缩放 / 场尺寸未变时
+    每帧零重建；纹理尺寸变化自动重建 view 并使缓存失效；
+  - 烟雾 compute pass 绑定组按 `(froxel 源缓冲指针, 耦合开关)` 缓存（稳态每帧零重建）；
+  - 烟雾参数环改为先写满本地 `10 KiB` 缓冲、compute pass 结束后一次 `queue.write_buffer`
+    提交（默认 8 次压力迭代下 19 次小块写入 → 1 次），并加 `debug_assert` 防环溢出。
+- 验证：`r3e-core` 流体 28 项单测、`r3e-physics` 流体 11 项 + `fluid_wind_stress` 2 项、
+  `r3e-render` 的 `fluid_smoke_pass` / `fluid_smoke_shader` 共 9 项 GPU 测试全部通过；
+  `wind_over_water_demo` 300 帧与 `fluid_script_write_demo` 180 帧 headless 复跑统计与优化前一致
+  （`maxAbsEta≈0.212 / 0.357 / 0.321`，`maxSpeed≈0.975 / 1.055 / 0.865`）。

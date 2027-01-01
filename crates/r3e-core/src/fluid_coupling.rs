@@ -12,6 +12,7 @@
 use crate::fluid_field::FluidField;
 use crate::fluid_smoke::{fluid_cell_index, FluidSmokeSettings};
 use crate::fluid_volume::{sample_fluid, FluidVolume};
+use crate::fog_volume::FogVolumeShape;
 
 /// 耦合场统计（HUD / 脚本 / 测试用）。
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -197,8 +198,144 @@ pub fn sample_combined_velocity(
     out
 }
 
+/// 解析体积的逐格采样预计算（Phase 7）：把 `fluid_volume_factor` 里的分支 / clamp /
+/// abs 提到循环外，内层只做同一公式的乘加，数值与 [`sample_fluid`] 逐位同源。
+struct VolumePrep {
+    shape: FogVolumeShape,
+    center: [f32; 3],
+    /// Box：三轴 `|extents|.max(1e-4)`；Sphere：`[radius, 0, 0]`。
+    half: [f32; 3],
+    inner: f32,
+    velocity: [f32; 3],
+}
+
+impl VolumePrep {
+    fn of(v: &FluidVolume) -> Option<Self> {
+        if v.is_neutral() {
+            return None;
+        }
+        let feather = v.feather.clamp(0.0, 1.0);
+        let radius = v.extents[0].abs().max(1.0e-4);
+        let half = match v.shape {
+            FogVolumeShape::Sphere => [radius, 0.0, 0.0],
+            _ => [
+                v.extents[0].abs().max(1.0e-4),
+                v.extents[1].abs().max(1.0e-4),
+                v.extents[2].abs().max(1.0e-4),
+            ],
+        };
+        Some(Self {
+            shape: v.shape,
+            center: v.center,
+            half,
+            inner: (1.0 - feather).max(0.0),
+            velocity: v.velocity,
+        })
+    }
+
+    #[inline]
+    fn weight(&self, wp: [f32; 3]) -> f32 {
+        let edge = match self.shape {
+            FogVolumeShape::Box => {
+                let mut m = 0.0_f32;
+                for axis in 0..3 {
+                    m = m.max((wp[axis] - self.center[axis]).abs() / self.half[axis]);
+                }
+                m
+            }
+            FogVolumeShape::Sphere => {
+                let dx = wp[0] - self.center[0];
+                let dy = wp[1] - self.center[1];
+                let dz = wp[2] - self.center[2];
+                dx.hypot(dy).hypot(dz) / self.half[0]
+            }
+            FogVolumeShape::None => return 0.0,
+        };
+        let t = ((edge - self.inner) / (1.0 - self.inner).max(1.0e-5)).clamp(0.0, 1.0);
+        let smooth = t * t * (3.0 - 2.0 * t);
+        (1.0 - smooth).clamp(0.0, 1.0)
+    }
+}
+
+/// 网格求解场采样预计算：包围盒 / 深度只算一次，每格共享一次双线性坐标与权重。
+struct FieldPrep<'a> {
+    f: &'a FluidField,
+    min: [f32; 2],
+    max: [f32; 2],
+    depth: f32,
+    valid: bool,
+}
+
+impl<'a> FieldPrep<'a> {
+    fn of(f: &'a FluidField) -> Self {
+        let (min, max) = f.bounds_xz();
+        let cells = f.cols as usize * f.rows as usize;
+        let valid = f.cols >= 1
+            && f.rows >= 1
+            && f.eta.len() >= cells
+            && f.vx.len() >= cells
+            && f.vy.len() >= cells
+            && f.vz.len() >= cells;
+        Self {
+            f,
+            min,
+            max,
+            depth: (f.base_surface_y - f.bottom_y).max(1.0e-3),
+            valid,
+        }
+    }
+
+    /// 与 `sample_combined_velocity` 的网格场分支同式（共享一次 u/v 与双线性权重）。
+    #[inline]
+    fn accumulate(&self, wp: [f32; 3], out: &mut [f32; 3]) {
+        if !self.valid {
+            return;
+        }
+        let f = self.f;
+        let (x, y, z) = (wp[0], wp[1], wp[2]);
+        if x < self.min[0] || x > self.max[0] || z < self.min[1] || z > self.max[1] {
+            return;
+        }
+        let cols = f.cols as i32;
+        let rows = f.rows as i32;
+        let max_x = (cols - 1) as f32;
+        let max_z = (rows - 1) as f32;
+        let u = ((x - f.origin[0]) / f.cell_size[0]).clamp(0.0, max_x);
+        let v = ((z - f.origin[1]) / f.cell_size[1]).clamp(0.0, max_z);
+        let x0 = u.floor() as i32;
+        let z0 = v.floor() as i32;
+        let x1 = (x0 + 1).min(cols - 1);
+        let z1 = (z0 + 1).min(rows - 1);
+        let tx = u - x0 as f32;
+        let tz = v - z0 as f32;
+        let i00 = (z0 * cols + x0) as usize;
+        let i10 = (z0 * cols + x1) as usize;
+        let i01 = (z1 * cols + x0) as usize;
+        let i11 = (z1 * cols + x1) as usize;
+        let sample = |g: &[f32]| {
+            let a = g[i00] * (1.0 - tx) + g[i10] * tx;
+            let b = g[i01] * (1.0 - tx) + g[i11] * tx;
+            a * (1.0 - tz) + b * tz
+        };
+        let eta = sample(&f.eta);
+        let surface = f.base_surface_y + eta;
+        if y > surface + 0.05 || y < f.bottom_y {
+            return;
+        }
+        let vel = [sample(&f.vx), sample(&f.vy), sample(&f.vz)];
+        let sub = ((surface - y) / self.depth).clamp(0.0, 1.0);
+        let w = 0.25 + 0.75 * sub;
+        for (k, slot) in out.iter_mut().enumerate() {
+            *slot += vel[k] * w;
+        }
+    }
+}
+
 /// 按烟雾配置构建耦合场：逐格心合并采样介质流速，再把示踪粒子密度 splat 进格。
 /// `particles` 每条为 `[x, y, z, density_weight]`。
+///
+/// Phase 7 性能版：体积权重参数与网格场包围盒在循环外预计算，逐格共享一次双线性坐标；
+/// 结果与 [`sample_combined_velocity`] 逐格同源（单测 `optimized_coupling_field_matches_reference_sampler`）。
 pub fn build_fluid_coupling_field(
     smoke: &FluidSmokeSettings,
     fluids: &[FluidVolume],
@@ -209,16 +346,51 @@ pub fn build_fluid_coupling_field(
     let dim = s.resolution;
     let mut out = FluidCouplingField::new(dim, s.bounds_min, s.bounds_max);
     let d = dim as usize;
+    let preps: Vec<VolumePrep> = fluids.iter().filter_map(VolumePrep::of).collect();
+    let fpreps: Vec<FieldPrep<'_>> = fields.iter().map(FieldPrep::of).collect();
+    let extents = [
+        s.bounds_max[0] - s.bounds_min[0],
+        s.bounds_max[1] - s.bounds_min[1],
+        s.bounds_max[2] - s.bounds_min[2],
+    ];
+    let df = dim.max(1) as f32;
     for z in 0..d {
+        let wz = s.bounds_min[2] + extents[2] * ((z as f32 + 0.5) / df);
         for y in 0..d {
+            let wy = s.bounds_min[1] + extents[1] * ((y as f32 + 0.5) / df);
+            let row = (z * d + y) * d;
             for x in 0..d {
-                let cell = [x as u32, y as u32, z as u32];
-                let wp = out.cell_center(cell);
-                let v = sample_combined_velocity(fluids, fields, wp);
-                let idx = fluid_cell_index(cell, dim) as usize;
-                out.cells[idx][0] = v[0];
-                out.cells[idx][1] = v[1];
-                out.cells[idx][2] = v[2];
+                let wx = s.bounds_min[0] + extents[0] * ((x as f32 + 0.5) / df);
+                let wp = [wx, wy, wz];
+                let mut v = [0.0_f32; 3];
+                if !preps.is_empty() {
+                    let mut total = 0.0_f32;
+                    let mut vsum = [0.0_f32; 3];
+                    for p in &preps {
+                        let w = p.weight(wp);
+                        if w <= 1.0e-6 {
+                            continue;
+                        }
+                        total += w;
+                        for k in 0..3 {
+                            vsum[k] += p.velocity[k] * w;
+                        }
+                    }
+                    if total > 1.0e-6 {
+                        let weight = total.clamp(0.0, 1.0);
+                        if weight > 1.0e-6 {
+                            for k in 0..3 {
+                                v[k] += (vsum[k] / total) * weight;
+                            }
+                        }
+                    }
+                }
+                for fp in &fpreps {
+                    fp.accumulate(wp, &mut v);
+                }
+                out.cells[row + x][0] = v[0];
+                out.cells[row + x][1] = v[1];
+                out.cells[row + x][2] = v[2];
             }
         }
     }
@@ -315,6 +487,51 @@ mod tests {
         let mut other = s;
         other.resolution = 16;
         assert!(!field.matches_settings(&other));
+    }
+
+    #[test]
+    fn optimized_coupling_field_matches_reference_sampler() {
+        let mut s = smoke_settings();
+        s.resolution = 8;
+        let wind = wind_volume();
+        let water = FluidVolume {
+            name: "pool".into(),
+            kind: FluidKind::Water,
+            shape: FogVolumeShape::Box,
+            center: [0.0, 0.5, 0.0],
+            extents: [3.0, 1.0, 3.0],
+            feather: 0.1,
+            velocity: [0.0; 3],
+            density: 1.0,
+            ..wind_volume()
+        };
+        let mut field = FluidField::new(1, 6, 6, [-2.5, -2.5], [1.0, 1.0], 1.5, 0.0);
+        for i in 0..field.eta.len() {
+            field.eta[i] = 0.05 * ((i % 5) as f32 - 2.0);
+            field.vx[i] = 0.8 + 0.1 * (i % 3) as f32;
+            field.vy[i] = 0.02 * (i % 4) as f32;
+            field.vz[i] = -0.3 + 0.05 * (i % 5) as f32;
+        }
+        let fluids = [wind, water];
+        let fields = [field];
+        let built = build_fluid_coupling_field(&s, &fluids, &fields, &[]);
+        for z in 0..8u32 {
+            for y in 0..8u32 {
+                for x in 0..8u32 {
+                    let cell = [x, y, z];
+                    let wp = built.cell_center(cell);
+                    let reference = sample_combined_velocity(&fluids, &fields, wp);
+                    let idx = fluid_cell_index(cell, 8) as usize;
+                    for k in 0..3 {
+                        assert!(
+                            (built.cells[idx][k] - reference[k]).abs() < 1.0e-5,
+                            "cell={cell:?} k={k} got={:?} want={reference:?}",
+                            &built.cells[idx][..3]
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

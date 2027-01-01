@@ -97,7 +97,9 @@ pub struct FluidSmokePass {
     /// 无耦合时的合法占位绑定（WGSL 不会读）。
     coupling_placeholder: wgpu::Buffer,
     bind_group_layout: wgpu::BindGroupLayout,
-    bind_group: wgpu::BindGroup,
+    /// Phase 7：绑定组缓存（仅 froxel 源或耦合开关变化时重建）。
+    bind_group: Option<wgpu::BindGroup>,
+    bg_key: (usize, bool),
     pipelines: Pipelines,
     stats: FluidSmokeStats,
     /// 当前速度/密度所在区（0=A, 1=B）；帧间持久，保证连续对流。
@@ -233,15 +235,6 @@ impl FluidSmokePass {
             vorticity: make_pipeline(device, &pipeline_layout, &module, "vorticity"),
             advect_density: make_pipeline(device, &pipeline_layout, &module, "advect_density"),
         };
-        let bind_group = make_bind_group(
-            device,
-            &bind_group_layout,
-            &params,
-            &field,
-            &froxel_placeholder,
-            &coupling_placeholder,
-        );
-
         Self {
             dim,
             layout,
@@ -251,7 +244,8 @@ impl FluidSmokePass {
             coupling,
             coupling_placeholder,
             bind_group_layout,
-            bind_group,
+            bind_group: None,
+            bg_key: (0, false),
             pipelines,
             stats: FluidSmokeStats::default(),
             vel_bank: 0,
@@ -297,6 +291,8 @@ impl FluidSmokePass {
         self.layout = Layout::new(dim);
         self.field = create_field(device, self.layout.total);
         self.coupling = create_coupling_buffer(device, dim);
+        // 场 / 耦合缓冲已重建：旧绑定组失效。
+        self.bind_group = None;
     }
 
     /// 提交本帧求解。关闭 / 非法配置时不发任何 GPU 命令。
@@ -343,14 +339,19 @@ impl FluidSmokePass {
         } else {
             &self.froxel_placeholder
         };
-        self.bind_group = make_bind_group(
-            device,
-            &self.bind_group_layout,
-            &self.params,
-            &self.field,
-            froxel_ref,
-            coupling_ref,
-        );
+        // Phase 7：仅 froxel 源 / 耦合绑定变化时重建绑定组（稳态每帧零重建）。
+        let bg_key = (froxel_ref as *const wgpu::Buffer as usize, coupled);
+        if self.bind_group.is_none() || self.bg_key != bg_key {
+            self.bg_key = bg_key;
+            self.bind_group = Some(make_bind_group(
+                device,
+                &self.bind_group_layout,
+                &self.params,
+                &self.field,
+                froxel_ref,
+                coupling_ref,
+            ));
+        }
 
         let layout = self.layout;
         let d = s.resolution as f32;
@@ -374,42 +375,44 @@ impl FluidSmokePass {
         let mut den_cur = self.den_bank;
         let mut slot = 0usize;
 
-        let write =
-            |queue: &wgpu::Queue, slot: usize, vc: u32, dc: u32, pre_src: u32, pre_dst: u32| {
-                let p = FluidParams {
-                    bounds_min_dim: [s.bounds_min[0], s.bounds_min[1], s.bounds_min[2], d],
-                    bounds_max_dt: [s.bounds_max[0], s.bounds_max[1], s.bounds_max[2], s.dt],
-                    forces: [s.buoyancy, s.vorticity, s.dissipation, d],
-                    emitter: [
-                        s.emitter_center[0],
-                        s.emitter_center[1],
-                        s.emitter_center[2],
-                        s.emitter_radius,
-                    ],
-                    source: [
-                        s.emitter_strength,
-                        source_mode,
-                        froxel_dim as f32,
-                        layout.cells as f32,
-                    ],
-                    off_ab: [layout.vel_a, layout.vel_b, layout.den_a, layout.den_b],
-                    off_cd: [layout.pre_a, layout.pre_b, layout.div, layout.curl],
-                    ping: [vc, 1 - vc, dc, 1 - dc],
-                    solve: [dt_cells[0], dt_cells[1], dt_cells[2], pre_src as f32],
-                    solve2: [pre_dst as f32, 0.0, 0.0, 0.0],
-                    couple: [
-                        s.wind_coupling,
-                        s.particle_coupling,
-                        0.0,
-                        if coupled { 1.0 } else { 0.0 },
-                    ],
-                };
-                queue.write_buffer(
-                    &self.params,
-                    (slot as u64) * PARAM_STRIDE,
-                    bytemuck::bytes_of(&p),
-                );
+        // Phase 7：参数环先写满本地缓冲，compute pass 结束后一次 `write_buffer` 提交，
+        // 替代原先每步一次的小块写入（默认 8 次压力迭代下 19 次 → 1 次）。
+        let mut ring = [0u8; PARAM_STRIDE as usize * PARAM_SLOTS];
+        let mut used_slots = 0usize;
+        let mut write = |slot: usize, vc: u32, dc: u32, pre_src: u32, pre_dst: u32| {
+            let p = FluidParams {
+                bounds_min_dim: [s.bounds_min[0], s.bounds_min[1], s.bounds_min[2], d],
+                bounds_max_dt: [s.bounds_max[0], s.bounds_max[1], s.bounds_max[2], s.dt],
+                forces: [s.buoyancy, s.vorticity, s.dissipation, d],
+                emitter: [
+                    s.emitter_center[0],
+                    s.emitter_center[1],
+                    s.emitter_center[2],
+                    s.emitter_radius,
+                ],
+                source: [
+                    s.emitter_strength,
+                    source_mode,
+                    froxel_dim as f32,
+                    layout.cells as f32,
+                ],
+                off_ab: [layout.vel_a, layout.vel_b, layout.den_a, layout.den_b],
+                off_cd: [layout.pre_a, layout.pre_b, layout.div, layout.curl],
+                ping: [vc, 1 - vc, dc, 1 - dc],
+                solve: [dt_cells[0], dt_cells[1], dt_cells[2], pre_src as f32],
+                solve2: [pre_dst as f32, 0.0, 0.0, 0.0],
+                couple: [
+                    s.wind_coupling,
+                    s.particle_coupling,
+                    0.0,
+                    if coupled { 1.0 } else { 0.0 },
+                ],
             };
+            let off = slot * PARAM_STRIDE as usize;
+            ring[off..off + std::mem::size_of::<FluidParams>()]
+                .copy_from_slice(bytemuck::bytes_of(&p));
+            used_slots = used_slots.max(slot + 1);
+        };
 
         // 粒子源的 froxel dim 需要与 fluid dim 一致才按格索引读；把实际 froxel dim
         // 写进 source.z 需要外部传入，这里约定两者同分辨率（样例保证）。
@@ -427,12 +430,16 @@ impl FluidSmokePass {
                             pipeline: &wgpu::ComputePipeline,
                             slot: usize| {
                 pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &self.bind_group, &offset(slot));
+                pass.set_bind_group(
+                    0,
+                    self.bind_group.as_ref().expect("fluid bg"),
+                    &offset(slot),
+                );
                 pass.dispatch_workgroups(groups, 1, 1);
             };
 
             // 1. 注入源：vel/den 都从 cur → dst
-            write(queue, slot, vel_cur, den_cur, 0, 0);
+            write(slot, vel_cur, den_cur, 0, 0);
             dispatch(&mut pass, &self.pipelines.inject, slot);
             slot += 1;
             vel_cur ^= 1;
@@ -440,23 +447,23 @@ impl FluidSmokePass {
             dispatches += 1;
 
             // 2. 速度自对流
-            write(queue, slot, vel_cur, den_cur, 0, 0);
+            write(slot, vel_cur, den_cur, 0, 0);
             dispatch(&mut pass, &self.pipelines.advect_velocity, slot);
             slot += 1;
             vel_cur ^= 1;
             dispatches += 1;
 
             // 3. 散度（读当前速度写区6）
-            write(queue, slot, vel_cur, den_cur, 0, 0);
+            write(slot, vel_cur, den_cur, 0, 0);
             dispatch(&mut pass, &self.pipelines.divergence, slot);
             slot += 1;
             dispatches += 1;
 
             // 4. 清零两个压力区
-            write(queue, slot, vel_cur, den_cur, 0, 0);
+            write(slot, vel_cur, den_cur, 0, 0);
             dispatch(&mut pass, &self.pipelines.clear_pressure, slot);
             slot += 1;
-            write(queue, slot, vel_cur, den_cur, 0, 1);
+            write(slot, vel_cur, den_cur, 0, 1);
             dispatch(&mut pass, &self.pipelines.clear_pressure, slot);
             slot += 1;
             dispatches += 2;
@@ -464,7 +471,7 @@ impl FluidSmokePass {
             // 5. Jacobi 压力迭代：preA → preB → preA ...
             let mut pre_cur = 0u32;
             for _ in 0..s.pressure_iterations {
-                write(queue, slot, vel_cur, den_cur, pre_cur, 1 - pre_cur);
+                write(slot, vel_cur, den_cur, pre_cur, 1 - pre_cur);
                 dispatch(&mut pass, &self.pipelines.pressure_jacobi, slot);
                 slot += 1;
                 pre_cur ^= 1;
@@ -474,31 +481,36 @@ impl FluidSmokePass {
             // 注意 write 里 ping 用的是 vc/dc（速度/密度），压力用 solve.w/z。
 
             // 6. 梯度回减：读最终压力 pre_cur，速度 cur → dst
-            write(queue, slot, vel_cur, den_cur, pre_cur, pre_cur);
+            write(slot, vel_cur, den_cur, pre_cur, pre_cur);
             dispatch(&mut pass, &self.pipelines.subtract_gradient, slot);
             slot += 1;
             vel_cur ^= 1;
             dispatches += 1;
 
             // 7. 旋度（读投影后速度写区7）
-            write(queue, slot, vel_cur, den_cur, pre_cur, pre_cur);
+            write(slot, vel_cur, den_cur, pre_cur, pre_cur);
             dispatch(&mut pass, &self.pipelines.curl, slot);
             slot += 1;
             dispatches += 1;
 
             // 8. 涡旋约束：速度 cur → dst
-            write(queue, slot, vel_cur, den_cur, pre_cur, pre_cur);
+            write(slot, vel_cur, den_cur, pre_cur, pre_cur);
             dispatch(&mut pass, &self.pipelines.vorticity, slot);
             slot += 1;
             vel_cur ^= 1;
             dispatches += 1;
 
             // 9. 密度对流：den cur → dst（vel 用当前）
-            write(queue, slot, vel_cur, den_cur, pre_cur, pre_cur);
+            write(slot, vel_cur, den_cur, pre_cur, pre_cur);
             dispatch(&mut pass, &self.pipelines.advect_density, slot);
             den_cur ^= 1;
             dispatches += 1;
         }
+        debug_assert!(
+            used_slots <= PARAM_SLOTS,
+            "param ring overflow: {used_slots}"
+        );
+        queue.write_buffer(&self.params, 0, &ring[..used_slots * PARAM_STRIDE as usize]);
 
         log::debug!(
             "[B13] fluid encode: dim={} cells={} dispatches={} particle_src={}",

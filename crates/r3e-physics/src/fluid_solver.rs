@@ -1,4 +1,4 @@
-﻿//! CPU 网格水体求解器（Phase 3）：确定性浅水方程 + 刚体双向耦合。
+//! CPU 网格水体求解器（Phase 3）：确定性浅水方程 + 刚体双向耦合。
 //!
 //! 只处理 `kind = water`、`shape = box` 且 `simulation.mode = grid` 的体积：
 //! 1. **入水扰动**：动态刚体相对水面的下降速度按足迹面积排开水，以环形高斯注入 η；
@@ -12,10 +12,10 @@
 //! 求解器仍会推进水面（脚本 / 渲染可用）。
 
 use glam::Vec3;
-use r3e_core::{FluidField, FluidKind, FluidVolume, Scene};
+use r3e_core::{FluidField, FluidVolume, Scene};
 
 use crate::fluid::body_volume;
-use crate::fluid_step::advance;
+use crate::fluid_step::{advance, FluidScratch};
 use crate::fluid_wind::wind_forcing_field;
 use crate::{BodyDesc, BodyHandle, BodyKind, PhysicsBackend};
 
@@ -84,14 +84,20 @@ impl FieldSignature {
 struct SolvedFluid {
     sig: FieldSignature,
     field: FluidField,
+    /// Phase 7：逐帧复用缓冲（子步数组 / 深度 / 风强迫 / 入水扰动权重）。
+    scratch: FluidScratch,
+    splat_scratch: Vec<(usize, f32)>,
 }
 
 /// 场景内全部网格水体的求解状态（按 `Scene::fluids` 下标对齐）。
 #[derive(Debug, Default)]
 pub struct FluidSolver {
     slots: Vec<Option<SolvedFluid>>,
+    /// Phase 7：动态刚体采样缓冲（跨帧复用，避免每帧分配）。
+    bodies: Vec<BodySample>,
 }
 
+#[derive(Debug)]
 struct BodySample {
     handle: BodyHandle,
     pos: Vec3,
@@ -148,37 +154,39 @@ impl FluidSolver {
             }
             return report;
         }
-        let bodies = collect_bodies(backend, scene);
-        // Phase 5+：风吹水面——风洞体积（kind = wind）作为水面风应力来源，逐格在自由水面采样。
-        let wind_volumes: Vec<FluidVolume> = scene
-            .fluids
-            .iter()
-            .filter(|v| v.kind == FluidKind::Wind)
-            .cloned()
-            .collect();
-        let mut pending: Vec<(BodyHandle, Vec3, Vec3)> = Vec::new();
+        let Self { slots, bodies } = self;
+        collect_bodies(backend, scene, bodies);
+        let mut touched: Vec<BodyHandle> = Vec::new();
         for (index, volume) in scene.fluids.iter().enumerate() {
             if !volume.uses_grid_solver() {
-                self.slots[index] = None;
+                slots[index] = None;
                 continue;
             }
             let sig = FieldSignature::of(volume);
-            let rebuild = match &self.slots[index] {
+            let rebuild = match &slots[index] {
                 Some(s) => s.sig != sig,
                 None => true,
             };
             if rebuild {
-                self.slots[index] = Some(SolvedFluid {
+                slots[index] = Some(SolvedFluid {
                     sig,
                     field: build_field(index as u32, volume),
+                    scratch: FluidScratch::default(),
+                    splat_scratch: Vec::new(),
                 });
             }
-            let Some(solved) = self.slots[index].as_mut() else {
+            let Some(solved) = slots[index].as_mut() else {
                 continue;
             };
             report.grid_volumes += 1;
-            for body in &bodies {
-                if let Some(mut splash) = splat_body(&mut solved.field, body, dt) {
+            let SolvedFluid {
+                field,
+                scratch,
+                splat_scratch,
+                ..
+            } = solved;
+            for body in bodies.iter() {
+                if let Some(mut splash) = splat_body(field, body, dt, splat_scratch) {
                     report.splats += 1;
                     splash.volume_index = index as u32;
                     if report.splashes.len() < MAX_SPLASH_EVENTS {
@@ -186,26 +194,25 @@ impl FluidSolver {
                     }
                 }
             }
-            let wind = wind_forcing_field(&solved.field, volume, &wind_volumes);
-            advance(&mut solved.field, volume, dt, wind.as_deref());
-            report.max_abs_eta = report.max_abs_eta.max(solved.field.stats().max_abs_eta);
-            for body in &bodies {
-                if let Some((force, torque)) = grid_body_force(&solved.field, volume, body, gravity)
-                {
-                    pending.push((body.handle, force * dt, torque * dt));
+            // Phase 5+ / Phase 7：风洞体积（kind = wind）逐格采样写入复用缓冲，零克隆 / 零分配。
+            let has_wind =
+                wind_forcing_field(field, volume, &scene.fluids, &mut scratch.wind_forcing);
+            advance(field, volume, dt, has_wind, scratch);
+            report.max_abs_eta = report.max_abs_eta.max(field.max_abs_eta());
+            for body in bodies.iter() {
+                if let Some((force, torque)) = grid_body_force(field, volume, body, gravity) {
+                    let impulse = force * dt;
+                    let torque = torque * dt;
+                    if impulse.length_squared() > 1.0e-12 {
+                        backend.apply_impulse(body.handle, impulse);
+                    }
+                    if torque.length_squared() > 1.0e-12 {
+                        backend.apply_torque_impulse(body.handle, torque);
+                    }
+                    if !touched.contains(&body.handle) {
+                        touched.push(body.handle);
+                    }
                 }
-            }
-        }
-        let mut touched: Vec<BodyHandle> = Vec::new();
-        for (handle, impulse, torque) in pending {
-            if impulse.length_squared() > 1.0e-12 {
-                backend.apply_impulse(handle, impulse);
-            }
-            if torque.length_squared() > 1.0e-12 {
-                backend.apply_torque_impulse(handle, torque);
-            }
-            if !touched.contains(&handle) {
-                touched.push(handle);
             }
         }
         report.bodies_affected = touched.len();
@@ -234,8 +241,8 @@ fn build_field(index: u32, v: &FluidVolume) -> FluidField {
     )
 }
 
-fn collect_bodies(backend: &dyn PhysicsBackend, scene: &Scene) -> Vec<BodySample> {
-    let mut out = Vec::new();
+fn collect_bodies(backend: &dyn PhysicsBackend, scene: &Scene, out: &mut Vec<BodySample>) {
+    out.clear();
     for node in scene.iter() {
         let Some(raw) = node.body else { continue };
         let handle = BodyHandle(raw);
@@ -252,13 +259,17 @@ fn collect_bodies(backend: &dyn PhysicsBackend, scene: &Scene) -> Vec<BodySample
             volume: body_volume(desc.shape, half),
         });
     }
-    out
 }
 
 /// 刚体入水扰动：向下排开水体（环形高斯注入 η）+ 足迹附近速度耦合。
 ///
 /// 返回入水事件（仅当确实排开水体时）供水花粒子系统消费。
-fn splat_body(field: &mut FluidField, body: &BodySample, dt: f32) -> Option<FluidSplash> {
+fn splat_body(
+    field: &mut FluidField,
+    body: &BodySample,
+    dt: f32,
+    weights: &mut Vec<(usize, f32)>,
+) -> Option<FluidSplash> {
     let pos = body.pos;
     if !field.contains_xz(pos.x, pos.z) {
         return None;
@@ -294,7 +305,7 @@ fn splat_body(field: &mut FluidField, body: &BodySample, dt: f32) -> Option<Flui
         let z_lo =
             (((pos.z - radius - field.origin[1]) / cell_z).floor() as i32).clamp(0, rows - 1);
         let z_hi = (((pos.z + radius - field.origin[1]) / cell_z).ceil() as i32).clamp(0, rows - 1);
-        let mut weights: Vec<(usize, f32)> = Vec::new();
+        weights.clear();
         let mut sum = 0.0_f32;
         for iz in z_lo..=z_hi {
             for ix in x_lo..=x_hi {
@@ -314,7 +325,7 @@ fn splat_body(field: &mut FluidField, body: &BodySample, dt: f32) -> Option<Flui
             }
         }
         if sum > 0.0 {
-            for (idx, w) in weights {
+            for &(idx, w) in weights.iter() {
                 field.eta[idx] += pushed * (w / sum) / cell_area;
             }
             touched = true;
@@ -590,7 +601,9 @@ mod tests {
             0.5,
             1.0,
         );
-        let splash = splat_body(&mut field, &falling, 1.0 / 60.0).expect("splash event");
+        let mut weights = Vec::new();
+        let splash =
+            splat_body(&mut field, &falling, 1.0 / 60.0, &mut weights).expect("splash event");
         assert!(splash.strength > 0.0);
         assert!((splash.position[1] - 2.0).abs() < 0.2);
         assert!(splash.velocity[1] < 0.0);
