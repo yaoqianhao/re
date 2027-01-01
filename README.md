@@ -4316,9 +4316,16 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
   froxel + 光束 + B13 烟雾含 Phase 5 耦合字段），`None` / 中性体积雾零混入，旧场景金标不漂。
 - 验证样例（`scenes/fluid_smoke_coupling_demo.r3e.json` + `.rhai`）：
   - 风洞（`wind_tunnel` 3.6 m/s +X）+ 发射器 + 24³ NS 烟雾，`wind_coupling = 1.6`、
-    `particle_coupling = 2.4`、`particle_emit_rate = 40/s`、`density_scale = 2.4`；
+    `particle_coupling = 1.6`、`particle_emit_rate = 36/s`、`density_scale = 1.5`；
   - `1` 开关风洞、`2` 开关风耦合、`3` 开关粒子耦合、`4` 开关烟雾显示、`5` 开关示踪发射、`R` 重置；
   - HUD 实时显示烟雾配置、耦合场统计与发射器采样流速，每 60 帧打印 `[smoke_demo]` 日志。
+- 修复（实测反馈驱动）：B13 半拉格朗日回溯的格心坐标多加 0.5，导致密度 / 速度每步被系统性抹向
+  -X（风耦合速度不足以抵消时烟永远吹不动，表现为开关风耦合无差别）；`fluid_smoke.wgsl` 的
+  `advect_velocity` / `advect_density` 与 `r3e-core::fluid_backtrace` 统一改为整数格心坐标，
+  并修正 z 轴 dt 误取压力区号（`solve2.x` → `solve.z`）。新增 GPU 探针
+  `wind_coupling_transports_smoke_downstream` 与 core 单测 `backtrace_starts_at_integer_cell_center`
+  守护；样例默认参数重新平衡（`particle_coupling=1.6`、`density_scale=1.5`、`emitter_strength=5.5`），
+  开关 `2` 后烟柱从垂直上升变为明显沿 +X 被吹弯。
 - 测试：`r3e-core` 的 `fluid_coupling::tests` 与 `fluid_smoke::tests`（耦合公式 / 合并流场 /
   splat / 统计 / 字段收敛）、`r3e-render` 的 `fluid_smoke` 单测与 `tests/fluid_smoke_pass.rs`
   （风 + 粒子密度注入探针 / 网格不匹配忽略）、`r3e-runtime` 的 `fluid_particles::tests`

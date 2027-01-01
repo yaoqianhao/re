@@ -215,6 +215,89 @@ fn fluid_disabled_submits_nothing() {
 }
 
 #[test]
+fn wind_coupling_transports_smoke_downstream() {
+    let Some((device, queue)) = headless_device() else {
+        return;
+    };
+    let dim = 16u32;
+    let placeholder = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("froxel-placeholder"),
+        size: 4,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    let base = FluidSmokeSettings {
+        enabled: true,
+        source_mode: FluidSourceMode::Programmatic,
+        resolution: dim,
+        bounds_min: [-4.0, 0.0, -4.0],
+        bounds_max: [4.0, 4.0, 4.0],
+        dt: 0.016,
+        buoyancy: 0.2,
+        vorticity: 0.0,
+        dissipation: 0.998,
+        pressure_iterations: 8,
+        emitter_center: [-2.0, 2.0, 0.0],
+        emitter_radius: 0.6,
+        emitter_strength: 30.0,
+        density_scale: 1.0,
+        ..FluidSmokeSettings::default()
+    };
+    let run = |wind_coupling: f32| -> f32 {
+        let settings = FluidSmokeSettings {
+            wind_coupling,
+            ..base
+        };
+        let mut field =
+            r3e_core::FluidCouplingField::new(dim, settings.bounds_min, settings.bounds_max);
+        for c in &mut field.cells {
+            c[0] = 4.0;
+        }
+        let mut pass = FluidSmokePass::new(&device);
+        for _ in 0..120 {
+            let mut enc = device.create_command_encoder(&Default::default());
+            pass.encode(
+                &device,
+                &queue,
+                &mut enc,
+                &settings,
+                &placeholder,
+                dim,
+                Some(&field),
+            );
+            queue.submit(Some(enc.finish()));
+        }
+        let dens = read_density(&device, &queue, &pass);
+        let mut total = 0.0f32;
+        let mut weighted = 0.0f32;
+        let d = dim as usize;
+        for z in 0..d {
+            for y in 0..d {
+                for x in 0..d {
+                    let v = dens[(z * d + y) * d + x];
+                    let wx = -4.0 + (x as f32 + 0.5) / d as f32 * 8.0;
+                    total += v;
+                    weighted += v * wx;
+                }
+            }
+        }
+        if total <= 1e-6 {
+            f32::NAN
+        } else {
+            weighted / total
+        }
+    };
+    let x_off = run(0.0);
+    let x_on = run(3.0);
+    assert!(x_off.is_finite() && x_on.is_finite());
+    // 无风耦合：烟基本停在发射器 x≈-2 附近（浮力主导）；开风耦合应明显被吹向下游。
+    assert!(
+        x_on > x_off + 0.5,
+        "风耦合应把烟雾输运到 +X 下游: off={x_off:.3}, on={x_on:.3}"
+    );
+}
+
+#[test]
 fn coupling_field_drives_wind_and_particle_density() {
     let Some((device, queue)) = headless_device() else {
         return;

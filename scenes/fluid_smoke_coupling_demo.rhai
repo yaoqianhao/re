@@ -7,9 +7,9 @@
 // 交互：
 //   * 1：开关风洞（wind_tunnel 流速 3.6 m/s ↔ 0）；
 //   * 2：开关风耦合（烟雾速度向风场松弛 windCoupling 1.6 ↔ 0）；
-//   * 3：开关粒子密度耦合（粒子 splat 进烟雾 particleCoupling 2.4 ↔ 0）；
-//   * 4：开关烟雾显示（densityScale 2.4 ↔ 0，示踪粒子仍可见）；
-//   * 5：开关流体示踪粒子发射（particleEmitRate 40 ↔ 0）；
+//   * 3：开关粒子密度耦合（粒子 splat 进烟雾 particleCoupling 1.6 ↔ 0）；
+//   * 4：开关烟雾显示（densityScale 1.5 ↔ 0，示踪粒子仍可见）；
+//   * 5：开关流体示踪粒子发射（particleEmitRate 36 ↔ 0）；
 //   * R：重置全部开关；
 //   * WASD/QE：移动相机。
 //
@@ -23,9 +23,9 @@ let ticks = 0;
 let wind_on = 1;
 let wind_speed = 3.6;
 let wind_coupling = 1.6;
-let particle_coupling = 2.4;
-let smoke_scale = 2.4;
-let emit_rate = 40.0;
+let particle_coupling = 1.6;
+let smoke_scale = 1.5;
+let emit_rate = 36.0;
 let log_msg = "场景已启动：风洞 + 流体示踪粒子 + NS 烟雾耦合（Phase 5）";
 let log_tick = 0;
 
@@ -130,7 +130,7 @@ fn on_update(dt) {
             particle_coupling = 0.0;
             log_msg = "关闭粒子耦合：示踪粒子密度不再注入烟雾";
         } else {
-            particle_coupling = 2.4;
+            particle_coupling = 1.6;
             log_msg = "开启粒子耦合：粒子密度注入烟雾";
         }
         apply_all(wind_on, wind_coupling, particle_coupling, smoke_scale, emit_rate);
@@ -140,7 +140,7 @@ fn on_update(dt) {
             smoke_scale = 0.0;
             log_msg = "关闭烟雾显示（densityScale=0），示踪粒子仍可见";
         } else {
-            smoke_scale = 2.4;
+            smoke_scale = 1.5;
             log_msg = "开启烟雾显示";
         }
         apply_all(wind_on, wind_coupling, particle_coupling, smoke_scale, emit_rate);
@@ -150,7 +150,7 @@ fn on_update(dt) {
             emit_rate = 0.0;
             log_msg = "停止发射流体示踪粒子";
         } else {
-            emit_rate = 40.0;
+            emit_rate = 36.0;
             log_msg = "恢复发射流体示踪粒子";
         }
         apply_all(wind_on, wind_coupling, particle_coupling, smoke_scale, emit_rate);
@@ -158,9 +158,9 @@ fn on_update(dt) {
     if key_pressed("r") {
         wind_on = 1;
         wind_coupling = 1.6;
-        particle_coupling = 2.4;
-        smoke_scale = 2.4;
-        emit_rate = 40.0;
+        particle_coupling = 1.6;
+        smoke_scale = 1.5;
+        emit_rate = 36.0;
         apply_all(wind_on, wind_coupling, particle_coupling, smoke_scale, emit_rate);
         log_msg = "重置全部耦合开关";
     }

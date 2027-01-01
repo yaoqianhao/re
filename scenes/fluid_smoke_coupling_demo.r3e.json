@@ -120,11 +120,11 @@
         0.0
       ],
       "emitter_radius": 0.65,
-      "emitter_strength": 7.5,
-      "density_scale": 2.4,
+      "emitter_strength": 5.5,
+      "density_scale": 1.5,
       "wind_coupling": 1.6,
-      "particle_coupling": 2.4,
-      "particle_emit_rate": 40.0,
+      "particle_coupling": 1.6,
+      "particle_emit_rate": 36.0,
       "particle_life": 3.4,
       "particle_size": 0.12
     }

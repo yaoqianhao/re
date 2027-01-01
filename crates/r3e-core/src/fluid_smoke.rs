@@ -332,14 +332,18 @@ pub fn fluid_sample_scalar(grid: &[f32], dim: u32, coord: [f32; 3]) -> f32 {
 
 /// 半拉格朗日回溯：从格 `cell` 按速度场回溯一步，返回源连续格坐标。
 /// `vel` 以 `[f32;3]` 存每格速度（世界单位/秒），`dt_cells` =
-/// `dt · dim / extent`（各轴 extent 不同则逐轴给出）。与 WGSL `backtrace` 同源。
+/// `dt · dim / extent`（各轴 extent 不同则逐轴给出）。与 WGSL `advect_*` 同源。
+///
+/// 格心在**整数坐标**（与 [`fluid_grid_coord`] / [`fluid_sample_scalar`] 同源），
+/// 因此回溯起点是 `cell` 而不是 `cell + 0.5`；旧实现多加了半格，会把密度/速度
+/// 每步系统性抹向 -X，风耦合速度不足以抵消时烟永远吹不动。
 pub fn fluid_backtrace(vel: &[[f32; 3]], dim: u32, cell: [u32; 3], dt_cells: [f32; 3]) -> [f32; 3] {
     let idx = fluid_cell_index(cell, dim) as usize;
     let v = vel[idx];
     [
-        cell[0] as f32 + 0.5 - v[0] * dt_cells[0],
-        cell[1] as f32 + 0.5 - v[1] * dt_cells[1],
-        cell[2] as f32 + 0.5 - v[2] * dt_cells[2],
+        cell[0] as f32 - v[0] * dt_cells[0],
+        cell[1] as f32 - v[1] * dt_cells[1],
+        cell[2] as f32 - v[2] * dt_cells[2],
     ]
 }
 
@@ -629,6 +633,20 @@ mod tests {
         );
         let f = fluid_vorticity_force(&curl, dim, [2, 2, 2], 2.0);
         assert!(f.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn backtrace_starts_at_integer_cell_center() {
+        // 静止速度场：回溯点应正好是本格心（整数坐标），不能多出半格偏移。
+        let vel = vec![[0.0, 0.0, 0.0]; 8];
+        let p = fluid_backtrace(&vel, 2, [1, 0, 1], [0.5, 0.5, 0.5]);
+        assert_eq!(p, [1.0, 0.0, 1.0]);
+        // 有速度时按 -v·dt_cells 回溯。
+        let vel = vec![[2.0, -1.0, 0.0]; 8];
+        let p = fluid_backtrace(&vel, 2, [1, 1, 0], [0.5, 0.25, 0.5]);
+        assert!((p[0] - 0.0).abs() < 1e-6);
+        assert!((p[1] - 1.25).abs() < 1e-6);
+        assert!((p[2] - 0.0).abs() < 1e-6);
     }
 
     #[test]

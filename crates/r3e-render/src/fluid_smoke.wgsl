@@ -196,8 +196,10 @@ fn advect_velocity(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let cell = cell_of(i);
     let src = vel_src();
-    let p = vec3<f32>(cell) + vec3<f32>(0.5);
-    let dt_cells = vec3<f32>(params.solve.x, params.solve.y, params.solve2.x);
+    // 格心在整数坐标（与 sample_scalar / fluid_grid_coord 同源），不可再加 0.5，
+    // 否则回溯点恒偏移半格，把密度/速度系统性地抹向 -X。
+    let p = vec3<f32>(cell);
+    let dt_cells = vec3<f32>(params.solve.x, params.solve.y, params.solve.z);
     let back = p - field[src + i].xyz * dt_cells;
     let v = sample_velocity(src, back) * params.forces.z;
     field[vel_dst() + i] = vec4<f32>(v, 0.0);
@@ -318,8 +320,9 @@ fn advect_density(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let cell = cell_of(i);
     let vel = vel_src();
-    let p = vec3<f32>(cell) + vec3<f32>(0.5);
-    let dt_cells = vec3<f32>(params.solve.x, params.solve.y, params.solve2.x);
+    // 同 advect_velocity：格心整数坐标；dt 逐轴取 solve.xyz（原 solve2.x 是压力区号）。
+    let p = vec3<f32>(cell);
+    let dt_cells = vec3<f32>(params.solve.x, params.solve.y, params.solve.z);
     let back = p - field[vel + i].xyz * dt_cells;
     let dens = sample_scalar(den_src(), back) * params.forces.z;
     field[den_dst() + i] = vec4<f32>(dens, 0.0, 0.0, 0.0);
