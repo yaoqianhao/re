@@ -341,6 +341,7 @@ mod combat;
 mod combat_fx;
 mod combat_map;
 mod env;
+mod fluid;
 mod graph;
 mod input;
 mod light;
@@ -377,6 +378,7 @@ pub fn bind_all(engine: &mut Engine, ctx: &ScriptContext) {
     shadow::register(engine, ctx);
     input::register(engine, ctx);
     physics::register(engine, ctx);
+    fluid::register(engine, ctx);
     motion::register(engine, ctx);
     combat::register(engine, ctx);
     combat_fx::register(engine, ctx);
