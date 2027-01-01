@@ -137,7 +137,11 @@ pub use fluid_smoke::{
     FluidSmokeSettings, FluidSourceMode, DEFAULT_FLUID_RESOLUTION, MAX_FLUID_PRESSURE_ITERATIONS,
     MAX_FLUID_RESOLUTION, MIN_FLUID_RESOLUTION,
 };
-pub use fluid_volume::{fluid_volume_factor, sample_fluid, FluidKind, FluidSample, FluidVolume};
+pub use fluid_volume::{
+    fluid_volume_factor, fluid_volume_visible, sample_fluid, sample_fluid_acoustic,
+    sample_fluid_optical, FluidAcoustic, FluidAcousticSample, FluidKind, FluidOptical,
+    FluidOpticalSample, FluidSample, FluidVolume,
+};
 pub use fog_volume::{fog_volume_factor, FogVolume, FogVolumeShape, MAX_FOG_VOLUMES};
 pub use frustum::Frustum;
 pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};

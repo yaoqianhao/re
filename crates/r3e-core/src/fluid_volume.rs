@@ -36,12 +36,122 @@ impl FluidKind {
     }
 }
 
+/// 介质光学参数（Phase 2）：水面着色与水下效果。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FluidOptical {
+    /// 水体染色（线性 RGB）。
+    pub tint: [f32; 3],
+    /// 消光系数（越大越浑浊、远处越暗）。
+    pub extinction: f32,
+    /// 相机在水下时的整屏雾化强度（0..=1）。
+    pub underwater_fog: f32,
+    /// 水面折射扰动强度（屏幕 UV 偏移比例）。
+    pub refraction: f32,
+    /// 水面波高（米）。
+    pub wave_height: f32,
+    /// 水面波纹频率缩放。
+    pub wave_scale: f32,
+    /// 浪尖泡沫强度（0..=1）。
+    pub foam: f32,
+}
+
+impl Default for FluidOptical {
+    fn default() -> Self {
+        Self {
+            tint: [0.10, 0.34, 0.52],
+            extinction: 0.35,
+            underwater_fog: 0.45,
+            refraction: 0.025,
+            wave_height: 0.08,
+            wave_scale: 1.6,
+            foam: 0.45,
+        }
+    }
+}
+
+impl FluidOptical {
+    pub fn sanitized(self) -> Self {
+        let d = Self::default();
+        let finite = |v: f32, fallback: f32| if v.is_finite() { v } else { fallback };
+        Self {
+            tint: [
+                finite(self.tint[0], d.tint[0]).clamp(0.0, 4.0),
+                finite(self.tint[1], d.tint[1]).clamp(0.0, 4.0),
+                finite(self.tint[2], d.tint[2]).clamp(0.0, 4.0),
+            ],
+            extinction: finite(self.extinction, d.extinction).clamp(0.0, 20.0),
+            underwater_fog: finite(self.underwater_fog, d.underwater_fog).clamp(0.0, 1.0),
+            refraction: finite(self.refraction, d.refraction).clamp(0.0, 0.2),
+            wave_height: finite(self.wave_height, d.wave_height).clamp(0.0, 2.0),
+            wave_scale: finite(self.wave_scale, d.wave_scale).clamp(0.05, 16.0),
+            foam: finite(self.foam, d.foam).clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// 介质声学参数（Phase 2）：吸收 / 低通 / 声速 / 水下调音。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FluidAcoustic {
+    /// 每米吸收系数（1/m），按路径长度指数衰减。
+    pub absorption_per_m: f32,
+    /// 介质低通截止频率 Hz；`0` = 不启用。
+    pub lowpass_hz: f32,
+    /// 介质声速 m/s；`0` = 使用引擎默认空气声速。
+    pub speed_of_sound: f32,
+    /// 水下调音量（0..=1，额外闷化与衰减）。
+    pub muffle: f32,
+}
+
+impl Default for FluidAcoustic {
+    fn default() -> Self {
+        Self {
+            absorption_per_m: 0.0,
+            lowpass_hz: 0.0,
+            speed_of_sound: 0.0,
+            muffle: 0.0,
+        }
+    }
+}
+
+impl FluidAcoustic {
+    pub fn sanitized(self) -> Self {
+        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let lowpass = finite(self.lowpass_hz);
+        Self {
+            absorption_per_m: finite(self.absorption_per_m).clamp(0.0, 10.0),
+            lowpass_hz: if lowpass <= 0.0 {
+                0.0
+            } else {
+                lowpass.clamp(200.0, 20_000.0)
+            },
+            speed_of_sound: {
+                let c = finite(self.speed_of_sound);
+                if c <= 1.0 {
+                    0.0
+                } else {
+                    c.clamp(1.0, 10_000.0)
+                }
+            },
+            muffle: finite(self.muffle).clamp(0.0, 1.0),
+        }
+    }
+}
+
 /// 单个介质体积，全部字段带缺省值。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
 pub struct FluidVolume {
     /// 可选名字（脚本 / 调试标识；不要求唯一）。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// 所属频道（C20 口径，缺省 `["default"]`，`"*"` 全频道共享）。
+    #[serde(
+        default = "crate::channel::default_channels",
+        skip_serializing_if = "crate::channel::is_default_channels"
+    )]
+    pub channels: Vec<String>,
     /// 介质类型：`wind` / `water`。
     #[serde(default)]
     pub kind: FluidKind,
@@ -72,6 +182,12 @@ pub struct FluidVolume {
     /// 粘性系数：`F_visc = -viscosity * area * v_body`。
     #[serde(default)]
     pub viscosity: f32,
+    /// 光学参数（Phase 2）：水面颜色/波动/折射/水下雾。
+    #[serde(default)]
+    pub optical: FluidOptical,
+    /// 声学参数（Phase 2）：吸收/低通/声速/水下调音。
+    #[serde(default)]
+    pub acoustic: FluidAcoustic,
 }
 
 fn default_center() -> [f32; 3] {
@@ -91,6 +207,7 @@ impl Default for FluidVolume {
     fn default() -> Self {
         Self {
             name: String::new(),
+            channels: crate::channel::default_channels(),
             kind: FluidKind::Wind,
             shape: FogVolumeShape::None,
             center: default_center(),
@@ -101,6 +218,8 @@ impl Default for FluidVolume {
             drag: 0.0,
             buoyancy: 0.0,
             viscosity: 0.0,
+            optical: FluidOptical::default(),
+            acoustic: FluidAcoustic::default(),
         }
     }
 }
@@ -124,6 +243,7 @@ impl FluidVolume {
         };
         Self {
             name: self.name.trim().to_string(),
+            channels: crate::channel::resolve_node_channels(Some(&self.channels)),
             kind: self.kind,
             shape: self.shape,
             center: finite3(self.center, default_center()),
@@ -138,6 +258,8 @@ impl FluidVolume {
             drag: nonneg(self.drag, 0.0),
             buoyancy: nonneg(self.buoyancy, 0.0),
             viscosity: nonneg(self.viscosity, 0.0),
+            optical: self.optical.sanitized(),
+            acoustic: self.acoustic.sanitized(),
         }
     }
 
@@ -236,6 +358,147 @@ pub fn sample_fluid(volumes: &[FluidVolume], world_position: [f32; 3]) -> Option
     })
 }
 
+/// 介质声学采样结果（Phase 2；多体积按权重平均）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FluidAcousticSample {
+    pub weight: f32,
+    pub absorption_per_m: f32,
+    pub lowpass_hz: f32,
+    pub speed_of_sound: f32,
+    pub muffle: f32,
+    pub kind: FluidKind,
+}
+
+/// 介质光学采样结果（Phase 2；多体积按权重平均）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FluidOpticalSample {
+    pub weight: f32,
+    pub tint: [f32; 3],
+    pub extinction: f32,
+    pub underwater_fog: f32,
+    pub refraction: f32,
+    pub wave_height: f32,
+    pub wave_scale: f32,
+    pub foam: f32,
+    pub kind: FluidKind,
+}
+
+/// 在给定世界坐标采样介质声学参数；不在任何体积内返回 `None`。
+pub fn sample_fluid_acoustic(
+    volumes: &[FluidVolume],
+    world_position: [f32; 3],
+) -> Option<FluidAcousticSample> {
+    let mut total = 0.0_f32;
+    let mut absorption_per_m = 0.0_f32;
+    let mut lowpass_sum = 0.0_f32;
+    let mut lowpass_weight = 0.0_f32;
+    let mut speed_sum = 0.0_f32;
+    let mut speed_weight = 0.0_f32;
+    let mut muffle = 0.0_f32;
+    let mut kind = FluidKind::Wind;
+    let mut best_weight = 0.0_f32;
+    for v in volumes {
+        let w = fluid_volume_factor(v, world_position);
+        if w <= 1.0e-6 {
+            continue;
+        }
+        total += w;
+        absorption_per_m += v.acoustic.absorption_per_m * w;
+        muffle += v.acoustic.muffle * w;
+        if v.acoustic.lowpass_hz > 0.0 {
+            lowpass_sum += v.acoustic.lowpass_hz * w;
+            lowpass_weight += w;
+        }
+        if v.acoustic.speed_of_sound > 1.0 {
+            speed_sum += v.acoustic.speed_of_sound * w;
+            speed_weight += w;
+        }
+        if w > best_weight {
+            best_weight = w;
+            kind = v.kind;
+        }
+    }
+    if total <= 1.0e-6 {
+        return None;
+    }
+    Some(FluidAcousticSample {
+        weight: total.min(1.0),
+        absorption_per_m: absorption_per_m / total,
+        lowpass_hz: if lowpass_weight > 1.0e-6 {
+            lowpass_sum / lowpass_weight
+        } else {
+            0.0
+        },
+        speed_of_sound: if speed_weight > 1.0e-6 {
+            speed_sum / speed_weight
+        } else {
+            0.0
+        },
+        muffle: muffle / total,
+        kind,
+    })
+}
+
+/// 在给定世界坐标采样介质光学参数；不在任何体积内返回 `None`。
+pub fn sample_fluid_optical(
+    volumes: &[FluidVolume],
+    world_position: [f32; 3],
+) -> Option<FluidOpticalSample> {
+    let mut total = 0.0_f32;
+    let mut tint = [0.0_f32; 3];
+    let mut extinction = 0.0_f32;
+    let mut underwater_fog = 0.0_f32;
+    let mut refraction = 0.0_f32;
+    let mut wave_height = 0.0_f32;
+    let mut wave_scale = 0.0_f32;
+    let mut foam = 0.0_f32;
+    let mut kind = FluidKind::Wind;
+    let mut best_weight = 0.0_f32;
+    for v in volumes {
+        let w = fluid_volume_factor(v, world_position);
+        if w <= 1.0e-6 {
+            continue;
+        }
+        total += w;
+        for i in 0..3 {
+            tint[i] += v.optical.tint[i] * w;
+        }
+        extinction += v.optical.extinction * w;
+        underwater_fog += v.optical.underwater_fog * w;
+        refraction += v.optical.refraction * w;
+        wave_height += v.optical.wave_height * w;
+        wave_scale += v.optical.wave_scale * w;
+        foam += v.optical.foam * w;
+        if w > best_weight {
+            best_weight = w;
+            kind = v.kind;
+        }
+    }
+    if total <= 1.0e-6 {
+        return None;
+    }
+    Some(FluidOpticalSample {
+        weight: total.min(1.0),
+        tint: tint.map(|c| c / total),
+        extinction: extinction / total,
+        underwater_fog: underwater_fog / total,
+        refraction: refraction / total,
+        wave_height: wave_height / total,
+        wave_scale: wave_scale / total,
+        foam: foam / total,
+        kind,
+    })
+}
+
+/// 介质体积在当前活动频道下是否可见（与节点 / 灯光同一套 C20 规则）。
+pub fn fluid_volume_visible(
+    volume: &FluidVolume,
+    active_channels: crate::channel::ChannelMask,
+    registry: &crate::channel::ChannelRegistry,
+) -> bool {
+    crate::channel::channels_visible(&volume.channels, active_channels, registry)
+}
+
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0).max(1.0e-5)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -258,6 +521,7 @@ mod tests {
             drag: 1.0,
             buoyancy: 0.0,
             viscosity: 0.0,
+            ..FluidVolume::default()
         }
     }
 
@@ -328,5 +592,114 @@ mod tests {
         assert!(json.contains("\"shape\":\"box\""));
         let back: FluidVolume = serde_json::from_str(&json).unwrap();
         assert_eq!(back, v);
+    }
+
+    #[test]
+    fn optical_and_acoustic_sanitize_clamps() {
+        let o = FluidOptical {
+            tint: [f32::NAN, -1.0, 9.0],
+            extinction: -2.0,
+            underwater_fog: 2.0,
+            refraction: 1.0,
+            wave_height: -1.0,
+            wave_scale: 0.0,
+            foam: 3.0,
+        }
+        .sanitized();
+        assert_eq!(o.tint, [0.10, 0.0, 4.0]);
+        assert_eq!(o.extinction, 0.0);
+        assert_eq!(o.underwater_fog, 1.0);
+        assert_eq!(o.refraction, 0.2);
+        assert_eq!(o.wave_height, 0.0);
+        assert_eq!(o.wave_scale, 0.05);
+        assert_eq!(o.foam, 1.0);
+
+        let a = FluidAcoustic {
+            absorption_per_m: f32::NAN,
+            lowpass_hz: -5.0,
+            speed_of_sound: 0.5,
+            muffle: 2.0,
+        }
+        .sanitized();
+        assert_eq!(
+            a,
+            FluidAcoustic {
+                absorption_per_m: 0.0,
+                lowpass_hz: 0.0,
+                speed_of_sound: 0.0,
+                muffle: 1.0,
+            }
+        );
+        let b = FluidAcoustic {
+            absorption_per_m: 99.0,
+            lowpass_hz: 50.0,
+            speed_of_sound: 20_000.0,
+            muffle: -1.0,
+        }
+        .sanitized();
+        assert_eq!(b.absorption_per_m, 10.0);
+        assert_eq!(b.lowpass_hz, 200.0);
+        assert_eq!(b.speed_of_sound, 10_000.0);
+        assert_eq!(b.muffle, 0.0);
+    }
+
+    #[test]
+    fn optical_and_acoustic_sample_inside_volume() {
+        let mut water = wind_box();
+        water.kind = FluidKind::Water;
+        water.optical = FluidOptical {
+            tint: [0.2, 0.4, 0.6],
+            extinction: 0.5,
+            underwater_fog: 0.4,
+            refraction: 0.03,
+            wave_height: 0.1,
+            wave_scale: 2.0,
+            foam: 0.6,
+        };
+        water.acoustic = FluidAcoustic {
+            absorption_per_m: 0.5,
+            lowpass_hz: 800.0,
+            speed_of_sound: 1480.0,
+            muffle: 0.7,
+        };
+        let volumes = [water];
+        let o = sample_fluid_optical(&volumes, [0.0, 1.0, 0.0]).expect("inside");
+        assert_eq!(o.kind, FluidKind::Water);
+        assert!((o.tint[1] - 0.4).abs() < 1e-5);
+        assert!((o.extinction - 0.5).abs() < 1e-5);
+        assert!((o.wave_scale - 2.0).abs() < 1e-5);
+        assert!(sample_fluid_optical(&volumes, [10.0, 1.0, 0.0]).is_none());
+
+        let a = sample_fluid_acoustic(&volumes, [0.0, 1.0, 0.0]).expect("inside");
+        assert_eq!(a.kind, FluidKind::Water);
+        assert!((a.absorption_per_m - 0.5).abs() < 1e-5);
+        assert!((a.lowpass_hz - 800.0).abs() < 1e-5);
+        assert!((a.speed_of_sound - 1480.0).abs() < 1e-5);
+        assert!((a.muffle - 0.7).abs() < 1e-5);
+        assert!(sample_fluid_acoustic(&volumes, [10.0, 1.0, 0.0]).is_none());
+    }
+
+    #[test]
+    fn channels_follow_c20_and_register_into_scene() {
+        let mut water = wind_box();
+        water.channels = vec!["default".into(), "zone_b".into()];
+        let mut scene = crate::Scene::new();
+        scene.fluids.push(water.clone());
+        let scene_registry = crate::ChannelRegistry::from_scene(&scene);
+        assert!(scene_registry.contains("zone_b"));
+        let registry = crate::ChannelRegistry::from_names(["zone_a", "zone_b"]).unwrap();
+        let default_mask = crate::ChannelMask::DEFAULT;
+        assert!(fluid_volume_visible(&water, default_mask, &registry));
+        let zone_a = registry.mask_of("zone_a");
+        assert!(!fluid_volume_visible(&water, zone_a, &registry));
+        let zone_b = registry.mask_of("zone_b");
+        assert!(fluid_volume_visible(&water, zone_b, &registry));
+        assert!(fluid_volume_visible(&water, default_mask, &scene_registry));
+        // "*" 全频道共享
+        water.channels = vec!["*".into()];
+        assert!(fluid_volume_visible(&water, zone_a, &registry));
+        // 缺省 ["default"]
+        let plain = FluidVolume::default();
+        assert_eq!(plain.channels, vec!["default".to_string()]);
     }
 }

@@ -925,6 +925,36 @@
         "null"
       ]
     },
+    "FluidAcoustic": {
+      "description": "介质声学参数（Phase 2）：吸收 / 低通 / 声速 / 水下调音。",
+      "properties": {
+        "absorptionPerM": {
+          "default": 0.0,
+          "description": "每米吸收系数（1/m），按路径长度指数衰减。",
+          "format": "float",
+          "type": "number"
+        },
+        "lowpassHz": {
+          "default": 0.0,
+          "description": "介质低通截止频率 Hz；`0` = 不启用。",
+          "format": "float",
+          "type": "number"
+        },
+        "muffle": {
+          "default": 0.0,
+          "description": "水下调音量（0..=1，额外闷化与衰减）。",
+          "format": "float",
+          "type": "number"
+        },
+        "speedOfSound": {
+          "default": 0.0,
+          "description": "介质声速 m/s；`0` = 使用引擎默认空气声速。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "FluidKind": {
       "description": "介质类型：风（空气流动）或水（含浮力）。",
       "enum": [
@@ -932,6 +962,63 @@
         "water"
       ],
       "type": "string"
+    },
+    "FluidOptical": {
+      "description": "介质光学参数（Phase 2）：水面着色与水下效果。",
+      "properties": {
+        "extinction": {
+          "default": 0.3499999940395355,
+          "description": "消光系数（越大越浑浊、远处越暗）。",
+          "format": "float",
+          "type": "number"
+        },
+        "foam": {
+          "default": 0.44999998807907104,
+          "description": "浪尖泡沫强度（0..=1）。",
+          "format": "float",
+          "type": "number"
+        },
+        "refraction": {
+          "default": 0.02500000037252903,
+          "description": "水面折射扰动强度（屏幕 UV 偏移比例）。",
+          "format": "float",
+          "type": "number"
+        },
+        "tint": {
+          "default": [
+            0.10000000149011612,
+            0.3400000035762787,
+            0.5199999809265137
+          ],
+          "description": "水体染色（线性 RGB）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "underwaterFog": {
+          "default": 0.44999998807907104,
+          "description": "相机在水下时的整屏雾化强度（0..=1）。",
+          "format": "float",
+          "type": "number"
+        },
+        "waveHeight": {
+          "default": 0.07999999821186066,
+          "description": "水面波高（米）。",
+          "format": "float",
+          "type": "number"
+        },
+        "waveScale": {
+          "default": 1.600000023841858,
+          "description": "水面波纹频率缩放。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
     },
     "FluidSmokeSettings": {
       "description": "B13 3D 流体烟雾配置。缺省 `enabled=false`，旧场景零迁移。",
@@ -1068,6 +1155,16 @@
     "FluidVolume": {
       "description": "单个介质体积，全部字段带缺省值。",
       "properties": {
+        "acoustic": {
+          "$ref": "#/$defs/FluidAcoustic",
+          "default": {
+            "absorptionPerM": 0.0,
+            "lowpassHz": 0.0,
+            "muffle": 0.0,
+            "speedOfSound": 0.0
+          },
+          "description": "声学参数（Phase 2）：吸收/低通/声速/水下调音。"
+        },
         "buoyancy": {
           "default": 0.0,
           "description": "浮力系数：`F_buoy = -gravity * density * buoyancy * volume`。",
@@ -1087,6 +1184,13 @@
           },
           "maxItems": 3,
           "minItems": 3,
+          "type": "array"
+        },
+        "channels": {
+          "description": "所属频道（C20 口径，缺省 `[\"default\"]`，`\"*\"` 全频道共享）。",
+          "items": {
+            "type": "string"
+          },
           "type": "array"
         },
         "density": {
@@ -1130,6 +1234,23 @@
         "name": {
           "description": "可选名字（脚本 / 调试标识；不要求唯一）。",
           "type": "string"
+        },
+        "optical": {
+          "$ref": "#/$defs/FluidOptical",
+          "default": {
+            "extinction": 0.3499999940395355,
+            "foam": 0.44999998807907104,
+            "refraction": 0.02500000037252903,
+            "tint": [
+              0.10000000149011612,
+              0.3400000035762787,
+              0.5199999809265137
+            ],
+            "underwaterFog": 0.44999998807907104,
+            "waveHeight": 0.07999999821186066,
+            "waveScale": 1.600000023841858
+          },
+          "description": "光学参数（Phase 2）：水面颜色/波动/折射/水下雾。"
         },
         "shape": {
           "$ref": "#/$defs/FogVolumeShape",

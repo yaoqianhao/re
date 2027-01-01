@@ -233,6 +233,11 @@ impl ChannelRegistry {
                 push(raw);
             }
         }
+        for fluid in &scene.fluids {
+            for raw in &fluid.channels {
+                push(raw);
+            }
+        }
         drop(push);
         others.sort();
         others.truncate(MAX_CHANNELS - 1);
