@@ -83,6 +83,52 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         out.insert("drag".into(), Dynamic::from(v.drag as f64));
         out.insert("buoyancy".into(), Dynamic::from(v.buoyancy as f64));
         out.insert("viscosity".into(), Dynamic::from(v.viscosity as f64));
+        let channels: Array = v
+            .channels
+            .iter()
+            .map(|name| Dynamic::from(name.clone()))
+            .collect();
+        out.insert("channels".into(), Dynamic::from(channels));
+        // Phase 2：光学 / 声学参数（键名与场景 JSON 的 camelCase 一致）。
+        let mut optical = Map::new();
+        optical.insert("tint".into(), Dynamic::from(vec3_array(v.optical.tint)));
+        optical.insert(
+            "extinction".into(),
+            Dynamic::from(v.optical.extinction as f64),
+        );
+        optical.insert(
+            "underwaterFog".into(),
+            Dynamic::from(v.optical.underwater_fog as f64),
+        );
+        optical.insert(
+            "refraction".into(),
+            Dynamic::from(v.optical.refraction as f64),
+        );
+        optical.insert(
+            "waveHeight".into(),
+            Dynamic::from(v.optical.wave_height as f64),
+        );
+        optical.insert(
+            "waveScale".into(),
+            Dynamic::from(v.optical.wave_scale as f64),
+        );
+        optical.insert("foam".into(), Dynamic::from(v.optical.foam as f64));
+        out.insert("optical".into(), Dynamic::from(optical));
+        let mut acoustic = Map::new();
+        acoustic.insert(
+            "absorptionPerM".into(),
+            Dynamic::from(v.acoustic.absorption_per_m as f64),
+        );
+        acoustic.insert(
+            "lowpassHz".into(),
+            Dynamic::from(v.acoustic.lowpass_hz as f64),
+        );
+        acoustic.insert(
+            "speedOfSound".into(),
+            Dynamic::from(v.acoustic.speed_of_sound as f64),
+        );
+        acoustic.insert("muffle".into(), Dynamic::from(v.acoustic.muffle as f64));
+        out.insert("acoustic".into(), Dynamic::from(acoustic));
         out
     });
 

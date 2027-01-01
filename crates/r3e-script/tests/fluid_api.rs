@@ -90,6 +90,11 @@ fn fluid_api_count_info_sample_and_set_velocity() {
         r#"let w = fluid_volume_info(1); w.found && w.name == "pool" && w.kind == "water" && w.buoyancy > 1.5 && w.velocity[2] < -1.4"#
     ));
     assert!(eval_bool(&mut host, r#"!fluid_volume_info(9).found"#));
+    // Phase 2：频道 / 光学 / 声学字段可读，缺省频道为 ["default"]
+    assert!(eval_bool(
+        &mut host,
+        r#"let w = fluid_volume_info(1); w.channels.len() == 1 && w.channels[0] == "default" && w.optical.tint.len() == 3 && w.optical.extinction > 0.0 && w.acoustic.absorptionPerM == 0.0 && w.acoustic.lowpassHz == 0.0"#
+    ));
     // 采样：风洞中心读到 5 m/s，外部读到 0 / found=false
     assert!(eval_bool(
         &mut host,
@@ -129,4 +134,13 @@ fn demo_scene_has_wind_and_water_volumes() {
     assert_eq!(scene.fluids[1].kind.as_str(), "water");
     assert!(scene.fluids[0].drag > 0.0);
     assert!(scene.fluids[1].buoyancy > 0.0);
+    // Phase 2：频道与光声参数进入样例场景
+    assert!(scene.fluids[0].channels.iter().any(|c| c == "zone_a"));
+    assert!(scene.fluids[1].channels.iter().any(|c| c == "zone_b"));
+    let pool = &scene.fluids[1];
+    assert!(pool.optical.extinction > 0.0);
+    assert!(pool.optical.wave_height > 0.0);
+    assert!(pool.acoustic.absorption_per_m > 0.0);
+    assert!(pool.acoustic.lowpass_hz > 0.0);
+    assert!(pool.acoustic.speed_of_sound > 0.0);
 }
