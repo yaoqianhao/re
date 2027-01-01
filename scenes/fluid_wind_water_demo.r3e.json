@@ -54,6 +54,10 @@
   "fluids": [
     {
       "name": "wind_tunnel",
+      "channels": [
+        "default",
+        "zone_a"
+      ],
       "kind": "wind",
       "shape": "box",
       "center": [
@@ -75,10 +79,20 @@
       "density": 0.0,
       "drag": 0.9,
       "buoyancy": 0.0,
-      "viscosity": 0.12
+      "viscosity": 0.12,
+      "acoustic": {
+        "absorptionPerM": 0.02,
+        "lowpassHz": 0.0,
+        "speedOfSound": 0.0,
+        "muffle": 0.0
+      }
     },
     {
       "name": "pool",
+      "channels": [
+        "default",
+        "zone_b"
+      ],
       "kind": "water",
       "shape": "box",
       "center": [
@@ -100,7 +114,26 @@
       "density": 1.0,
       "drag": 0.8,
       "buoyancy": 1.6,
-      "viscosity": 0.18
+      "viscosity": 0.18,
+      "optical": {
+        "tint": [
+          0.08,
+          0.36,
+          0.55
+        ],
+        "extinction": 0.38,
+        "underwaterFog": 0.5,
+        "refraction": 0.028,
+        "waveHeight": 0.09,
+        "waveScale": 1.5,
+        "foam": 0.5
+      },
+      "acoustic": {
+        "absorptionPerM": 0.55,
+        "lowpassHz": 850.0,
+        "speedOfSound": 1480.0,
+        "muffle": 0.72
+      }
     }
   ],
   "objects": [
