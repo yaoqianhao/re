@@ -52,6 +52,8 @@ mod port_impl;
 /// 端口适配：把 `PhysicsQueryPort` 三组查询接到门面上（纯字段搬运，无决策逻辑）。
 mod slope;
 
+/// 环境介质受力（Phase 1）：风 / 水体积 → 动态刚体冲量。
+pub mod fluid;
 /// 地形高度场：物理侧的**独立碰撞通道**（M2 · C04 / D13），不进 `ColliderShape`。
 pub mod heightfield;
 /// F13 几何穿透原语（点-三角面 / 点-盒实体），供角色穿模诊断使用。
@@ -661,6 +663,7 @@ impl Physics {
             return;
         }
         self.backend.pull_from_scene(scene);
+        fluid::apply_fluid_forces(self.backend.as_mut(), self.gravity, scene, dt);
         self.backend.step(dt);
         self.backend.sync_to_scene(scene);
     }

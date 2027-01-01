@@ -357,6 +357,21 @@ pub trait PhysicsBackend {
     fn surface_velocity(&self, _handle: BodyHandle) -> Vec3 {
         Vec3::ZERO
     }
+
+    /// 可选：刚体当前线速度（米/秒，用于介质阻力）；默认 `ZERO`。
+    fn body_linear_velocity(&self, _handle: BodyHandle) -> Vec3 {
+        Vec3::ZERO
+    }
+
+    /// 可选：刚体当前世界位置（用于介质体积采样）；默认原点。
+    fn body_position(&self, _handle: BodyHandle) -> Vec3 {
+        Vec3::ZERO
+    }
+
+    /// 可选：刚体类型；默认 `None`（不参与介质受力）。
+    fn body_kind(&self, _handle: BodyHandle) -> Option<BodyKind> {
+        None
+    }
 }
 
 /// 扫掠候选的择优规则，两个后端共用同一套，保证换后端不换「谁更近」的判定：

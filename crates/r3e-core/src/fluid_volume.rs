@@ -1,0 +1,332 @@
+//! 环境介质体积（Phase 1：风 / 水）：场景 JSON 的 `fluids[]`。
+//!
+//! 与 [`crate::fog_volume::FogVolume`] 同构：Box / Sphere 体积 + 边缘羽化，只是这里
+//! 描述的是**介质**（速度 / 密度 / 阻力 / 浮力 / 粘性），供物理刚体受力与脚本查询使用。
+//! 空数组 = 没有介质，旧场景零迁移。
+
+use serde::{Deserialize, Serialize};
+
+use crate::fog_volume::FogVolumeShape;
+
+/// 介质类型：风（空气流动）或水（含浮力）。
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum FluidKind {
+    #[default]
+    Wind,
+    Water,
+}
+
+impl FluidKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Wind => "wind",
+            Self::Water => "water",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "wind" => Some(Self::Wind),
+            "water" => Some(Self::Water),
+            _ => None,
+        }
+    }
+}
+
+/// 单个介质体积，全部字段带缺省值。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FluidVolume {
+    /// 可选名字（脚本 / 调试标识；不要求唯一）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// 介质类型：`wind` / `water`。
+    #[serde(default)]
+    pub kind: FluidKind,
+    /// 体积形状：`none` / `box` / `sphere`；缺省 `none` 表示不生效。
+    #[serde(default)]
+    pub shape: FogVolumeShape,
+    /// 世界空间中心。
+    #[serde(default = "default_center")]
+    pub center: [f32; 3],
+    /// Box = 三轴半尺寸；Sphere = x 分量半径。
+    #[serde(default = "default_extents")]
+    pub extents: [f32; 3],
+    /// 边缘羽化比例（相对半尺寸/半径，0..=1）。
+    #[serde(default = "default_feather")]
+    pub feather: f32,
+    /// 介质流速（世界空间，米/秒）。
+    #[serde(default)]
+    pub velocity: [f32; 3],
+    /// 介质密度（浮力用，相对值；水可取 1.0，风可取 0.0）。
+    #[serde(default = "default_density")]
+    pub density: f32,
+    /// 阻力系数：`F_drag = drag * area * |v_rel| * v_rel`。
+    #[serde(default)]
+    pub drag: f32,
+    /// 浮力系数：`F_buoy = -gravity * density * buoyancy * volume`。
+    #[serde(default)]
+    pub buoyancy: f32,
+    /// 粘性系数：`F_visc = -viscosity * area * v_body`。
+    #[serde(default)]
+    pub viscosity: f32,
+}
+
+fn default_center() -> [f32; 3] {
+    [0.0; 3]
+}
+fn default_extents() -> [f32; 3] {
+    [1.0; 3]
+}
+fn default_feather() -> f32 {
+    0.25
+}
+fn default_density() -> f32 {
+    1.0
+}
+
+impl Default for FluidVolume {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            kind: FluidKind::Wind,
+            shape: FogVolumeShape::None,
+            center: default_center(),
+            extents: default_extents(),
+            feather: default_feather(),
+            velocity: [0.0; 3],
+            density: default_density(),
+            drag: 0.0,
+            buoyancy: 0.0,
+            viscosity: 0.0,
+        }
+    }
+}
+
+impl FluidVolume {
+    /// 收敛到合法区间：NaN 回落缺省，负的系数夹到 0，feather ∈ [0,1]，extents 至少 1e-3。
+    pub fn sanitized(self) -> Self {
+        let finite3 = |v: [f32; 3], d: [f32; 3]| -> [f32; 3] {
+            [
+                if v[0].is_finite() { v[0] } else { d[0] },
+                if v[1].is_finite() { v[1] } else { d[1] },
+                if v[2].is_finite() { v[2] } else { d[2] },
+            ]
+        };
+        let nonneg = |v: f32, d: f32| -> f32 {
+            if v.is_finite() {
+                v.max(0.0)
+            } else {
+                d
+            }
+        };
+        Self {
+            name: self.name.trim().to_string(),
+            kind: self.kind,
+            shape: self.shape,
+            center: finite3(self.center, default_center()),
+            extents: finite3(self.extents, default_extents()).map(|v| v.abs().max(1.0e-3)),
+            feather: if self.feather.is_finite() {
+                self.feather.clamp(0.0, 1.0)
+            } else {
+                default_feather()
+            },
+            velocity: finite3(self.velocity, [0.0; 3]),
+            density: nonneg(self.density, default_density()),
+            drag: nonneg(self.drag, 0.0),
+            buoyancy: nonneg(self.buoyancy, 0.0),
+            viscosity: nonneg(self.viscosity, 0.0),
+        }
+    }
+
+    /// 关闭态：形状 `none`（不生效）。
+    pub fn is_neutral(&self) -> bool {
+        self.shape == FogVolumeShape::None
+    }
+}
+
+/// 介质采样结果（多个体积重叠时按权重平均）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FluidSample {
+    /// 总权重（0..=1，边缘羽化与重叠体积共同决定）。
+    pub weight: f32,
+    /// 有效流速（世界空间）。
+    pub velocity: [f32; 3],
+    /// 有效密度。
+    pub density: f32,
+    /// 有效阻力系数。
+    pub drag: f32,
+    /// 有效浮力系数。
+    pub buoyancy: f32,
+    /// 有效粘性系数。
+    pub viscosity: f32,
+    /// 权重最大的体积类型。
+    pub kind: FluidKind,
+}
+
+/// 介质体积权重：体积外 0，体积内从 1 经边缘羽化平滑降到 0。
+pub fn fluid_volume_factor(volume: &FluidVolume, world_position: [f32; 3]) -> f32 {
+    if volume.is_neutral() {
+        return 0.0;
+    }
+    let feather = volume.feather.clamp(0.0, 1.0);
+    let edge = match volume.shape {
+        FogVolumeShape::Box => {
+            let mut m = 0.0_f32;
+            for axis in 0..3 {
+                let half = volume.extents[axis].abs().max(1.0e-4);
+                m = m.max((world_position[axis] - volume.center[axis]).abs() / half);
+            }
+            m
+        }
+        FogVolumeShape::Sphere => {
+            let radius = volume.extents[0].abs().max(1.0e-4);
+            let dx = world_position[0] - volume.center[0];
+            let dy = world_position[1] - volume.center[1];
+            let dz = world_position[2] - volume.center[2];
+            dx.hypot(dy).hypot(dz) / radius
+        }
+        FogVolumeShape::None => return 0.0,
+    };
+    let inner = (1.0 - feather).max(0.0);
+    (1.0 - smoothstep(inner, 1.0, edge)).clamp(0.0, 1.0)
+}
+
+/// 在给定世界坐标采样介质；不在任何体积内返回 `None`。
+pub fn sample_fluid(volumes: &[FluidVolume], world_position: [f32; 3]) -> Option<FluidSample> {
+    let mut total = 0.0_f32;
+    let mut velocity = [0.0_f32; 3];
+    let mut density = 0.0_f32;
+    let mut drag = 0.0_f32;
+    let mut buoyancy = 0.0_f32;
+    let mut viscosity = 0.0_f32;
+    let mut kind = FluidKind::Wind;
+    let mut best_weight = 0.0_f32;
+    for v in volumes {
+        let w = fluid_volume_factor(v, world_position);
+        if w <= 1.0e-6 {
+            continue;
+        }
+        total += w;
+        for i in 0..3 {
+            velocity[i] += v.velocity[i] * w;
+        }
+        density += v.density * w;
+        drag += v.drag * w;
+        buoyancy += v.buoyancy * w;
+        viscosity += v.viscosity * w;
+        if w > best_weight {
+            best_weight = w;
+            kind = v.kind;
+        }
+    }
+    if total <= 1.0e-6 {
+        return None;
+    }
+    Some(FluidSample {
+        weight: total.min(1.0),
+        velocity: velocity.map(|c| c / total),
+        density: density / total,
+        drag: drag / total,
+        buoyancy: buoyancy / total,
+        viscosity: viscosity / total,
+        kind,
+    })
+}
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0).max(1.0e-5)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wind_box() -> FluidVolume {
+        FluidVolume {
+            name: "wind".into(),
+            kind: FluidKind::Wind,
+            shape: FogVolumeShape::Box,
+            center: [0.0, 1.0, 0.0],
+            extents: [2.0, 1.0, 1.0],
+            feather: 0.25,
+            velocity: [4.0, 0.0, 0.0],
+            density: 0.0,
+            drag: 1.0,
+            buoyancy: 0.0,
+            viscosity: 0.0,
+        }
+    }
+
+    #[test]
+    fn default_volume_is_neutral() {
+        let v = FluidVolume::default();
+        assert!(v.is_neutral());
+        assert_eq!(fluid_volume_factor(&v, [0.0; 3]), 0.0);
+        assert!(sample_fluid(&[v], [0.0; 3]).is_none());
+    }
+
+    #[test]
+    fn box_volume_samples_velocity_and_fades() {
+        let v = wind_box();
+        let s = sample_fluid(std::slice::from_ref(&v), [0.0, 1.0, 0.0]).expect("inside");
+        assert!((s.weight - 1.0).abs() < 1e-5);
+        assert!((s.velocity[0] - 4.0).abs() < 1e-5);
+        assert_eq!(s.kind, FluidKind::Wind);
+        assert!(fluid_volume_factor(&v, [2.0, 1.0, 0.0]) < 1.0);
+        assert_eq!(fluid_volume_factor(&v, [3.0, 1.0, 0.0]), 0.0);
+        assert!(sample_fluid(&[v], [3.0, 1.0, 0.0]).is_none());
+    }
+
+    #[test]
+    fn overlapping_volumes_blend_by_weight() {
+        let a = wind_box();
+        let mut b = wind_box();
+        b.name = "water".into();
+        b.kind = FluidKind::Water;
+        b.velocity = [0.0, 2.0, 0.0];
+        b.buoyancy = 1.5;
+        let s = sample_fluid(&[a, b], [0.0, 1.0, 0.0]).unwrap();
+        assert!((s.velocity[0] - 2.0).abs() < 1e-4);
+        assert!((s.velocity[1] - 1.0).abs() < 1e-4);
+        assert!((s.buoyancy - 0.75).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sanitize_clamps_and_fixes_nan() {
+        let v = FluidVolume {
+            shape: FogVolumeShape::Sphere,
+            center: [f32::NAN, 1.0, 2.0],
+            extents: [0.0, -1.0, 0.5],
+            feather: 2.0,
+            velocity: [f32::INFINITY, 1.0, -2.0],
+            density: -1.0,
+            drag: -3.0,
+            buoyancy: f32::NAN,
+            viscosity: 0.5,
+            ..FluidVolume::default()
+        }
+        .sanitized();
+        assert_eq!(v.center, [0.0, 1.0, 2.0]);
+        assert_eq!(v.extents, [1.0e-3, 1.0, 0.5]);
+        assert_eq!(v.feather, 1.0);
+        assert_eq!(v.velocity, [0.0, 1.0, -2.0]);
+        assert_eq!(v.density, 0.0);
+        assert_eq!(v.drag, 0.0);
+        assert_eq!(v.buoyancy, 0.0);
+        assert_eq!(v.viscosity, 0.5);
+    }
+
+    #[test]
+    fn serde_round_trip_uses_lowercase_kind() {
+        let v = wind_box();
+        let json = serde_json::to_string(&v).unwrap();
+        assert!(json.contains("\"kind\":\"wind\""));
+        assert!(json.contains("\"shape\":\"box\""));
+        let back: FluidVolume = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, v);
+    }
+}

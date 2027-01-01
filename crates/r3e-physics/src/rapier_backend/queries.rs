@@ -271,6 +271,28 @@ pub(super) fn surface_velocity(backend: &RapierBackend, handle: BodyHandle) -> V
         .unwrap_or(Vec3::ZERO)
 }
 
+pub(super) fn body_linear_velocity(backend: &RapierBackend, handle: BodyHandle) -> Vec3 {
+    backend
+        .records
+        .get(&handle)
+        .and_then(|rec| backend.bodies.get(rec.body))
+        .map(|b| to_glam(b.linvel()))
+        .unwrap_or(Vec3::ZERO)
+}
+
+pub(super) fn body_position(backend: &RapierBackend, handle: BodyHandle) -> Vec3 {
+    backend
+        .records
+        .get(&handle)
+        .and_then(|rec| backend.bodies.get(rec.body))
+        .map(|b| to_glam(b.translation()))
+        .unwrap_or(Vec3::ZERO)
+}
+
+pub(super) fn body_kind(backend: &RapierBackend, handle: BodyHandle) -> Option<BodyKind> {
+    backend.records.get(&handle).map(|rec| rec.kind)
+}
+
 pub(super) fn set_channel_registry(backend: &mut RapierBackend, registry: ChannelRegistry) {
     backend.registry = registry;
 }

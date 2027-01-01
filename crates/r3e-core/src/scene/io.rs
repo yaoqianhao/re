@@ -131,6 +131,13 @@ impl Scene {
             .map(|v| v.sanitized())
             .filter(|v| !v.is_neutral())
             .collect();
+        // 环境介质体积（风 / 水，Phase 1）：逐项收敛，丢弃未声明形状的关闭态。
+        scene.fluids = file
+            .fluids
+            .into_iter()
+            .map(|v| v.sanitized())
+            .filter(|v| !v.is_neutral())
+            .collect();
         // B7a L4 体积雾场：缺段 = None（关闭），有段收敛；density=0 归一回 None。
         scene.volumetric_fog = file
             .volumetric_fog
@@ -247,6 +254,14 @@ impl Scene {
                 .fog_volumes
                 .iter()
                 .copied()
+                .map(|v| v.sanitized())
+                .filter(|v| !v.is_neutral())
+                .collect(),
+            // 环境介质体积：关闭态不写段，旧场景 roundtrip 不长出 fluids。
+            fluids: self
+                .fluids
+                .iter()
+                .cloned()
                 .map(|v| v.sanitized())
                 .filter(|v| !v.is_neutral())
                 .collect(),

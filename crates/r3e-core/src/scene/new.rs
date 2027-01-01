@@ -24,6 +24,7 @@ impl Scene {
             postfx: None,
             fog: None,
             fog_volumes: Vec::new(),
+            fluids: Vec::new(),
             volumetric_fog: None,
             god_rays: None,
             background: Vec4::new(0.05, 0.06, 0.08, 1.0),

@@ -925,6 +925,14 @@
         "null"
       ]
     },
+    "FluidKind": {
+      "description": "介质类型：风（空气流动）或水（含浮力）。",
+      "enum": [
+        "wind",
+        "water"
+      ],
+      "type": "string"
+    },
     "FluidSmokeSettings": {
       "description": "B13 3D 流体烟雾配置。缺省 `enabled=false`，旧场景零迁移。",
       "properties": {
@@ -1056,6 +1064,101 @@
           "type": "string"
         }
       ]
+    },
+    "FluidVolume": {
+      "description": "单个介质体积，全部字段带缺省值。",
+      "properties": {
+        "buoyancy": {
+          "default": 0.0,
+          "description": "浮力系数：`F_buoy = -gravity * density * buoyancy * volume`。",
+          "format": "float",
+          "type": "number"
+        },
+        "center": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "世界空间中心。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "density": {
+          "default": 1.0,
+          "description": "介质密度（浮力用，相对值；水可取 1.0，风可取 0.0）。",
+          "format": "float",
+          "type": "number"
+        },
+        "drag": {
+          "default": 0.0,
+          "description": "阻力系数：`F_drag = drag * area * |v_rel| * v_rel`。",
+          "format": "float",
+          "type": "number"
+        },
+        "extents": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "Box = 三轴半尺寸；Sphere = x 分量半径。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "feather": {
+          "default": 0.25,
+          "description": "边缘羽化比例（相对半尺寸/半径，0..=1）。",
+          "format": "float",
+          "type": "number"
+        },
+        "kind": {
+          "$ref": "#/$defs/FluidKind",
+          "default": "wind",
+          "description": "介质类型：`wind` / `water`。"
+        },
+        "name": {
+          "description": "可选名字（脚本 / 调试标识；不要求唯一）。",
+          "type": "string"
+        },
+        "shape": {
+          "$ref": "#/$defs/FogVolumeShape",
+          "default": "none",
+          "description": "体积形状：`none` / `box` / `sphere`；缺省 `none` 表示不生效。"
+        },
+        "velocity": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "介质流速（世界空间，米/秒）。",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "viscosity": {
+          "default": 0.0,
+          "description": "粘性系数：`F_visc = -viscosity * area * v_body`。",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
     },
     "FogVolume": {
       "description": "单个雾体积，全部字段带缺省值。",
@@ -3883,7 +3986,14 @@
           "type": "null"
         }
       ],
-      "description": "HDR 立方体反射探针（扩展二十三）。缺省表示没有环境图，镜面 / 漫反射环境项\n仍由 `environment` 的解析天空 + SH 系数给出，画面与旧场景逐像素一致。"
+      "description": "HDR 立方体反射探针（扩展二十三）。缺省沿用解析天空 + SH，画面与旧场景一致。"
+    },
+    "fluids": {
+      "description": "环境介质体积（Phase 1：风 / 水）。空表示没有介质，旧场景零迁移。",
+      "items": {
+        "$ref": "#/$defs/FluidVolume"
+      },
+      "type": "array"
     },
     "fog": {
       "anyOf": [
@@ -3894,7 +4004,7 @@
           "type": "null"
         }
       ],
-      "description": "L3 场景雾（深度 / 高度）。缺省 / `mode = none` 表示不启雾，\n画面与旧场景逐像素一致；这是渲染 pass 级的全屏效果，不进粒子系统。"
+      "description": "L3 场景雾（深度 / 高度）。缺省 / `mode = none` 表示不启雾，画面与旧场景逐像素一致。"
     },
     "fog_volumes": {
       "description": "B6 L3 雾体积（Box / Sphere 局部雾）。空表示没有体积，旧场景零迁移。",
@@ -3977,7 +4087,7 @@
           "type": "null"
         }
       ],
-      "description": "遮挡剔除（扩展二十二）。缺省 / `enabled = false` 表示不剔除：渲染层不建深度\n金字塔、不发深度读回，GPU 提交量与旧场景完全一致。"
+      "description": "遮挡剔除（扩展二十二）。缺省 / `enabled = false` 表示不剔除。"
     },
     "pbr_improvements": {
       "anyOf": [
@@ -4016,7 +4126,7 @@
           "type": "null"
         }
       ],
-      "description": "HDR 后处理链（扩展十三）。缺省表示直通（曝光 0 / 不调色 / 无泛光 / 无 FXAA），\n画面与「没有 postfx 段」的旧场景逐像素一致。"
+      "description": "HDR 后处理链（扩展十三）。缺省表示直通，画面与旧场景逐像素一致。"
     },
     "probes": {
       "description": "G4-P1：局部反射探针表。空表示只有上面的全局探针，画面与旧场景逐像素一致。",
@@ -4073,7 +4183,7 @@
           "type": "null"
         }
       ],
-      "description": "B7a L4 程序噪声密度场（半分辨率 raymarch）。缺省 / `density = 0` 表示关闭，\n画面与旧场景逐像素一致；这是全屏 pass 级效果，不进粒子系统。"
+      "description": "B7a L4 程序噪声密度场。缺省 / `density = 0` 关闭，画面与旧场景逐像素一致。"
     }
   },
   "title": "r3e 场景文件（assets/scene*.json）",

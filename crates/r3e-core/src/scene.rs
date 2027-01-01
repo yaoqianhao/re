@@ -28,8 +28,8 @@ use crate::skin::SkinInstance;
 use crate::spawn::{self, SpawnDecl};
 use crate::terrain::{self, TerrainPatch};
 use crate::{
-    AnimClip, AnimInstance, Camera, EnvironmentMapSettings, EnvironmentSettings, FogVolume,
-    GodRaysSettings, Light, MeshRef, Node, NodeId, OcclusionSettings, PostFxSettings,
+    AnimClip, AnimInstance, Camera, EnvironmentMapSettings, EnvironmentSettings, FluidVolume,
+    FogVolume, GodRaysSettings, Light, MeshRef, Node, NodeId, OcclusionSettings, PostFxSettings,
     SceneFogSettings, Transform, VolumetricFogSettings,
 };
 
@@ -229,19 +229,19 @@ pub struct SceneFile {
     /// 环境探针（IBL）。缺省表示沿用 `light.ambient` 常数环境光，与旧场景完全兼容。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<EnvironmentSettings>,
-    /// HDR 后处理链（扩展十三）。缺省表示直通（曝光 0 / 不调色 / 无泛光 / 无 FXAA），
-    /// 画面与「没有 postfx 段」的旧场景逐像素一致。
+    /// HDR 后处理链（扩展十三）。缺省表示直通，画面与旧场景逐像素一致。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub postfx: Option<PostFxSettings>,
-    /// L3 场景雾（深度 / 高度）。缺省 / `mode = none` 表示不启雾，
-    /// 画面与旧场景逐像素一致；这是渲染 pass 级的全屏效果，不进粒子系统。
+    /// L3 场景雾（深度 / 高度）。缺省 / `mode = none` 表示不启雾，画面与旧场景逐像素一致。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fog: Option<SceneFogSettings>,
     /// B6 L3 雾体积（Box / Sphere 局部雾）。空表示没有体积，旧场景零迁移。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fog_volumes: Vec<FogVolume>,
-    /// B7a L4 程序噪声密度场（半分辨率 raymarch）。缺省 / `density = 0` 表示关闭，
-    /// 画面与旧场景逐像素一致；这是全屏 pass 级效果，不进粒子系统。
+    /// 环境介质体积（Phase 1：风 / 水）。空表示没有介质，旧场景零迁移。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fluids: Vec<FluidVolume>,
+    /// B7a L4 程序噪声密度场。缺省 / `density = 0` 关闭，画面与旧场景逐像素一致。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volumetric_fog: Option<VolumetricFogSettings>,
     /// B8 屏幕空间 God Rays。缺省 / `intensity = 0` 表示关闭，旧场景逐像素一致。
@@ -250,12 +250,10 @@ pub struct SceneFile {
     /// 局部光源表（扩展十五：点光 / 聚光）。空表示场景只有方向光，画面与旧场景一致。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lights: Vec<LocalLight>,
-    /// 遮挡剔除（扩展二十二）。缺省 / `enabled = false` 表示不剔除：渲染层不建深度
-    /// 金字塔、不发深度读回，GPU 提交量与旧场景完全一致。
+    /// 遮挡剔除（扩展二十二）。缺省 / `enabled = false` 表示不剔除。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occlusion: Option<OcclusionSettings>,
-    /// HDR 立方体反射探针（扩展二十三）。缺省表示没有环境图，镜面 / 漫反射环境项
-    /// 仍由 `environment` 的解析天空 + SH 系数给出，画面与旧场景逐像素一致。
+    /// HDR 立方体反射探针（扩展二十三）。缺省沿用解析天空 + SH，画面与旧场景一致。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_map: Option<EnvironmentMapSettings>,
     /// G4-P1：局部反射探针表。空表示只有上面的全局探针，画面与旧场景逐像素一致。
@@ -331,6 +329,8 @@ pub struct Scene {
     pub fog: Option<SceneFogSettings>,
     /// B6 L3 雾体积表。空表时渲染层整段跳过，旧场景零迁移。
     pub fog_volumes: Vec<FogVolume>,
+    /// 环境介质体积（风 / 水，Phase 1）。空表 = 无介质，旧场景零迁移。
+    pub fluids: Vec<FluidVolume>,
     /// B7a L4 程序噪声雾场。`None` / `density = 0` 时渲染层整段跳过，旧场景零迁移。
     pub volumetric_fog: Option<VolumetricFogSettings>,
     /// B8 屏幕空间 God Rays。`None` / `intensity = 0` 时渲染层整段跳过，旧场景零迁移。

@@ -749,6 +749,18 @@ impl PhysicsBackend for RapierBackend {
         queries::surface_velocity(self, handle)
     }
 
+    fn body_linear_velocity(&self, handle: BodyHandle) -> Vec3 {
+        queries::body_linear_velocity(self, handle)
+    }
+
+    fn body_position(&self, handle: BodyHandle) -> Vec3 {
+        queries::body_position(self, handle)
+    }
+
+    fn body_kind(&self, handle: BodyHandle) -> Option<BodyKind> {
+        queries::body_kind(self, handle)
+    }
+
     fn set_channel_registry(&mut self, registry: ChannelRegistry) {
         queries::set_channel_registry(self, registry);
     }
