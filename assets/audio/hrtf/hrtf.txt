@@ -1,0 +1,20 @@
+# r3e HRTF dataset v1
+name demo-hrtf
+rate 48000
+az -90 -45 0 45 90
+el -45 0 45
+entry -90 -45 az-90_el-45_L.wav az-90_el-45_R.wav
+entry -45 -45 az-45_el-45_L.wav az-45_el-45_R.wav
+entry 0 -45 az0_el-45_L.wav az0_el-45_R.wav
+entry 45 -45 az45_el-45_L.wav az45_el-45_R.wav
+entry 90 -45 az90_el-45_L.wav az90_el-45_R.wav
+entry -90 0 az-90_el0_L.wav az-90_el0_R.wav
+entry -45 0 az-45_el0_L.wav az-45_el0_R.wav
+entry 0 0 az0_el0_L.wav az0_el0_R.wav
+entry 45 0 az45_el0_L.wav az45_el0_R.wav
+entry 90 0 az90_el0_L.wav az90_el0_R.wav
+entry -90 45 az-90_el45_L.wav az-90_el45_R.wav
+entry -45 45 az-45_el45_L.wav az-45_el45_R.wav
+entry 0 45 az0_el45_L.wav az0_el45_R.wav
+entry 45 45 az45_el45_L.wav az45_el45_R.wav
+entry 90 45 az90_el45_L.wav az90_el45_R.wav

@@ -300,4 +300,150 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     engine.register_fn("audio_spatial_status", move || -> String {
         c.audio.spatial_status_line()
     });
+
+    // ------------------------------------------------------------------
+    // 音效模式（DSP 预设）：standard / stereo / surround / hifi / bass。
+    // 切换即时生效（在播的声音也立刻按新模式处理），未知名字返回 false。
+    // ------------------------------------------------------------------
+
+    let c = ctx.clone();
+    engine.register_fn("audio_set_profile", move |name: &str| -> bool {
+        c.audio.set_profile(name)
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_profile", move || -> String { c.audio.profile() });
+
+    // ------------------------------------------------------------------
+    // 总线音量（bgm / sfx / ui / voice）与配置持久化（_ref/audio_settings.json）。
+    // ------------------------------------------------------------------
+
+    let c = ctx.clone();
+    engine.register_fn(
+        "audio_play_bus",
+        move |key: &str, path: &str, volume: f64, looping: bool, bus: &str| -> bool {
+            c.audio.play_on(key, path, volume, looping, bus)
+        },
+    );
+
+    let c = ctx.clone();
+    engine.register_fn(
+        "audio_set_bus_volume",
+        move |bus: &str, volume: f64| -> bool { c.audio.set_bus_volume(bus, volume) },
+    );
+
+    let c = ctx.clone();
+    engine.register_fn("audio_bus_volume", move |bus: &str| -> f64 {
+        c.audio.bus_volume(bus)
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_save_config", move || -> bool {
+        c.audio.save_config()
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_load_config", move || -> bool {
+        c.audio.load_config()
+    });
+
+    let c = ctx.clone();
+    engine.register_fn(
+        "audio_spatial_set_fx",
+        move |key: &str,
+              air_absorption: f64,
+              reverb_send: f64,
+              reverb_radius: f64,
+              hrtf: bool|
+              -> bool {
+            c.audio
+                .spatial_set_fx(key, air_absorption, reverb_send, reverb_radius, hrtf)
+        },
+    );
+
+    let c = ctx.clone();
+    engine.register_fn(
+        "audio_spatial_set_occlusion",
+        move |key: &str, amount: f64| -> bool { c.audio.spatial_set_occlusion(key, amount) },
+    );
+
+    let c = ctx.clone();
+    engine.register_fn("audio_hrtf_load", move |path: &str| -> bool {
+        c.audio.hrtf_load(path)
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_hrtf_info", move || -> String { c.audio.hrtf_info() });
+
+    let c = ctx.clone();
+    engine.register_fn(
+        "audio_spatial_set_reflection",
+        move |key: &str, amount: f64| -> bool { c.audio.spatial_set_reflection(key, amount) },
+    );
+
+    let c = ctx.clone();
+    engine.register_fn("audio_hrtf_clear", move || -> bool { c.audio.hrtf_clear() });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_hrtf_choice", move || -> String {
+        c.audio.hrtf_choice()
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_spatial_debug", move |key: &str| -> String {
+        c.audio.spatial_debug(key)
+    });
+
+    // P7：听者频道覆盖（逗号分隔；空串清除覆盖，回退主视角视野频道）。
+    let c = ctx.clone();
+    engine.register_fn(
+        "audio_spatial_set_listener_channel",
+        move |channels: &str| -> bool { c.audio.spatial_set_listener_channel(channels) },
+    );
+
+    let c = ctx.clone();
+    engine.register_fn("audio_spatial_listener_channel", move || -> String {
+        c.audio.spatial_listener_channel()
+    });
+
+    // P7：全局反射强度倍率（设置页「反射强度」）与几何声学探针开关 / 统计。
+    let c = ctx.clone();
+    engine.register_fn("audio_spatial_set_reflection_gain", move |gain: f64| {
+        c.audio.spatial_set_reflection_gain(gain);
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_spatial_reflection_gain", move || -> f64 {
+        c.audio.spatial_reflection_gain()
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_spatial_set_probe_enabled", move |on: bool| {
+        c.audio.spatial_set_probe_enabled(on);
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_spatial_probe_enabled", move || -> bool {
+        c.audio.spatial_probe_enabled()
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_spatial_probe_stats", move || -> String {
+        c.audio.spatial_probe_stats()
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_spatial_set_energy_viz", move |on: bool| {
+        c.audio.spatial_set_energy_viz(on);
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_spatial_energy_viz", move || -> bool {
+        c.audio.spatial_energy_viz()
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("audio_spatial_energy_stats", move || -> String {
+        c.audio.spatial_energy_stats()
+    });
 }

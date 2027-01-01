@@ -34,6 +34,9 @@ pub const DEFAULT_MAX_DISTANCE: f32 = 100.0;
 /// 音速默认值（米/秒，20℃ 空气）。多普勒的分母就是它。
 pub const DEFAULT_SPEED_OF_SOUND: f32 = 343.0;
 
+/// 频道切换淡入 / 淡出时长（秒）：异频道切换不产生爆音。
+pub const CHANNEL_FADE_SECS: f32 = 0.18;
+
 /// 播放倍速的硬夹紧范围（`1 / 4 ..= 4`）。
 ///
 /// 夹紧不是洁癖：倍速会同时改变音高**和**播放时长，超出这个范围的倍速在实际听感上
@@ -95,6 +98,18 @@ pub struct SpatialSettings {
     pub doppler_factor: f32,
     /// 音速（米/秒）。
     pub speed_of_sound: f32,
+    /// 空气吸收 / 距离低通强度（0 = 关，1 = 最闷；默认 0.7）。
+    pub air_absorption: f32,
+    /// 混响区最大湿声比例（0 = 关；默认 0.3）。
+    pub reverb_send: f32,
+    /// 混响区半径（米，以听者为中心；默认 12m）。
+    pub reverb_radius: f32,
+    /// 是否启用轻量双耳渲染（ITD + ILD + 头影低通 + 耳廓陷波 FIR；默认 true）。
+    pub hrtf: bool,
+    /// 遮挡程度（0 = 无遮挡，1 = 完全被墙体遮挡）：衰减 + 高频吸收低通，低频仍绕射通过。
+    pub occlusion: f32,
+    /// 多路径反射能量（0..1）：由几何声学探针或脚本写入，叠加到混响湿声。
+    pub reflection: f32,
 }
 
 impl Default for SpatialSettings {
@@ -105,6 +120,12 @@ impl Default for SpatialSettings {
             model: DistanceModel::default(),
             doppler_factor: 1.0,
             speed_of_sound: DEFAULT_SPEED_OF_SOUND,
+            air_absorption: 0.7,
+            reverb_send: 0.3,
+            reverb_radius: 12.0,
+            hrtf: true,
+            occlusion: 0.0,
+            reflection: 0.0,
         }
     }
 }
@@ -170,12 +191,43 @@ pub fn sanitize_settings(settings: SpatialSettings) -> SpatialSettings {
     } else {
         DEFAULT_SPEED_OF_SOUND
     };
+    let air_absorption = if settings.air_absorption.is_finite() {
+        settings.air_absorption.clamp(0.0, 1.0)
+    } else {
+        0.7
+    };
+    let reverb_send = if settings.reverb_send.is_finite() {
+        settings.reverb_send.clamp(0.0, 1.0)
+    } else {
+        0.3
+    };
+    let reverb_radius = if settings.reverb_radius.is_finite() && settings.reverb_radius > 0.0 {
+        settings.reverb_radius.clamp(0.5, 1000.0)
+    } else {
+        12.0
+    };
+    let occlusion = if settings.occlusion.is_finite() {
+        settings.occlusion.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let reflection = if settings.reflection.is_finite() {
+        settings.reflection.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     SpatialSettings {
         min_distance: min,
         max_distance: max,
         model: settings.model,
         doppler_factor,
         speed_of_sound,
+        air_absorption,
+        reverb_send,
+        reverb_radius,
+        hrtf: settings.hrtf,
+        occlusion,
+        reflection,
     }
 }
 
@@ -338,6 +390,22 @@ impl ListenerPose {
     }
 }
 
+/// 声学能量可视化用的声源快照（P9）：只读，运行时据此在空间网格上叠加能量。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpatialVizSource {
+    pub key: String,
+    pub position: [f32; 3],
+    /// 声源发射能量（在播音量 × 频道包络；0 = 不辐射）。
+    pub energy: f32,
+    /// 几何声学遮挡程度（0..1）。
+    pub occlusion: f32,
+    /// 多路径反射能量（0..1，已乘全局反射倍率）。
+    pub reflection: f32,
+    pub min_distance: f32,
+    pub max_distance: f32,
+    pub model: DistanceModel,
+}
+
 /// 一条空间化声源的运行时状态。
 ///
 /// 位置既可以由脚本直接给（[`SpatialSource::position`] 被 `Audio::set_source_position` 改），
@@ -361,6 +429,17 @@ pub struct SpatialSource {
     pub rate: f32,
     /// 最近一次算出的到听者距离（米），探针用。
     pub distance: f32,
+    /// 是否位于听者当前场景频道内（false = 异频道：不发声、不与场景物体做声学交互）。
+    /// 由运行时按场景频道体系（`Node.channels ∩ 听者当前频道`）每帧写入；手动声源默认 true。
+    pub channel_active: bool,
+    /// 频道切换淡入淡出包络（0..=1），由 [`SpatialSource::advance`] 按 [`CHANNEL_FADE_SECS`] 斜坡。
+    pub channel_gain: f32,
+    /// 频道包络目标值（同频道 1 / 异频道 0）。
+    pub channel_target: f32,
+    /// 早期反射延迟覆盖（毫秒）；`None` 用距离推导的默认值（运行时按探针材质写入）。
+    pub reflection_delay_ms: Option<f32>,
+    /// 反射路径低通覆盖（Hz）；`None` 用距离推导的默认值（运行时按材质吸收写入）。
+    pub reflection_lowpass_hz: Option<f32>,
 }
 
 impl SpatialSource {
@@ -380,6 +459,11 @@ impl SpatialSource {
             gain: 1.0,
             rate: 1.0,
             distance: 0.0,
+            channel_active: true,
+            channel_gain: 1.0,
+            channel_target: 1.0,
+            reflection_delay_ms: None,
+            reflection_lowpass_hz: None,
         }
     }
 
@@ -410,6 +494,15 @@ impl SpatialSource {
         self.gain = attenuation(self.distance, self.settings);
         let v = radial_velocity(self.velocity, self.position, listener.position);
         self.rate = doppler_ratio(v, self.settings);
+        // 频道切换淡入淡出：按 CHANNEL_FADE_SECS 线性斜坡逼近目标（dt=0 时保持）。
+        if dt.is_finite() && dt > 0.0 {
+            let step = dt / CHANNEL_FADE_SECS;
+            if self.channel_gain < self.channel_target {
+                self.channel_gain = (self.channel_gain + step).min(self.channel_target);
+            } else if self.channel_gain > self.channel_target {
+                self.channel_gain = (self.channel_gain - step).max(self.channel_target);
+            }
+        }
         (self.gain, self.rate)
     }
 }
@@ -514,7 +607,15 @@ mod tests {
             model: DistanceModel::Linear,
             doppler_factor: f32::NAN,
             speed_of_sound: 0.0,
+            air_absorption: f32::NAN,
+            reverb_send: 2.0,
+            reverb_radius: -1.0,
+            hrtf: true,
+            occlusion: 5.0,
+            reflection: -3.0,
         });
+        assert!((s.occlusion - 1.0).abs() < 1e-6, "遮挡应夹到 1");
+        assert_eq!(s.reflection, 0.0, "反射应夹到 0");
         assert!(close(s.min_distance, DEFAULT_MIN_DISTANCE));
         assert!(s.max_distance > s.min_distance, "max 必须大于 min");
         assert!(close(s.doppler_factor, 1.0));

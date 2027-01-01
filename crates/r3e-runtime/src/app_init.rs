@@ -331,6 +331,7 @@ impl EngineApp {
             time: 0.0,
             frame_index: 0,
             paused: false,
+            world_paused: false,
             touch: app_touch::TouchRouter::default(),
             touch_overlay_cache: Vec::new(),
             last_dt_ms: 0.0,
@@ -381,6 +382,11 @@ impl EngineApp {
             env_map_error: None,
             applied_probes: Vec::new(),
             terrain_draw: TerrainDrawer::default(),
+            acoustic_state: std::collections::HashMap::new(),
+            acoustic_cursor: 0,
+            acoustic_frame: 0,
+            acoustic_viz_sprites: Vec::new(),
+            acoustic_viz_frame: 0,
         }
     }
 }

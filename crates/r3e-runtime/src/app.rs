@@ -1,6 +1,7 @@
 //! 应用层：窗口、事件循环、主循环、终端指令与脚本热重载。
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
@@ -319,6 +320,9 @@ pub struct EngineApp {
     time: f64,
     frame_index: u64,
     paused: bool,
+    /// 暂停菜单用的场景世界暂停：冻结物理 / 动画 / 行为图 / 相机输入 / 粒子，
+    /// 但脚本仍逐帧运行（暂停菜单本身要响应按键与点击）；切场景时自动恢复。
+    world_paused: bool,
     /// 触屏手势路由与虚拟控件缓存（无触摸时不产生任何 UI 节点）。
     touch: app_touch::TouchRouter,
     touch_overlay_cache: Vec<r3e_core::ui::UiElement>,
@@ -401,6 +405,21 @@ pub struct EngineApp {
     applied_probes: Vec<r3e_core::envmap::SceneProbe>,
     /// 地形上 GPU 的接线器（M2-C03b）：装配与判重都在 `terrain_draw`。
     terrain_draw: TerrainDrawer,
+    /// 声学探针调度与时间平滑状态（P7）：按声源 key 记录平滑结果与上次探测帧。
+    acoustic_state: HashMap<String, AcousticSourceState>,
+    /// 探针轮转游标（绑定表下标）与帧计数（LOD 间隔 / 分帧预算用）。
+    acoustic_cursor: usize,
+    acoustic_frame: u64,
+    /// P9：声学能量可视化 sprite 缓存与最近重算帧号。
+    acoustic_viz_sprites: Vec<r3e_render::ParticleSprite>,
+    acoustic_viz_frame: u64,
+}
+
+/// 单条声源的探针平滑状态（运行时私有）。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AcousticSourceState {
+    pub(crate) smoothed: crate::acoustics::AcousticResult,
+    pub(crate) last_probe_frame: Option<u64>,
 }
 
 impl EngineApp {}

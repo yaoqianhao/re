@@ -1,0 +1,428 @@
+{
+  "name": "r3e-acoustic-energy-demo",
+  "materials": [
+    {
+      "name": "concrete",
+      "metallic": 0.0,
+      "roughness": 0.85,
+      "acousticsMode": "defined",
+      "acoustics": {
+        "absorption": 0.12,
+        "reflection": 0.95
+      }
+    },
+    {
+      "name": "stone_pillar",
+      "metallic": 0.0,
+      "roughness": 0.75,
+      "acousticsMode": "defined",
+      "acoustics": {
+        "absorption": 0.25,
+        "reflection": 0.75
+      }
+    },
+    {
+      "name": "acoustic_tile",
+      "metallic": 0.0,
+      "roughness": 0.55,
+      "acousticsMode": "defined",
+      "acoustics": {
+        "absorption": 0.72,
+        "reflection": 0.35
+      }
+    },
+    {
+      "name": "foam_panel",
+      "metallic": 0.0,
+      "roughness": 0.95,
+      "acousticsMode": "defined",
+      "acoustics": {
+        "absorption": 0.85,
+        "reflection": 0.2
+      }
+    },
+    {
+      "name": "brushed_metal",
+      "metallic": 0.9,
+      "roughness": 0.2,
+      "acousticsMode": "auto"
+    },
+    {
+      "name": "matte_wood",
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "acousticsMode": "auto"
+    }
+  ],
+  "background": [
+    0.028,
+    0.034,
+    0.052,
+    1.0
+  ],
+  "camera": {
+    "position": [
+      0.0,
+      7.2,
+      13.5
+    ],
+    "target": [
+      0.0,
+      0.9,
+      -1.0
+    ],
+    "fov": 55.0
+  },
+  "light": {
+    "direction": [
+      -0.4,
+      -0.85,
+      -0.35
+    ],
+    "color": [
+      0.82,
+      0.88,
+      1.0
+    ],
+    "intensity": 1.05,
+    "ambient": [
+      0.12,
+      0.14,
+      0.2
+    ],
+    "shadow": {
+      "enabled": true,
+      "size": 2048
+    }
+  },
+  "objects": [
+    {
+      "name": "ground",
+      "mesh": "plane",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        30.0,
+        1.0,
+        30.0
+      ],
+      "color": [
+        0.24,
+        0.25,
+        0.28,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "materialRef": "concrete",
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "wall_north",
+      "mesh": "cube",
+      "position": [
+        0.0,
+        2.0,
+        -8.0
+      ],
+      "scale": [
+        18.0,
+        4.0,
+        0.6
+      ],
+      "color": [
+        0.34,
+        0.35,
+        0.38,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "materialRef": "concrete",
+      "channels": [
+        "default",
+        "zone_a"
+      ]
+    },
+    {
+      "name": "wall_west",
+      "mesh": "cube",
+      "position": [
+        -8.5,
+        2.0,
+        -1.0
+      ],
+      "scale": [
+        0.6,
+        4.0,
+        14.0
+      ],
+      "color": [
+        0.42,
+        0.4,
+        0.37,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "materialRef": "stone_pillar",
+      "channels": [
+        "default",
+        "zone_b"
+      ]
+    },
+    {
+      "name": "wall_east_absorb",
+      "mesh": "cube",
+      "position": [
+        8.5,
+        2.0,
+        -1.0
+      ],
+      "scale": [
+        0.6,
+        4.0,
+        14.0
+      ],
+      "color": [
+        0.22,
+        0.36,
+        0.34,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "materialRef": "acoustic_tile",
+      "channels": [
+        "default",
+        "zone_c"
+      ]
+    },
+    {
+      "name": "pillar_center",
+      "mesh": "cylinder",
+      "position": [
+        0.0,
+        1.6,
+        -3.2
+      ],
+      "scale": [
+        1.3,
+        3.2,
+        1.3
+      ],
+      "color": [
+        0.48,
+        0.46,
+        0.44,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "cylinder"
+      },
+      "materialRef": "stone_pillar",
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "crate_metal",
+      "mesh": "cube",
+      "position": [
+        -3.2,
+        0.9,
+        -4.6
+      ],
+      "scale": [
+        2.0,
+        1.8,
+        1.2
+      ],
+      "color": [
+        0.52,
+        0.6,
+        0.7,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "materialRef": "brushed_metal",
+      "channels": [
+        "default",
+        "zone_a"
+      ]
+    },
+    {
+      "name": "panel_wood",
+      "mesh": "cube",
+      "position": [
+        3.2,
+        1.1,
+        -4.6
+      ],
+      "scale": [
+        2.2,
+        2.2,
+        0.5
+      ],
+      "color": [
+        0.55,
+        0.38,
+        0.22,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "materialRef": "matte_wood",
+      "channels": [
+        "default",
+        "zone_b"
+      ]
+    },
+    {
+      "name": "barrier_foam",
+      "mesh": "cube",
+      "position": [
+        2.8,
+        1.0,
+        2.4
+      ],
+      "scale": [
+        2.4,
+        2.0,
+        0.45
+      ],
+      "color": [
+        0.36,
+        0.24,
+        0.42,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "materialRef": "foam_panel",
+      "channels": [
+        "default",
+        "zone_c"
+      ]
+    },
+    {
+      "name": "emitter_a",
+      "mesh": "sphere",
+      "position": [
+        -4.2,
+        1.2,
+        1.2
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ],
+      "color": [
+        1.0,
+        0.55,
+        0.18,
+        1.0
+      ],
+      "materialRef": "brushed_metal",
+      "channels": [
+        "default",
+        "zone_a"
+      ]
+    },
+    {
+      "name": "emitter_b",
+      "mesh": "sphere",
+      "position": [
+        4.2,
+        1.2,
+        -1.2
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ],
+      "color": [
+        0.2,
+        0.8,
+        1.0,
+        1.0
+      ],
+      "materialRef": "matte_wood",
+      "channels": [
+        "default",
+        "zone_b"
+      ]
+    },
+    {
+      "name": "emitter_c",
+      "mesh": "sphere",
+      "position": [
+        0.0,
+        1.2,
+        -5.2
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ],
+      "color": [
+        0.95,
+        0.35,
+        0.95,
+        1.0
+      ],
+      "materialRef": "brushed_metal",
+      "channels": [
+        "default",
+        "zone_c"
+      ]
+    },
+    {
+      "name": "listener_mark",
+      "mesh": "cube",
+      "position": [
+        0.0,
+        0.35,
+        4.6
+      ],
+      "scale": [
+        0.5,
+        0.7,
+        0.5
+      ],
+      "color": [
+        0.45,
+        0.9,
+        0.55,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    }
+  ]
+}

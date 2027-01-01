@@ -12,13 +12,25 @@
 //! * **单条音量 × 总音量**：门面存单条用户音量，下发有效音量，改总音量逐条重算，不依赖后端 master。
 //! * **同名 key 重播**：再次 `play` 同一个 key 会停旧实例从头播（README / ARCHITECTURE 有载）。
 //!
-//! 范围外：HRTF / 双耳定位、混响、多声道、音频流式加载（整文件解码进内存，够演示用）。
-
+//! 范围外：HRTF / 双耳定位、混响、音频流式加载（整文件解码进内存，够演示用）；音效模式见 [`profile`]。
 pub mod backend;
+pub mod bus;
+pub mod config;
 mod host_adapter;
 /// 能力面门面（M2-A03b）：把真门面适配成 `r3e_core::host` 契约。
 pub use host_adapter::AudioFacade;
+pub mod hrtf;
+pub mod profile;
 pub mod spatial;
+pub mod spatial_fx;
+mod spatial_processor;
+
+use bus::{AudioBus, BusMix};
+use config::default_config_path;
+use spatial_fx::{
+    elevation_from_listener, occlusion_gain, pan_from_listener, spatial_render, OutputLayout,
+    SpatialRender,
+};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -27,12 +39,25 @@ use std::path::{Path, PathBuf};
 
 pub use backend::{AudioBackend, RodioBackend, SilentBackend};
 pub use spatial::{
-    DistanceModel, ListenerPose, SpatialSettings, SpatialSource, MAX_DOPPLER_SHIFT,
-    MAX_SPATIAL_SOURCES,
+    DistanceModel, ListenerPose, SpatialSettings, SpatialSource, SpatialVizSource,
+    MAX_DOPPLER_SHIFT, MAX_SPATIAL_SOURCES,
 };
 
 /// 单条 / 总音量上限。大于 1 会把后端推爆，统一夹到 1.0。
 pub const MAX_VOLUME: f32 = 1.0;
+/// 同时播放声部上限：超过后优先挤掉最早的非循环声部，全是循环声部时拒绝新声部。
+pub const MAX_VOICES: usize = 24;
+
+/// 多声部混音余量：≤4 路不衰减，之后按 sqrt(4/n) 自动降每路增益（最低 0.25），
+/// 与每条声源的 lookahead 限幅配合，避免多路叠加在输出端削波。
+pub(crate) fn mix_headroom_for(voices: usize) -> f32 {
+    let n = voices.max(1) as f32;
+    if n <= 4.0 {
+        1.0
+    } else {
+        (4.0 / n).sqrt().max(0.25)
+    }
+}
 /// `audio_play` 省略音量时的默认值。
 pub const DEFAULT_VOLUME: f32 = 0.8;
 
@@ -75,8 +100,10 @@ pub fn sanitize_volume(volume: f32) -> f32 {
 /// 门面里记的一条声音：策略状态都在这里，后端只管出声。
 #[derive(Debug, Clone)]
 struct SoundMeta {
-    /// 单条用户音量（不含总音量）；`set_loop` 重启时要按它重算有效音量。
+    /// 单条用户音量（不含总音量 / 总线音量）；`set_loop` 重启时按它重算有效音量。
     volume: f32,
+    /// 所在总线（默认 `sfx`；界面 / 音乐用 `play_on` 指定）。
+    bus: AudioBus,
     looping: bool,
     paused: bool,
     /// 重启（`set_loop`）需要重新打开文件，所以路径要留着。
@@ -98,22 +125,51 @@ pub struct Audio {
     listener: ListenerPose,
     /// 空间化总开关；关闭时所有衰减 / 多普勒退回平面语义。
     spatial_enabled: bool,
+    /// 四条总线音量（bgm / sfx / ui / voice）。
+    buses: BusMix,
+    /// 配置文件路径（默认 `_ref/audio_settings.json`）。
+    config_path: PathBuf,
+    /// 当前 HRTF 选择（`builtin` / `demo` / 自定义路径），随音频配置持久化。
+    hrtf_choice: String,
+    /// 全局反射强度倍率（0..=1，乘到每条声源的反射能量上；设置页「反射强度」）。
+    reflection_gain: f32,
+    /// 几何声学探针开关（false = 运行时不发射探针射线，遮挡 / 反射归零）。
+    probe_enabled: bool,
+    /// 探针最近一帧的统计摘要（射线数 / 耗时 / LOD，运行时写入，供 HUD 与调试）。
+    probe_stats: String,
+    /// 听者频道覆盖（脚本 `audio_spatial_set_listener_channel`）；`None` = 跟随主视角视野频道。
+    listener_channel_override: Option<Vec<String>>,
+    /// 生效的听者频道名（运行时每帧写入，供 `audio_spatial_listener_channel` 回读）。
+    listener_channel_effective: Vec<String>,
+    /// 声学能量可视化开关（P9）：开 = 运行时在空间网格上渲染能量热图。
+    energy_viz: bool,
+    /// 能量场最近一次统计摘要（运行时写入，供 HUD / 调试读取）。
+    energy_viz_stats: String,
 }
 
 impl Audio {
     /// 尝试打开默认设备；失败则静默降级（记一条 warn + `last_error`），引擎照常跑。
     pub fn open_default() -> Self {
-        match RodioBackend::open() {
+        let mut audio = match RodioBackend::open() {
             Ok(backend) => Self::from_backend(Box::new(backend)),
             Err(e) => {
                 log::warn!("音频设备不可用（{e}），本次运行音频降级为静默模式");
                 Self::silent(e.message())
             }
+        };
+        if audio.config_path.exists() {
+            audio.load_config();
         }
+        audio
     }
 
     /// 直接给定后端（测试替身 / 未来换后端都走这里）。
     pub fn from_backend(backend: Box<dyn AudioBackend>) -> Self {
+        let hrtf_choice = if backend.hrtf_info().contains("demo-hrtf") {
+            "demo".to_string()
+        } else {
+            "builtin".to_string()
+        };
         Self {
             backend,
             sounds: HashMap::new(),
@@ -125,6 +181,16 @@ impl Audio {
             spatial: HashMap::new(),
             listener: ListenerPose::default(),
             spatial_enabled: true,
+            buses: BusMix::default(),
+            config_path: default_config_path(),
+            hrtf_choice,
+            reflection_gain: 1.0,
+            probe_enabled: true,
+            probe_stats: String::new(),
+            listener_channel_override: None,
+            listener_channel_effective: vec![r3e_core::channel::DEFAULT_CHANNEL_NAME.to_string()],
+            energy_viz: false,
+            energy_viz_stats: String::new(),
         }
     }
 
@@ -142,6 +208,16 @@ impl Audio {
             spatial: HashMap::new(),
             listener: ListenerPose::default(),
             spatial_enabled: true,
+            buses: BusMix::default(),
+            config_path: default_config_path(),
+            hrtf_choice: "builtin".to_string(),
+            reflection_gain: 1.0,
+            probe_enabled: true,
+            probe_stats: String::new(),
+            listener_channel_override: None,
+            listener_channel_effective: vec![r3e_core::channel::DEFAULT_CHANNEL_NAME.to_string()],
+            energy_viz: false,
+            energy_viz_stats: String::new(),
         }
     }
 
@@ -177,17 +253,36 @@ impl Audio {
         self.master
     }
 
-    /// 改总音量：逐条重算有效音量下发，后端不需要支持 master。
-    pub fn set_master_volume(&mut self, volume: f32) {
-        self.master = sanitize_volume(volume);
-        let master = self.master;
+    /// 当前混音余量系数（随在播声部数变化）。
+    pub(crate) fn mix_headroom(&self) -> f32 {
+        mix_headroom_for(self.sounds.len())
+    }
+
+    /// 按当前声部数与空间增益重算全部在播实例的有效音量。
+    fn refresh_mix(&mut self) {
         let entries: Vec<(String, f32)> = self
             .sounds
             .iter()
             .map(|(key, meta)| (key.clone(), meta.volume))
             .collect();
         for (key, volume) in entries {
-            let effective = volume * master * self.spatial_gain_of(&key);
+            self.set_volume(&key, volume);
+        }
+    }
+
+    /// 改总音量：逐条重算有效音量下发，后端不需要支持 master。
+    pub fn set_master_volume(&mut self, volume: f32) {
+        self.master = sanitize_volume(volume);
+        let master = self.master;
+        let headroom = self.mix_headroom();
+        let entries: Vec<(String, f32, AudioBus)> = self
+            .sounds
+            .iter()
+            .map(|(key, meta)| (key.clone(), meta.volume, meta.bus))
+            .collect();
+        for (key, volume, bus) in entries {
+            let effective =
+                volume * master * self.buses.gain(bus) * self.spatial_gain_of(&key) * headroom;
             self.backend.set_volume(&key, effective);
         }
     }
@@ -206,6 +301,18 @@ impl Audio {
         volume: f32,
         looping: bool,
     ) -> Result<(), AudioError> {
+        self.play_on(key, path, volume, looping, AudioBus::Sfx)
+    }
+
+    /// 指定总线播放（`bgm` / `sfx` / `ui` / `voice`）。
+    pub fn play_on(
+        &mut self,
+        key: &str,
+        path: impl AsRef<Path>,
+        volume: f32,
+        looping: bool,
+        bus: AudioBus,
+    ) -> Result<(), AudioError> {
         if !self.enabled {
             let err = self.note_error("音频已禁用（audio_set_enabled(false)）");
             return Err(err);
@@ -213,6 +320,27 @@ impl Audio {
         if key.trim().is_empty() {
             let err = self.note_error("音频 key 不能为空");
             return Err(err);
+        }
+        // 声部上限：新 key 超过上限时挤掉一个非循环声部；全是循环声部则拒绝。
+        if !self.sounds.contains_key(key) && self.sounds.len() >= MAX_VOICES {
+            let victim = self
+                .sounds
+                .iter()
+                .find(|(k, m)| !m.looping && !self.spatial.contains_key(k.as_str()))
+                .or_else(|| self.sounds.iter().find(|(_, m)| !m.looping))
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(victim) => {
+                    self.sounds.remove(&victim);
+                    self.backend.stop(&victim);
+                }
+                None => {
+                    let err = self.note_error(format!(
+                        "同时播放声部已达上限（{MAX_VOICES}），`{key}` 未播放"
+                    ));
+                    return Err(err);
+                }
+            }
         }
 
         let path = path.as_ref();
@@ -229,8 +357,12 @@ impl Audio {
         self.backend.stop(key);
         self.sounds.remove(key);
 
-        // 有效音量 = 单条 × 总音量 ×（空间化衰减；未注册声源时恒 1.0）
-        let effective = volume * self.master * self.spatial_gain_of(key);
+        // 有效音量 = 单条 × 总音量 × 总线音量 × 空间化衰减 × 多声部混音余量
+        let effective = volume
+            * self.master
+            * self.buses.gain(bus)
+            * self.spatial_gain_of(key)
+            * mix_headroom_for(self.sounds.len() + 1);
         let played = self.backend.play(key, file, effective, looping);
         if let Err(e) = played {
             return Err(self.note_error(e.message().to_string()));
@@ -242,11 +374,16 @@ impl Audio {
                 key.to_string(),
                 SoundMeta {
                     volume,
+                    bus,
                     looping,
                     paused: false,
                     path: path.to_path_buf(),
                 },
             );
+            if self.spatial.contains_key(key) {
+                self.push_spatial_to_backend(key);
+            }
+            self.refresh_mix();
         }
         Ok(())
     }
@@ -260,6 +397,9 @@ impl Audio {
     pub fn stop(&mut self, key: &str) -> bool {
         let known = self.sounds.remove(key).is_some();
         let stopped = self.backend.stop(key);
+        if known {
+            self.refresh_mix();
+        }
         known || stopped
     }
 
@@ -295,12 +435,15 @@ impl Audio {
     pub fn set_volume(&mut self, key: &str, volume: f32) -> bool {
         let volume = sanitize_volume(volume);
         let master = self.master;
-        let gain = self.spatial_gain_of(key);
+        let spatial_gain = self.spatial_gain_of(key);
         let Some(meta) = self.sounds.get_mut(key) else {
             return false;
         };
+        let bus_gain = self.buses.gain(meta.bus);
         meta.volume = volume;
-        self.backend.set_volume(key, volume * master * gain)
+        let headroom = self.mix_headroom();
+        self.backend
+            .set_volume(key, volume * master * bus_gain * spatial_gain * headroom)
     }
 
     /// 改循环标志。
@@ -324,7 +467,11 @@ impl Audio {
                 return false;
             }
         };
-        let effective = meta.volume * self.master * self.spatial_gain_of(key);
+        let effective = meta.volume
+            * self.master
+            * self.buses.gain(meta.bus)
+            * self.spatial_gain_of(key)
+            * self.mix_headroom();
         if let Some(m) = self.sounds.get_mut(key) {
             m.looping = looping;
             m.paused = false;
@@ -365,8 +512,12 @@ impl Audio {
     /// 回收已经播完的实例，返回被回收的 key。主循环每帧调一次。
     pub fn update(&mut self) -> Vec<String> {
         let finished = self.backend.update();
+        let mut removed = false;
         for key in &finished {
-            self.sounds.remove(key);
+            removed |= self.sounds.remove(key).is_some();
+        }
+        if removed {
+            self.refresh_mix();
         }
         finished
     }
@@ -389,12 +540,15 @@ impl Audio {
             .filter(|k| self.is_playing(k))
             .count();
         format!(
-            "后端 {} / 设备 {} / 在播 {playing}（实例 {}） / 总音量 {:.2} / 开关 {} / 空间化 {} / 错误 {} / 最近 {}",
+            "后端 {} / 设备 {} / 在播 {playing}（实例 {}） / 总音量 {:.2} / 开关 {} / 音效 {}（{}） / 总线 {} / 空间化 {} / 错误 {} / 最近 {}",
             self.backend.name(),
             if self.device_ok { "可用" } else { "不可用（静默降级）" },
             self.sounds.len(),
             self.master,
             if self.enabled { "开" } else { "关" },
+            self.profile().label(),
+            self.profile().name(),
+            self.buses.brief(),
             self.spatial_brief(),
             self.error_count,
             self.last_error.as_deref().unwrap_or("无")
@@ -641,13 +795,51 @@ impl Audio {
         self.backend.supports_speed()
     }
 
-    /// 距离增益（关掉空间化 / 未注册 → 1.0，即平面语义）。
+    /// 输出设备声道数（2 = 立体声，6/8 = 5.1/7.1 多声道布局映射）。
+    pub fn output_channels(&self) -> u16 {
+        self.backend.output_channels()
+    }
+
+    /// 输出布局名（`stereo` / `5.1` / `7.1`）。
+    pub fn output_layout_name(&self) -> &'static str {
+        OutputLayout::from_channels(self.output_channels()).name()
+    }
+
+    /// 某条在播声源当前的空间渲染参数（未注册 / 关闭空间化 / 异频道淡出完毕 → 中性）。
+    pub fn spatial_render_of(&self, key: &str) -> SpatialRender {
+        if !self.spatial_enabled {
+            return SpatialRender::neutral();
+        }
+        match self.spatial.get(key) {
+            Some(src) if src.channel_active || src.channel_gain > 1e-3 => {
+                let pan = pan_from_listener(src.position, self.listener);
+                let elevation = elevation_from_listener(src.position, self.listener);
+                let mut settings = src.settings;
+                settings.reflection = (settings.reflection * self.reflection_gain).clamp(0.0, 1.0);
+                let mut render = spatial_render(src.distance, pan, elevation, settings);
+                if let Some(delay) = src.reflection_delay_ms {
+                    render.reflection_delay_ms = delay;
+                }
+                if let Some(hz) = src.reflection_lowpass_hz {
+                    render.reflection_lowpass_hz = hz;
+                }
+                render
+            }
+            _ => SpatialRender::neutral(),
+        }
+    }
+
+    /// 距离增益 × 遮挡衰减 × 频道淡入淡出包络（关掉空间化 / 未注册 → 1.0，即平面语义）。
     fn spatial_gain_of(&self, key: &str) -> f32 {
         if !self.spatial_enabled {
             return 1.0;
         }
         match self.spatial.get(key) {
-            Some(src) if src.gain.is_finite() => src.gain.clamp(0.0, 1.0),
+            Some(src) if src.gain.is_finite() => {
+                let env = src.channel_gain.clamp(0.0, 1.0);
+                (src.gain.clamp(0.0, 1.0) * occlusion_gain(src.settings.occlusion) * env)
+                    .clamp(0.0, 1.0)
+            }
             _ => 1.0,
         }
     }
@@ -665,16 +857,284 @@ impl Audio {
         }
     }
 
-    /// 把某条声源当前的音量 / 倍速下发（未在播则啥也不做）。
+    /// 把某条声源当前的音量 / 倍速 / 空间渲染参数下发（未在播则啥也不做）。
     fn push_spatial_to_backend(&mut self, key: &str) {
         let gain = self.spatial_gain_of(key);
         let rate = self.spatial_rate_of(key);
+        let render = self.spatial_render_of(key);
         let master = self.master;
-        let Some(volume) = self.sounds.get(key).map(|m| m.volume) else {
+        let Some((volume, bus)) = self.sounds.get(key).map(|m| (m.volume, m.bus)) else {
             return;
         };
-        self.backend.set_volume(key, volume * master * gain);
+        self.backend.set_volume(
+            key,
+            volume * master * self.buses.gain(bus) * gain * self.mix_headroom(),
+        );
         self.backend.set_speed(key, rate);
+        self.backend.set_spatial_render(key, render);
+    }
+
+    /// 设置某条空间化声源的 P3 效果参数（空气吸收 / 混响发送 / 混响半径 / 轻量双耳）。
+    ///
+    /// 未注册的 key 返回 `false`；参数走统一清洗（NaN / 越界自动收敛）。
+    pub fn set_spatial_fx(
+        &mut self,
+        key: &str,
+        air_absorption: f32,
+        reverb_send: f32,
+        reverb_radius: f32,
+        hrtf: bool,
+    ) -> bool {
+        let Some(src) = self.spatial.get_mut(key) else {
+            return false;
+        };
+        let mut settings = src.settings;
+        settings.air_absorption = air_absorption;
+        settings.reverb_send = reverb_send;
+        settings.reverb_radius = reverb_radius;
+        settings.hrtf = hrtf;
+        src.settings = settings.sanitized();
+        self.push_spatial_to_backend(key);
+        true
+    }
+
+    /// 读取某条空间化声源的 P3 效果参数；未注册返回 `None`。
+    pub fn spatial_fx(&self, key: &str) -> Option<(f32, f32, f32, bool)> {
+        self.spatial.get(key).map(|src| {
+            let s = src.settings;
+            (s.air_absorption, s.reverb_send, s.reverb_radius, s.hrtf)
+        })
+    }
+
+    /// 设置某条空间化声源的遮挡程度（0..1）：衰减 + 高频吸收低通，低频绕射保留。
+    /// 运行时对绑定场景节点的声源会按物理射线自动写入；未绑定节点的声源可手动设置。
+    pub fn set_spatial_occlusion(&mut self, key: &str, amount: f32) -> bool {
+        let Some(src) = self.spatial.get_mut(key) else {
+            return false;
+        };
+        let mut settings = src.settings;
+        settings.occlusion = amount;
+        src.settings = settings.sanitized();
+        self.push_spatial_to_backend(key);
+        true
+    }
+
+    /// 读取某条空间化声源的遮挡程度；未注册返回 `None`。
+    pub fn spatial_occlusion(&self, key: &str) -> Option<f32> {
+        self.spatial.get(key).map(|src| src.settings.occlusion)
+    }
+
+    /// 设置某条空间化声源的多路径反射能量（0..1，叠加进混响湿声与早期反射 tap）；未注册返回 `false`。
+    pub fn set_spatial_reflection(&mut self, key: &str, amount: f32) -> bool {
+        let Some(src) = self.spatial.get_mut(key) else {
+            return false;
+        };
+        let mut settings = src.settings;
+        settings.reflection = amount;
+        src.settings = settings.sanitized();
+        self.push_spatial_to_backend(key);
+        true
+    }
+
+    /// 读取某条空间化声源的反射能量；未注册返回 `None`。
+    pub fn spatial_reflection(&self, key: &str) -> Option<f32> {
+        self.spatial.get(key).map(|src| src.settings.reflection)
+    }
+
+    /// 写入探针材质推导出的早期反射几何参数（延迟毫秒 / 反射路径低通 Hz）。
+    ///
+    /// 未注册返回 `false`；`None` 参数表示清除覆盖、回退距离默认值。
+    pub fn set_spatial_reflection_geometry(
+        &mut self,
+        key: &str,
+        delay_ms: Option<f32>,
+        lowpass_hz: Option<f32>,
+    ) -> bool {
+        let Some(src) = self.spatial.get_mut(key) else {
+            return false;
+        };
+        src.reflection_delay_ms = delay_ms.filter(|v| v.is_finite());
+        src.reflection_lowpass_hz = lowpass_hz.filter(|v| v.is_finite());
+        self.push_spatial_to_backend(key);
+        true
+    }
+
+    /// 设置某条空间化声源是否位于听者当前场景频道内（场景频道体系接线）。
+    ///
+    /// `false`（异频道）时声源按 [`spatial::CHANNEL_FADE_SECS`] 淡出至静音且渲染回中性，
+    /// 也不参与遮挡 / 反射探针；空间音频总开关关闭（平面混音）时不受此标记影响。
+    /// 未注册返回 `false`。
+    pub fn set_spatial_channel_active(&mut self, key: &str, active: bool) -> bool {
+        let Some(src) = self.spatial.get_mut(key) else {
+            return false;
+        };
+        if src.channel_active == active && src.channel_target == if active { 1.0 } else { 0.0 } {
+            return true;
+        }
+        src.channel_active = active;
+        src.channel_target = if active { 1.0 } else { 0.0 };
+        self.push_spatial_to_backend(key);
+        true
+    }
+
+    /// 某条空间化声源当前是否位于听者频道内；未注册返回 `None`。
+    pub fn spatial_channel_active(&self, key: &str) -> Option<bool> {
+        self.spatial.get(key).map(|src| src.channel_active)
+    }
+
+    /// 某条空间化声源当前的频道淡入淡出包络（0..=1）；未注册返回 `None`。
+    pub fn spatial_channel_gain(&self, key: &str) -> Option<f32> {
+        self.spatial.get(key).map(|src| src.channel_gain)
+    }
+
+    /// 空间化声源调试摘要（HUD / 日志用）；未注册返回空串。
+    pub fn spatial_debug(&self, key: &str) -> String {
+        let Some(src) = self.spatial.get(key) else {
+            return String::new();
+        };
+        let s = src.settings;
+        format!(
+            "遮挡 {:.2} / 反射 {:.2} / 频道 {}",
+            s.occlusion.clamp(0.0, 1.0),
+            s.reflection.clamp(0.0, 1.0),
+            if src.channel_active { "开" } else { "关" }
+        )
+    }
+
+    /// 全局反射强度倍率（0..=1）；乘到每条声源的反射能量上。
+    pub fn reflection_gain(&self) -> f32 {
+        self.reflection_gain
+    }
+
+    /// 设置全局反射强度倍率并刷新全部空间声源渲染参数。
+    pub fn set_reflection_gain(&mut self, gain: f32) {
+        let gain = if gain.is_finite() {
+            gain.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if (self.reflection_gain - gain).abs() < 1e-6 {
+            return;
+        }
+        self.reflection_gain = gain;
+        for key in self.spatial_keys() {
+            self.push_spatial_to_backend(&key);
+        }
+    }
+
+    /// 几何声学探针开关（false = 运行时不发射探针射线）。
+    pub fn probe_enabled(&self) -> bool {
+        self.probe_enabled
+    }
+
+    /// 开关几何声学探针；关闭时运行时跳过射线并把遮挡 / 反射归零。
+    pub fn set_probe_enabled(&mut self, on: bool) {
+        self.probe_enabled = on;
+    }
+
+    /// 写入探针统计摘要（运行时每帧调用；供 HUD / 调试读取）。
+    pub fn set_probe_stats(&mut self, text: impl Into<String>) {
+        self.probe_stats = text.into();
+    }
+
+    /// 最近一帧探针统计摘要（未运行探针时为空串）。
+    pub fn probe_stats(&self) -> &str {
+        &self.probe_stats
+    }
+
+    /// 声学能量可视化开关（P9）。
+    pub fn energy_viz_enabled(&self) -> bool {
+        self.energy_viz
+    }
+
+    /// 开关声学能量可视化；关闭时清空统计摘要。
+    pub fn set_energy_viz_enabled(&mut self, on: bool) {
+        self.energy_viz = on;
+        if !on {
+            self.energy_viz_stats.clear();
+        }
+    }
+
+    /// 写入能量场统计摘要（运行时每次重算调用；供 HUD / 调试读取）。
+    pub fn set_energy_viz_stats(&mut self, text: impl Into<String>) {
+        self.energy_viz_stats = text.into();
+    }
+
+    /// 能量场统计摘要（未开启或未计算时为空串）。
+    pub fn energy_viz_stats(&self) -> &str {
+        &self.energy_viz_stats
+    }
+
+    /// 声学能量可视化用的声源快照（P9）：只收正在发声且频道有效的声源。
+    ///
+    /// `energy` 取在播音量 × 频道淡入淡出包络；关闭空间化时退回平面语义（全收）。
+    pub fn spatial_viz_sources(&self) -> Vec<SpatialVizSource> {
+        let mut out = Vec::new();
+        for (key, src) in &self.spatial {
+            if self.spatial_enabled && !(src.channel_active || src.channel_gain > 1e-3) {
+                continue;
+            }
+            let volume = self
+                .sounds
+                .get(key)
+                .filter(|meta| !meta.paused)
+                .map(|meta| meta.volume)
+                .unwrap_or(0.0);
+            if volume <= 0.0 {
+                continue;
+            }
+            let energy = volume
+                * if self.spatial_enabled {
+                    src.channel_gain.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+            let s = src.settings;
+            out.push(SpatialVizSource {
+                key: key.clone(),
+                position: src.position,
+                energy: energy.clamp(0.0, 1.0),
+                occlusion: s.occlusion.clamp(0.0, 1.0),
+                reflection: (s.reflection * self.reflection_gain).clamp(0.0, 1.0),
+                min_distance: s.min_distance.max(0.01),
+                max_distance: s.max_distance.max(s.min_distance + 0.01),
+                model: s.model,
+            });
+        }
+        out.sort_by(|a, b| a.key.cmp(&b.key));
+        out
+    }
+
+    /// 设置听者频道覆盖（逗号分隔的频道名；空串清除覆盖，回退主视角视野频道）。
+    pub fn set_listener_channel(&mut self, text: &str) -> bool {
+        let names: Vec<String> = text
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        self.listener_channel_override = if names.is_empty() { None } else { Some(names) };
+        true
+    }
+
+    /// 听者频道覆盖（`None` = 跟随主视角视野频道）。
+    pub fn listener_channel_override(&self) -> Option<Vec<String>> {
+        self.listener_channel_override.clone()
+    }
+
+    /// 写入当前生效的听者频道（运行时每帧调用）。
+    pub fn set_listener_channel_effective(&mut self, names: Vec<String>) {
+        if !names.is_empty() {
+            self.listener_channel_effective = names;
+        }
+    }
+
+    /// 生效的听者频道串（覆盖优先，否则为运行时写入的视野频道；逗号分隔）。
+    pub fn listener_channel_text(&self) -> String {
+        let names = self
+            .listener_channel_override
+            .as_ref()
+            .unwrap_or(&self.listener_channel_effective);
+        names.join(",")
     }
 
     /// 「开（3 源）」这类短摘要，塞进 [`Audio::status_line`]。
@@ -696,680 +1156,4 @@ impl Audio {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-    use std::io::Write;
-    use std::rc::Rc;
-
-    /// 测试 wav：16-bit 单声道 8kHz 正弦，20ms 就够解码器认格式。
-    fn write_test_wav(tag: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("r3e_audio_test_{}_{tag}.wav", std::process::id()));
-        let rate: u32 = 8000;
-        let samples: u32 = rate / 50; // 20ms
-        let data_len = samples * 2;
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"RIFF");
-        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
-        bytes.extend_from_slice(b"WAVEfmt ");
-        bytes.extend_from_slice(&16u32.to_le_bytes());
-        bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
-        bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
-        bytes.extend_from_slice(&rate.to_le_bytes());
-        bytes.extend_from_slice(&(rate * 2).to_le_bytes());
-        bytes.extend_from_slice(&2u16.to_le_bytes());
-        bytes.extend_from_slice(&16u16.to_le_bytes());
-        bytes.extend_from_slice(b"data");
-        bytes.extend_from_slice(&data_len.to_le_bytes());
-        for i in 0..samples {
-            let t = i as f32 / rate as f32;
-            let s = (t * 440.0 * std::f32::consts::TAU).sin() * 0.2;
-            bytes.extend_from_slice(&((s * i16::MAX as f32) as i16).to_le_bytes());
-        }
-        std::fs::write(&path, bytes).expect("写测试 wav");
-        path
-    }
-
-    fn write_garbage(tag: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("r3e_audio_test_{}_{tag}.bin", std::process::id()));
-        let mut f = File::create(&path).expect("写垃圾文件");
-        f.write_all(b"this is definitely not audio").expect("写入");
-        path
-    }
-
-    #[derive(Default)]
-    struct MockState {
-        playing: Vec<(String, f32, bool)>,
-        /// 最近下发的倍速（多普勒落点）。
-        speeds: Vec<(String, f32)>,
-        stops: u32,
-        plays: u32,
-    }
-
-    impl MockState {
-        fn volume_of(&self, key: &str) -> Option<f32> {
-            self.playing
-                .iter()
-                .find(|(k, _, _)| k == key)
-                .map(|(_, v, _)| *v)
-        }
-
-        fn speed_of(&self, key: &str) -> Option<f32> {
-            self.speeds
-                .iter()
-                .rev()
-                .find(|(k, _)| k == key)
-                .map(|(_, s)| *s)
-        }
-    }
-
-    struct MockBackend {
-        state: Rc<RefCell<MockState>>,
-    }
-
-    impl MockBackend {
-        fn new() -> (Self, Rc<RefCell<MockState>>) {
-            let state = Rc::new(RefCell::new(MockState::default()));
-            (
-                Self {
-                    state: state.clone(),
-                },
-                state,
-            )
-        }
-    }
-
-    impl AudioBackend for MockBackend {
-        fn name(&self) -> &'static str {
-            "mock"
-        }
-
-        fn play(
-            &mut self,
-            key: &str,
-            _file: File,
-            volume: f32,
-            looping: bool,
-        ) -> Result<(), AudioError> {
-            let mut state = self.state.borrow_mut();
-            state.plays += 1;
-            state.playing.retain(|(k, _, _)| k != key);
-            state.playing.push((key.to_string(), volume, looping));
-            Ok(())
-        }
-
-        fn stop(&mut self, key: &str) -> bool {
-            let mut state = self.state.borrow_mut();
-            let before = state.playing.len();
-            state.playing.retain(|(k, _, _)| k != key);
-            let hit = state.playing.len() != before;
-            if hit {
-                state.stops += 1;
-            }
-            hit
-        }
-
-        fn stop_all(&mut self) {
-            let mut state = self.state.borrow_mut();
-            state.stops += state.playing.len() as u32;
-            state.playing.clear();
-        }
-
-        fn pause(&mut self, _key: &str) -> bool {
-            false
-        }
-
-        fn resume(&mut self, _key: &str) -> bool {
-            false
-        }
-
-        fn set_volume(&mut self, key: &str, volume: f32) -> bool {
-            let mut state = self.state.borrow_mut();
-            match state.playing.iter_mut().find(|(k, _, _)| k == key) {
-                Some(entry) => {
-                    entry.1 = volume;
-                    true
-                }
-                None => false,
-            }
-        }
-
-        fn set_speed(&mut self, key: &str, speed: f32) -> bool {
-            let mut state = self.state.borrow_mut();
-            if !state.playing.iter().any(|(k, _, _)| k == key) {
-                return false;
-            }
-            state.speeds.retain(|(k, _)| k != key);
-            state.speeds.push((key.to_string(), speed));
-            true
-        }
-
-        fn supports_speed(&self) -> bool {
-            true
-        }
-
-        fn is_playing(&mut self, key: &str) -> bool {
-            self.state.borrow().playing.iter().any(|(k, _, _)| k == key)
-        }
-
-        fn is_paused(&mut self, _key: &str) -> bool {
-            false
-        }
-
-        fn active_keys(&mut self) -> Vec<String> {
-            self.state
-                .borrow()
-                .playing
-                .iter()
-                .map(|(k, _, _)| k.clone())
-                .collect()
-        }
-
-        fn update(&mut self) -> Vec<String> {
-            Vec::new()
-        }
-    }
-
-    fn mock_audio() -> (Audio, Rc<RefCell<MockState>>) {
-        let (backend, state) = MockBackend::new();
-        (Audio::from_backend(Box::new(backend)), state)
-    }
-
-    #[test]
-    fn missing_file_returns_error_and_is_recorded() {
-        let mut audio = Audio::silent("测试注入：无音频设备");
-        let err = audio
-            .play("boom", "Z:/no/such/dir/none.wav", 1.0, false)
-            .expect_err("缺失文件必须报错");
-        assert!(err.message().contains("打开音频文件失败"), "{err}");
-        assert_eq!(audio.error_count(), 1);
-        assert!(audio
-            .last_error()
-            .expect("必须有最近错误")
-            .contains("打开音频文件失败"));
-        assert_eq!(audio.active_count(), 0);
-    }
-
-    #[test]
-    fn invalid_content_returns_error_not_panic() {
-        let garbage = write_garbage("decode");
-        let mut audio = Audio::silent("测试注入：无音频设备");
-        let err = audio
-            .play("bad", &garbage, 1.0, false)
-            .expect_err("非音频内容必须报错");
-        assert!(err.message().contains("解码音频失败"), "{err}");
-        let _ = std::fs::remove_file(&garbage);
-    }
-
-    #[test]
-    fn volume_is_clamped_at_boundaries() {
-        let wav = write_test_wav("clamp");
-        let (mut audio, state) = mock_audio();
-
-        audio.set_master_volume(2.0);
-        assert_eq!(audio.master_volume(), MAX_VOLUME);
-        audio.set_master_volume(-0.5);
-        assert_eq!(audio.master_volume(), 0.0);
-        audio.set_master_volume(f32::NAN);
-        assert_eq!(audio.master_volume(), 0.0);
-        audio.set_master_volume(1.0);
-        assert_eq!(audio.master_volume(), 1.0);
-
-        audio.play("hit", &wav, 5.0, false).expect("播放应成功");
-        // 有效音量 = clamp(5.0) * 1.0 = 1.0
-        assert_eq!(state.borrow().playing[0].1, 1.0);
-
-        // 单条音量同样夹到 0–1
-        assert!(audio.set_volume("hit", 3.0));
-        assert_eq!(state.borrow().playing[0].1, 1.0);
-        assert!(audio.set_volume("hit", -2.0));
-        assert_eq!(state.borrow().playing[0].1, 0.0);
-        // 总音量 0.5 时下发值是 0.5 × 单条
-        assert!(audio.set_volume("hit", 1.0));
-        audio.set_master_volume(0.5);
-        assert_eq!(state.borrow().playing[0].1, 0.5);
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn duplicate_key_restarts_instead_of_stacking() {
-        let wav = write_test_wav("dupe");
-        let (mut audio, state) = mock_audio();
-
-        audio.play("hit", &wav, 1.0, false).expect("首次播放");
-        audio.play("hit", &wav, 1.0, false).expect("重播");
-        assert_eq!(audio.active_count(), 1, "同名 key 只能有一个实例");
-        assert_eq!(state.borrow().plays, 2);
-        assert_eq!(state.borrow().stops, 1, "旧实例必须被停掉");
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn loop_toggle_restarts_and_is_idempotent() {
-        let wav = write_test_wav("loop");
-        let (mut audio, state) = mock_audio();
-
-        audio.play("pad", &wav, 0.5, false).expect("播放");
-        assert!(audio.set_loop("pad", true));
-        assert_eq!(state.borrow().plays, 2, "开循环需要重播一次");
-        assert!(state.borrow().playing[0].2, "重播实例应带循环标志");
-        // 同值重复设置不重播
-        assert!(audio.set_loop("pad", true));
-        assert_eq!(state.borrow().plays, 2);
-        assert!(audio.set_loop("pad", false));
-        assert_eq!(state.borrow().plays, 3);
-        // 不存在的 key 返回 false
-        assert!(!audio.set_loop("ghost", true));
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn silent_backend_accepts_valid_file_without_playing() {
-        let wav = write_test_wav("silent");
-        let mut audio = Audio::silent("测试注入：无音频设备");
-        assert!(!audio.device_available());
-        assert_eq!(audio.backend_name(), "silent");
-
-        // 解码通过 → Ok（静默降级），但不登记成「在播」
-        audio
-            .play("beep", &wav, 0.8, false)
-            .expect("静默模式应接受");
-        assert!(!audio.is_playing("beep"));
-        assert_eq!(audio.active_count(), 0);
-        assert_eq!(audio.error_count(), 0, "降级不算错误");
-        assert!(audio.last_error().expect("降级原因").contains("无音频设备"));
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn disabled_channel_rejects_play_and_stops_all() {
-        let wav = write_test_wav("disable");
-        let (mut audio, state) = mock_audio();
-
-        audio.set_enabled(false);
-        assert!(audio.play("hit", &wav, 1.0, false).is_err());
-        assert_eq!(audio.error_count(), 1);
-
-        audio.set_enabled(true);
-        audio.play("hit", &wav, 1.0, false).expect("重新开启后能播");
-        assert_eq!(audio.active_count(), 1);
-        audio.set_enabled(false);
-        assert_eq!(audio.active_count(), 0, "关闭必须停掉在播实例");
-        assert_eq!(state.borrow().stops, 1);
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn empty_key_is_rejected() {
-        let wav = write_test_wav("empty");
-        let (mut audio, _state) = mock_audio();
-        assert!(audio.play("  ", &wav, 1.0, false).is_err());
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn finished_sounds_are_reaped() {
-        struct FinishingBackend {
-            finished: bool,
-        }
-        impl AudioBackend for FinishingBackend {
-            fn name(&self) -> &'static str {
-                "finishing"
-            }
-            fn play(
-                &mut self,
-                _key: &str,
-                _file: File,
-                _volume: f32,
-                _looping: bool,
-            ) -> Result<(), AudioError> {
-                self.finished = false;
-                Ok(())
-            }
-            fn stop(&mut self, _key: &str) -> bool {
-                false
-            }
-            fn stop_all(&mut self) {}
-            fn pause(&mut self, _key: &str) -> bool {
-                false
-            }
-            fn resume(&mut self, _key: &str) -> bool {
-                false
-            }
-            fn set_volume(&mut self, _key: &str, _volume: f32) -> bool {
-                false
-            }
-            fn is_playing(&mut self, _key: &str) -> bool {
-                !self.finished
-            }
-            fn is_paused(&mut self, _key: &str) -> bool {
-                false
-            }
-            fn active_keys(&mut self) -> Vec<String> {
-                Vec::new()
-            }
-            fn update(&mut self) -> Vec<String> {
-                if self.finished {
-                    return Vec::new();
-                }
-                self.finished = true;
-                vec!["once".to_string()]
-            }
-        }
-
-        let wav = write_test_wav("reap");
-        let mut audio = Audio::from_backend(Box::new(FinishingBackend { finished: true }));
-        audio.play("once", &wav, 1.0, false).expect("播放");
-        assert_eq!(audio.active_count(), 1);
-        let reaped = audio.update();
-        assert_eq!(reaped, vec!["once".to_string()]);
-        assert_eq!(audio.active_count(), 0);
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    // ------------------------------------------------------------------
-    // 空间化音频（§12 第十项）：叠加语义、下发、降级、边界
-    // ------------------------------------------------------------------
-
-    fn near(a: f32, b: f32) -> bool {
-        (a - b).abs() < 1e-5
-    }
-
-    #[test]
-    fn spatial_未注册声源语义完全不变() {
-        let wav = write_test_wav("spatial_plain");
-        let (mut audio, state) = mock_audio();
-        audio.set_master_volume(0.5);
-        audio.play("hit", &wav, 1.0, false).expect("播放应成功");
-        assert!(near(state.borrow().volume_of("hit").expect("在播"), 0.5));
-
-        // 注册另一条声源 + 推进听者帧：老实例音量不该被碰
-        assert!(audio.attach_spatial("far", SpatialSettings::new(1.0, 10.0)));
-        audio.set_listener(ListenerPose::from_position([0.0, 0.0, 0.0]));
-        assert_eq!(audio.tick_spatial(0.016), 1);
-        assert!(near(state.borrow().volume_of("hit").expect("在播"), 0.5));
-        assert_eq!(audio.spatial_gain("hit"), 1.0);
-        assert_eq!(audio.spatial_rate("hit"), 1.0);
-        assert_eq!(audio.spatial_distance("hit"), None);
-        // 平面语义：倍速恒 1.0，从未下发过变速
-        assert_eq!(state.borrow().speed_of("hit"), None);
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn spatial_距离越远下发音量越低() {
-        let wav = write_test_wav("spatial_falloff");
-        let (mut audio, state) = mock_audio();
-        audio.set_listener(ListenerPose::from_position([0.0, 0.0, 0.0]));
-        assert!(audio.attach_spatial("hit", SpatialSettings::new(1.0, 20.0)));
-        audio.play("hit", &wav, 1.0, false).expect("播放应成功");
-
-        audio.set_source_position("hit", [0.0, 0.0, 3.0]);
-        audio.tick_spatial(0.5);
-        let near_volume = state.borrow().volume_of("hit").expect("应已下发");
-
-        audio.set_source_position("hit", [0.0, 0.0, 15.0]);
-        audio.tick_spatial(0.5);
-        let far_volume = state.borrow().volume_of("hit").expect("应已下发");
-
-        assert!(
-            near_volume > far_volume,
-            "近处应比远处响：{near_volume} vs {far_volume}"
-        );
-        assert!((0.0..=1.0).contains(&near_volume));
-        assert!((0.0..=1.0).contains(&far_volume));
-        assert!(near(audio.spatial_distance("hit").expect("有距离"), 15.0));
-        assert!(near(audio.spatial_gain("hit"), far_volume / 1.0));
-
-        // 超出 max_distance → 完全听不见（增益 0，而不是"很小声"）
-        audio.set_source_position("hit", [0.0, 0.0, 25.0]);
-        audio.tick_spatial(0.5);
-        assert_eq!(audio.spatial_gain("hit"), 0.0);
-        assert_eq!(state.borrow().volume_of("hit"), Some(0.0));
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn spatial_关掉后回到平面音量() {
-        let wav = write_test_wav("spatial_off");
-        let (mut audio, state) = mock_audio();
-        audio.set_listener(ListenerPose::from_position([0.0, 0.0, 0.0]));
-        assert!(audio.attach_spatial("hit", SpatialSettings::new(1.0, 10.0)));
-        audio.play("hit", &wav, 1.0, false).expect("播放应成功");
-
-        audio.set_source_position("hit", [0.0, 0.0, 9.0]);
-        audio.tick_spatial(0.5);
-        let quiet = state.borrow().volume_of("hit").expect("应已下发");
-        assert!(quiet < 1.0, "远处应先衰减：{quiet}");
-
-        assert!(audio.spatial_enabled());
-        audio.set_spatial_enabled(false);
-        assert!(!audio.spatial_enabled());
-        // 关掉即刻拉回平面值，不必等下一帧
-        assert!(near(
-            state.borrow().volume_of("hit").expect("应已下发"),
-            1.0
-        ));
-        assert_eq!(audio.spatial_gain("hit"), 1.0);
-        assert_eq!(audio.spatial_rate("hit"), 1.0);
-
-        audio.tick_spatial(0.5);
-        assert!(near(
-            state.borrow().volume_of("hit").expect("应已下发"),
-            1.0
-        ));
-
-        // 再打开：按当前位姿重新衰减
-        audio.set_spatial_enabled(true);
-        assert!(state.borrow().volume_of("hit").expect("应已下发") < 1.0);
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn spatial_解除注册恢复平面音量与倍速() {
-        let wav = write_test_wav("spatial_detach");
-        let (mut audio, state) = mock_audio();
-        audio.set_listener(ListenerPose::from_position([0.0, 0.0, 0.0]));
-        assert!(audio.attach_spatial("hit", SpatialSettings::new(1.0, 10.0)));
-        audio.play("hit", &wav, 1.0, false).expect("播放应成功");
-        audio.set_source_position("hit", [0.0, 0.0, 8.0]);
-        audio.tick_spatial(0.5);
-        assert!(state.borrow().volume_of("hit").expect("在播") < 1.0);
-
-        assert!(audio.detach_spatial("hit"));
-        assert_eq!(audio.spatial_count(), 0);
-        assert!(near(state.borrow().volume_of("hit").expect("在播"), 1.0));
-        assert_eq!(state.borrow().speed_of("hit"), Some(1.0));
-        // 幂等：再解一次返回 false，不 panic
-        assert!(!audio.detach_spatial("hit"));
-        // 解除注册不等于停止播放
-        assert_eq!(audio.active_count(), 1);
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn spatial_静默后端长时间推进不_panic() {
-        let wav = write_test_wav("spatial_silent");
-        let mut audio = Audio::silent("测试注入：无音频设备");
-        assert!(!audio.supports_speed(), "静默后端不该声称支持变速");
-        assert!(audio.attach_spatial("env", SpatialSettings::new(0.5, 30.0)));
-        audio
-            .play("env", &wav, 1.0, true)
-            .expect("静默后端也应解码通过");
-
-        audio.set_listener(ListenerPose::new([1.0, 2.0, 3.0], [0.0, 0.0, -1.0]));
-        for i in 0..200 {
-            audio.set_source_position("env", [i as f32 * 0.5, 0.0, 5.0]);
-            assert_eq!(audio.tick_spatial(0.016), 1);
-        }
-        let gain = audio.spatial_gain("env");
-        let rate = audio.spatial_rate("env");
-        assert!(gain.is_finite() && (0.0..=1.0).contains(&gain), "{gain}");
-        assert!(rate.is_finite() && rate > 0.0, "{rate}");
-        let line = audio.spatial_status_line();
-        assert!(line.contains("不支持"), "{line}");
-        assert_eq!(audio.error_count(), 0, "没声卡不算脚本错误");
-        assert_eq!(audio.active_count(), 0, "静默后端不登记在播实例");
-
-        let _ = std::fs::remove_file(&wav);
-    }
-
-    #[test]
-    fn spatial_声源数量有上限且可覆盖更新() {
-        let mut audio = Audio::silent("测试注入：无音频设备");
-        for i in 0..MAX_SPATIAL_SOURCES {
-            assert!(
-                audio.attach_spatial(&format!("s{i}"), SpatialSettings::default()),
-                "第 {i} 条应注册成功"
-            );
-        }
-        assert_eq!(audio.spatial_count(), MAX_SPATIAL_SOURCES);
-
-        // 超限：拒绝并记账，不 panic、不挤掉已有声源
-        assert!(!audio.attach_spatial("overflow", SpatialSettings::default()));
-        assert_eq!(audio.spatial_count(), MAX_SPATIAL_SOURCES);
-        assert_eq!(audio.error_count(), 1);
-        assert!(audio.last_error().expect("应有错误").contains("上限"));
-
-        // 空 key 直接拒绝
-        assert!(!audio.attach_spatial("   ", SpatialSettings::default()));
-
-        // 已注册的可以改设置（不占新名额、保留位姿）
-        audio.set_source_position("s0", [1.0, 2.0, 3.0]);
-        assert!(audio.attach_spatial("s0", SpatialSettings::new(2.0, 8.0)));
-        assert_eq!(audio.spatial_count(), MAX_SPATIAL_SOURCES);
-        assert_eq!(audio.source_position("s0"), Some([1.0, 2.0, 3.0]));
-        assert!(near(
-            audio.spatial_settings("s0").expect("有设置").max_distance,
-            8.0
-        ));
-
-        // 清空后能重新注册（配额释放）
-        audio.clear_spatial();
-        assert_eq!(audio.spatial_count(), 0);
-        assert!(audio.attach_spatial("fresh", SpatialSettings::default()));
-    }
-
-    #[test]
-    fn spatial_非法参数被收敛而不是产生_nan() {
-        let mut audio = Audio::silent("测试注入：无音频设备");
-        assert!(audio.attach_spatial(
-            "bad",
-            SpatialSettings {
-                min_distance: f32::NAN,
-                max_distance: -3.0,
-                doppler_factor: f32::INFINITY,
-                speed_of_sound: 0.0,
-                ..SpatialSettings::default()
-            }
-        ));
-        let settings = audio.spatial_settings("bad").expect("有设置");
-        assert!(
-            settings.max_distance > settings.min_distance,
-            "{settings:?}"
-        );
-        assert!(settings.speed_of_sound > 1.0, "{settings:?}");
-
-        // 非有限坐标 → 退回原点，不进距离公式
-        audio.set_source_position("bad", [f32::NAN, 0.0, 0.0]);
-        assert_eq!(audio.source_position("bad"), Some([0.0, 0.0, 0.0]));
-        // 非法听者位姿 → 退回默认
-        audio.set_listener(ListenerPose::new(
-            [f32::INFINITY, 0.0, 0.0],
-            [0.0, 0.0, 0.0],
-        ));
-        assert_eq!(audio.listener().position, [0.0, 0.0, 0.0]);
-        assert_eq!(audio.listener().forward, [0.0, 0.0, -1.0]);
-
-        // 非法 dt 不产生 NaN 增益 / 负倍速
-        audio.tick_spatial(f32::NAN);
-        audio.tick_spatial(-1.0);
-        audio.tick_spatial(0.0);
-        let gain = audio.spatial_gain("bad");
-        let rate = audio.spatial_rate("bad");
-        assert!(gain.is_finite() && (0.0..=1.0).contains(&gain), "{gain}");
-        assert!(rate.is_finite() && rate > 0.0, "{rate}");
-        // 未注册的 key 一律按平面值
-        assert_eq!(audio.spatial_gain("nope"), 1.0);
-        assert_eq!(audio.spatial_rate("nope"), 1.0);
-        assert_eq!(audio.spatial_distance("nope"), None);
-        assert!(!audio.set_source_position("nope", [1.0, 0.0, 0.0]));
-        assert!(!audio.set_spatial_settings("nope", SpatialSettings::default()));
-    }
-
-    #[test]
-    fn spatial_节点绑定可查询且有序() {
-        let mut audio = Audio::silent("测试注入：无音频设备");
-        assert!(audio.attach_spatial_node("drum", "drum_node", SpatialSettings::default()));
-        assert!(audio.attach_spatial_node("bell", "bell_node", SpatialSettings::default()));
-        assert!(audio.attach_spatial("plain", SpatialSettings::default()));
-
-        assert_eq!(audio.spatial_node("bell"), Some("bell_node"));
-        assert_eq!(audio.spatial_node("plain"), None);
-        assert_eq!(audio.spatial_node("missing"), None);
-        assert_eq!(
-            audio.spatial_keys(),
-            vec!["bell".to_string(), "drum".to_string(), "plain".to_string()]
-        );
-        assert_eq!(
-            audio.spatial_bindings(),
-            vec![
-                ("bell".to_string(), "bell_node".to_string()),
-                ("drum".to_string(), "drum_node".to_string()),
-            ]
-        );
-
-        // 空节点名 = 解绑（声源仍在，只是不再由节点驱动）
-        assert!(audio.attach_spatial_node("bell", "  ", SpatialSettings::default()));
-        assert_eq!(audio.spatial_node("bell"), None);
-        assert_eq!(audio.spatial_bindings().len(), 1);
-
-        let line = audio.spatial_status_line();
-        assert!(line.contains("听者") && line.contains("声源 3"), "{line}");
-    }
-
-    #[test]
-    fn spatial_多普勒倍速随靠近抬高并下发() {
-        let wav = write_test_wav("spatial_doppler");
-        let (mut audio, state) = mock_audio();
-        assert!(audio.supports_speed());
-        audio.set_listener(ListenerPose::from_position([0.0, 0.0, 0.0]));
-        assert!(audio.attach_spatial("pass", SpatialSettings::new(1.0, 100.0)));
-        audio.play("pass", &wav, 1.0, false).expect("播放应成功");
-
-        // 以 10 m/s 沿 -Z 冲向听者（每帧 0.1s 走 1m）
-        let mut z = 60.0_f32;
-        for _ in 0..40 {
-            z -= 1.0;
-            audio.set_source_position("pass", [0.0, 0.0, z]);
-            audio.tick_spatial(0.1);
-        }
-        let rate = state.borrow().speed_of("pass").expect("应已下发倍速");
-        assert!(rate > 1.0, "冲过来音高应升：{rate}");
-        assert!(rate <= MAX_DOPPLER_SHIFT + 1e-4, "{rate}");
-
-        // 掉头远离 → 音高降回去
-        for _ in 0..60 {
-            z += 1.0;
-            audio.set_source_position("pass", [0.0, 0.0, z]);
-            audio.tick_spatial(0.1);
-        }
-        let rate = state.borrow().speed_of("pass").expect("应已下发倍速");
-        assert!(rate < 1.0, "远离音高应降：{rate}");
-        assert!(rate >= 1.0 / MAX_DOPPLER_SHIFT - 1e-4, "{rate}");
-
-        let _ = std::fs::remove_file(&wav);
-    }
-}
+mod audio_tests;

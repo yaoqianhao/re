@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use r3e_core::host::{AudioHost, AudioReq, AudioRsp};
 
+use crate::bus::AudioBus;
 use crate::{Audio, DistanceModel, ListenerPose, SpatialSettings};
 
 /// 音频能力面门面：与真混音器共享同一个 `Audio`。
@@ -211,6 +212,105 @@ impl AudioHost for AudioFacade {
             AudioReq::SupportsSpeed => AudioRsp::Bool(self.inner.borrow().supports_speed()),
             AudioReq::SpatialStatusLine => {
                 AudioRsp::Text(self.inner.borrow().spatial_status_line())
+            }
+            AudioReq::SetProfile { name } => {
+                AudioRsp::Bool(self.inner.borrow_mut().set_profile_name(name))
+            }
+            AudioReq::Profile => AudioRsp::Text(self.inner.borrow().profile().name().to_string()),
+            AudioReq::PlayOn {
+                key,
+                path,
+                volume,
+                looping,
+                bus,
+            } => {
+                let Some(bus) = AudioBus::parse(bus) else {
+                    return AudioRsp::Bool(false);
+                };
+                AudioRsp::Bool(
+                    self.inner
+                        .borrow_mut()
+                        .play_on(key, path, volume as f32, looping, bus)
+                        .is_ok(),
+                )
+            }
+            AudioReq::SetBusVolume { bus, volume } => {
+                AudioRsp::Bool(self.inner.borrow_mut().set_bus_volume(bus, volume as f32))
+            }
+            AudioReq::BusVolume { bus } => AudioRsp::Float(
+                self.inner
+                    .borrow()
+                    .bus_volume(bus)
+                    .map(|v| v as f64)
+                    .unwrap_or(-1.0),
+            ),
+            AudioReq::SaveConfig => AudioRsp::Bool(self.inner.borrow_mut().save_config()),
+            AudioReq::LoadConfig => AudioRsp::Bool(self.inner.borrow_mut().load_config()),
+            AudioReq::SpatialSetFx {
+                key,
+                air_absorption,
+                reverb_send,
+                reverb_radius,
+                hrtf,
+            } => AudioRsp::Bool(self.inner.borrow_mut().set_spatial_fx(
+                key,
+                air_absorption as f32,
+                reverb_send as f32,
+                reverb_radius as f32,
+                hrtf,
+            )),
+            AudioReq::SpatialSetOcclusion { key, amount } => AudioRsp::Bool(
+                self.inner
+                    .borrow_mut()
+                    .set_spatial_occlusion(key, amount as f32),
+            ),
+            AudioReq::HrtfLoad { path } => AudioRsp::Bool(
+                self.inner
+                    .borrow_mut()
+                    .load_hrtf_dataset(std::path::Path::new(path)),
+            ),
+            AudioReq::HrtfInfo => AudioRsp::Text(self.inner.borrow().hrtf_info()),
+            AudioReq::SpatialSetReflection { key, amount } => AudioRsp::Bool(
+                self.inner
+                    .borrow_mut()
+                    .set_spatial_reflection(key, amount as f32),
+            ),
+            AudioReq::HrtfClear => {
+                self.inner.borrow_mut().clear_hrtf_dataset();
+                AudioRsp::Bool(true)
+            }
+            AudioReq::HrtfChoice => AudioRsp::Text(self.inner.borrow().hrtf_choice()),
+            AudioReq::SpatialDebug { key } => {
+                AudioRsp::Text(self.inner.borrow().spatial_debug(key))
+            }
+            AudioReq::SpatialSetListenerChannel { channels } => {
+                AudioRsp::Bool(self.inner.borrow_mut().set_listener_channel(channels))
+            }
+            AudioReq::SpatialListenerChannel => {
+                AudioRsp::Text(self.inner.borrow().listener_channel_text())
+            }
+            AudioReq::SpatialSetReflectionGain { gain } => {
+                self.inner.borrow_mut().set_reflection_gain(gain as f32);
+                AudioRsp::Unit
+            }
+            AudioReq::SpatialReflectionGain => {
+                AudioRsp::Float(self.inner.borrow().reflection_gain() as f64)
+            }
+            AudioReq::SpatialSetProbeEnabled { on } => {
+                self.inner.borrow_mut().set_probe_enabled(on);
+                AudioRsp::Unit
+            }
+            AudioReq::SpatialProbeEnabled => AudioRsp::Bool(self.inner.borrow().probe_enabled()),
+            AudioReq::SpatialProbeStats => {
+                AudioRsp::Text(self.inner.borrow().probe_stats().to_string())
+            }
+            AudioReq::SpatialSetEnergyViz { on } => {
+                self.inner.borrow_mut().set_energy_viz_enabled(on);
+                AudioRsp::Unit
+            }
+            AudioReq::SpatialEnergyViz => AudioRsp::Bool(self.inner.borrow().energy_viz_enabled()),
+            AudioReq::SpatialEnergyStats => {
+                AudioRsp::Text(self.inner.borrow().energy_viz_stats().to_string())
             }
         }
     }

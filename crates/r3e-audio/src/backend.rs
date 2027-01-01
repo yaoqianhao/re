@@ -6,11 +6,16 @@
 //! * 因此后端可以被测试替身（MockBackend）整体替换——测试不需要真声卡。
 
 use std::fs::File;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 
 use rodio::source::Source;
 use rodio::stream::{DeviceSinkBuilder, MixerDeviceSink};
 use rodio::Player;
 
+use crate::hrtf::{shared_hrtf, HrtfDataset, SharedHrtf};
+use crate::profile::{shared_profile, ProfileSource, SoundProfile};
+use crate::spatial_fx::{SpatialControl, SpatialRender};
 use crate::AudioError;
 
 /// 后端契约。所有方法都以 `key` 定位一条正在播放的声音。
@@ -42,6 +47,26 @@ pub trait AudioBackend {
     fn supports_speed(&self) -> bool {
         false
     }
+    /// 设置全局音效模式（DSP 预设）。默认空实现：不支持的后端（静默 / 测试替身）忽略。
+    fn set_profile(&mut self, _profile: SoundProfile) {}
+    /// 读取当前音效模式（默认标准）。
+    fn profile(&self) -> SoundProfile {
+        SoundProfile::Standard
+    }
+    /// 下发单条声源的空间渲染参数（声像 / 双耳 / 距离低通 / 混响）。
+    fn set_spatial_render(&mut self, _key: &str, _render: SpatialRender) -> bool {
+        false
+    }
+    /// 当前输出设备声道数（用于状态行 / 多声道布局；默认 2）。
+    fn output_channels(&self) -> u16 {
+        2
+    }
+    /// 切换外部 HRTF 数据集（`None` = 回退内置合成 HRIR）；默认不支持的后端忽略。
+    fn set_hrtf_dataset(&mut self, _dataset: Option<Arc<HrtfDataset>>) {}
+    /// 当前 HRTF 来源摘要。
+    fn hrtf_info(&self) -> String {
+        "内置合成 HRIR".to_string()
+    }
     /// 是否正在出声（暂停不算在播）。
     fn is_playing(&mut self, key: &str) -> bool;
     /// 是否处于暂停态。
@@ -56,8 +81,14 @@ pub trait AudioBackend {
 pub struct RodioBackend {
     /// 设备流必须活到进程结束：drop 了声音就没了。
     sink: MixerDeviceSink,
-    /// 一个 key 一条 `Player`，各自独立音量 —— 这就是「简单混音」的落点。
-    players: Vec<(String, Player)>,
+    /// 一个 key 一条 `Player` + 共享空间渲染控制块 —— 这就是「简单混音」的落点。
+    players: Vec<(String, Player, Arc<SpatialControl>)>,
+    /// 当前音效模式（与每条在播的 [`ProfileSource`] 共享，改模式立即生效）。
+    profile: Arc<AtomicU8>,
+    /// 输出设备声道数（决定 2 / 5.1 / 7.1 布局映射）。
+    output_channels: u16,
+    /// 外部 HRTF 数据集共享句柄（在播处理器共用，切换立即生效）。
+    hrtf: SharedHrtf,
 }
 
 impl RodioBackend {
@@ -68,18 +99,28 @@ impl RodioBackend {
         // 正常退出时设备流必然被 drop，rodio 默认会打一行"声音将停止"的提示；
         // 引擎退出本来就要停声，这行只会污染收尾日志，关掉。
         sink.log_on_drop(false);
-        log::info!("音频后端 rodio 已打开默认输出设备");
+        let output_channels = sink.config().channel_count().get();
+        log::info!("音频后端 rodio 已打开默认输出设备（{output_channels} 声道）");
+        let hrtf = shared_hrtf();
+        if let Some(ds) = crate::hrtf::load_default_dataset() {
+            if let Ok(mut guard) = hrtf.lock() {
+                *guard = Some(ds);
+            }
+        }
         Ok(Self {
             sink,
             players: Vec::new(),
+            profile: shared_profile(SoundProfile::Standard),
+            output_channels,
+            hrtf,
         })
     }
 
     fn find(&mut self, key: &str) -> Option<&mut Player> {
         self.players
             .iter_mut()
-            .find(|(k, _)| k == key)
-            .map(|(_, p)| p)
+            .find(|(k, _, _)| k == key)
+            .map(|(_, p, _)| p)
     }
 }
 
@@ -100,27 +141,41 @@ impl AudioBackend for RodioBackend {
             .map_err(|e| AudioError::new(format!("解码音频失败（{key}）：{e}")))?;
         let player = Player::connect_new(self.sink.mixer());
         player.set_volume(volume);
+        let spatial = Arc::new(SpatialControl::new());
+        // 音效处理层包在循环 / 解码源之外：循环重播、实时切换模式与空间渲染都走同一层 DSP。
         if looping {
-            player.append(decoder.repeat_infinite());
+            player.append(ProfileSource::new_with_hrtf(
+                decoder.repeat_infinite(),
+                self.profile.clone(),
+                spatial.clone(),
+                self.output_channels,
+                self.hrtf.clone(),
+            ));
         } else {
-            player.append(decoder);
+            player.append(ProfileSource::new_with_hrtf(
+                decoder,
+                self.profile.clone(),
+                spatial.clone(),
+                self.output_channels,
+                self.hrtf.clone(),
+            ));
         }
         self.stop(key);
-        self.players.push((key.to_string(), player));
+        self.players.push((key.to_string(), player, spatial));
         Ok(())
     }
 
     fn stop(&mut self, key: &str) -> bool {
-        let Some(idx) = self.players.iter().position(|(k, _)| k == key) else {
+        let Some(idx) = self.players.iter().position(|(k, _, _)| k == key) else {
             return false;
         };
-        let (_, player) = self.players.remove(idx);
+        let (_, player, _) = self.players.remove(idx);
         player.stop();
         true
     }
 
     fn stop_all(&mut self) {
-        for (_, player) in self.players.drain(..) {
+        for (_, player, _) in self.players.drain(..) {
             player.stop();
         }
     }
@@ -188,6 +243,42 @@ impl AudioBackend for RodioBackend {
         true
     }
 
+    fn set_profile(&mut self, profile: SoundProfile) {
+        self.profile.store(profile.as_u8(), Ordering::Relaxed);
+    }
+
+    fn profile(&self) -> SoundProfile {
+        SoundProfile::from_u8(self.profile.load(Ordering::Relaxed))
+    }
+
+    fn set_spatial_render(&mut self, key: &str, render: SpatialRender) -> bool {
+        match self.players.iter().find(|(k, _, _)| k == key) {
+            Some((_, _, ctrl)) => {
+                ctrl.set(render);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn output_channels(&self) -> u16 {
+        self.output_channels
+    }
+
+    fn set_hrtf_dataset(&mut self, dataset: Option<Arc<HrtfDataset>>) {
+        if let Ok(mut guard) = self.hrtf.lock() {
+            *guard = dataset;
+        }
+    }
+
+    fn hrtf_info(&self) -> String {
+        self.hrtf
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|d| d.info()))
+            .unwrap_or_else(|| "内置合成 HRIR".to_string())
+    }
+
     fn is_paused(&mut self, key: &str) -> bool {
         match self.find(key) {
             Some(p) => p.is_paused(),
@@ -196,12 +287,12 @@ impl AudioBackend for RodioBackend {
     }
 
     fn active_keys(&mut self) -> Vec<String> {
-        self.players.iter().map(|(k, _)| k.clone()).collect()
+        self.players.iter().map(|(k, _, _)| k.clone()).collect()
     }
 
     fn update(&mut self) -> Vec<String> {
         let mut finished = Vec::new();
-        self.players.retain(|(key, player)| {
+        self.players.retain(|(key, player, _)| {
             if player.empty() {
                 finished.push(key.clone());
                 false
@@ -219,12 +310,16 @@ impl AudioBackend for RodioBackend {
 /// 错误，前者如实报错，后者只降级不报错（见 `docs/ARCHITECTURE.md` §15.4）。
 pub struct SilentBackend {
     reason: String,
+    profile: SoundProfile,
+    hrtf: Option<Arc<HrtfDataset>>,
 }
 
 impl SilentBackend {
     pub fn new(reason: impl Into<String>) -> Self {
         Self {
             reason: reason.into(),
+            profile: SoundProfile::Standard,
+            hrtf: None,
         }
     }
 
@@ -283,5 +378,24 @@ impl AudioBackend for SilentBackend {
 
     fn update(&mut self) -> Vec<String> {
         Vec::new()
+    }
+
+    fn set_profile(&mut self, profile: SoundProfile) {
+        self.profile = profile;
+    }
+
+    fn profile(&self) -> SoundProfile {
+        self.profile
+    }
+
+    fn set_hrtf_dataset(&mut self, dataset: Option<Arc<HrtfDataset>>) {
+        self.hrtf = dataset;
+    }
+
+    fn hrtf_info(&self) -> String {
+        self.hrtf
+            .as_ref()
+            .map(|d| d.info())
+            .unwrap_or_else(|| "内置合成 HRIR".to_string())
     }
 }

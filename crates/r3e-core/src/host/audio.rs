@@ -1,4 +1,4 @@
-//! 音频能力面：45 条请求的封闭集合、`AudioHost` 契约与两个空实现。
+//! 音频能力面：60 条请求的封闭集合、`AudioHost` 契约与两个空实现。
 //!
 //! 拆自 `host.rs`（单文件曾超 800 行阈值），语义不变。
 
@@ -8,7 +8,7 @@ use std::any::Any;
 // 音频
 // ======================================================================
 
-/// 一次音频请求：45 条脚本绑定的封闭集合。
+/// 一次音频请求：60 条脚本绑定的封闭集合。
 pub enum AudioReq<'a> {
     PlayDefault {
         key: &'a str,
@@ -130,6 +130,93 @@ pub enum AudioReq<'a> {
     },
     SupportsSpeed,
     SpatialStatusLine,
+    /// 切换音效模式（standard / stereo / surround / hifi / bass）。
+    SetProfile {
+        name: &'a str,
+    },
+    /// 读取当前音效模式（规范名）。
+    Profile,
+    /// 指定总线播放（bgm / sfx / ui / voice）。
+    PlayOn {
+        key: &'a str,
+        path: &'a str,
+        volume: f64,
+        looping: bool,
+        bus: &'a str,
+    },
+    /// 设置某路总线音量。
+    SetBusVolume {
+        bus: &'a str,
+        volume: f64,
+    },
+    /// 读取某路总线音量（未知总线返回 -1）。
+    BusVolume {
+        bus: &'a str,
+    },
+    /// 保存音频配置到配置文件。
+    SaveConfig,
+    /// 从配置文件读取并应用音频配置。
+    LoadConfig,
+    /// 设置空间化声源的 P3 效果参数（空气吸收 / 混响发送 / 混响半径 / 轻量双耳）。
+    SpatialSetFx {
+        key: &'a str,
+        air_absorption: f64,
+        reverb_send: f64,
+        reverb_radius: f64,
+        hrtf: bool,
+    },
+    /// 设置空间化声源的遮挡程度（0..1；衰减 + 高频吸收低通，低频绕射保留）。
+    SpatialSetOcclusion {
+        key: &'a str,
+        amount: f64,
+    },
+    /// 加载外部 HRTF 数据集（目录或清单文件）；失败保留原数据集。
+    HrtfLoad {
+        path: &'a str,
+    },
+    /// 当前 HRTF 来源摘要（外部数据集或内置合成 HRIR）。
+    HrtfInfo,
+    /// 设置空间化声源的多路径反射能量（0..1，叠加到混响湿声）。
+    SpatialSetReflection {
+        key: &'a str,
+        amount: f64,
+    },
+    /// 清除外部 HRTF 数据集，回退内置合成 HRIR。
+    HrtfClear,
+    /// 当前 HRTF 选择（`builtin` / `demo` / 自定义路径）。
+    HrtfChoice,
+    /// 空间化声源调试摘要（遮挡 / 反射实时值）。
+    SpatialDebug {
+        key: &'a str,
+    },
+    /// 设置听者频道覆盖（逗号分隔频道名；空串清除覆盖、回退主视角视野频道）。
+    SpatialSetListenerChannel {
+        channels: &'a str,
+    },
+    /// 当前生效的听者频道串（逗号分隔）。
+    SpatialListenerChannel,
+    /// 设置全局反射强度倍率（0..=1）。
+    SpatialSetReflectionGain {
+        gain: f64,
+    },
+    /// 读取全局反射强度倍率。
+    SpatialReflectionGain,
+    /// 开关几何声学探针（关 = 运行时不发射探针射线）。
+    SpatialSetProbeEnabled {
+        on: bool,
+    },
+    /// 读取几何声学探针开关。
+    SpatialProbeEnabled,
+    /// 最近一帧探针统计摘要（射线数 / 耗时 / LOD）。
+    SpatialProbeStats,
+    /// 开关声学能量可视化（P9）。
+    SpatialSetEnergyViz {
+        on: bool,
+    },
+    /// 读取声学能量可视化开关。
+    SpatialEnergyViz,
+    /// 能量场统计摘要（网格 / 峰值）。
+    SpatialEnergyStats,
 }
 
 /// 音频应答。
@@ -368,6 +455,154 @@ pub trait AudioHost {
     fn spatial_status_line(&self) -> String {
         as_text_a(self.execute(AudioReq::SpatialStatusLine))
     }
+
+    // ---- 音效模式 ----
+
+    /// 按名字切换音效模式；未知名字返回 `false` 且模式不变。
+    fn set_profile(&self, name: &str) -> bool {
+        as_bool_a(self.execute(AudioReq::SetProfile { name }))
+    }
+
+    /// 当前音效模式的规范名（默认 `standard`）。
+    fn profile(&self) -> String {
+        as_text_a(self.execute(AudioReq::Profile))
+    }
+
+    // ---- 总线 / 配置持久化 ----
+
+    /// 指定总线播放；未知总线返回 `false`。
+    fn play_on(&self, key: &str, path: &str, volume: f64, looping: bool, bus: &str) -> bool {
+        as_bool_a(self.execute(AudioReq::PlayOn {
+            key,
+            path,
+            volume,
+            looping,
+            bus,
+        }))
+    }
+
+    /// 设置某路总线音量；未知总线返回 `false`。
+    fn set_bus_volume(&self, bus: &str, volume: f64) -> bool {
+        as_bool_a(self.execute(AudioReq::SetBusVolume { bus, volume }))
+    }
+
+    /// 读取某路总线音量；未知总线返回 `-1.0`。
+    fn bus_volume(&self, bus: &str) -> f64 {
+        as_float_a(self.execute(AudioReq::BusVolume { bus }))
+    }
+
+    /// 保存当前音频配置；失败返回 `false`。
+    fn save_config(&self) -> bool {
+        as_bool_a(self.execute(AudioReq::SaveConfig))
+    }
+
+    /// 读取并应用音频配置；文件不存在 / 失败返回 `false`。
+    fn load_config(&self) -> bool {
+        as_bool_a(self.execute(AudioReq::LoadConfig))
+    }
+
+    /// 设置空间化声源的 P3 效果参数；未注册的 key 返回 `false`。
+    fn spatial_set_fx(
+        &self,
+        key: &str,
+        air_absorption: f64,
+        reverb_send: f64,
+        reverb_radius: f64,
+        hrtf: bool,
+    ) -> bool {
+        as_bool_a(self.execute(AudioReq::SpatialSetFx {
+            key,
+            air_absorption,
+            reverb_send,
+            reverb_radius,
+            hrtf,
+        }))
+    }
+
+    /// 设置空间化声源的遮挡程度（0..1）；未注册 key 返回 `false`。
+    fn spatial_set_occlusion(&self, key: &str, amount: f64) -> bool {
+        as_bool_a(self.execute(AudioReq::SpatialSetOcclusion { key, amount }))
+    }
+
+    /// 加载外部 HRTF 数据集（目录或清单文件）；失败保留原数据集并返回 `false`。
+    fn hrtf_load(&self, path: &str) -> bool {
+        as_bool_a(self.execute(AudioReq::HrtfLoad { path }))
+    }
+
+    /// 当前 HRTF 来源摘要。
+    fn hrtf_info(&self) -> String {
+        as_text_a(self.execute(AudioReq::HrtfInfo))
+    }
+
+    /// 设置空间化声源的多路径反射能量（0..1）；未注册 key 返回 `false`。
+    fn spatial_set_reflection(&self, key: &str, amount: f64) -> bool {
+        as_bool_a(self.execute(AudioReq::SpatialSetReflection { key, amount }))
+    }
+
+    /// 清除外部 HRTF 数据集，回退内置合成 HRIR。
+    fn hrtf_clear(&self) -> bool {
+        as_bool_a(self.execute(AudioReq::HrtfClear))
+    }
+
+    /// 当前 HRTF 选择（`builtin` / `demo` / 自定义路径）。
+    fn hrtf_choice(&self) -> String {
+        as_text_a(self.execute(AudioReq::HrtfChoice))
+    }
+
+    /// 空间化声源调试摘要（遮挡 / 反射实时值）；未注册返回空串。
+    fn spatial_debug(&self, key: &str) -> String {
+        as_text_a(self.execute(AudioReq::SpatialDebug { key }))
+    }
+
+    /// 设置听者频道覆盖（逗号分隔频道名；空串清除覆盖）。
+    fn spatial_set_listener_channel(&self, channels: &str) -> bool {
+        as_bool_a(self.execute(AudioReq::SpatialSetListenerChannel { channels }))
+    }
+
+    /// 当前生效的听者频道串（逗号分隔）。
+    fn spatial_listener_channel(&self) -> String {
+        as_text_a(self.execute(AudioReq::SpatialListenerChannel))
+    }
+
+    /// 设置全局反射强度倍率（0..=1）。
+    fn spatial_set_reflection_gain(&self, gain: f64) {
+        self.execute(AudioReq::SpatialSetReflectionGain { gain });
+    }
+
+    /// 读取全局反射强度倍率。
+    fn spatial_reflection_gain(&self) -> f64 {
+        as_float_a(self.execute(AudioReq::SpatialReflectionGain))
+    }
+
+    /// 开关几何声学探针。
+    fn spatial_set_probe_enabled(&self, on: bool) {
+        self.execute(AudioReq::SpatialSetProbeEnabled { on });
+    }
+
+    /// 读取几何声学探针开关。
+    fn spatial_probe_enabled(&self) -> bool {
+        as_bool_a(self.execute(AudioReq::SpatialProbeEnabled))
+    }
+
+    /// 最近一帧探针统计摘要（射线数 / 耗时 / LOD）。
+    fn spatial_probe_stats(&self) -> String {
+        as_text_a(self.execute(AudioReq::SpatialProbeStats))
+    }
+
+    /// 开关声学能量可视化（P9）。
+    fn spatial_set_energy_viz(&self, on: bool) {
+        self.execute(AudioReq::SpatialSetEnergyViz { on });
+    }
+
+    /// 读取声学能量可视化开关。
+    fn spatial_energy_viz(&self) -> bool {
+        as_bool_a(self.execute(AudioReq::SpatialEnergyViz))
+    }
+
+    /// 能量场统计摘要（网格 / 峰值）。
+    fn spatial_energy_stats(&self) -> String {
+        as_text_a(self.execute(AudioReq::SpatialEnergyStats))
+    }
 }
 
 /// 函数式适配器（同物理：闭包即后端）。
@@ -393,11 +628,19 @@ impl AudioHost for NullAudioHost {
             AudioReq::Keys | AudioReq::SpatialKeys => AudioRsp::Texts(Vec::new()),
             AudioReq::BackendName => AudioRsp::Text("silent".to_string()),
             AudioReq::LastError => AudioRsp::Text(String::new()),
-            AudioReq::SpatialModel { .. } | AudioReq::SpatialNode { .. } => {
-                AudioRsp::Text(String::new())
+            AudioReq::Profile => AudioRsp::Text("standard".to_string()),
+            AudioReq::HrtfInfo => AudioRsp::Text("内置合成 HRIR".to_string()),
+            AudioReq::HrtfChoice => AudioRsp::Text("builtin".to_string()),
+            AudioReq::SpatialModel { .. }
+            | AudioReq::SpatialNode { .. }
+            | AudioReq::SpatialDebug { .. }
+            | AudioReq::SpatialProbeStats
+            | AudioReq::SpatialEnergyStats => AudioRsp::Text(String::new()),
+            AudioReq::SpatialListenerChannel => AudioRsp::Text("default".to_string()),
+            AudioReq::MasterVolume | AudioReq::BusVolume { .. } => AudioRsp::Float(1.0),
+            AudioReq::SpatialDoppler { .. } | AudioReq::SpatialReflectionGain => {
+                AudioRsp::Float(1.0)
             }
-            AudioReq::MasterVolume => AudioRsp::Float(1.0),
-            AudioReq::SpatialDoppler { .. } => AudioRsp::Float(1.0),
             AudioReq::SpatialGain { .. } | AudioReq::SpatialRate { .. } => AudioRsp::Float(1.0),
             AudioReq::SpatialDistance { .. } => AudioRsp::Float(-1.0),
             AudioReq::SpatialPosition { .. } => AudioRsp::Floats(Vec::new()),
@@ -405,7 +648,10 @@ impl AudioHost for NullAudioHost {
                 position: [0.0; 3],
                 forward: [0.0, 0.0, -1.0],
             },
-            AudioReq::Enabled | AudioReq::SpatialEnabled => AudioRsp::Bool(true),
+            AudioReq::Enabled | AudioReq::SpatialEnabled | AudioReq::SpatialProbeEnabled => {
+                AudioRsp::Bool(true)
+            }
+            AudioReq::SpatialEnergyViz => AudioRsp::Bool(false),
             AudioReq::ActiveCount
             | AudioReq::ErrorCount
             | AudioReq::SpatialCount
@@ -483,9 +729,22 @@ impl AudioHost for SilentAudioHost {
                 AudioRsp::Text(format!("空间化 0 条（开关 开） / 最近 {}", self.reason))
             }
             AudioReq::DeviceAvailable => AudioRsp::Bool(false),
-            AudioReq::MasterVolume => AudioRsp::Float(1.0),
-            AudioReq::Enabled | AudioReq::SpatialEnabled => AudioRsp::Bool(true),
-            AudioReq::SpatialDoppler { .. } => AudioRsp::Float(1.0),
+            AudioReq::MasterVolume | AudioReq::BusVolume { .. } => AudioRsp::Float(1.0),
+            AudioReq::Profile => AudioRsp::Text("standard".to_string()),
+            AudioReq::HrtfInfo => AudioRsp::Text("内置合成 HRIR".to_string()),
+            AudioReq::HrtfChoice => AudioRsp::Text("builtin".to_string()),
+            AudioReq::SpatialDebug { .. } => AudioRsp::Text(String::new()),
+            AudioReq::SpatialListenerChannel => AudioRsp::Text("default".to_string()),
+            AudioReq::SpatialProbeStats | AudioReq::SpatialEnergyStats => {
+                AudioRsp::Text(String::new())
+            }
+            AudioReq::Enabled | AudioReq::SpatialEnabled | AudioReq::SpatialProbeEnabled => {
+                AudioRsp::Bool(true)
+            }
+            AudioReq::SpatialEnergyViz => AudioRsp::Bool(false),
+            AudioReq::SpatialDoppler { .. } | AudioReq::SpatialReflectionGain => {
+                AudioRsp::Float(1.0)
+            }
             AudioReq::SpatialGain { .. } | AudioReq::SpatialRate { .. } => AudioRsp::Float(1.0),
             AudioReq::SpatialDistance { .. } => AudioRsp::Float(-1.0),
             AudioReq::SpatialModel { .. } | AudioReq::SpatialNode { .. } => {

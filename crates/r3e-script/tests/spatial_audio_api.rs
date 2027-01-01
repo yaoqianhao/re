@@ -89,6 +89,37 @@ impl Fixture {
     }
 }
 
+/// 音效模式（DSP 预设）：默认为 standard，可切换 / 查询，未知名字返回 false 且保持原值。
+#[test]
+fn audio_profile_switch_and_query() {
+    let mut f = fixture();
+    assert_eq!(f.eval_string("audio_profile()"), "standard");
+    assert!(f.eval_bool(r#"audio_set_profile("surround")"#));
+    assert_eq!(f.eval_string("audio_profile()"), "surround");
+    assert!(f.eval_bool(r#"audio_set_profile("bass_boost")"#));
+    assert_eq!(f.eval_string("audio_profile()"), "bass");
+    // 总线音量与指定总线播放（音效方案 SETTINGS-4）
+    assert_eq!(f.eval_float(r#"audio_bus_volume("bgm")"#), 1.0);
+    assert!(f.eval_bool(r#"audio_set_bus_volume("bgm", 0.4)"#));
+    assert!((f.eval_float(r#"audio_bus_volume("bgm")"#) - 0.4).abs() < 1e-6);
+    assert!(!f.eval_bool(r#"audio_set_bus_volume("nope", 0.5)"#));
+    assert_eq!(f.eval_float(r#"audio_bus_volume("nope")"#), -1.0);
+    let wav = blip_wav();
+    assert!(!f.eval_bool(&format!(
+        r#"audio_play_bus("bad", "{wav}", 0.5, false, "nope")"#
+    )));
+    assert!(f.eval_bool(&format!(
+        r#"audio_play_bus("ui_click", "{wav}", 0.5, false, "ui")"#
+    )));
+    assert!(!f.eval_bool(r#"audio_set_profile("ultra_hd")"#));
+    assert_eq!(f.eval_string("audio_profile()"), "bass");
+    assert_eq!(
+        f.eval_i64("audio_error_count()"),
+        2,
+        "未知音效模式 + 未知总线各记一条错误"
+    );
+}
+
 /// 不注册就是平面声：探针全中性，老 API 语义不受影响。
 #[test]
 fn unregistered_key_keeps_flat_semantics() {
@@ -103,10 +134,11 @@ fn unregistered_key_keeps_flat_semantics() {
     assert_eq!(f.eval_string(r#"audio_spatial_model("ghost")"#), "");
     assert_eq!(f.eval_string(r#"audio_spatial_node("ghost")"#), "");
 
-    // 未注册时改位置 / 改模型 / 解除 都返回 false，不 panic
+    // 未注册时改位置 / 改模型 / 改 P3 效果 / 解除 都返回 false，不 panic
     assert!(!f.eval_bool(r#"audio_spatial_set_position("ghost", 1.0, 2.0, 3.0)"#));
     assert!(!f.eval_bool(r#"audio_spatial_set_model("ghost", "linear")"#));
     assert!(!f.eval_bool(r#"audio_spatial_set_doppler("ghost", 0.5)"#));
+    assert!(!f.eval_bool(r#"audio_spatial_set_fx("ghost", 0.8, 0.5, 10.0, true)"#));
     assert!(!f.eval_bool(r#"audio_spatial_detach("ghost")"#));
     assert_eq!(
         f.eval_i64("audio_spatial_count()"),
@@ -121,6 +153,51 @@ fn unregistered_key_keeps_flat_semantics() {
     assert!((f.eval_float(r#"audio_spatial_gain("hit")"#) - 1.0).abs() < 1e-6);
     assert_eq!(f.eval_i64("audio_spatial_tick(0.016)"), 0, "没有声源可推进");
     f.run("audio_stop_all()");
+}
+
+#[test]
+fn spatial_set_fx_requires_registration_and_accepts_p3_params() {
+    let mut f = fixture();
+    assert!(!f.eval_bool(r#"audio_spatial_set_fx("p3", 0.85, 0.5, 10.0, true)"#));
+    assert!(f.eval_bool(r#"audio_spatial_attach("p3", 0.8, 25.0)"#));
+    assert!(f.eval_bool(r#"audio_spatial_set_fx("p3", 0.85, 0.5, 10.0, true)"#));
+    // 越界 / NaN 输入由引擎清洗，不 panic、不产生 NaN 距离
+    assert!(f.eval_bool(r#"audio_spatial_set_fx("p3", 99.0, -5.0, 0.0, false)"#));
+    assert!(f.eval_bool(r#"audio_spatial_set_position("p3", 3.0, 0.0, 0.0)"#));
+    let d = f.eval_float(r#"audio_spatial_distance("p3")"#);
+    assert!(d.is_finite());
+    // P4 遮挡
+    assert!(!f.eval_bool(r#"audio_spatial_set_occlusion("ghost", 1.0)"#));
+    assert!(f.eval_bool(r#"audio_spatial_set_occlusion("p3", 1.0)"#));
+    assert!(f.eval_bool(r#"audio_spatial_set_occlusion("p3", 99.0)"#));
+    // P5：外部 HRTF 数据集与多路径反射
+    let hrtf_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/audio/hrtf/hrtf.txt")
+        .to_string_lossy()
+        .replace('\\', "/");
+    f.run(&format!(r#"let ok = audio_hrtf_load("{hrtf_dir}");"#));
+    assert!(f.eval_bool("ok"));
+    let info = f.host.eval("audio_hrtf_info()").unwrap().to_string();
+    assert!(info.contains("demo-hrtf"), "{info}");
+    assert!(!f.eval_bool(r#"audio_hrtf_load("__missing_hrtf__.txt")"#));
+    assert!(!f.eval_bool(r#"audio_spatial_set_reflection("ghost", 1.0)"#));
+    assert!(f.eval_bool(r#"audio_spatial_set_reflection("p3", 0.8)"#));
+    let dbg = f
+        .host
+        .eval(r#"audio_spatial_debug("p3")"#)
+        .unwrap()
+        .to_string();
+    assert!(dbg.contains("遮挡") && dbg.contains("反射"), "{dbg}");
+    // P6：HRTF 选择与清除
+    assert_eq!(
+        f.host.eval("audio_hrtf_choice()").unwrap().to_string(),
+        "demo"
+    );
+    assert!(f.eval_bool("audio_hrtf_clear()"));
+    assert_eq!(
+        f.host.eval("audio_hrtf_choice()").unwrap().to_string(),
+        "builtin"
+    );
 }
 
 /// 注册 → 摆位 → 推进：距离越大增益越小，超出 max 归零。
@@ -190,6 +267,33 @@ fn model_and_doppler_round_trip() {
     assert_eq!(f.eval_float(r#"audio_spatial_doppler("jet")"#), 0.0);
     f.run("audio_spatial_clear()");
     assert_eq!(f.eval_i64("audio_spatial_count()"), 0);
+}
+
+/// P7：听者频道覆盖 / 反射强度 / 探针开关与统计摘要的脚本 API 往返。
+#[test]
+fn p7_listener_channel_reflection_gain_and_probe_api_round_trip() {
+    let mut f = fixture();
+    assert_eq!(f.eval_float("audio_spatial_reflection_gain()"), 1.0);
+    f.run("audio_spatial_set_reflection_gain(0.6)");
+    assert!((f.eval_float("audio_spatial_reflection_gain()") - 0.6).abs() < 1e-6);
+    f.run("audio_spatial_set_reflection_gain(5.0)");
+    assert!((f.eval_float("audio_spatial_reflection_gain()") - 1.0).abs() < 1e-6);
+
+    assert!(f.eval_bool("audio_spatial_probe_enabled()"));
+    f.run("audio_spatial_set_probe_enabled(false)");
+    assert!(!f.eval_bool("audio_spatial_probe_enabled()"));
+    assert_eq!(f.eval_string("audio_spatial_probe_stats()"), "");
+
+    assert_eq!(f.eval_string("audio_spatial_listener_channel()"), "default");
+    assert!(f.eval_bool(r#"audio_spatial_set_listener_channel("other")"#));
+    assert_eq!(f.eval_string("audio_spatial_listener_channel()"), "other");
+    assert!(f.eval_bool(r#"audio_spatial_set_listener_channel("blue, red")"#));
+    assert_eq!(
+        f.eval_string("audio_spatial_listener_channel()"),
+        "blue,red"
+    );
+    assert!(f.eval_bool(r#"audio_spatial_set_listener_channel("")"#));
+    assert_eq!(f.eval_string("audio_spatial_listener_channel()"), "default");
 }
 
 /// 节点绑定只记名字；解绑后回落平面值，且不影响正在播的声音。
@@ -283,4 +387,20 @@ fn silent_backend_degrades_without_panic() {
         "没有声卡不算脚本错误"
     );
     f.run("audio_stop_all()");
+}
+
+#[test]
+fn energy_viz_toggle_and_stats_api() {
+    let mut f = fixture();
+    assert!(!f.eval_bool("audio_spatial_energy_viz()"), "缺省关闭");
+    assert_eq!(f.eval_string("audio_spatial_energy_stats()"), "");
+    f.run("audio_spatial_set_energy_viz(true)");
+    assert!(f.eval_bool("audio_spatial_energy_viz()"));
+    f.run("audio_spatial_set_energy_viz(false)");
+    assert!(!f.eval_bool("audio_spatial_energy_viz()"));
+    assert_eq!(
+        f.eval_string("audio_spatial_energy_stats()"),
+        "",
+        "关闭后统计清空"
+    );
 }

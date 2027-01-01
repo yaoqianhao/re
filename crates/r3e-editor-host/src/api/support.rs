@@ -493,6 +493,9 @@ pub(super) fn spatial_source_value(audio: &Audio, key: &str) -> Value {
         "model": settings.map(|s| s.model.name()),
         "doppler": settings.map(|s| s.doppler_factor),
         "speed_of_sound": settings.map(|s| s.speed_of_sound),
+        "occlusion": settings.map(|s| s.occlusion),
+        "reflection": settings.map(|s| s.reflection),
+        "channel_active": settings.map(|_| audio.spatial_channel_active(key).unwrap_or(true)),
     })
 }
 

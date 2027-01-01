@@ -12,6 +12,8 @@ impl EngineApp {
         // 编辑器 / 脚本排队的场景命令在这里落地：本帧脚本 tick 之前，
         // 保证 `on_update` 看到的是切完之后的世界，而不是切一半的。
         self.apply_pending_scene_command();
+        // 脚本排队的窗口分辨率请求同样在帧首落地（winit 改尺寸后由 Resized 事件重建 surface）。
+        self.apply_pending_window_request();
         if self.particle_scene_rebuilt.replace(false) {
             if self.quality_capture.is_some() {
                 self.fail_quality("scene was rebuilt during capture");
@@ -66,6 +68,8 @@ impl EngineApp {
             self.step_frame_pending = false;
             log::info!("单帧步进：推进一帧仿真（保持暂停）");
         }
+        // 暂停菜单：冻结场景世界但保留脚本 tick（暂停菜单要响应按键 / 点击）。
+        let world_frozen = self.world_paused && !step_frame;
         if !self.paused || step_frame {
             self.time += dt as f64;
             self.frame_index += 1;
@@ -86,10 +90,12 @@ impl EngineApp {
                 };
                 self.scripts
                     .tick(dt as f64, self.time, self.frame_index, fps);
-                // H2：脚本之后同帧自动结算战斗判定；脚本本帧已显式 combat_resolve 时由宿主跳过。
-                self.combat.frame_end(dt as f64);
-                // H4：消费命中表现描述符（粒子/音效/手柄震动），须在 particles.update 之前。
-                self.drive_combat_fx(dt);
+                if !world_frozen {
+                    // H2：脚本之后同帧自动结算战斗判定；脚本本帧已显式 combat_resolve 时由宿主跳过。
+                    self.combat.frame_end(dt as f64);
+                    // H4：消费命中表现描述符（粒子/音效/手柄震动），须在 particles.update 之前。
+                    self.drive_combat_fx(dt);
+                }
             }
             if self.quality_capture.is_some() {
                 if let Some(error) = self.scripts.last_error.clone() {
@@ -98,66 +104,70 @@ impl EngineApp {
                 }
             }
 
-            // 2) 键盘驱动的相机移动（FP5-B：场景声明 `input.camera = "script"` 时
-            //    `apply_camera_input` 内部整段让路，脚本通过 `camera(...)` 独占相机）
-            self.apply_camera_input(dt);
+            if !world_frozen {
+                // 2) 键盘驱动的相机移动（FP5-B：场景声明 `input.camera = "script"` 时
+                //    `apply_camera_input` 内部整段让路，脚本通过 `camera(...)` 独占相机）
+                self.apply_camera_input(dt);
 
-            {
-                let time = self.time as f32;
-                let frame = self.frame_index;
-                self.scene.borrow_mut().write(|scene| {
-                    scene.time = time;
-                    scene.frame = frame;
+                {
+                    let time = self.time as f32;
+                    let frame = self.frame_index;
+                    self.scene.borrow_mut().write(|scene| {
+                        scene.time = time;
+                        scene.frame = frame;
+                    });
+                }
+
+                // 2.5) 动画：先推进播放器并把局部 TRS 写回节点，再进行物理与世界矩阵
+                // （顺序与 docs/ASSETS.md 4.4 一致：脚本之后、物理之前）
+                //
+                // 2.6) 行为图紧随动画：图同样写运行态 TRS（`pointer/set`），也必须在物理与
+                // 世界矩阵之前。放在动画之后是有意的——交互层的结果覆盖动画轨迹，
+                // 否则「图让物件跟着指针动」会被动画每帧拽回去。没有图时 `tick_graphs`
+                // 一次判空就返回，旧场景的帧序完全不变。
+                self.scene.borrow_mut().write(|s| {
+                    s.update_animations(dt);
+                    s.tick_graphs(dt);
                 });
-            }
 
-            // 2.5) 动画：先推进播放器并把局部 TRS 写回节点，再进行物理与世界矩阵
-            // （顺序与 docs/ASSETS.md 4.4 一致：脚本之后、物理之前）
-            //
-            // 2.6) 行为图紧随动画：图同样写运行态 TRS（`pointer/set`），也必须在物理与
-            // 世界矩阵之前。放在动画之后是有意的——交互层的结果覆盖动画轨迹，
-            // 否则「图让物件跟着指针动」会被动画每帧拽回去。没有图时 `tick_graphs`
-            // 一次判空就返回，旧场景的帧序完全不变。
-            self.scene.borrow_mut().write(|s| {
-                s.update_animations(dt);
-                s.tick_graphs(dt);
-            });
+                // 3) 物理：先把场景里声明了 physics 的物件绑成刚体，再推进模拟
+                self.sync_physics_bindings();
+                {
+                    let mut physics = self.physics.borrow_mut();
+                    self.scene
+                        .borrow_mut()
+                        .write(|scene| physics.step(dt, scene));
+                }
 
-            // 3) 物理：先把场景里声明了 physics 的物件绑成刚体，再推进模拟
-            self.sync_physics_bindings();
-            {
-                let mut physics = self.physics.borrow_mut();
+                // 4) 重算世界矩阵
                 self.scene
                     .borrow_mut()
-                    .write(|scene| physics.step(dt, scene));
-            }
+                    .write(|s| s.update_world_transforms());
+                // 4.5) 粒子：世界矩阵当帧有效后再推进模拟，绑定节点的位置不会慢一帧。
+                let particle_start = self.quality_capture.as_ref().map(|_| Instant::now());
+                let particle_errors = self.particles.update(&self.scene.borrow(), dt);
+                if let Some(start) = particle_start {
+                    particle_update_ms = start.elapsed().as_secs_f64() * 1000.0;
+                }
+                for error in particle_errors {
+                    log::error!("{error}");
+                    self.fail_quality(format!("particle update failed: {error}"));
+                }
+                if self.quality_error.is_some() {
+                    return;
+                }
 
-            // 4) 重算世界矩阵
-            self.scene
-                .borrow_mut()
-                .write(|s| s.update_world_transforms());
-            // 4.5) 粒子：世界矩阵当帧有效后再推进模拟，绑定节点的位置不会慢一帧。
-            let particle_start = self.quality_capture.as_ref().map(|_| Instant::now());
-            let particle_errors = self.particles.update(&self.scene.borrow(), dt);
-            if let Some(start) = particle_start {
-                particle_update_ms = start.elapsed().as_secs_f64() * 1000.0;
+                // 4.6) §18.7 一致性断言（M6）：世界矩阵刚定稿，此刻量「实体 × 网格」漂移才准。
+                self.sample_skin_align();
             }
-            for error in particle_errors {
-                log::error!("{error}");
-                self.fail_quality(format!("particle update failed: {error}"));
-            }
-            if self.quality_error.is_some() {
-                return;
-            }
-
-            // 4.6) §18.7 一致性断言（M6）：世界矩阵刚定稿，此刻量「实体 × 网格」漂移才准。
-            self.sample_skin_align();
         }
 
         // 音频空间化（§12 第十项）：听者跟着活动相机走、声源位置从绑定节点灌，
         // 再推进一帧算增益 / 倍速。必须排在 `update_world_transforms` 之后——
         // 否则读到的是上一帧的世界矩阵，快速移动的声源会有一步延迟（多普勒直接用错速度）。
         self.drive_spatial_audio(dt);
+        // P9：声学能量可视化（开关在音频侧；关闭时清空缓存，零渲染开销）。
+        self.update_acoustic_energy_viz();
 
         // 音频回收：播完的实例在这里清账。放在暂停分支之外——暂停时也要回收，
         // 否则停掉的声音会一直占着「在播」名额。
@@ -183,8 +193,11 @@ impl EngineApp {
             renderer.set_view_channels(crate::motion_host::render_view_mask(&*self.motion));
             let scene = self.scene.borrow();
             let view = r3e_render::ViewFilter::for_scene(&scene, renderer.view_channels());
-            let (sprites, additive_sprites) = self.particles.sprites_in_view(&scene, &view);
+            let (sprites, mut additive_sprites) = self.particles.sprites_in_view(&scene, &view);
             renderer.set_particle_sprites(sprites);
+            if self.audio.borrow().energy_viz_enabled() {
+                additive_sprites.extend_from_slice(&self.acoustic_viz_sprites);
+            }
             renderer.set_particle_additive_sprites(additive_sprites);
             let textured_groups = self.particles.textured_sprite_groups_in_view(&scene, &view);
             renderer.set_textured_particle_sprites(textured_groups);
@@ -345,31 +358,311 @@ impl EngineApp {
     /// 三条约束：听者只跟随 `Scene::camera`（不另维护一份，免得手柄 / 脚本推的位置对不上）；
     /// 节点位置先于 `tick_spatial`（多普勒用的是本帧真实位移）；暂停时 `dt == 0`
     /// 被 `tick_spatial` 当 0 处理，速度归零、倍速回 1，不会拖偏声调。
+    ///
+    /// 探针调度（P7）：按距离选 LOD（近全量 / 中降档 / 远稀疏）、按 LOD 间隔分帧、
+    /// 每帧射线预算 [`crate::acoustics::PROBE_RAY_BUDGET_PER_FRAME`] 内轮转绑定表；
+    /// 探针结果经 [`crate::acoustics::smooth_acoustics`] 时间平滑后写入音频，
+    /// 材质推导的反射延迟 / 低通经 `set_spatial_reflection_geometry` 下发。
     pub(crate) fn drive_spatial_audio(&mut self, dt: f32) {
         // 听者：位置直接取相机，朝向取 `target - position`（与 view 矩阵同一套语义）
-        {
+        let listener_pos = {
             let scene = self.scene.borrow();
             let camera = &scene.camera;
             let forward = (camera.target - camera.position).normalize_or_zero();
             let pose = ListenerPose::new(camera.position.to_array(), forward.to_array());
             self.audio.borrow_mut().set_listener(pose);
-        }
+            camera.position
+        };
 
-        // 声源：绑定到节点的，位置每帧从世界矩阵灌下去（节点可能在动 / 被物理推）
+        // 声源：绑定到节点的，位置每帧从世界矩阵灌下去（节点可能在动 / 被物理推）；
+        // P4/P5：从听者向声源发物理射线，被其他碰撞体挡住则写入遮挡（衰减 + 高频吸收低通），
+        // 多路径反射能量写入反射（早期反射 tap + 混响湿声）。
+        //
+        // 频道体系接线（C20）：空间音频与场景物体的交互统一按听者当前频道过滤——
+        // 听者频道默认 = 主视角生效视野频道（与渲染 ViewFilter 同源，默认 `default`），
+        // 脚本可用 `audio_spatial_set_listener_channel` 覆盖。
+        // 声源节点不在听者频道内则淡出静音且不做声学交互；遮挡 / 绕射 / 反射射线只与
+        // 同频道（或 `"*"` 全频道共享）的表面交互，异频道物体不挡声也不反射。
+        let view_mask = crate::motion_host::render_view_mask(&*self.motion);
         let bindings = self.audio.borrow().spatial_bindings();
+        if bindings.is_empty() {
+            self.audio.borrow_mut().set_probe_stats(String::new());
+        }
         if !bindings.is_empty() {
             let scene = self.scene.borrow();
-            let mut audio = self.audio.borrow_mut();
-            for (key, node) in &bindings {
-                if let Some(n) = scene.find(node) {
-                    audio.set_source_position(key, n.world.w_axis.truncate().to_array());
+            let physics = self.physics.borrow();
+            let registry = scene.channel_registry();
+            // 听者频道：脚本覆盖优先，否则主视角视野频道；生效频道串写回音频供 HUD 回读。
+            let (active_mask, effective_names) = {
+                let audio = self.audio.borrow();
+                match audio.listener_channel_override() {
+                    Some(names) => {
+                        let mask = r3e_core::channel_mask_lenient(&names, &registry);
+                        (mask, names)
+                    }
+                    None => (view_mask, channel_names_for_mask(view_mask, &registry)),
                 }
+            };
+            self.audio
+                .borrow_mut()
+                .set_listener_channel_effective(effective_names);
+            let probe_on = self.audio.borrow().probe_enabled();
+            // 物理查询只按碰撞门类放行（Solid / Channel 阻挡，Sensor / None 忽略），
+            // 频道可见性由 `channel_filtered_cast` 按场景节点当前 channels 逐命中判定。
+            let filter = r3e_physics::port::QueryFilter {
+                active_channels: r3e_core::ChannelMask::ALL,
+                ..Default::default()
+            };
+            self.acoustic_frame += 1;
+            let frame = self.acoustic_frame;
+            let mut audio = self.audio.borrow_mut();
+            let n = bindings.len();
+            let start = self.acoustic_cursor % n;
+            let mut processed = 0usize;
+            let mut rays = 0usize;
+            let mut probe_us = 0.0f64;
+            let (mut full, mut mid, mut far) = (0usize, 0usize, 0usize);
+            for step in 0..n {
+                let (key, node) = &bindings[(start + step) % n];
+                let Some(n_ref) = scene.find(node) else {
+                    continue;
+                };
+                let in_channel =
+                    r3e_core::channels_visible(&n_ref.channels, active_mask, &registry);
+                audio.set_spatial_channel_active(key, in_channel);
+                let pos = n_ref.world.w_axis.truncate();
+                audio.set_source_position(key, pos.to_array());
+                if !in_channel || !probe_on {
+                    audio.set_spatial_occlusion(key, 0.0);
+                    audio.set_spatial_reflection(key, 0.0);
+                    audio.set_spatial_reflection_geometry(key, None, None);
+                    self.acoustic_state.remove(key);
+                    continue;
+                }
+                let dist = (pos - listener_pos).length();
+                let lod = crate::acoustics::probe_lod_for(dist);
+                match lod {
+                    crate::acoustics::ProbeLod::Full => full += 1,
+                    crate::acoustics::ProbeLod::Mid => mid += 1,
+                    crate::acoustics::ProbeLod::Far => far += 1,
+                }
+                let due = match self
+                    .acoustic_state
+                    .get(key)
+                    .and_then(|s| s.last_probe_frame)
+                {
+                    None => true,
+                    Some(last) => frame.saturating_sub(last) >= lod.interval_frames() as u64,
+                };
+                if !due {
+                    continue;
+                }
+                // 每帧射线预算：至少推进一条，之后超预算的留到下一帧轮转。
+                if processed > 0
+                    && rays + lod.ray_cost() > crate::acoustics::PROBE_RAY_BUDGET_PER_FRAME
+                {
+                    continue;
+                }
+                let ray_count = std::cell::Cell::new(0usize);
+                let mut cast = crate::acoustics::channel_filtered_cast(
+                    &scene,
+                    &registry,
+                    active_mask,
+                    n_ref.id,
+                    |origin, dir, max_t| {
+                        if max_t <= 0.0 {
+                            return None;
+                        }
+                        ray_count.set(ray_count.get() + 1);
+                        let ray = r3e_physics::port::CastRay::new(origin, dir, max_t);
+                        r3e_physics::port::RaycastPort::cast_ray_filtered(&*physics, &ray, &filter)
+                            .map(|hit| (hit.node, hit.distance, hit.normal))
+                    },
+                );
+                let probe_start = Instant::now();
+                let probe =
+                    crate::acoustics::probe_acoustics_lod(listener_pos, pos, &mut cast, lod);
+                probe_us += probe_start.elapsed().as_secs_f64() * 1e6;
+                rays += ray_count.get();
+                processed += 1;
+                let prev = self
+                    .acoustic_state
+                    .get(key)
+                    .map(|s| s.smoothed)
+                    .unwrap_or_default();
+                let smoothed = crate::acoustics::smooth_acoustics(prev, probe, dt);
+                self.acoustic_state.insert(
+                    key.clone(),
+                    AcousticSourceState {
+                        smoothed,
+                        last_probe_frame: Some(frame),
+                    },
+                );
+                audio.set_spatial_occlusion(key, smoothed.occlusion);
+                audio.set_spatial_reflection(key, smoothed.reflection);
+                let delay = r3e_audio::spatial_fx::reflection_delay_ms(dist);
+                let lowpass = (smoothed.reflection > 1e-3
+                    && smoothed.reflection_lowpass_hz
+                        < crate::acoustics::NEUTRAL_REFLECTION_LOWPASS_HZ - 1.0)
+                    .then_some(smoothed.reflection_lowpass_hz);
+                audio.set_spatial_reflection_geometry(key, Some(delay), lowpass);
             }
+            self.acoustic_cursor = (start + 1) % n;
+            // 清理已解除绑定的声源状态
+            self.acoustic_state
+                .retain(|k, _| bindings.iter().any(|(key, _)| key == k));
+            let stats = if probe_on {
+                format!(
+                    "{}源（全{} 中{} 远{}）· 本帧探针 {} 路 · 射线 {} · {:.2}ms",
+                    n,
+                    full,
+                    mid,
+                    far,
+                    processed,
+                    rays,
+                    probe_us / 1000.0
+                )
+            } else {
+                "探针关".to_string()
+            };
+            audio.set_probe_stats(stats);
         }
 
         if self.audio.borrow().spatial_count() > 0 {
             self.audio.borrow_mut().tick_spatial(dt);
         }
+    }
+
+    /// P9：重算声学能量场（节流 [`crate::acoustic_viz::UPDATE_INTERVAL_FRAMES`] 帧）。
+    ///
+    /// 网格能量来自在播空间声源，遮挡投影复用频道过滤射线（与探针同一套材质 / 频道语义）；
+    /// 结果写进 `acoustic_viz_sprites` 供渲染器 additive sprite 通道叠加。
+    pub(crate) fn update_acoustic_energy_viz(&mut self) {
+        let (viz_on, spatial_on, probe_on) = {
+            let audio = self.audio.borrow();
+            (
+                audio.energy_viz_enabled(),
+                audio.spatial_enabled(),
+                audio.probe_enabled(),
+            )
+        };
+        if !viz_on {
+            self.acoustic_viz_sprites.clear();
+            self.acoustic_viz_frame = 0;
+            return;
+        }
+        // 空间音频关闭 = 平面混音，没有空间能量分布可言：清空能量场并提示（重新开启立即重算）。
+        if !spatial_on {
+            self.acoustic_viz_sprites.clear();
+            self.acoustic_viz_frame = 0;
+            self.audio
+                .borrow_mut()
+                .set_energy_viz_stats("空间音频关：能量场暂停（按 V 开启空间音频）".to_string());
+            return;
+        }
+        let due = self.acoustic_viz_frame == 0
+            || self.frame_index.saturating_sub(self.acoustic_viz_frame)
+                >= crate::acoustic_viz::UPDATE_INTERVAL_FRAMES;
+        if !due {
+            return;
+        }
+        let viz = self.audio.borrow().spatial_viz_sources();
+        if viz.is_empty() {
+            self.acoustic_viz_sprites.clear();
+            self.acoustic_viz_frame = self.frame_index;
+            self.audio
+                .borrow_mut()
+                .set_energy_viz_stats("能量场：无在播空间声源".to_string());
+            return;
+        }
+        let bindings = self.audio.borrow().spatial_bindings();
+        let node_ids: std::collections::HashMap<String, u64> = bindings
+            .into_iter()
+            .filter_map(|(key, node)| self.scene.borrow().find(&node).map(|n| (key, n.id)))
+            .collect();
+        let sources: Vec<crate::acoustic_viz::VizSource> = viz
+            .into_iter()
+            .map(|s| crate::acoustic_viz::VizSource {
+                position: Vec3::from_array(s.position),
+                energy: s.energy,
+                reflection: s.reflection,
+                min_distance: s.min_distance,
+                max_distance: s.max_distance,
+                model: s.model,
+                node: node_ids.get(&s.key).copied(),
+            })
+            .collect();
+        let view_mask = crate::motion_host::render_view_mask(&*self.motion);
+        let scene = self.scene.borrow();
+        let physics = self.physics.borrow();
+        let registry = scene.channel_registry();
+        let active_mask = match self.audio.borrow().listener_channel_override() {
+            Some(names) => r3e_core::channel_mask_lenient(&names, &registry),
+            None => view_mask,
+        };
+        let filter = r3e_physics::port::QueryFilter {
+            active_channels: r3e_core::ChannelMask::ALL,
+            ..Default::default()
+        };
+        let listener = scene.camera.position;
+        let field = crate::acoustic_viz::build_energy_field(
+            &sources,
+            listener,
+            |origin, dir, max_t, skip| {
+                // 探针关闭：不发射遮挡 / 反射射线，能量场退化为自由场距离衰减（墙体不再投影）。
+                if !probe_on {
+                    return None;
+                }
+                let mut cast = crate::acoustics::channel_filtered_cast(
+                    &scene,
+                    &registry,
+                    active_mask,
+                    skip.unwrap_or(u64::MAX),
+                    |o, d, m| {
+                        let ray = r3e_physics::port::CastRay::new(o, d, m);
+                        r3e_physics::port::RaycastPort::cast_ray_filtered(&*physics, &ray, &filter)
+                            .map(|hit| (hit.node, hit.distance, hit.normal))
+                    },
+                );
+                cast(origin, dir, max_t)
+            },
+        );
+        self.acoustic_viz_sprites = field.sprites;
+        self.acoustic_viz_frame = self.frame_index;
+        let probe_tag = if probe_on {
+            "探针开"
+        } else {
+            "探针关（无遮挡/反射）"
+        };
+        let mean_energy = field.stats.total_energy
+            / (crate::acoustic_viz::GRID_N * crate::acoustic_viz::GRID_N) as f32;
+        let stats = format!(
+            "网格 {}×{} · 亮 {} 点 · 遮挡 {} 点 · 峰值 {:.2} · 均值 {:.3} · 切面 {:.1}m · {}",
+            crate::acoustic_viz::GRID_N,
+            crate::acoustic_viz::GRID_N,
+            field.stats.lit,
+            field.stats.shadowed,
+            field.stats.peak_energy,
+            mean_energy,
+            field.stats.slice_y,
+            probe_tag
+        );
+        self.audio.borrow_mut().set_energy_viz_stats(stats);
+    }
+
+    /// 帧首执行脚本排队的窗口尺寸请求（`window_set_size`）。
+    ///
+    /// 没有窗口（headless / 预览流）时请求直接丢弃；有窗口时交给 winit 改客户区尺寸，
+    /// 随后的 `Resized` 事件会重建 surface 与渲染目标，脚本侧 `screen_width/height` 同步变化。
+    pub(crate) fn apply_pending_window_request(&mut self) {
+        let Some((w, h)) = self.scripts.take_window_size_request() else {
+            return;
+        };
+        let Some(window) = self.window.as_ref() else {
+            return;
+        };
+        let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(w, h));
+        log::info!("窗口分辨率请求：{w}x{h}");
     }
 
     /// 当前窗口的像素尺寸（未创建窗口时退回 0，命中测试会因此一律不命中）。
@@ -381,5 +674,27 @@ impl EngineApp {
                 (s.width as f32, s.height as f32)
             })
             .unwrap_or((0.0, 0.0))
+    }
+}
+
+/// 把频道掩码还原成可读频道名列表（HUD / 调试回读听者生效频道用）。
+fn channel_names_for_mask(
+    mask: r3e_core::ChannelMask,
+    registry: &r3e_core::ChannelRegistry,
+) -> Vec<String> {
+    if mask == r3e_core::ChannelMask::ALL {
+        return vec!["*".to_string()];
+    }
+    let names: Vec<String> = registry
+        .names()
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| mask.0 & (1u64 << *i) != 0)
+        .map(|(_, name)| name.clone())
+        .collect();
+    if names.is_empty() {
+        vec!["default".to_string()]
+    } else {
+        names
     }
 }
