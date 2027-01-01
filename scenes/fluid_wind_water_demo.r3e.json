@@ -1,0 +1,485 @@
+{
+  "name": "r3e-fluid-wind-water-demo",
+  "background": [
+    0.028,
+    0.034,
+    0.052,
+    1.0
+  ],
+  "camera": {
+    "position": [
+      0.0,
+      6.2,
+      13.5
+    ],
+    "target": [
+      0.0,
+      1.4,
+      0.0
+    ],
+    "fov": 55.0
+  },
+  "light": {
+    "direction": [
+      -0.4,
+      -0.85,
+      -0.35
+    ],
+    "color": [
+      0.82,
+      0.88,
+      1.0
+    ],
+    "intensity": 1.05,
+    "ambient": [
+      0.14,
+      0.16,
+      0.22
+    ],
+    "shadow": {
+      "enabled": true,
+      "size": 2048
+    }
+  },
+  "physics": {
+    "enabled": true,
+    "backend": "rapier",
+    "gravity": [
+      0.0,
+      -9.81,
+      0.0
+    ],
+    "ground": 0.0
+  },
+  "fluids": [
+    {
+      "name": "wind_tunnel",
+      "kind": "wind",
+      "shape": "box",
+      "center": [
+        0.0,
+        2.2,
+        -4.0
+      ],
+      "extents": [
+        4.5,
+        2.2,
+        2.5
+      ],
+      "feather": 0.2,
+      "velocity": [
+        4.5,
+        0.0,
+        0.0
+      ],
+      "density": 0.0,
+      "drag": 0.9,
+      "buoyancy": 0.0,
+      "viscosity": 0.12
+    },
+    {
+      "name": "pool",
+      "kind": "water",
+      "shape": "box",
+      "center": [
+        0.0,
+        1.1,
+        3.2
+      ],
+      "extents": [
+        4.5,
+        1.6,
+        2.5
+      ],
+      "feather": 0.12,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "density": 1.0,
+      "drag": 0.8,
+      "buoyancy": 1.6,
+      "viscosity": 0.18
+    }
+  ],
+  "objects": [
+    {
+      "name": "ground",
+      "mesh": "cube",
+      "position": [
+        0.0,
+        -0.25,
+        0.0
+      ],
+      "scale": [
+        30.0,
+        0.5,
+        30.0
+      ],
+      "color": [
+        0.22,
+        0.23,
+        0.26,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "wind_pad",
+      "mesh": "cube",
+      "position": [
+        0.0,
+        0.02,
+        -4.0
+      ],
+      "scale": [
+        9.0,
+        0.04,
+        5.0
+      ],
+      "color": [
+        0.48,
+        0.3,
+        0.12,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "wind_post_fl",
+      "mesh": "cube",
+      "position": [
+        -4.5,
+        2.2,
+        -6.5
+      ],
+      "scale": [
+        0.14,
+        4.4,
+        0.14
+      ],
+      "color": [
+        0.95,
+        0.62,
+        0.25,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "wind_post_fr",
+      "mesh": "cube",
+      "position": [
+        4.5,
+        2.2,
+        -6.5
+      ],
+      "scale": [
+        0.14,
+        4.4,
+        0.14
+      ],
+      "color": [
+        0.95,
+        0.62,
+        0.25,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "wind_post_bl",
+      "mesh": "cube",
+      "position": [
+        -4.5,
+        2.2,
+        -1.5
+      ],
+      "scale": [
+        0.14,
+        4.4,
+        0.14
+      ],
+      "color": [
+        0.95,
+        0.62,
+        0.25,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "wind_post_br",
+      "mesh": "cube",
+      "position": [
+        4.5,
+        2.2,
+        -1.5
+      ],
+      "scale": [
+        0.14,
+        4.4,
+        0.14
+      ],
+      "color": [
+        0.95,
+        0.62,
+        0.25,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "pool_floor",
+      "mesh": "cube",
+      "position": [
+        0.0,
+        0.03,
+        3.2
+      ],
+      "scale": [
+        9.0,
+        0.06,
+        5.0
+      ],
+      "color": [
+        0.1,
+        0.32,
+        0.62,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "pool_post_fl",
+      "mesh": "cube",
+      "position": [
+        -4.5,
+        1.6,
+        0.7
+      ],
+      "scale": [
+        0.14,
+        3.2,
+        0.14
+      ],
+      "color": [
+        0.2,
+        0.55,
+        0.9,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "pool_post_fr",
+      "mesh": "cube",
+      "position": [
+        4.5,
+        1.6,
+        0.7
+      ],
+      "scale": [
+        0.14,
+        3.2,
+        0.14
+      ],
+      "color": [
+        0.2,
+        0.55,
+        0.9,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "pool_post_bl",
+      "mesh": "cube",
+      "position": [
+        -4.5,
+        1.6,
+        5.7
+      ],
+      "scale": [
+        0.14,
+        3.2,
+        0.14
+      ],
+      "color": [
+        0.2,
+        0.55,
+        0.9,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "pool_post_br",
+      "mesh": "cube",
+      "position": [
+        4.5,
+        1.6,
+        5.7
+      ],
+      "scale": [
+        0.14,
+        3.2,
+        0.14
+      ],
+      "color": [
+        0.2,
+        0.55,
+        0.9,
+        1.0
+      ],
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "wind_box_a",
+      "mesh": "cube",
+      "position": [
+        -3.4,
+        1.4,
+        -4.6
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "color": [
+        1.0,
+        0.78,
+        0.32,
+        1.0
+      ],
+      "physics": {
+        "body": "dynamic",
+        "mass": 1.5,
+        "collider": "box",
+        "friction": 0.5,
+        "restitution": 0.15
+      },
+      "channels": [
+        "default"
+      ]
+    },
+    {
+      "name": "wind_box_b",
+      "mesh": "cube",
+      "position": [
+        -3.4,
+        1.4,
+        -3.0
+      ],
+      "scale": [
+        0.7,
+        0.7,
+        0.7
+      ],
+      "color": [
+        1.0,
+        0.62,
+        0.25,
+        1.0
+      ],
+      "physics": {
+        "body": "dynamic",
+        "mass": 1.0,
+        "collider": "box",
+        "friction": 0.5,
+        "restitution": 0.2
+      },
+      "channels": [
+        "default"
+      ]
+    },
+    {
+      "name": "float_box",
+      "mesh": "cube",
+      "position": [
+        1.6,
+        0.8,
+        3.2
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.35,
+        0.9,
+        0.85,
+        1.0
+      ],
+      "physics": {
+        "body": "dynamic",
+        "mass": 1.2,
+        "collider": "box",
+        "friction": 0.4,
+        "restitution": 0.1
+      },
+      "channels": [
+        "default"
+      ]
+    },
+    {
+      "name": "sink_box",
+      "mesh": "cube",
+      "position": [
+        -1.8,
+        0.8,
+        3.2
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "color": [
+        0.55,
+        0.58,
+        0.65,
+        1.0
+      ],
+      "physics": {
+        "body": "dynamic",
+        "mass": 4.0,
+        "collider": "box",
+        "friction": 0.5,
+        "restitution": 0.05
+      },
+      "channels": [
+        "default"
+      ]
+    }
+  ]
+}
