@@ -1,0 +1,19 @@
+{
+  "stem": "rustlogovideo",
+  "source": "assets/logo/rustlogovideo.mp4",
+  "source_bytes": 19977079,
+  "source_mtime": 1798765318,
+  "fps": 24.0,
+  "duration": 5.05,
+  "frame_count": 121,
+  "video_width": 3840,
+  "video_height": 2160,
+  "cell_width": 400,
+  "cell_height": 225,
+  "grid_cols": 11,
+  "grid_rows": 11,
+  "atlas": "assets/flows/media/rustlogovideo_atlas.jpg",
+  "atlas_bytes": 1174858,
+  "audio": "assets/flows/media/rustlogovideo_audio.wav",
+  "audio_bytes": 890898
+}

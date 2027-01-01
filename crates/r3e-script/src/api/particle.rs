@@ -129,4 +129,10 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     engine.register_fn("step_frame", move || -> bool {
         queue_scene_cmd(&c, SceneCommand::StepFrame)
     });
+
+    // 暂停菜单：冻结场景世界（物理 / 动画 / 行为图 / 相机输入 / 粒子），脚本仍继续逐帧运行。
+    let c = ctx.clone();
+    engine.register_fn("set_world_paused", move |paused: bool| -> bool {
+        queue_scene_cmd(&c, SceneCommand::world_set_paused(paused))
+    });
 }

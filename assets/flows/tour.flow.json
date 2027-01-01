@@ -1,0 +1,90 @@
+{
+  "name": "tour",
+  "title": "R3E",
+  "subtitle": "场景串联样例",
+  "entry": "menu",
+  "nodes": [
+    {
+      "id": "menu",
+      "label": "场景选单",
+      "kind": "menu",
+      "next": "",
+      "source": "",
+      "cell_width": 400,
+      "fade_in": 0.35,
+      "fade_out": 0.45,
+      "volume": 0.9,
+      "image": "",
+      "duration": 0.0,
+      "background": "assets/logo/rust.webp",
+      "hint": "点击按钮进入场景 · 场景内可互相切换",
+      "items": [
+        {
+          "label": "进入主场景",
+          "action": "goto",
+          "target": "scene_main",
+          "alt_label": ""
+        },
+        {
+          "label": "进入动画场景",
+          "action": "goto",
+          "target": "scene_anim",
+          "alt_label": ""
+        },
+        {
+          "label": "音效：开",
+          "action": "toggle_sound",
+          "target": "",
+          "alt_label": "音效：关"
+        }
+      ],
+      "scene": "",
+      "title": "",
+      "back": "",
+      "back_label": "",
+      "next_label": ""
+    },
+    {
+      "id": "scene_main",
+      "label": "主场景",
+      "kind": "scene",
+      "next": "scene_anim",
+      "source": "",
+      "cell_width": 400,
+      "fade_in": 0.35,
+      "fade_out": 0.45,
+      "volume": 0.9,
+      "image": "",
+      "duration": 0.0,
+      "background": "",
+      "hint": "点击「下一场景」切到动画场景 · 退格键返回选单",
+      "items": [],
+      "scene": "assets/scene.json",
+      "title": "主场景（r3e-tech-demo）",
+      "back": "menu",
+      "back_label": "返回选单",
+      "next_label": "下一场景"
+    },
+    {
+      "id": "scene_anim",
+      "label": "动画场景",
+      "kind": "scene",
+      "next": "scene_main",
+      "source": "",
+      "cell_width": 400,
+      "fade_in": 0.35,
+      "fade_out": 0.45,
+      "volume": 0.9,
+      "image": "",
+      "duration": 0.0,
+      "background": "",
+      "hint": "点击「下一场景」切回主场景 · 退格键返回选单",
+      "items": [],
+      "scene": "assets/scene_anim.json",
+      "title": "动画场景（r3e-anim-demo）",
+      "back": "menu",
+      "back_label": "返回选单",
+      "next_label": "下一场景"
+    }
+  ]
+}

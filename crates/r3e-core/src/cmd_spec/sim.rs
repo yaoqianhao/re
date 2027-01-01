@@ -318,4 +318,16 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Cheap,
         since: "FX-RPC",
     },
+    // 暂停菜单：冻结场景世界（物理 / 动画 / 行为图 / 相机输入 / 粒子），但脚本继续逐帧运行，
+    // 这样暂停菜单本身还能响应按键与点击；切场景时宿主自动恢复。
+    CommandSpec {
+        name: "set_world_paused",
+        rpc: None,
+        domain: Domain::Input,
+        params: &["bool"],
+        returns: "bool",
+        reversible: true,
+        cost: Cost::Cheap,
+        since: "SETTINGS",
+    },
 ];

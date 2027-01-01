@@ -1,0 +1,23 @@
+{
+  "background": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+  ],
+  "camera": {
+    "fov": 55.0,
+    "position": [
+      0.0,
+      1.0,
+      6.0
+    ],
+    "target": [
+      0.0,
+      1.0,
+      0.0
+    ]
+  },
+  "name": "flow_tour",
+  "objects": []
+}

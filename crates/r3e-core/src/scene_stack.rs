@@ -577,6 +577,9 @@ pub enum SceneCommand {
     ParticleSetPaused { index: u32, paused: bool },
     /// 全局仿真暂停/恢复（脚本侧的逐帧观察入口；手柄 START 键同效）。
     SimulationSetPaused { paused: bool },
+    /// 场景世界暂停/恢复（暂停菜单用）：冻结物理 / 动画 / 行为图 / 相机输入 / 粒子，
+    /// 但脚本继续逐帧运行，暂停菜单才能响应按键与点击；切场景时宿主自动恢复。
+    WorldSetPaused { paused: bool },
     /// 单帧步进：暂停状态下推进一帧仿真（逐帧观察用）。
     StepFrame,
 }
@@ -677,6 +680,10 @@ impl SceneCommand {
         Self::SimulationSetPaused { paused }
     }
 
+    pub fn world_set_paused(paused: bool) -> Self {
+        Self::WorldSetPaused { paused }
+    }
+
     /// 命令标识（日志与 RPC 回执里的 `command` 字段）。
     pub fn label(&self) -> &'static str {
         match self {
@@ -693,6 +700,7 @@ impl SceneCommand {
             Self::MaterialSetChannel { .. } => "material.set_channel",
             Self::MaterialResetChannels { .. } => "material.reset_channels",
             Self::SimulationSetPaused { .. } => "simulation.set_paused",
+            Self::WorldSetPaused { .. } => "world.set_paused",
             Self::StepFrame => "step_frame",
         }
     }

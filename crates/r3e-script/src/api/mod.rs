@@ -27,9 +27,10 @@ use r3e_core::ui::{
 };
 use r3e_core::{
     pick_all_from_screen, pick_from_screen, pick_from_screen_filtered, plan_local_shadows,
-    BoneMask, EnvironmentMapSettings, InputState, KeyCode, LayerMode, LayerSync, LocalLight,
-    MeshAabbCache, MeshRef, NodeId, ObjectDesc, PickBounds, PickFilter, PickHit, Scene,
-    SceneCommand, SceneMaterialDecl, SceneStack, ScreenText, TextAlign, NO_EXCLUSIVE_GROUP,
+    AcousticsMaterial, AcousticsMode, AcousticsSource, BoneMask, EnvironmentMapSettings,
+    InputState, KeyCode, LayerMode, LayerSync, LocalLight, MeshAabbCache, MeshRef, NodeId,
+    ObjectDesc, PickBounds, PickFilter, PickHit, Scene, SceneCommand, SceneMaterialDecl,
+    SceneStack, ScreenText, SurfaceMaterial, TextAlign, NO_EXCLUSIVE_GROUP,
 };
 use rhai::{Array, Dynamic, Engine, Map};
 
@@ -105,6 +106,15 @@ pub struct ScriptContext {
     /// 与 `ui_interaction` 同样是两边共用的 `Rc`：宿主负责填充，脚本只读。
     /// 表里查不到的网格一律当「不可拾取」——绝不退回原点盒，否则会点中空气。
     pub pick_bounds: Rc<RefCell<MeshAabbCache>>,
+    /// 用户设置会话表（`settings_set` / `settings_get`）：跨场景切换与脚本重建保留。
+    pub settings: Rc<RefCell<std::collections::BTreeMap<String, String>>>,
+    /// 动作键位绑定表（`bind_get` / `bind_set` / `action_*`）：动作名 → 规范输入名。
+    /// 与 `settings` 同样挂在宿主上，脚本重建后绑定不丢。
+    pub bindings: Rc<RefCell<std::collections::BTreeMap<String, String>>>,
+    /// 窗口尺寸请求槽（`window_set_size`）：宿主每帧取走执行，后写覆盖先写。
+    pub window_req: Rc<RefCell<Option<(u32, u32)>>>,
+    /// Esc 是否由引擎直接退出（`set_escape_exit`）：默认 true；流程脚本接管 Esc 时置 false。
+    pub escape_exit: Rc<Cell<bool>>,
 }
 
 /// UI 写入的「不能静默失败」账本：只记最后一次原因 + 累计次数。
@@ -134,6 +144,25 @@ impl UiWriteLog {
 
 fn f32_of(v: f64) -> f32 {
     v as f32
+}
+
+/// 动作键位绑定的默认值（动作名 → 规范输入名）。
+///
+/// 键盘用 `KeyCode::name()`（`enter` / `up` / `backspace` ...），鼠标用
+/// `mouse_left` / `mouse_right` / `mouse_middle` / `mouse_back` / `mouse_forward`
+/// （加前缀是为了和方向键 `left` / `right` 区分开）。
+pub(crate) fn default_bindings() -> std::collections::BTreeMap<String, String> {
+    [
+        ("confirm", "enter"),
+        ("back", "backspace"),
+        ("up", "up"),
+        ("down", "down"),
+        ("left", "left"),
+        ("right", "right"),
+    ]
+    .into_iter()
+    .map(|(action, input)| (action.to_string(), input.to_string()))
+    .collect()
 }
 
 /// 样本数先上下夹再转 `u8`：唯一实现在 [`r3e_core::ssao::clamp_samples`]（M0-S2 收口）。
@@ -325,6 +354,7 @@ mod postfx;
 mod prefab;
 mod query;
 mod scene_flow;
+mod settings;
 mod shadow;
 mod terrain;
 mod text;
@@ -343,6 +373,7 @@ pub fn bind_all(engine: &mut Engine, ctx: &ScriptContext) {
     anim_events::register(engine, ctx);
     env::register(engine, ctx);
     postfx::register(engine, ctx);
+    settings::register(engine, ctx);
     shadow::register(engine, ctx);
     input::register(engine, ctx);
     physics::register(engine, ctx);

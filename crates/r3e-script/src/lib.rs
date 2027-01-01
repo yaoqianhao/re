@@ -67,6 +67,10 @@ pub struct ScriptHost {
     /// 与 `ui_interaction` 同一模式——两边共用同一个 `Rc`，宿主不需要「通知」脚本，
     /// 因为根本没有副本可以不同步。
     pick_bounds: Rc<RefCell<MeshAabbCache>>,
+    /// 窗口尺寸请求槽（`window_set_size`）：宿主每帧取走执行。
+    window_req: Rc<RefCell<Option<(u32, u32)>>>,
+    /// Esc 是否仍由引擎直接退出（脚本 `set_escape_exit(false)` 可接管 Esc）。
+    escape_exit: Rc<std::cell::Cell<bool>>,
     ast: Option<AST>,
     scope: Scope<'static>,
     script_path: Option<PathBuf>,
@@ -146,6 +150,8 @@ impl ScriptHost {
             .map_err(|e| format!("脚本 `{name}` 编译失败: {e}"))?;
 
         self.scope.clear();
+        // 新脚本默认恢复「Esc 退出」快捷键，脚本可在 on_start 里调用 `set_escape_exit(false)` 接管。
+        self.escape_exit.set(true);
         self.engine
             .run_ast_with_scope(&mut self.scope, &ast)
             .map_err(|e| format!("脚本 `{name}` 执行失败: {e}"))?;
@@ -229,6 +235,16 @@ impl ScriptHost {
         self.scene_cmd.borrow().is_some()
     }
 
+    /// Esc 是否仍由引擎快捷键直接退出；脚本调用 `set_escape_exit(false)` 后返回 `false`。
+    pub fn escape_exit_enabled(&self) -> bool {
+        self.escape_exit.get()
+    }
+
+    /// 取走脚本申请的窗口尺寸（每帧一次；没有则返回 `None`）。
+    pub fn take_window_size_request(&self) -> Option<(u32, u32)> {
+        self.window_req.borrow_mut().take()
+    }
+
     /// 由宿主（而非脚本）登记一条场景命令；槽已满时返回 `false` 且不覆盖。
     ///
     /// 与 `take_scene_command` 共用一个槽：无论命令来自脚本还是宿主别的入口，
@@ -289,6 +305,7 @@ impl ScriptHost {
 
         if let Some(ast) = self.ast.clone() {
             self.scope.clear();
+            self.escape_exit.set(true);
             self.engine
                 .run_ast_with_scope(&mut self.scope, &ast)
                 .map_err(|e| format!("脚本重放失败: {e}"))?;

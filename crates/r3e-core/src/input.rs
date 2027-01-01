@@ -52,7 +52,6 @@ const PAD_BUTTON_NAMES: [&str; PAD_BUTTON_COUNT] = [
 const PAD_AXIS_NAMES: [&str; PAD_AXIS_COUNT] = [
     "left_x", "left_y", "right_x", "right_y", "lt", "rt", "unused6", "unused7",
 ];
-
 /// 单个按键的边沿状态。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ButtonEdge {
@@ -671,6 +670,7 @@ pub struct InputState {
     pub mouse: [ButtonEdge; MOUSE_BUTTON_COUNT],
     pub keyboard: KeyboardState,
     pub pad: PadState,
+    pub pad_layout: crate::pad_layout::PadLayout,
 }
 
 impl InputState {

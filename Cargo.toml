@@ -35,6 +35,7 @@ members = [
     "crates/r3e-anim-core",
     "crates/r3e-anim-editor",
     "crates/r3e-studio",
+    "crates/r3e-opening",
     "xtask",
 ]
 

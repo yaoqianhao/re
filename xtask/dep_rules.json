@@ -30,6 +30,7 @@
   "r3e-asset-tool",
   "r3e-anim-core",
   "r3e-anim-editor",
+  "r3e-opening",
   "r3e-studio"
  ],
  "crates": {
@@ -262,6 +263,12 @@
     "r3e-runtime"
    ],
    "note": "独立角色工作台 exe（neohuman-studio）：渲染/动画/光照/后处理统一调用 runtime + 工具壳；不另起渲染栈"
+  },
+  "r3e-opening": {
+   "allow": [
+    "r3e-tool-kit"
+   ],
+   "note": "场景流程装配工具（CLI r3e-opening + GUI flow-editor）：只依赖工具壳 r3e-tool-kit（eframe/egui），不依赖引擎 crate；构建期调 ffmpeg 把流程里 video 节点的视频转成图集纹理 + 音轨 + 清单，把 *.flow.json 投影成 Rhai 流程脚本与场景，再调用 r3e 可执行文件串联任意节点与游戏场景；运行期画面全部走引擎现成的 UI / 文本 / 音频 / 场景栈脚本 API，不改引擎内核"
   }
  }
 }

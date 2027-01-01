@@ -81,6 +81,7 @@ impl EngineApp {
     pub(crate) fn apply_scene_command(&mut self, cmd: &SceneCommand) -> Result<String, String> {
         match cmd {
             SceneCommand::Switch { path } => {
+                self.world_paused = false;
                 let target = self.resolve_scene_path(path);
                 let src = std::fs::read_to_string(&target)
                     .map_err(|e| format!("读取场景 `{}` 失败: {e}", target.display()))?;
@@ -94,6 +95,7 @@ impl EngineApp {
                 ))
             }
             SceneCommand::Back => {
+                self.world_paused = false;
                 let entry = {
                     let mut stack = self.scene_stack.borrow_mut();
                     stack.capture_current(&self.scene.borrow());
@@ -110,6 +112,7 @@ impl EngineApp {
                 Ok(format!("存档已写入 `{}`", written.display()))
             }
             SceneCommand::LoadArchive { path } => {
+                self.world_paused = false;
                 let target = self.resolve_scene_path(path);
                 let src = std::fs::read_to_string(&target)
                     .map_err(|e| format!("读取存档 `{}` 失败: {e}", target.display()))?;
@@ -215,6 +218,13 @@ impl EngineApp {
                 self.paused = *paused;
                 Ok(format!(
                     "全局仿真 {}",
+                    if *paused { "已暂停" } else { "已恢复" }
+                ))
+            }
+            SceneCommand::WorldSetPaused { paused } => {
+                self.world_paused = *paused;
+                Ok(format!(
+                    "场景世界 {}",
                     if *paused { "已暂停" } else { "已恢复" }
                 ))
             }
@@ -373,10 +383,13 @@ impl EngineApp {
                     // 先看 `assets` 段有没有变：变了就换库，再重建场景（回调会用新库补挂节点）
                     self.refresh_assets_from_json(&json);
                     match self.scripts.rebuild_scene(&json) {
-                        Ok(()) => log::info!(
-                            "场景文件已热重载 (scene hot-reloaded): {}",
-                            self.scene_path.display()
-                        ),
+                        Ok(()) => {
+                            self.world_paused = false;
+                            log::info!(
+                                "场景文件已热重载 (scene hot-reloaded): {}",
+                                self.scene_path.display()
+                            );
+                        }
                         Err(e) => log::error!("场景重载失败: {e}"),
                     }
                 }
@@ -387,6 +400,8 @@ impl EngineApp {
 
         // 2) 脚本文件变化 -> 重放场景并重跑脚本
         if self.scripts.reload_if_changed() {
+            // 热重载后新脚本的暂停菜单默认关闭，宿主同步解除场景世界暂停，避免卡在冻结态。
+            self.world_paused = false;
             log::info!("脚本已热重载 (script hot-reloaded)，场景已重新生成");
         }
     }

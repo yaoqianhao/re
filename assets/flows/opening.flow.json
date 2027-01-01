@@ -1,0 +1,348 @@
+{
+  "name": "opening",
+  "title": "R3E",
+  "subtitle": "RUST 3D ENGINE",
+  "entry": "logo",
+  "nodes": [
+    {
+      "id": "logo",
+      "label": "商标视频",
+      "kind": "video",
+      "next": "warning",
+      "source": "assets/logo/rustlogovideo.mp4",
+      "cell_width": 400,
+      "fade_in": 0.35,
+      "fade_out": 0.45,
+      "volume": 0.9,
+      "image": "",
+      "duration": 0.0,
+      "background": "",
+      "hint": "",
+      "items": [],
+      "scene": "",
+      "title": "",
+      "back": "",
+      "back_label": "",
+      "next_label": "",
+      "options": []
+    },
+    {
+      "id": "warning",
+      "label": "健康游戏忠告",
+      "kind": "image",
+      "next": "menu",
+      "source": "",
+      "cell_width": 400,
+      "fade_in": 0.35,
+      "fade_out": 0.35,
+      "volume": 0.9,
+      "image": "assets/logo/warn.png",
+      "duration": 4.0,
+      "background": "",
+      "hint": "",
+      "items": [],
+      "scene": "",
+      "title": "",
+      "back": "",
+      "back_label": "",
+      "next_label": "",
+      "options": []
+    },
+    {
+      "id": "menu",
+      "label": "主菜单",
+      "kind": "menu",
+      "next": "",
+      "source": "",
+      "cell_width": 400,
+      "fade_in": 0.35,
+      "fade_out": 0.45,
+      "volume": 0.9,
+      "image": "",
+      "duration": 0.0,
+      "background": "assets/logo/rust.webp",
+      "hint": "点击按钮或按回车开始游戏",
+      "items": [
+        {
+          "label": "开始游戏",
+          "action": "goto",
+          "target": "game",
+          "alt_label": ""
+        },
+        {
+          "label": "设置",
+          "action": "goto",
+          "target": "settings",
+          "alt_label": ""
+        },
+        {
+          "label": "重播开场",
+          "action": "goto",
+          "target": "logo",
+          "alt_label": ""
+        }
+      ],
+      "scene": "",
+      "title": "",
+      "back": "",
+      "back_label": "",
+      "next_label": "",
+      "options": []
+    },
+    {
+      "id": "settings",
+      "label": "设置",
+      "kind": "settings",
+      "next": "",
+      "source": "",
+      "cell_width": 400,
+      "fade_in": 0.35,
+      "fade_out": 0.45,
+      "volume": 0.9,
+      "image": "",
+      "duration": 0.0,
+      "background": "assets/logo/rust.webp",
+      "hint": "Tab 切换分类 · ↑↓ 选择 · ←→ 调整 · 回车绑定键位 · 退格返回 · 更改即时生效",
+      "items": [],
+      "scene": "",
+      "title": "设置",
+      "back": "menu",
+      "back_label": "返回主菜单",
+      "next_label": "",
+      "options": [
+        {
+          "key": "resolution",
+          "label": "分辨率",
+          "choices": [
+            "1280x720",
+            "1600x900",
+            "1920x1080",
+            "2560x1440",
+            "960x540"
+          ]
+        },
+        {
+          "key": "tonemap",
+          "label": "色调映射",
+          "choices": [
+            "none",
+            "reinhard",
+            "aces"
+          ]
+        },
+        {
+          "key": "bloom",
+          "label": "泛光",
+          "choices": [
+            "off",
+            "on"
+          ]
+        },
+        {
+          "key": "fxaa",
+          "label": "抗锯齿 FXAA",
+          "choices": [
+            "off",
+            "on"
+          ]
+        },
+        {
+          "key": "ssao",
+          "label": "环境光遮蔽 SSAO",
+          "choices": [
+            "off",
+            "on"
+          ]
+        },
+        {
+          "key": "exposure",
+          "label": "曝光 EV",
+          "choices": [
+            "0.0",
+            "0.5",
+            "1.0",
+            "1.5"
+          ]
+        },
+        {
+          "key": "sound",
+          "label": "音效开关",
+          "choices": [
+            "on",
+            "off"
+          ]
+        },
+        {
+          "key": "volume",
+          "label": "主音量",
+          "choices": [
+            "100",
+            "80",
+            "60",
+            "40",
+            "20"
+          ]
+        },
+        {
+          "key": "audio_profile",
+          "label": "音效模式",
+          "choices": [
+            "standard",
+            "stereo",
+            "surround",
+            "hifi",
+            "bass"
+          ]
+        },
+        {
+          "key": "bgm_volume",
+          "label": "音乐音量",
+          "choices": [
+            "100",
+            "80",
+            "60",
+            "40",
+            "20",
+            "0"
+          ]
+        },
+        {
+          "key": "sfx_volume",
+          "label": "音效音量",
+          "choices": [
+            "100",
+            "80",
+            "60",
+            "40",
+            "20",
+            "0"
+          ]
+        },
+        {
+          "key": "ui_volume",
+          "label": "界面音量",
+          "choices": [
+            "100",
+            "80",
+            "60",
+            "40",
+            "20",
+            "0"
+          ]
+        },
+        {
+          "key": "audio_test",
+          "label": "试听音效",
+          "choices": [
+            "play"
+          ]
+        },
+        {
+          "key": "spatial",
+          "label": "空间音频",
+          "choices": [
+            "on",
+            "off"
+          ]
+        },
+        {
+          "key": "hrtf",
+          "label": "HRTF 数据集",
+          "choices": [
+            "builtin",
+            "demo"
+          ]
+        },
+        {
+          "key": "reflection",
+          "label": "反射强度",
+          "choices": [
+            "100",
+            "80",
+            "60",
+            "40",
+            "20",
+            "0"
+          ]
+        },
+        {
+          "key": "probe",
+          "label": "声学探针",
+          "choices": [
+            "on",
+            "off"
+          ]
+        },
+        {
+          "key": "energy_viz",
+          "label": "能量可视化",
+          "choices": [
+            "on",
+            "off"
+          ]
+        },
+        {
+          "key": "pad_layout",
+          "label": "手柄布局",
+          "choices": [
+            "xbox",
+            "playstation",
+            "nintendo"
+          ]
+        },
+        {
+          "key": "bind.confirm",
+          "label": "确认键",
+          "choices": []
+        },
+        {
+          "key": "bind.back",
+          "label": "返回键",
+          "choices": []
+        },
+        {
+          "key": "bind.up",
+          "label": "上移键",
+          "choices": []
+        },
+        {
+          "key": "bind.down",
+          "label": "下移键",
+          "choices": []
+        },
+        {
+          "key": "bind.left",
+          "label": "左移键",
+          "choices": []
+        },
+        {
+          "key": "bind.right",
+          "label": "右移键",
+          "choices": []
+        }
+      ]
+    },
+    {
+      "id": "game",
+      "label": "游戏场景",
+      "kind": "scene",
+      "next": "",
+      "source": "",
+      "cell_width": 400,
+      "fade_in": 0.35,
+      "fade_out": 0.45,
+      "volume": 0.9,
+      "image": "",
+      "duration": 0.0,
+      "background": "",
+      "hint": "Esc / Start 继续游戏 · ↑↓ 选择 · 回车确认",
+      "items": [],
+      "scene": "assets/scene.json",
+      "title": "游戏暂停",
+      "back": "menu",
+      "back_label": "返回主菜单",
+      "next_label": "",
+      "options": []
+    }
+  ]
+}

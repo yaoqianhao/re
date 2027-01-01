@@ -268,7 +268,12 @@ impl EngineApp {
                     if st.pad.name != name {
                         st.pad.name = name.clone();
                     }
-                    for (slot, down) in st.pad.buttons.iter_mut().zip(buttons.iter()) {
+                    // 按当前按键布局把物理按键重排到逻辑按键（Nintendo 布局对调 A/B、X/Y）。
+                    let layout = st.pad_layout;
+                    let mapped: [bool; PAD_BUTTON_COUNT] = core::array::from_fn(|i: usize| {
+                        buttons.get(layout.remap(i)).copied().unwrap_or(false)
+                    });
+                    for (slot, down) in st.pad.buttons.iter_mut().zip(mapped.iter()) {
                         slot.set(*down);
                     }
                     st.pad.axes = axes;
@@ -632,7 +637,13 @@ impl EngineApp {
         }
 
         match &logical {
-            Key::Named(NamedKey::Escape) => event_loop.exit(),
+            // 脚本可调用 `set_escape_exit(false)` 接管 Esc（流程脚本用它做返回 / 暂停菜单唤出），
+            // 默认仍保持引擎快捷键「Esc 退出」。
+            Key::Named(NamedKey::Escape) => {
+                if self.scripts.escape_exit_enabled() {
+                    event_loop.exit();
+                }
+            }
             Key::Named(NamedKey::Space) => {
                 self.paused = !self.paused;
                 log::info!(

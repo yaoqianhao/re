@@ -4,6 +4,81 @@
 
 use super::*;
 
+/// 键位绑定里的一条输入：键盘按键或鼠标按键。
+#[derive(Clone, Copy)]
+enum BindInput {
+    Key(KeyCode),
+    Mouse(usize),
+}
+
+/// 鼠标按键索引 → 规范绑定名（带 `mouse_` 前缀，避免和方向键 `left` / `right` 混淆）。
+fn mouse_bind_name(index: usize) -> Option<&'static str> {
+    match index {
+        r3e_core::input::MOUSE_LEFT => Some("mouse_left"),
+        r3e_core::input::MOUSE_RIGHT => Some("mouse_right"),
+        r3e_core::input::MOUSE_MIDDLE => Some("mouse_middle"),
+        r3e_core::input::MOUSE_BACK => Some("mouse_back"),
+        r3e_core::input::MOUSE_FORWARD => Some("mouse_forward"),
+        _ => None,
+    }
+}
+
+/// 输入名 → 绑定输入：`mouse_*` 走鼠标按键解析，其余走键盘解析（含别名）。
+fn parse_bind_input(name: &str) -> Option<BindInput> {
+    let trimmed = name.trim().to_ascii_lowercase();
+    if let Some(rest) = trimmed.strip_prefix("mouse_") {
+        return parse_mouse_button(rest).map(BindInput::Mouse);
+    }
+    parse_key(&trimmed).map(BindInput::Key)
+}
+
+/// 输入名 → 规范名（键盘用 `KeyCode::name()`，鼠标用 `mouse_*`）；认不出返回 `None`。
+fn canonical_bind_input(name: &str) -> Option<String> {
+    match parse_bind_input(name)? {
+        BindInput::Key(key) => Some(key.name().to_string()),
+        BindInput::Mouse(index) => mouse_bind_name(index).map(str::to_string),
+    }
+}
+
+/// 查动作当前绑定的输入（未绑定 / 名字损坏 → `None`）。
+fn bound_input(ctx: &ScriptContext, action: &str) -> Option<BindInput> {
+    let bound = ctx.bindings.borrow().get(action).cloned()?;
+    parse_bind_input(&bound)
+}
+
+fn action_down(ctx: &ScriptContext, action: &str) -> bool {
+    let Some(input) = bound_input(ctx, action) else {
+        return false;
+    };
+    let state = ctx.input.borrow();
+    match input {
+        BindInput::Key(key) => state.keyboard.down(key),
+        BindInput::Mouse(index) => state.mouse_down(index),
+    }
+}
+
+fn action_pressed(ctx: &ScriptContext, action: &str) -> bool {
+    let Some(input) = bound_input(ctx, action) else {
+        return false;
+    };
+    let state = ctx.input.borrow();
+    match input {
+        BindInput::Key(key) => state.keyboard.pressed(key),
+        BindInput::Mouse(index) => state.mouse_pressed(index),
+    }
+}
+
+fn action_released(ctx: &ScriptContext, action: &str) -> bool {
+    let Some(input) = bound_input(ctx, action) else {
+        return false;
+    };
+    let state = ctx.input.borrow();
+    match input {
+        BindInput::Key(key) => state.keyboard.released(key),
+        BindInput::Mouse(index) => state.mouse_released(index),
+    }
+}
+
 /// 注册「时钟与随机 / 键盘 / 鼠标 / 手柄」域的脚本函数。
 pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     // ---------------- 时钟与随机 ----------------
@@ -282,5 +357,98 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
     let c = ctx.clone();
     engine.register_fn("pad_axis", move |idx: i64| -> f64 {
         c.input.borrow().pad.axis(idx.max(0) as usize) as f64
+    });
+
+    // ---------------- 输入：手柄按键布局 ----------------
+    let c = ctx.clone();
+    engine.register_fn("pad_layout", move || -> String {
+        c.input.borrow().pad_layout.name().to_string()
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("pad_set_layout", move |name: &str| -> bool {
+        let Some(layout) = r3e_core::pad_layout::PadLayout::from_name(name) else {
+            println!(
+                "[script] pad_set_layout: 未知手柄布局 `{name}`（可选 xbox / playstation / nintendo）"
+            );
+            return false;
+        };
+        c.input.borrow_mut().pad_layout = layout;
+        true
+    });
+
+    // ---------------- 输入：动作键位绑定（键盘 / 鼠标可自定义） ----------------
+    // 动作名（confirm / back / up / down / left / right）→ 规范输入名。
+    // 绑定表挂在宿主上，场景切换 / 脚本重建后仍保留；默认值见 `default_bindings()`。
+
+    let c = ctx.clone();
+    engine.register_fn("bind_get", move |action: &str| -> String {
+        c.bindings.borrow().get(action).cloned().unwrap_or_default()
+    });
+
+    // 写一条绑定：输入名支持键盘规范名 / 常见别名与 mouse_left 等鼠标键名，
+    // 写入时统一规范化（如 return → enter）；认不出的输入返回 false 且不改原值。
+    let c = ctx.clone();
+    engine.register_fn("bind_set", move |action: &str, input: &str| -> bool {
+        let action = action.trim();
+        if action.is_empty() {
+            println!("[script] bind_set: 动作名不能为空");
+            return false;
+        }
+        let Some(canonical) = canonical_bind_input(input) else {
+            println!(
+                "[script] bind_set: 未知输入 `{input}`（键盘名 / mouse_left / mouse_right / mouse_middle / mouse_back / mouse_forward）"
+            );
+            return false;
+        };
+        c.bindings
+            .borrow_mut()
+            .insert(action.to_string(), canonical);
+        true
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("action_pressed", move |action: &str| -> bool {
+        action_pressed(&c, action)
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("action_down", move |action: &str| -> bool {
+        action_down(&c, action)
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("action_released", move |action: &str| -> bool {
+        action_released(&c, action)
+    });
+
+    // 录制用：返回本帧刚按下的键 / 鼠标键规范名（没有则空串）。
+    // 鼠标优先（点一下即录），随后按枚举顺序扫键盘；设置页绑定行据此录入新键位。
+    // Esc 快捷键接管：默认 true（引擎直接退出）；流程脚本在 on_start 调 `set_escape_exit(false)`
+    // 后 Esc 只进输入层，由脚本决定返回 / 关闭暂停菜单 / 暂停菜单唤出等行为。
+    let c = ctx.clone();
+    engine.register_fn("set_escape_exit", move |on: bool| -> bool {
+        c.escape_exit.set(on);
+        true
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("input_capture", move || -> String {
+        let state = c.input.borrow();
+        for index in 0..r3e_core::input::MOUSE_BUTTON_COUNT {
+            if state.mouse_pressed(index) {
+                if let Some(name) = mouse_bind_name(index) {
+                    return name.to_string();
+                }
+            }
+        }
+        for index in 0..r3e_core::input::KEY_COUNT {
+            if let Some(key) = KeyCode::from_index(index) {
+                if state.keyboard.pressed(key) {
+                    return key.name().to_string();
+                }
+            }
+        }
+        String::new()
     });
 }

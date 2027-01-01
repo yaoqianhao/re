@@ -172,6 +172,10 @@ impl ScriptHost {
         let scene_cmd: Rc<RefCell<Option<SceneCommand>>> = Rc::new(RefCell::new(None));
         // 包围盒表同样在这里建好：绑定闭包捕获的是这个 `Rc`，之后换表不会生效。
         let pick_bounds = Rc::new(RefCell::new(MeshAabbCache::new()));
+        let settings = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
+        let bindings = Rc::new(RefCell::new(api::default_bindings()));
+        let window_req: Rc<RefCell<Option<(u32, u32)>>> = Rc::new(RefCell::new(None));
+        let escape_exit = Rc::new(std::cell::Cell::new(true));
         let ctx = api::ScriptContext {
             doc: doc.clone(),
             phys: physics.clone(),
@@ -189,6 +193,10 @@ impl ScriptHost {
             scene_stack: scene_stack.clone(),
             scene_cmd: scene_cmd.clone(),
             pick_bounds: pick_bounds.clone(),
+            settings: settings.clone(),
+            bindings: bindings.clone(),
+            window_req: window_req.clone(),
+            escape_exit: escape_exit.clone(),
         };
 
         let mut engine = Engine::new();
@@ -213,6 +221,8 @@ impl ScriptHost {
             scene_stack,
             scene_cmd,
             pick_bounds,
+            window_req,
+            escape_exit,
             action_motion,
             combat,
             combat_fx,

@@ -4060,6 +4060,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "r3e-opening"
+version = "0.1.0"
+dependencies = [
+ "r3e-tool-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "r3e-particle-editor"
 version = "0.1.0"
 dependencies = [
