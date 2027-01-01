@@ -4238,3 +4238,41 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
   `r3e-render` 的 `water::tests`（shader 校验 / uniform 布局 / 求解场打包）、
   `r3e-script` 的 `tests/fluid_api.rs`、`r3e-doc` 的 `tests/state_hash.rs`；
   `assets/scene.schema.json` 与 `docs/capabilities.json` 已重新生成。
+
+## 环境介质（Phase 4：高级水体视觉表现）
+
+- `FluidOptical` 新增 5 个表现参数（缺省全 `0.0`，旧场景零迁移；`StateHash` 全字段覆盖）：
+  - `caustics`（0..=1.5）：池底焦散强度；
+  - `lightShafts`（0..=1.5）：水下体积光柱强度；
+  - `dispersion`（0..=0.05）：折射 RGB 色散偏移比例；
+  - `spray`（0..=1.5）：入水水花粒子强度；
+  - `shoreline`（0..=1.5）：水位线湿边强度。
+  `fluid_volume_info` 的 `optical` 段与 `fluid_set_optical` 均可读写这些字段（无需新增命令）。
+- 水面渲染（`r3e-render/src/water.rs` + `water.wgsl`）：
+  - **焦散**：新增加法混合的水平贴底面片管线（`vs_caustics` / `fs_caustics`），
+    贴在水体底面 +1.5cm；三组相位干涉 + 时间流动生成焦散纹，受求解场高度梯度 /
+    波高调制、按水深衰减并在体积边缘淡出；只对 Box 水体生效，`caustics = 0` 片元丢弃。
+  - **水下体积光柱**：相机入水后的整屏叠加中叠加屏幕空间光柱（太阳方向相位 +
+    双频扰动 + 顶部权重）与焦散闪烁，由 `lightShafts` / `caustics` 控制。
+  - **色散折射**：`dispersion > 0` 时对 `scene_snapshot` 做 R/G/B 三通道偏移采样；
+    为 0 时保持单次采样（与 Phase 2/3 逐像素一致）。
+  - **水位线湿边**：体积边界附近按 `shoreline` 压暗并混入水色，形成湿边过渡。
+  - `WaterUniform` 新增 `volume_f`（`[caustics, light_shafts, dispersion, shoreline]`），
+    水下叠加复用 `underwater_fog` 的 y/z/w 通道传递光柱 / 焦散 / 消光。
+- 入水事件与水花粒子：
+  - `r3e-physics` 的 `FluidStepReport` 新增 `splashes: Vec<FluidSplash>`（最多 32 条/帧：
+    所属体积下标、入水点、瞬时速度、排开体积、足迹半径），`Physics::fluid_step_report()`
+    暴露最近一帧报告；`splash` 强度来自刚体相对水面下降速度 × 足迹面积。
+  - `r3e-runtime/src/fluid_spray.rs`：确定性 LCG 水花粒子系统（上限 512），按
+    `strength × spray` 生成，受重力弹道 + 求解场流速拖曳（贴近水面 0.75m 内仍受表层流影响），
+    落入池底或寿命到期回收；输出走既有 `ParticleSprite` alpha 通道，无新增渲染管线。
+- 验证样例（`scenes/fluid_grid_solver_demo.r3e.json` + `.rhai`）已开启全部 Phase 4 效果：
+  - `3` 开关焦散、`4` 开关水下光柱、`5` 开关色散、`6` 开关水花粒子；
+  - HUD 增加 VFX 参数行；池底几何下调到与水体底面齐平，使焦散贴底面片可见；
+  - 截图验证：水面上方可见池底焦散、入水水花与湿边；水下可见光柱、焦散与漂浮箱体。
+- 测试：`r3e-core` 的 `fluid_volume::tests`（新字段收敛 / 采样传播）、`r3e-physics` 的
+  `fluid_solver::tests`（入水事件 + 双向受力）、`r3e-render` 的 `water::tests`
+  （shader 校验 / uniform 1216 字节布局）、`r3e-runtime` 的 `fluid_spray::tests`
+  （开关 / 弹道回收 / 流场拖曳确定性 / 容量上限）、`r3e-script` 的 `tests/fluid_api.rs`
+  （新字段读写与越界收敛）、`r3e-doc` 的 `tests/state_hash.rs`（新字段逐一改哈希）；
+  `assets/scene.schema.json` 已重新生成。

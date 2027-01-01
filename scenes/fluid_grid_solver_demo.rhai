@@ -7,20 +7,34 @@
 // 交互：
 //   * 1：把 drop_box（重箱）重新吊到水面上方，落下制造入水水花与扩散波纹；
 //   * 2：把 float_box（轻箱）抬到水面附近重新释放，观察浮力回弹与浮心力矩；
+//   * 3：开关池底焦散（caustics）；
+//   * 4：开关水下体积光柱（lightShafts）；
+//   * 5：开关折射色散（dispersion）；
+//   * 6：开关入水水花粒子（spray）；
 //   * R：重置全部动态箱子；
 //   * WASD/QE：移动相机飞入水池观察水下效果。
 //
 // 观察点：
 //   * 水池（grid_pool）：simulation.mode = grid，40×40 网格，CPU 浅水求解器逐帧推进；
 //   * drop_box（质量 3.0）下沉 → 入水扰动注入环形波 → 水面位移/法线/泡沫由求解场驱动；
+//   * 入水瞬间触发水花粒子（受求解场流场拖曳 + 重力弹道，`optical.spray` 控制）；
+//   * 池底焦散（`optical.caustics`）由水面梯度/波高调制，加法混合叠在水下表面；
+//   * 水下体积光柱（`optical.lightShafts`）在相机入水后的整屏叠加中生效；
+//   * 折射色散（`optical.dispersion`）对 scene_snapshot 做 RGB 三通道偏移采样；
+//   * 水位线湿边（`optical.shoreline`）在体积边界附近压暗并带水色；
 //   * float_box / float_box_b（质量 0.35 / 0.5）受局部水面浮力与浮心力矩作用随波起伏；
-//   * HUD 实时显示场统计（min/max/mean η、最大流速、体积偏移）与采样点模拟流速。
+//   * HUD 实时显示场统计（min/max/mean η、最大流速、体积偏移）、采样点模拟流速与 VFX 开关。
 
 let ticks = 0;
 let drop_count = 0;
 let reset_count = 0;
-let log_msg = "场景已启动：grid 水池 40×40 + rapier 刚体双向耦合";
+let log_msg = "场景已启动：grid 水池 40×40 + rapier 刚体双向耦合 + Phase4 视觉特效";
 let log_tick = 0;
+let vfx_caustics = 1.0;
+let vfx_shafts = 0.9;
+let vfx_dispersion = 0.02;
+let vfx_spray = 1.2;
+let vfx_shoreline = 0.8;
 
 fn f2(v) {
     let r = (v * 100.0).round() / 100.0;
@@ -51,8 +65,9 @@ fn setup_hud() {
     text_add("fg_probe", "", 36.0, 152.0, 16.0, 1.0, 0.86, 0.5);
     text_add("fg_bodies", "", 36.0, 180.0, 16.0, 0.85, 0.9, 0.96);
     text_add("fg_legend", "浅水方程 ∂v/∂t=-g∇η-damping·v+ν∇²v，∂η/∂t=-∇·(h v)；刚体足迹四角采样浮力并产生浮心力矩", 36.0, 214.0, 15.0, 0.72, 0.78, 0.88);
-    text_add("fg_log", "", 36.0, 242.0, 15.0, 0.62, 0.70, 0.80);
-    text_add("fg_hint", "1 重箱落水 · 2 轻箱重放 · R 重置箱子 · WASD/QE 飞入水池观察水下效果", 36.0, 668.0, 17.0, 0.62, 0.68, 0.78);
+    text_add("fg_vfx", "", 36.0, 242.0, 15.0, 0.95, 0.72, 0.5);
+    text_add("fg_log", "", 36.0, 270.0, 15.0, 0.62, 0.70, 0.80);
+    text_add("fg_hint", "1 重箱落水 · 2 轻箱重放 · 3 焦散 · 4 光柱 · 5 色散 · 6 水花 · R 重置 · WASD/QE 飞入水下", 36.0, 668.0, 17.0, 0.62, 0.68, 0.78);
 }
 
 fn update_hud(drops, resets, msg) {
@@ -83,6 +98,11 @@ fn update_hud(drops, resets, msg) {
     bx = bx + " · 轻箱A(" + f2(a[0]) + "," + f2(a[1]) + "," + f2(a[2]) + ")";
     bx = bx + " · 轻箱B(" + f2(b[0]) + "," + f2(b[1]) + "," + f2(b[2]) + ")";
     text_set("fg_bodies", bx);
+    let opt = fluid_volume_info(0).optical;
+    let vfx = "VFX：caustics=" + f2(opt.caustics) + " lightShafts=" + f2(opt.lightShafts);
+    vfx = vfx + " dispersion=" + f3(opt.dispersion) + " spray=" + f2(opt.spray);
+    vfx = vfx + " shoreline=" + f2(opt.shoreline);
+    text_set("fg_vfx", vfx);
     text_set("fg_log", "日志：" + msg);
 }
 
@@ -106,6 +126,46 @@ fn on_update(dt) {
     if key_pressed("2") {
         set_pos("float_box", 1.5, 2.4, 0.9);
         log_msg = "轻箱抬到水面附近释放，观察浮力回弹与浮心力矩";
+    }
+    if key_pressed("3") {
+        if vfx_caustics > 0.5 {
+            vfx_caustics = 0.0;
+            log_msg = "关闭池底焦散";
+        } else {
+            vfx_caustics = 1.0;
+            log_msg = "开启池底焦散";
+        }
+        fluid_set_optical(0, #{ caustics: vfx_caustics });
+    }
+    if key_pressed("4") {
+        if vfx_shafts > 0.5 {
+            vfx_shafts = 0.0;
+            log_msg = "关闭水下体积光柱";
+        } else {
+            vfx_shafts = 0.9;
+            log_msg = "开启水下体积光柱";
+        }
+        fluid_set_optical(0, #{ lightShafts: vfx_shafts });
+    }
+    if key_pressed("5") {
+        if vfx_dispersion > 0.005 {
+            vfx_dispersion = 0.0;
+            log_msg = "关闭折射色散";
+        } else {
+            vfx_dispersion = 0.025;
+            log_msg = "开启折射色散";
+        }
+        fluid_set_optical(0, #{ dispersion: vfx_dispersion });
+    }
+    if key_pressed("6") {
+        if vfx_spray > 0.5 {
+            vfx_spray = 0.0;
+            log_msg = "关闭入水水花粒子";
+        } else {
+            vfx_spray = 1.2;
+            log_msg = "开启入水水花粒子";
+        }
+        fluid_set_optical(0, #{ spray: vfx_spray });
     }
     if key_pressed("r") {
         reset_boxes();

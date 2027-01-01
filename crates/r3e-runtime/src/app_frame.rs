@@ -139,8 +139,19 @@ impl EngineApp {
                         .write(|scene| physics.step(dt, scene));
                 }
                 // Phase 3：网格水体求解场快照写回共享槽（脚本 / 渲染同帧可读）。
+                // Phase 4：消费本帧入水扰动事件，推进水花粒子（受流场拖曳 + 重力弹道）。
                 {
-                    let fields = self.physics.borrow().fluid_fields();
+                    let (fields, splashes) = {
+                        let physics = self.physics.borrow();
+                        (
+                            physics.fluid_fields(),
+                            physics.fluid_step_report().splashes.clone(),
+                        )
+                    };
+                    {
+                        let scene_ref = self.scene.borrow();
+                        self.fluid_spray.update(dt, &scene_ref, &fields, &splashes);
+                    }
                     *self.fluid_fields.borrow_mut() = fields;
                 }
 
@@ -198,7 +209,9 @@ impl EngineApp {
             renderer.set_view_channels(crate::motion_host::render_view_mask(&*self.motion));
             let scene = self.scene.borrow();
             let view = r3e_render::ViewFilter::for_scene(&scene, renderer.view_channels());
-            let (sprites, mut additive_sprites) = self.particles.sprites_in_view(&scene, &view);
+            let (mut sprites, mut additive_sprites) = self.particles.sprites_in_view(&scene, &view);
+            // Phase 4：入水水花粒子走既有 alpha sprite 通道（无新增渲染管线）。
+            sprites.extend(self.fluid_spray.sprites());
             renderer.set_particle_sprites(sprites);
             // Phase 3：网格水体求解场交给渲染层（水面 pass 上传高度 / 流速纹理）。
             renderer.set_fluid_fields(self.fluid_fields.borrow().clone());

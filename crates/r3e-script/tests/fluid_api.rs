@@ -276,6 +276,35 @@ fn fluid_phase3_simulation_config_and_grid_field_sampling() {
 }
 
 #[test]
+fn fluid_phase4_optical_vfx_fields_and_set_optical() {
+    let mut host = fixture();
+    // 缺省全部为 0（旧场景零迁移）
+    assert!(eval_bool(
+        &mut host,
+        r#"let o = fluid_volume_info(1).optical; o.caustics == 0.0 && o.lightShafts == 0.0 && o.dispersion == 0.0 && o.spray == 0.0 && o.shoreline == 0.0"#
+    ));
+    // 部分写入：只改给定字段
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_optical(1, #{ caustics: 1.0, lightShafts: 0.8, dispersion: 0.02, spray: 1.2, shoreline: 0.7 })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let o = fluid_volume_info(1).optical; o.caustics > 0.99 && o.lightShafts > 0.79 && o.dispersion > 0.019 && o.spray > 1.19 && o.shoreline > 0.69 && o.extinction > 0.0"#
+    ));
+    // 越界收敛：caustics 夹到 1.5、dispersion 夹到 0.05、负值夹到 0
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_optical(1, #{ caustics: 9.0, dispersion: 1.0, lightShafts: -2.0 }) && fluid_volume_info(1).optical.caustics == 1.5 && fluid_volume_info(1).optical.dispersion > 0.049 && fluid_volume_info(1).optical.dispersion < 0.051 && fluid_volume_info(1).optical.lightShafts == 0.0"#
+    ));
+    // 非法类型整条拒绝，不改动已写入字段
+    assert!(eval_bool(
+        &mut host,
+        r#"!fluid_set_optical(1, #{ caustics: "bad" }) && fluid_volume_info(1).optical.caustics == 1.5"#
+    ));
+}
+
+#[test]
 fn grid_solver_demo_scene_parses_with_grid_water() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../scenes/fluid_grid_solver_demo.r3e.json");
@@ -289,5 +318,11 @@ fn grid_solver_demo_scene_parses_with_grid_water() {
     assert_eq!(water.simulation.mode, r3e_core::FluidSimMode::Grid);
     assert!(water.simulation.resolution >= 16);
     assert!(water.buoyancy > 0.0 && water.drag > 0.0);
+    // Phase 4 验证样例应开启全部高级视觉表现
+    assert!(water.optical.caustics > 0.0);
+    assert!(water.optical.light_shafts > 0.0);
+    assert!(water.optical.dispersion > 0.0);
+    assert!(water.optical.spray > 0.0);
+    assert!(water.optical.shoreline > 0.0);
     assert!(scene.iter().any(|n| n.physics.is_some()));
 }

@@ -54,6 +54,16 @@ pub struct FluidOptical {
     pub wave_scale: f32,
     /// 浪尖泡沫强度（0..=1）。
     pub foam: f32,
+    /// Phase 4：池底焦散强度（0..=1.5，0 = 关闭）。
+    pub caustics: f32,
+    /// Phase 4：水下体积光柱强度（0..=1.5，0 = 关闭）。
+    pub light_shafts: f32,
+    /// Phase 4：折射色散强度（0..=0.05，RGB 偏移比例，0 = 单次采样）。
+    pub dispersion: f32,
+    /// Phase 4：入水水花粒子强度（0..=1.5，0 = 不产生水花粒子）。
+    pub spray: f32,
+    /// Phase 4：水位线湿边强度（0..=1.5，0 = 关闭）。
+    pub shoreline: f32,
 }
 
 impl Default for FluidOptical {
@@ -66,6 +76,11 @@ impl Default for FluidOptical {
             wave_height: 0.08,
             wave_scale: 1.6,
             foam: 0.45,
+            caustics: 0.0,
+            light_shafts: 0.0,
+            dispersion: 0.0,
+            spray: 0.0,
+            shoreline: 0.0,
         }
     }
 }
@@ -86,6 +101,11 @@ impl FluidOptical {
             wave_height: finite(self.wave_height, d.wave_height).clamp(0.0, 2.0),
             wave_scale: finite(self.wave_scale, d.wave_scale).clamp(0.05, 16.0),
             foam: finite(self.foam, d.foam).clamp(0.0, 1.0),
+            caustics: finite(self.caustics, d.caustics).clamp(0.0, 1.5),
+            light_shafts: finite(self.light_shafts, d.light_shafts).clamp(0.0, 1.5),
+            dispersion: finite(self.dispersion, d.dispersion).clamp(0.0, 0.05),
+            spray: finite(self.spray, d.spray).clamp(0.0, 1.5),
+            shoreline: finite(self.shoreline, d.shoreline).clamp(0.0, 1.5),
         }
     }
 }
@@ -393,6 +413,16 @@ pub struct FluidOpticalSample {
     pub wave_height: f32,
     pub wave_scale: f32,
     pub foam: f32,
+    /// Phase 4：焦散强度（0..=1.5）。
+    pub caustics: f32,
+    /// Phase 4：水下体积光柱强度（0..=1.5）。
+    pub light_shafts: f32,
+    /// Phase 4：色散强度（0..=0.05）。
+    pub dispersion: f32,
+    /// Phase 4：水花粒子强度（0..=1.5）。
+    pub spray: f32,
+    /// Phase 4：水位线湿边强度（0..=1.5）。
+    pub shoreline: f32,
     pub kind: FluidKind,
 }
 
@@ -465,6 +495,11 @@ pub fn sample_fluid_optical(
     let mut wave_height = 0.0_f32;
     let mut wave_scale = 0.0_f32;
     let mut foam = 0.0_f32;
+    let mut caustics = 0.0_f32;
+    let mut light_shafts = 0.0_f32;
+    let mut dispersion = 0.0_f32;
+    let mut spray = 0.0_f32;
+    let mut shoreline = 0.0_f32;
     let mut kind = FluidKind::Wind;
     let mut best_weight = 0.0_f32;
     for v in volumes {
@@ -482,6 +517,11 @@ pub fn sample_fluid_optical(
         wave_height += v.optical.wave_height * w;
         wave_scale += v.optical.wave_scale * w;
         foam += v.optical.foam * w;
+        caustics += v.optical.caustics * w;
+        light_shafts += v.optical.light_shafts * w;
+        dispersion += v.optical.dispersion * w;
+        spray += v.optical.spray * w;
+        shoreline += v.optical.shoreline * w;
         if w > best_weight {
             best_weight = w;
             kind = v.kind;
@@ -499,6 +539,11 @@ pub fn sample_fluid_optical(
         wave_height: wave_height / total,
         wave_scale: wave_scale / total,
         foam: foam / total,
+        caustics: caustics / total,
+        light_shafts: light_shafts / total,
+        dispersion: dispersion / total,
+        spray: spray / total,
+        shoreline: shoreline / total,
         kind,
     })
 }
@@ -617,6 +662,11 @@ mod tests {
             wave_height: -1.0,
             wave_scale: 0.0,
             foam: 3.0,
+            caustics: 9.0,
+            light_shafts: -1.0,
+            dispersion: 1.0,
+            spray: f32::NAN,
+            shoreline: 2.0,
         }
         .sanitized();
         assert_eq!(o.tint, [0.10, 0.0, 4.0]);
@@ -626,6 +676,11 @@ mod tests {
         assert_eq!(o.wave_height, 0.0);
         assert_eq!(o.wave_scale, 0.05);
         assert_eq!(o.foam, 1.0);
+        assert_eq!(o.caustics, 1.5);
+        assert_eq!(o.light_shafts, 0.0);
+        assert_eq!(o.dispersion, 0.05);
+        assert_eq!(o.spray, 0.0);
+        assert_eq!(o.shoreline, 1.5);
 
         let a = FluidAcoustic {
             absorption_per_m: f32::NAN,
@@ -668,6 +723,11 @@ mod tests {
             wave_height: 0.1,
             wave_scale: 2.0,
             foam: 0.6,
+            caustics: 0.8,
+            light_shafts: 0.6,
+            dispersion: 0.02,
+            spray: 1.0,
+            shoreline: 0.7,
         };
         water.acoustic = FluidAcoustic {
             absorption_per_m: 0.5,
@@ -681,6 +741,11 @@ mod tests {
         assert!((o.tint[1] - 0.4).abs() < 1e-5);
         assert!((o.extinction - 0.5).abs() < 1e-5);
         assert!((o.wave_scale - 2.0).abs() < 1e-5);
+        assert!((o.caustics - 0.8).abs() < 1e-5);
+        assert!((o.light_shafts - 0.6).abs() < 1e-5);
+        assert!((o.dispersion - 0.02).abs() < 1e-5);
+        assert!((o.spray - 1.0).abs() < 1e-5);
+        assert!((o.shoreline - 0.7).abs() < 1e-5);
         assert!(sample_fluid_optical(&volumes, [10.0, 1.0, 0.0]).is_none());
 
         let a = sample_fluid_acoustic(&volumes, [0.0, 1.0, 0.0]).expect("inside");

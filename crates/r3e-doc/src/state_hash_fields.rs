@@ -67,6 +67,12 @@ pub(super) fn mix_fluids_segment(h: &mut u64, fluids: &[FluidVolume]) {
         mix_f32(h, o.wave_height);
         mix_f32(h, o.wave_scale);
         mix_f32(h, o.foam);
+        // Phase 4：高级视觉表现参数（焦散 / 光柱 / 色散 / 水花 / 湿边）。
+        mix_f32(h, o.caustics);
+        mix_f32(h, o.light_shafts);
+        mix_f32(h, o.dispersion);
+        mix_f32(h, o.spray);
+        mix_f32(h, o.shoreline);
         let a = &v.acoustic;
         mix_f32(h, a.absorption_per_m);
         mix_f32(h, a.lowpass_hz);

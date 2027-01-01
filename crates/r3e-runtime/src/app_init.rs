@@ -329,6 +329,7 @@ impl EngineApp {
             scene_stack,
             pick_bounds,
             fluid_fields,
+            fluid_spray: crate::fluid_spray::FluidSpray::new(),
             last_frame: now,
             last_watch: now,
             time: 0.0,

@@ -33,6 +33,7 @@ mod asset_scene_morph;
 #[cfg(test)]
 mod asset_scene_morph_tests;
 mod asset_stem;
+pub mod fluid_spray;
 pub mod medium;
 // 装配单测单独成文件：`asset_scene.rs` 已逼近 size_debt 阈值，测试不宜再塞回去。
 mod asset_camera_anim;

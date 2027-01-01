@@ -966,6 +966,18 @@
     "FluidOptical": {
       "description": "介质光学参数（Phase 2）：水面着色与水下效果。",
       "properties": {
+        "caustics": {
+          "default": 0.0,
+          "description": "Phase 4：池底焦散强度（0..=1.5，0 = 关闭）。",
+          "format": "float",
+          "type": "number"
+        },
+        "dispersion": {
+          "default": 0.0,
+          "description": "Phase 4：折射色散强度（0..=0.05，RGB 偏移比例，0 = 单次采样）。",
+          "format": "float",
+          "type": "number"
+        },
         "extinction": {
           "default": 0.3499999940395355,
           "description": "消光系数（越大越浑浊、远处越暗）。",
@@ -978,9 +990,27 @@
           "format": "float",
           "type": "number"
         },
+        "lightShafts": {
+          "default": 0.0,
+          "description": "Phase 4：水下体积光柱强度（0..=1.5，0 = 关闭）。",
+          "format": "float",
+          "type": "number"
+        },
         "refraction": {
           "default": 0.02500000037252903,
           "description": "水面折射扰动强度（屏幕 UV 偏移比例）。",
+          "format": "float",
+          "type": "number"
+        },
+        "shoreline": {
+          "default": 0.0,
+          "description": "Phase 4：水位线湿边强度（0..=1.5，0 = 关闭）。",
+          "format": "float",
+          "type": "number"
+        },
+        "spray": {
+          "default": 0.0,
+          "description": "Phase 4：入水水花粒子强度（0..=1.5，0 = 不产生水花粒子）。",
           "format": "float",
           "type": "number"
         },
@@ -1276,9 +1306,14 @@
         "optical": {
           "$ref": "#/$defs/FluidOptical",
           "default": {
+            "caustics": 0.0,
+            "dispersion": 0.0,
             "extinction": 0.3499999940395355,
             "foam": 0.44999998807907104,
+            "lightShafts": 0.0,
             "refraction": 0.02500000037252903,
+            "shoreline": 0.0,
+            "spray": 0.0,
             "tint": [
               0.10000000149011612,
               0.3400000035762787,

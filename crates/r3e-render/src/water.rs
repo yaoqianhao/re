@@ -38,6 +38,8 @@ struct WaterUniform {
     volume_c: [[f32; 4]; MAX_WATER_VOLUMES],
     volume_d: [[f32; 4]; MAX_WATER_VOLUMES],
     volume_e: [[f32; 4]; MAX_WATER_VOLUMES],
+    /// Phase 4 高级视觉：`[caustics, light_shafts, dispersion, shoreline]`。
+    volume_f: [[f32; 4]; MAX_WATER_VOLUMES],
     /// Phase 3 网格求解场：`[has_field, cols, rows, base_surface_y]`。
     sim_a: [[f32; 4]; MAX_WATER_VOLUMES],
     /// `[origin_x, origin_z, cell_x, cell_z]`。
@@ -123,6 +125,7 @@ fn shape_code(shape: FogVolumeShape) -> f32 {
 
 pub(crate) struct WaterPass {
     surface_pipeline: wgpu::RenderPipeline,
+    caustics_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
@@ -234,6 +237,59 @@ impl WaterPass {
             multiview_mask: None,
             cache: None,
         });
+        let caustics_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("r3e-water-caustics-pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_caustics"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 8,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_caustics"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: crate::postfx::HDR_FORMAT,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::SrcAlpha,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: crate::renderer::DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: crate::MSAA_SAMPLE_COUNT,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
         let overlay_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("r3e-water-overlay-pipeline"),
             layout: Some(&pipeline_layout),
@@ -291,6 +347,7 @@ impl WaterPass {
         let (sim_texture, sim_view) = create_sim_texture(device, 1, 1);
         Self {
             surface_pipeline,
+            caustics_pipeline,
             overlay_pipeline,
             layout,
             uniform,
@@ -353,7 +410,12 @@ impl WaterPass {
                     sample.tint[2],
                     self.underwater_strength,
                 ];
-                uniform.underwater_fog = [sample.underwater_fog, 0.0, 0.0, 0.0];
+                uniform.underwater_fog = [
+                    sample.underwater_fog,
+                    sample.light_shafts,
+                    sample.caustics,
+                    sample.extinction,
+                ];
             }
         }
         // Phase 3：为带网格求解场的可见水体分配纹理尺寸（取最大格数，按层上传）。
@@ -407,6 +469,12 @@ impl WaterPass {
                 optical.tint[1],
                 optical.tint[2],
                 volume.feather,
+            ];
+            uniform.volume_f[i] = [
+                optical.caustics,
+                optical.light_shafts,
+                optical.dispersion,
+                optical.shoreline,
             ];
             if let Some(field) = fields
                 .iter()
@@ -465,6 +533,21 @@ impl WaterPass {
             return;
         };
         pass.set_pipeline(&self.surface_pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.index_count, 0, 0..self.surface_instances);
+    }
+
+    /// 画池底焦散（Phase 4：水面之后、粒子之前，加法混合叠在水下表面）。
+    pub(crate) fn draw_caustics(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.surface_instances == 0 {
+            return;
+        }
+        let Some(bind_group) = &self.bind_group else {
+            return;
+        };
+        pass.set_pipeline(&self.caustics_pipeline);
         pass.set_bind_group(0, bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -614,8 +697,8 @@ mod tests {
 
     #[test]
     fn water_uniform_layout_is_16_byte_aligned() {
-        // mat4（64）+ 8 个 vec4（128）+ 5 组体积数组（640）+ 2 组求解场数组（256）
-        assert_eq!(std::mem::size_of::<WaterUniform>(), 64 + 128 + 640 + 256);
+        // mat4（64）+ 8 个 vec4（128）+ 6 组体积数组（768）+ 2 组求解场数组（256）
+        assert_eq!(std::mem::size_of::<WaterUniform>(), 64 + 128 + 768 + 256);
         assert_eq!(std::mem::size_of::<WaterUniform>() % 16, 0);
     }
 

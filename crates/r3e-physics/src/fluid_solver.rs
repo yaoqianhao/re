@@ -28,8 +28,23 @@ const BODY_FLOW_COUPLING: f32 = 8.0;
 /// 数值粘性（m²/s），抑制同位网格棋盘振荡。
 const NUMERIC_VISCOSITY: f32 = 0.04;
 
+/// 单次入水扰动事件（Phase 4：供水花粒子系统消费）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FluidSplash {
+    /// 所属网格水体在 `Scene::fluids` 中的下标。
+    pub volume_index: u32,
+    /// 入水点世界坐标（水面高度处）。
+    pub position: [f32; 3],
+    /// 刚体入水瞬时速度（米/秒）。
+    pub velocity: [f32; 3],
+    /// 本步排开的水体积（立方米），决定水花规模。
+    pub strength: f32,
+    /// 刚体足迹半径（米），决定水花散布范围。
+    pub radius: f32,
+}
+
 /// 求解器逐帧统计（调试 / 测试）。
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FluidStepReport {
     /// 本帧推进的网格水体数。
     pub grid_volumes: usize,
@@ -39,7 +54,12 @@ pub struct FluidStepReport {
     pub bodies_affected: usize,
     /// 本帧所有网格场的最大 `|η|`（米）。
     pub max_abs_eta: f32,
+    /// 本帧入水扰动事件（最多 [`MAX_SPLASH_EVENTS`] 条，供水花粒子系统消费）。
+    pub splashes: Vec<FluidSplash>,
 }
+
+/// 单帧最多上报的入水扰动事件数。
+pub const MAX_SPLASH_EVENTS: usize = 32;
 
 /// 体积配置签名：变化即重建网格（脚本改模式 / 分辨率 / 位置）。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -155,8 +175,12 @@ impl FluidSolver {
             };
             report.grid_volumes += 1;
             for body in &bodies {
-                if splat_body(&mut solved.field, body, dt) {
+                if let Some(mut splash) = splat_body(&mut solved.field, body, dt) {
                     report.splats += 1;
+                    splash.volume_index = index as u32;
+                    if report.splashes.len() < MAX_SPLASH_EVENTS {
+                        report.splashes.push(splash);
+                    }
                 }
             }
             advance(&mut solved.field, volume, dt);
@@ -209,9 +233,7 @@ fn build_field(index: u32, v: &FluidVolume) -> FluidField {
 fn collect_bodies(backend: &dyn PhysicsBackend, scene: &Scene) -> Vec<BodySample> {
     let mut out = Vec::new();
     for node in scene.iter() {
-        let Some(raw) = node.body else {
-            continue;
-        };
+        let Some(raw) = node.body else { continue };
         let handle = BodyHandle(raw);
         if !matches!(backend.body_kind(handle), Some(BodyKind::Dynamic)) {
             continue;
@@ -230,10 +252,12 @@ fn collect_bodies(backend: &dyn PhysicsBackend, scene: &Scene) -> Vec<BodySample
 }
 
 /// 刚体入水扰动：向下排开水体（环形高斯注入 η）+ 足迹附近速度耦合。
-fn splat_body(field: &mut FluidField, body: &BodySample, dt: f32) -> bool {
+///
+/// 返回入水事件（仅当确实排开水体时）供水花粒子系统消费。
+fn splat_body(field: &mut FluidField, body: &BodySample, dt: f32) -> Option<FluidSplash> {
     let pos = body.pos;
     if !field.contains_xz(pos.x, pos.z) {
-        return false;
+        return None;
     }
     let hx = body.half_extents.x.abs().max(1.0e-3);
     let hy = body.half_extents.y.abs().max(1.0e-3);
@@ -243,9 +267,10 @@ fn splat_body(field: &mut FluidField, body: &BodySample, dt: f32) -> bool {
     let top = pos.y + hy;
     let frac = ((surface - bottom) / (top - bottom).max(1.0e-4)).clamp(0.0, 1.0);
     if frac <= 0.0 {
-        return false;
+        return None;
     }
     let mut touched = false;
+    let mut splash_strength = 0.0_f32;
     let flow_y = field.velocity_at(pos.x, pos.z).map(|v| v[1]).unwrap_or(0.0);
     let rel_vy = body.vel.y - flow_y;
     let footprint = (2.0 * hx) * (2.0 * hz);
@@ -289,6 +314,7 @@ fn splat_body(field: &mut FluidField, body: &BodySample, dt: f32) -> bool {
                 field.eta[idx] += pushed * (w / sum) / cell_area;
             }
             touched = true;
+            splash_strength = pushed;
         }
     }
     let blend = (BODY_FLOW_COUPLING * dt * frac).clamp(0.0, 1.0);
@@ -316,7 +342,13 @@ fn splat_body(field: &mut FluidField, body: &BodySample, dt: f32) -> bool {
             }
         }
     }
-    touched
+    touched.then_some(FluidSplash {
+        volume_index: 0,
+        position: [pos.x, surface, pos.z],
+        velocity: [body.vel.x, body.vel.y, body.vel.z],
+        strength: splash_strength,
+        radius: hx.max(hz),
+    })
 }
 
 /// 邻格拉普拉斯（边界按零梯度外推）。
@@ -661,7 +693,11 @@ mod tests {
             0.5,
             1.0,
         );
-        assert!(splat_body(&mut field, &falling, 1.0 / 60.0));
+        let splash = splat_body(&mut field, &falling, 1.0 / 60.0).expect("splash event");
+        assert!(splash.strength > 0.0);
+        assert!((splash.position[1] - 2.0).abs() < 0.2);
+        assert!(splash.velocity[1] < 0.0);
+        assert!((splash.radius - 0.5).abs() < 1e-5);
         let stats = field.stats();
         assert!(
             stats.max_abs_eta > 1.0e-5,
@@ -737,9 +773,20 @@ mod tests {
         let handle = physics.create_body(id, desc);
         scene.get_mut(id).unwrap().body = Some(handle.0);
         let y0 = scene.get(id).unwrap().transform.position.y;
+        let mut saw_splash = false;
+        let mut saw_affected = false;
         for _ in 0..60 {
             physics.step(1.0 / 60.0, &mut scene);
+            let report = physics.fluid_step_report();
+            if report.splashes.iter().any(|s| s.strength > 0.0) {
+                saw_splash = true;
+            }
+            if report.bodies_affected > 0 {
+                saw_affected = true;
+            }
         }
+        assert!(saw_splash, "dropping a box should emit splash events");
+        assert!(saw_affected, "grid water should apply two-way forces");
         let y1 = scene.get(id).unwrap().transform.position.y;
         assert!(y1 > y0, "grid water should lift box: y0={y0} y1={y1}");
         let fields = physics.fluid_fields();

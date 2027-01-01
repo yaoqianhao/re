@@ -34,6 +34,11 @@ fn optical_map(o: &r3e_core::FluidOptical) -> Map {
     out.insert("waveHeight".into(), Dynamic::from(o.wave_height as f64));
     out.insert("waveScale".into(), Dynamic::from(o.wave_scale as f64));
     out.insert("foam".into(), Dynamic::from(o.foam as f64));
+    out.insert("caustics".into(), Dynamic::from(o.caustics as f64));
+    out.insert("lightShafts".into(), Dynamic::from(o.light_shafts as f64));
+    out.insert("dispersion".into(), Dynamic::from(o.dispersion as f64));
+    out.insert("spray".into(), Dynamic::from(o.spray as f64));
+    out.insert("shoreline".into(), Dynamic::from(o.shoreline as f64));
     out
 }
 
@@ -188,6 +193,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
                         wave_height: s.wave_height,
                         wave_scale: s.wave_scale,
                         foam: s.foam,
+                        ..r3e_core::FluidOptical::default()
                     }));
                 }
                 None => {
@@ -392,7 +398,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
                 Ok(v) => v,
                 Err(()) => return false,
             };
-            let mut scalars = [None; 6];
+            let mut scalars = [None; 11];
             for (slot, key) in scalars.iter_mut().zip([
                 "extinction",
                 "underwaterFog",
@@ -400,6 +406,11 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
                 "waveHeight",
                 "waveScale",
                 "foam",
+                "caustics",
+                "lightShafts",
+                "dispersion",
+                "spray",
+                "shoreline",
             ]) {
                 *slot = match opt_float(&fields, key) {
                     Ok(v) => v,
@@ -430,6 +441,21 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
                 }
                 if let Some(x) = scalars[5] {
                     v.optical.foam = x;
+                }
+                if let Some(x) = scalars[6] {
+                    v.optical.caustics = x;
+                }
+                if let Some(x) = scalars[7] {
+                    v.optical.light_shafts = x;
+                }
+                if let Some(x) = scalars[8] {
+                    v.optical.dispersion = x;
+                }
+                if let Some(x) = scalars[9] {
+                    v.optical.spray = x;
+                }
+                if let Some(x) = scalars[10] {
+                    v.optical.shoreline = x;
                 }
                 *v = v.clone().sanitized();
                 true

@@ -415,6 +415,8 @@ pub struct EngineApp {
     /// P9：声学能量可视化 sprite 缓存与最近重算帧号。
     acoustic_viz_sprites: Vec<r3e_render::ParticleSprite>,
     acoustic_viz_frame: u64,
+    /// Phase 4：入水水花粒子（受网格求解场流场驱动）。
+    fluid_spray: crate::fluid_spray::FluidSpray,
 }
 
 /// 单条声源的探针平滑状态（运行时私有）。

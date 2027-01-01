@@ -54,9 +54,10 @@ mod slope;
 
 /// 环境介质受力（Phase 1）：风 / 水体积 → 动态刚体冲量。
 pub mod fluid;
+mod fluid_api;
 /// CPU 网格水体求解器（Phase 3）：浅水方程 + 刚体双向耦合。
 pub mod fluid_solver;
-pub use fluid_solver::{FluidSolver, FluidStepReport};
+pub use fluid_solver::{FluidSolver, FluidSplash, FluidStepReport};
 /// 地形高度场：物理侧的**独立碰撞通道**（M2 · C04 / D13），不进 `ColliderShape`。
 pub mod heightfield;
 /// F13 几何穿透原语（点-三角面 / 点-盒实体），供角色穿模诊断使用。
@@ -130,6 +131,8 @@ pub struct Physics {
     channel_registry: r3e_core::ChannelRegistry,
     /// 网格水体求解器（Phase 3）：每帧随 `step` 推进，结果供渲染 / 脚本读取。
     fluid_solver: FluidSolver,
+    /// 最近一帧求解报告（Phase 4：含入水扰动事件，供水花粒子系统消费）。
+    last_fluid_report: FluidStepReport,
 }
 
 impl std::fmt::Debug for Physics {
@@ -166,6 +169,7 @@ impl Physics {
             last_bindings: Vec::new(),
             channel_registry: r3e_core::ChannelRegistry::default(),
             fluid_solver: FluidSolver::new(),
+            last_fluid_report: FluidStepReport::default(),
         }
     }
 
@@ -211,6 +215,7 @@ impl Physics {
             last_bindings: Vec::new(),
             channel_registry: r3e_core::ChannelRegistry::default(),
             fluid_solver: FluidSolver::new(),
+            last_fluid_report: FluidStepReport::default(),
         }
     }
 
@@ -672,25 +677,11 @@ impl Physics {
         self.backend.pull_from_scene(scene);
         fluid::apply_fluid_forces(self.backend.as_mut(), self.gravity, scene, dt);
         // Phase 3：网格水体求解（入水扰动 → 浅水推进 → 双向浮力/力矩）。
-        self.fluid_solver
-            .step(self.backend.as_mut(), self.gravity, scene, dt);
+        self.last_fluid_report =
+            self.fluid_solver
+                .step(self.backend.as_mut(), self.gravity, scene, dt);
         self.backend.step(dt);
         self.backend.sync_to_scene(scene);
-    }
-
-    /// 当前所有网格水体的求解场快照（Phase 3；克隆供渲染 / 脚本消费）。
-    pub fn fluid_fields(&self) -> Vec<r3e_core::FluidField> {
-        self.fluid_solver.fields()
-    }
-
-    /// 按下标取网格水体场（只读）。
-    pub fn fluid_field(&self, index: usize) -> Option<&r3e_core::FluidField> {
-        self.fluid_solver.field(index)
-    }
-
-    /// 清空网格水体求解状态（切场景 / 重置时调用）。
-    pub fn reset_fluid_solver(&mut self) {
-        self.fluid_solver.reset();
     }
 
     pub fn body_count(&self) -> usize {

@@ -20,6 +20,7 @@ struct WaterUniform {
     volume_c: array<vec4<f32>, 8>, // xyz = velocity，w = wave_height
     volume_d: array<vec4<f32>, 8>, // x = wave_scale，y = foam，z = refraction，w = extinction
     volume_e: array<vec4<f32>, 8>, // rgb = tint，w = feather
+    volume_f: array<vec4<f32>, 8>, // x = caustics，y = light_shafts，z = dispersion，w = shoreline
     sim_a: array<vec4<f32>, 8>,    // x = has_field，y = cols，z = rows，w = base_surface_y
     sim_b: array<vec4<f32>, 8>,    // xy = origin_xz，zw = cell_size_xz
 };
@@ -172,14 +173,25 @@ fn fs_surface(in: SurfaceOut) -> @location(0) vec4<f32> {
     // Schlick Fresnel，水的 F0 ≈ 0.02。
     let fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
 
-    // 屏幕空间折射：按法线扰动采样已解析的场景快照。
+    // 屏幕空间折射：按法线扰动采样已解析的场景快照；Phase 4 支持 RGB 色散。
     let screen_uv = in.clip.xy * water.resolution.zw;
-    let refract_uv = clamp(
-        screen_uv + normal.xz * refraction * 0.5,
-        vec2<f32>(0.001),
-        vec2<f32>(0.999),
-    );
-    let behind = textureSample(scene_snapshot, scene_sampler, refract_uv).rgb;
+    let refract_off = normal.xz * refraction * 0.5;
+    let dispersion = water.volume_f[idx].z;
+    var behind: vec3<f32>;
+    if (dispersion > 1.0e-4) {
+        let k = dispersion * 6.0;
+        let r_uv = clamp(screen_uv + refract_off * (1.0 + k), vec2<f32>(0.001), vec2<f32>(0.999));
+        let g_uv = clamp(screen_uv + refract_off, vec2<f32>(0.001), vec2<f32>(0.999));
+        let b_uv = clamp(screen_uv + refract_off * (1.0 - k), vec2<f32>(0.001), vec2<f32>(0.999));
+        behind = vec3<f32>(
+            textureSample(scene_snapshot, scene_sampler, r_uv).r,
+            textureSample(scene_snapshot, scene_sampler, g_uv).g,
+            textureSample(scene_snapshot, scene_sampler, b_uv).b,
+        );
+    } else {
+        let refract_uv = clamp(screen_uv + refract_off, vec2<f32>(0.001), vec2<f32>(0.999));
+        behind = textureSample(scene_snapshot, scene_sampler, refract_uv).rgb;
+    }
 
     // 吸收/散射近似：水体厚度决定透射率，越深越接近水体染色。
     var depth = max(extents.y * 2.0, 0.05);
@@ -228,8 +240,98 @@ fn fs_surface(in: SurfaceOut) -> @location(0) vec4<f32> {
     }
     let foam_color = vec3<f32>(0.86, 0.93, 0.96);
 
+    // Phase 4：水位线湿边（体积边界附近压暗并带一点水色湿润感）。
+    let shoreline = water.volume_f[idx].w;
+    let wet = clamp(smoothstep(0.72, 0.98, axis) * shoreline, 0.0, 1.0);
+
     var color = mix(refracted, reflection, fresnel);
     color = mix(color, foam_color, foam);
+    color = mix(color, color * 0.45 + tint * 0.18, wet * 0.55);
+    return vec4<f32>(color, 1.0);
+}
+
+// ---- Phase 4：池底焦散（水平贴底面片，加法混合）----
+
+struct CausticsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) local: vec2<f32>,
+    @location(2) @interpolate(flat) volume: u32,
+}
+
+@vertex
+fn vs_caustics(
+    @location(0) corner: vec2<f32>,
+    @builtin(instance_index) instance: u32,
+) -> CausticsOut {
+    let idx = min(instance, 7u);
+    let a = water.volume_a[idx];
+    let b = water.volume_b[idx];
+    let center = a.xyz;
+    let extents = b.xyz;
+    // 焦散贴在池底上方 1.5cm；Sphere 在片元里丢弃（顶点退化到中心）。
+    let y = center.y - extents.y + 0.015;
+    var xz = center.xz + corner * extents.xz;
+    if (b.w > 0.5) {
+        xz = center.xz;
+    }
+    let world = vec3<f32>(xz.x, y, xz.y);
+    var out: CausticsOut;
+    out.clip = water.view_proj * vec4<f32>(world, 1.0);
+    out.world = world;
+    out.local = corner;
+    out.volume = idx;
+    return out;
+}
+
+@fragment
+fn fs_caustics(in: CausticsOut) -> @location(0) vec4<f32> {
+    let idx = min(in.volume, 7u);
+    let b = water.volume_b[idx];
+    if (b.w > 0.5) {
+        discard;
+    }
+    let strength = water.volume_f[idx].x;
+    if (strength <= 0.001) {
+        discard;
+    }
+    let time = water.camera_pos.w;
+    let xz = in.world.xz;
+    // 焦散强度受水面梯度 / 波高调制：波峰附近聚焦更亮。
+    var wave_grad = 0.0;
+    var eta = 0.0;
+    if (sim_enabled(idx)) {
+        let sb = water.sim_b[idx];
+        let cell = max(sb.zw, vec2<f32>(1.0e-4));
+        eta = sim_sample(idx, xz).x;
+        let hx = sim_sample(idx, xz + vec2<f32>(cell.x, 0.0)).x
+            - sim_sample(idx, xz - vec2<f32>(cell.x, 0.0)).x;
+        let hz = sim_sample(idx, xz + vec2<f32>(0.0, cell.y)).x
+            - sim_sample(idx, xz - vec2<f32>(0.0, cell.y)).x;
+        wave_grad = length(vec2<f32>(hx, hz) / (2.0 * cell));
+    } else {
+        let c = water.volume_c[idx];
+        let d = water.volume_d[idx];
+        let h0 = wave_height_at(xz, c.xz, time, d.x, c.w);
+        let hx = wave_height_at(xz + vec2<f32>(0.15, 0.0), c.xz, time, d.x, c.w) - h0;
+        let hz = wave_height_at(xz + vec2<f32>(0.0, 0.15), c.xz, time, d.x, c.w) - h0;
+        wave_grad = length(vec2<f32>(hx, hz) / 0.15);
+        eta = h0;
+    }
+    let t = time * 0.9;
+    let p = xz * 2.1;
+    let a1 = sin(p.x * 1.1 + t + sin(p.y * 0.9 + t * 0.6) * 1.4);
+    let a2 = sin(p.y * 1.3 - t * 1.2 + sin(p.x * 1.2 - t * 0.5) * 1.4);
+    let a3 = sin((p.x + p.y) * 0.8 + t * 0.7 + sin((p.x - p.y) * 1.1 + t * 0.4) * 1.2);
+    let inter = abs(a1 + a2 + a3) / 3.0;
+    var caustic = pow(1.0 - inter, 7.0) * 2.4 + pow(max(0.0, 1.0 - inter * 1.5), 3.0) * 0.4;
+    caustic *= 0.55 + 2.2 * wave_grad + 0.35 * smoothstep(-0.05, 0.12, eta);
+    let axis = max(abs(in.local.x), abs(in.local.y));
+    let fade = 1.0 - smoothstep(0.82, 1.0, axis);
+    let depth = max(b.y * 2.0, 0.1);
+    let atten = exp(-0.35 * depth) + 0.35;
+    let sun = water.sun_color.rgb * max(water.sun_dir.w, 0.2) * (0.6 + 0.4 * water.ambient.rgb);
+    let color = (sun * 1.6 + vec3<f32>(0.12, 0.3, 0.38)) * caustic * strength * fade * atten;
     return vec4<f32>(color, 1.0);
 }
 
@@ -254,12 +356,35 @@ fn fs_overlay(in: OverlayOut) -> @location(0) vec4<f32> {
         discard;
     }
     let fog = water.underwater_fog.x;
+    let shaft_amt = water.underwater_fog.y;
+    let caustic_amt = water.underwater_fog.z;
     let tint = water.underwater.rgb;
+    let time = water.camera_pos.w;
     let uv = in.clip.xy * water.resolution.zw;
     let centered = uv * 2.0 - 1.0;
     let vignette = smoothstep(0.35, 1.15, length(centered));
     // 中心略亮、边缘压暗，模拟水下光衰减。
-    let body = tint * (0.75 + 0.45 * (1.0 - vignette));
+    var body = tint * (0.75 + 0.45 * (1.0 - vignette));
+    // Phase 4：水下体积光柱 + 焦散闪烁（按屏幕空间近似，叠加到水下底色）。
+    if (shaft_amt > 0.001) {
+        let aspect = water.resolution.x / max(water.resolution.y, 1.0);
+        let q = vec2<f32>(uv.x * aspect, uv.y);
+        let sun = normalize(water.sun_dir.xyz + vec3<f32>(0.0, 1.0e-4, 0.0));
+        let phase = q.x * 3.2 + q.y * 1.4 + time * 0.35 + sun.x * 1.7 + sun.z * 0.9;
+        let s1 = sin(phase * 6.0 + sin(q.y * 9.0 + time * 0.6) * 1.6);
+        let s2 = sin(phase * 13.0 - time * 0.5 + sin(q.x * 7.0 + time * 0.3) * 1.2);
+        let beams = pow(max(0.0, 0.5 + 0.5 * s1 * s2), 4.0);
+        let top = smoothstep(0.1, 0.95, 1.0 - uv.y);
+        let shaft = beams * top * shaft_amt;
+        let shaft_col = water.sun_color.rgb * max(water.sun_dir.w, 0.2) * vec3<f32>(0.55, 0.85, 0.95);
+        body += shaft_col * shaft * 1.4;
+        if (caustic_amt > 0.001) {
+            let c1 = sin(q.x * 14.0 + time * 1.3 + sin(q.y * 11.0 - time * 0.7) * 1.5);
+            let c2 = sin(q.y * 17.0 - time * 1.1 + sin(q.x * 9.0 + time * 0.5) * 1.4);
+            let caustic = pow(max(0.0, 0.5 + 0.5 * c1 * c2), 3.0) * caustic_amt * 0.35;
+            body += shaft_col * caustic * (1.0 - vignette);
+        }
+    }
     let alpha = clamp(strength * (0.16 + 0.42 * fog + 0.18 * vignette), 0.0, 0.88);
     return vec4<f32>(body, alpha);
 }

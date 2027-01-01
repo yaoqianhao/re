@@ -90,7 +90,12 @@
         "refraction": 0.03,
         "waveHeight": 0.08,
         "waveScale": 1.4,
-        "foam": 0.55
+        "foam": 0.55,
+        "caustics": 1.0,
+        "lightShafts": 0.9,
+        "dispersion": 0.02,
+        "spray": 1.2,
+        "shoreline": 0.8
       },
       "acoustic": {
         "absorptionPerM": 0.5,
@@ -139,7 +144,7 @@
       "mesh": "cube",
       "position": [
         0.0,
-        0.03,
+        -0.03,
         0.0
       ],
       "scale": [

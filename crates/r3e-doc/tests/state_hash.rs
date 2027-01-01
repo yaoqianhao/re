@@ -423,6 +423,7 @@ fn fluid_volume_fields_change_hash() {
                 wave_height: 0.08,
                 wave_scale: 1.5,
                 foam: 0.4,
+                ..r3e_core::FluidOptical::default()
             },
             acoustic: r3e_core::FluidAcoustic {
                 absorption_per_m: 0.5,
@@ -505,6 +506,26 @@ fn fluid_volume_fields_change_hash() {
         (
             "optical.foam",
             Box::new(|s: &mut Scene| s.fluids[0].optical.foam += 0.1),
+        ),
+        (
+            "optical.caustics",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.caustics += 0.1),
+        ),
+        (
+            "optical.light_shafts",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.light_shafts += 0.1),
+        ),
+        (
+            "optical.dispersion",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.dispersion += 0.01),
+        ),
+        (
+            "optical.spray",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.spray += 0.1),
+        ),
+        (
+            "optical.shoreline",
+            Box::new(|s: &mut Scene| s.fluids[0].optical.shoreline += 0.1),
         ),
         (
             "acoustic.absorption_per_m",

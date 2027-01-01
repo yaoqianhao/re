@@ -688,6 +688,7 @@ impl Renderer {
             }
             if let Some(water) = &self.water_pass {
                 water.draw_surface(&mut pass);
+                water.draw_caustics(&mut pass);
             }
             if let Some(particles) = &self.particle_pass {
                 particles.draw(&mut pass);
