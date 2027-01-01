@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 494,
+    "commands": 539,
     "rpc": 97,
-    "script_only": 397,
+    "script_only": 442,
     "domains": 19,
     "invariants": 48
   },
@@ -32,6 +32,54 @@
     "meta"
   ],
   "commands": [
+    {
+      "name": "acoustics_of",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "P8"
+    },
+    {
+      "name": "action_down",
+      "domain": "input",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "action_pressed",
+      "domain": "input",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "action_released",
+      "domain": "input",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
     {
       "name": "add_anim_layer",
       "domain": "anim_blend",
@@ -654,6 +702,18 @@
       "since": "M0-backfill"
     },
     {
+      "name": "audio_bus_volume",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "f64",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
       "name": "audio_count",
       "domain": "audio",
       "rpc": null,
@@ -682,6 +742,48 @@
       "reversible": true,
       "cost": "linear",
       "since": "M0-backfill"
+    },
+    {
+      "name": "audio_hrtf_choice",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "String",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "audio_hrtf_clear",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "audio_hrtf_info",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "String",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "audio_hrtf_load",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
     },
     {
       "name": "audio_is_paused",
@@ -728,6 +830,16 @@
       "since": "M0-backfill"
     },
     {
+      "name": "audio_load_config",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "heavy",
+      "since": "SETTINGS"
+    },
+    {
       "name": "audio_master_volume",
       "domain": "audio",
       "rpc": null,
@@ -763,6 +875,22 @@
       "since": "M0-backfill"
     },
     {
+      "name": "audio_play_bus",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str",
+        "f64",
+        "bool",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "heavy",
+      "since": "SETTINGS"
+    },
+    {
       "name": "audio_play_ex",
       "domain": "audio",
       "rpc": null,
@@ -778,6 +906,16 @@
       "since": "M0-backfill"
     },
     {
+      "name": "audio_profile",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "String",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
       "name": "audio_resume",
       "domain": "audio",
       "rpc": null,
@@ -788,6 +926,29 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "audio_save_config",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "heavy",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "audio_set_bus_volume",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
     },
     {
       "name": "audio_set_enabled",
@@ -825,6 +986,18 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "audio_set_profile",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
     },
     {
       "name": "audio_set_volume",
@@ -905,6 +1078,18 @@
       "since": "M0-backfill"
     },
     {
+      "name": "audio_spatial_debug",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "String",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
       "name": "audio_spatial_detach",
       "domain": "audio",
       "rpc": "audio.spatial.remove",
@@ -951,6 +1136,26 @@
       "since": "M0-backfill"
     },
     {
+      "name": "audio_spatial_energy_stats",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "String",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "P9"
+    },
+    {
+      "name": "audio_spatial_energy_viz",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "P9"
+    },
+    {
       "name": "audio_spatial_gain",
       "domain": "audio",
       "rpc": null,
@@ -981,6 +1186,16 @@
       "reversible": true,
       "cost": "linear",
       "since": "M0-backfill"
+    },
+    {
+      "name": "audio_spatial_listener_channel",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "String",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
     },
     {
       "name": "audio_spatial_model",
@@ -1019,6 +1234,26 @@
       "since": "M0-backfill"
     },
     {
+      "name": "audio_spatial_probe_enabled",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "audio_spatial_probe_stats",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "String",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
       "name": "audio_spatial_rate",
       "domain": "audio",
       "rpc": null,
@@ -1029,6 +1264,16 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "audio_spatial_reflection_gain",
+      "domain": "audio",
+      "rpc": null,
+      "params": [],
+      "returns": "f64",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
     },
     {
       "name": "audio_spatial_set_doppler",
@@ -1056,6 +1301,34 @@
       "since": "M0-backfill"
     },
     {
+      "name": "audio_spatial_set_energy_viz",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "bool"
+      ],
+      "returns": "()",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P9"
+    },
+    {
+      "name": "audio_spatial_set_fx",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64",
+        "f64",
+        "bool"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
       "name": "audio_spatial_set_listener",
       "domain": "audio",
       "rpc": null,
@@ -1073,6 +1346,18 @@
       "since": "M0-backfill"
     },
     {
+      "name": "audio_spatial_set_listener_channel",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
       "name": "audio_spatial_set_model",
       "domain": "audio",
       "rpc": null,
@@ -1084,6 +1369,19 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "audio_spatial_set_occlusion",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
     },
     {
       "name": "audio_spatial_set_position",
@@ -1099,6 +1397,43 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "audio_spatial_set_probe_enabled",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "bool"
+      ],
+      "returns": "()",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "audio_spatial_set_reflection",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "audio_spatial_set_reflection_gain",
+      "domain": "audio",
+      "rpc": null,
+      "params": [
+        "f64"
+      ],
+      "returns": "()",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
     },
     {
       "name": "audio_spatial_status",
@@ -1163,6 +1498,31 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "bind_get",
+      "domain": "input",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "String",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "bind_set",
+      "domain": "input",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
     },
     {
       "name": "body_ccd",
@@ -1255,6 +1615,18 @@
       "since": "M0-backfill"
     },
     {
+      "name": "clear_acoustics",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P8"
+    },
+    {
       "name": "clear_anim_layer_blend",
       "domain": "anim_blend",
       "rpc": null,
@@ -1324,6 +1696,18 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "clear_material_acoustics",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P8"
     },
     {
       "name": "clear_postfx",
@@ -2094,6 +2478,16 @@
       "since": "M0-backfill"
     },
     {
+      "name": "input_capture",
+      "domain": "input",
+      "rpc": null,
+      "params": [],
+      "returns": "String",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
       "name": "joint_count",
       "domain": "physics",
       "rpc": null,
@@ -2498,6 +2892,18 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "material_acoustics",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "P8"
     },
     {
       "name": "material_decl",
@@ -3188,6 +3594,16 @@
       "since": "M0-backfill"
     },
     {
+      "name": "pad_layout",
+      "domain": "input",
+      "rpc": null,
+      "params": [],
+      "returns": "String",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
       "name": "pad_pressed",
       "domain": "input",
       "rpc": null,
@@ -3214,6 +3630,18 @@
       "reversible": true,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "pad_set_layout",
+      "domain": "input",
+      "rpc": null,
+      "params": [
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
     },
     {
       "name": "pause_simulation",
@@ -4124,6 +4552,20 @@
       "since": "M0-backfill"
     },
     {
+      "name": "set_acoustics",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P8"
+    },
+    {
       "name": "set_ambient",
       "domain": "env",
       "rpc": null,
@@ -4606,6 +5048,18 @@
       "since": "M0-backfill"
     },
     {
+      "name": "set_escape_exit",
+      "domain": "input",
+      "rpc": null,
+      "params": [
+        "bool"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
       "name": "set_exposure",
       "domain": "render",
       "rpc": null,
@@ -4683,6 +5137,33 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "set_material_acoustics",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P8"
+    },
+    {
+      "name": "set_material_acoustics_mode",
+      "domain": "scene",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "P9"
     },
     {
       "name": "set_material_ref",
@@ -5126,6 +5607,44 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "set_world_paused",
+      "domain": "input",
+      "rpc": null,
+      "params": [
+        "bool"
+      ],
+      "returns": "bool",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "settings_get",
+      "domain": "render",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "String",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
+    },
+    {
+      "name": "settings_set",
+      "domain": "render",
+      "rpc": null,
+      "params": [
+        "&str",
+        "&str"
+      ],
+      "returns": "()",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "SETTINGS"
     },
     {
       "name": "shadow_cascades",
@@ -6151,6 +6670,19 @@
       "reversible": false,
       "cost": "cheap",
       "since": "PBR-G6"
+    },
+    {
+      "name": "window_set_size",
+      "domain": "render",
+      "rpc": null,
+      "params": [
+        "i64",
+        "i64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "SETTINGS"
     }
   ],
   "invariants": [

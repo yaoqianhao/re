@@ -45,8 +45,8 @@ fn prefab_specs() -> Vec<&'static CommandSpec> {
 fn commands_are_494_and_prefab_has_six_entries() {
     assert_eq!(
         cmd_spec::all().count(),
-        494,
-        "commands 应为 494（H4 新增 fx_* 十一条后：483 + 11）；\
+        539,
+        "commands 应为 539（535 + P9 材质方案一条 + 声学能量可视化三条）；\
          改本数等于改门禁口径，须同步 xtask 的 EXPECTED_COMMANDS 与 \
          docs/未完成/M2_PLAN.md 的计数"
     );

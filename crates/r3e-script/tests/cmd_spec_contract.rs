@@ -35,6 +35,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("prefab", include_str!("../src/api/prefab.rs")),
     ("query", include_str!("../src/api/query.rs")),
     ("scene_flow", include_str!("../src/api/scene_flow.rs")),
+    ("settings", include_str!("../src/api/settings.rs")),
     ("shadow", include_str!("../src/api/shadow.rs")),
     ("terrain", include_str!("../src/api/terrain.rs")),
     ("text", include_str!("../src/api/text.rs")),
@@ -127,18 +128,32 @@ fn 统计与测绘口径一致() {
     // H4：`combat_fx` 域并入（+11 唯一名 / +12 次注册，`fx_shake` 一处重载），
     // 唯一名 433 → 444、注册次数 453 → 465。
     // 颜色参数入口：`fx_particle_ex` 追加 10 参（含 RGBA）重载 +1 次注册 → 466，唯一名不变 444。
+    // SETTINGS：`pad_layout` / `pad_set_layout`（input 域）+ `window_set_size` /
+    // `settings_set` / `settings_get`（settings 域）五条纯脚本无重载 → 唯一名 449、注册次数 471。
+    // SETTINGS-2：音效模式 `audio_set_profile` / `audio_profile`（audio 域）+ 键位绑定
+    // `bind_get` / `bind_set` / `action_pressed` / `action_down` / `action_released` /
+    // `input_capture`（input 域）八条纯脚本无重载 → 唯一名 457、注册次数 479。
+    // SETTINGS-3：暂停菜单 `set_world_paused` / `set_escape_exit`（input 域）两条纯脚本无重载
+    // → 唯一名 459、注册次数 481。
+    // SETTINGS-4：音效方案 `audio_play_bus` / `audio_set_bus_volume` / `audio_bus_volume` /
+    // `audio_save_config` / `audio_load_config`（audio 域）五条纯脚本无重载
+    // → 唯一名 464、注册次数 486。
+    // P3：`audio_spatial_set_fx`（audio 域）一条纯脚本无重载 → 唯一名 465、注册次数 487。
+    // P4：`audio_spatial_set_occlusion`（audio 域）一条纯脚本无重载 → 唯一名 466、注册次数 488。
+    // P5：`audio_hrtf_load` / `audio_hrtf_info` / `audio_spatial_set_reflection` 三条 → 唯一名 469、注册次数 491。
+    // P6：`audio_hrtf_clear` / `audio_hrtf_choice` / `audio_spatial_debug` 三条 → 唯一名 472、注册次数 494。
     assert_eq!(
         counts.len(),
-        444,
-        "唯一命令数应为 444（H4 fx_* 十一条后：433 + 11）"
+        489,
+        "唯一命令数应为 489（H4 444 + SETTINGS 五条 + SETTINGS-2 八条 + SETTINGS-3 两条 + SETTINGS-4 五条 + P3 一条 + P4 一条 + P5 三条 + P6 三条 + P7 七条 + P8 六条 + P9 四条）"
     );
     assert_eq!(
-        total, 466,
-        "注册次数应为 466（H4 十二次 + fx_particle_ex 颜色重载一次）"
+        total, 511,
+        "注册次数应为 511（H4 466 + SETTINGS 五条 + SETTINGS-2 八条 + SETTINGS-3 两条 + SETTINGS-4 五条 + P3 一条 + P4 一条 + P5 三条 + P6 三条 + P7 七条 + P8 六条 + P9 四条）"
     );
     assert_eq!(
         cmd_spec::script_names().count(),
-        444,
+        489,
         "命令表脚本条目数应与注册唯一名一致"
     );
 }

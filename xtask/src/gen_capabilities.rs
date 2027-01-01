@@ -89,7 +89,27 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// `script_only` 365 → 386，RPC 97 与域数 19 不变——攻击受击判定脚本入口）。
 /// H4：483 → 494（`fx_*` 十一条**全归 `Domain::Physics`**、纯脚本无 RPC；
 /// `script_only` 386 → 397，RPC 97 与域数 19 不变——命中特效手动入口与探针）。
-const EXPECTED_COMMANDS: usize = 494;
+/// SETTINGS：494 → 499（`pad_layout` / `pad_set_layout` 归 `Domain::Input`，
+/// `window_set_size` / `settings_set` / `settings_get` 归 `Domain::Render`；
+/// 五条纯脚本无 RPC，`script_only` 397 → 402，RPC 97 与域数 19 不变——主菜单设置页用）。
+/// SETTINGS-2：499 → 507（音效模式 `audio_set_profile` / `audio_profile` 归 `Domain::Audio`，
+/// 键位绑定 `bind_get` / `bind_set` / `action_pressed` / `action_down` / `action_released` /
+/// `input_capture` 归 `Domain::Input`；八条纯脚本无 RPC，`script_only` 402 → 410，
+/// RPC 97 与域数 19 不变——设置页音效模式与自定义键位用）。
+/// SETTINGS-3：507 → 509（暂停菜单 `set_world_paused` / `set_escape_exit` 归 `Domain::Input`；
+/// 两条纯脚本无 RPC，`script_only` 410 → 412，RPC 97 与域数 19 不变）。
+/// SETTINGS-4：509 → 514（音效方案 `audio_play_bus` / `audio_set_bus_volume` /
+/// `audio_bus_volume` / `audio_save_config` / `audio_load_config` 归 `Domain::Audio`；
+/// 五条纯脚本无 RPC，`script_only` 412 → 417，RPC 97 与域数 19 不变）。
+/// P3：514 → 515（`audio_spatial_set_fx` 归 `Domain::Audio`，纯脚本无 RPC，
+/// `script_only` 417 → 418，RPC 97 与域数 19 不变）。
+/// P4：515 → 516（`audio_spatial_set_occlusion` 归 `Domain::Audio`，纯脚本无 RPC，
+/// `script_only` 418 → 419，RPC 97 与域数 19 不变）。
+/// P5：516 → 519（`audio_hrtf_load` / `audio_hrtf_info` / `audio_spatial_set_reflection`
+/// 归 `Domain::Audio`，纯脚本无 RPC，`script_only` 419 → 422）。
+/// P6：519 → 522（`audio_hrtf_clear` / `audio_hrtf_choice` / `audio_spatial_debug`
+/// 归 `Domain::Audio`，纯脚本无 RPC，`script_only` 422 → 425）。
+const EXPECTED_COMMANDS: usize = 539;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[

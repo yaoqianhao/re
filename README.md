@@ -28,6 +28,12 @@ D:\rust3d-engine
 │   ├─ scene_hdr.json         # HDR 后处理演示场景（高亮自发光条 + 金属球 + 泛光/ACES）
 │   ├─ scene_ssao.json        # SSAO 演示场景（墙角 / 台阶接缝 / 贴地球，遮蔽开关可对比）
 │   ├─ scene_local_shadow.json # 局部光源阴影演示场景（点光 + 聚光各一盏，均开 cast_shadow）
+│   ├─ flows/
+│   │   ├─ opening.flow.json  # 开场样例流程（商标视频→健康忠告→主菜单/设置→游戏场景，唯一真源）
+│   │   ├─ tour.flow.json     # 场景串联样例（场景选单→主场景⇄动画场景，演示多个游戏场景互切）
+│   │   ├─ opening.scene.json # 流程层场景（纯黑背景 + 空物件表，`r3e-opening build` 生成）
+│   │   ├─ tour.scene.json    # 场景串联样例的流程层场景（生成）
+│   │   └─ media/             # 视频转码产物：rustlogovideo.video.json 清单 / _atlas.jpg 图集 / _audio.wav 音轨
 │   ├─ audio/
 │   │   ├─ blip.wav           # 0.18s 短音效（880Hz 指数衰减，脚本合成，无版权素材）
 │   │   └─ ambience.wav       # 2.0s 可无缝循环环境音（220Hz + 330Hz，脚本合成）
@@ -51,7 +57,9 @@ D:\rust3d-engine
 │   ├─ blend_incremental_demo.rhai # 增量剖分（四角铺好后每秒盒内补一点，看 inc 涨而 full 不动）
 │   ├─ shadow_demo.rhai       # 阴影演示（光源扫动 + 强度呼吸 + 右键开关）
 │   ├─ ssao_demo.rhai         # SSAO 演示（强度呼吸 + 1/2/3 切半径 + 4/5 切样本 + 右键开关）
-│   └─ local_shadow_demo.rhai # 局部光源阴影演示（点光绕圈 + 聚光摆头，0.5s 打印投影盏数）
+│   ├─ local_shadow_demo.rhai # 局部光源阴影演示（点光绕圈 + 聚光摆头，0.5s 打印投影盏数）
+│   ├─ flow_opening.rhai      # 开场流程脚本（通用流程解释器 + 注入的节点表，`r3e-opening build` 生成）
+│   └─ flow_tour.rhai         # 场景串联样例脚本（生成）
 ├─ crates/
 │   ├─ r3e-core/              # 数学 / 节点 / 场景 / 相机 / 光照（零引擎依赖）
 │   ├─ r3e-platform/          # 平台适配层（PAL）：事件循环 / Android 入口与 JNI / 原生手柄桥 / 外壳命令（只依赖 core）
@@ -75,6 +83,7 @@ D:\rust3d-engine
 │   ├─ r3e-asset-tool/        # 资产检查器 exe `asset3d-gui`（概览/材质/贴图/动画/骨架/问题）
 │   ├─ r3e-anim-core/         # 动画编辑文档模型（片段/轨道/关键帧/Notify/求值）
 │   ├─ r3e-anim-editor/       # 动画编辑器 exe `anim-editor`（时间轴/曲线/关键帧/Notify）
+│   ├─ r3e-opening/           # 场景流程装配工具：CLI `r3e-opening` + GUI `flow-editor`（*.flow.json → 流程脚本/场景，串任意节点与游戏场景）
 │   └─ r3e-app/               # 薄壳入口：日志 + argv 交运行时 + 按需挂编辑器桥（30 行）
 ├─ xtask/                     # 工程门禁：verify / lint-size / check-tests / dep-check + 三个数据文件
 └─ docs/
@@ -189,7 +198,7 @@ Sprite/Trail Renderer；CPU 还拒绝 Mesh 虫洞。
 | `K` | 暂停 / 继续环境音（暂停保留播放位置；没在播则重新开始） |
 | `L` | 停止 / 重新开始环境音 |
 | `M` | 总音量在 `0.8` / `0.2` 之间切换 |
-| `Esc` | 退出 |
+| `Esc` | 退出（脚本调用 `set_escape_exit(false)` 接管后不再直接退出，交给脚本处理，如流程脚本的返回 / 暂停菜单） |
 | 终端输入一行代码 | 立即执行一行 Rhai，作用于当前场景 |
 
 键盘事件由 winit 的 `KeyboardInput` 送入引擎自有的 `KeyCode`（98 键，含字母、数字、F1~F12、
@@ -477,6 +486,18 @@ $w.WriteLine('{"jsonrpc":"2.0","id":1,"method":"engine.info","params":{"token":"
 
 细节（深度重建、半球核、散焦、代价与边界）见 [§20 屏幕空间遮蔽](#20-屏幕空间遮蔽ssao扩展十七)。
 
+### 显示与用户设置（SETTINGS）
+
+| 函数 | 说明 |
+| --- | --- |
+| `window_set_size(w, h) -> bool` | 请求把窗口客户区改为 `w×h` 物理像素（320×200 ~ 7680×4320；越界返回 `false` 并打印说明）。脚本只登记请求，宿主帧首调用 winit 改尺寸，随后的 `Resized` 事件重建 surface 与渲染目标，`screen_width/height` 同步变化；headless / 预览流下请求被丢弃 |
+| `settings_set(key, value)` | 写一条字符串键值设置（同名覆盖）。会话表挂在 `ScriptHost` 上，跨场景切换、热重载重建脚本都保留 |
+| `settings_get(key, default) -> string` | 读一条设置；没写过返回 `default` |
+
+后处理 / SSAO 本身复用上方 `set_postfx` / `set_tonemap` / `set_bloom` / `set_fxaa` / `set_exposure` / `set_ssao*`；
+流程脚本的设置页用 `settings_set` 记住选项，并在 `on_start`（进入游戏场景 / 热重载重跑）用 `restore_settings()`
+把后处理重新应用到新加载的场景文档上。
+
 ### 遮挡剔除（扩展二十二）
 
 `occlusion` 段缺省 `enabled: false`，整段跳过，画面与扩展二十一逐像素一致。
@@ -577,6 +598,19 @@ $w.WriteLine('{"jsonrpc":"2.0","id":1,"method":"engine.info","params":{"token":"
 | `pad_pressed(btn) -> bool` | 本帧刚按下（边沿） |
 | `pad_released(btn) -> bool` | 本帧刚松开（边沿） |
 | `pad_axis(axis) -> f64` | 轴值，摇杆 −1.0~1.0，扳机 0.0~1.0（未做死区） |
+| `pad_layout() -> string` | 当前手柄按键布局名：`xbox` / `playstation` / `nintendo` |
+| `pad_set_layout(name) -> bool` | 切换手柄按键布局（别名 `ps`/`ps5`/`switch` 等也可；未知名字打印说明并返回 `false`） |
+| `bind_get(action) -> string` | 读动作当前绑定的输入名（默认 `confirm=enter` / `back=backspace` / `up=up` / `down=down` / `left=left` / `right=right`；未知动作返回空串） |
+| `bind_set(action, input) -> bool` | 写一条键位绑定：键盘规范名 / 常见别名（`return`→`enter`、`esc`→`escape`）或 `mouse_left` / `mouse_right` / `mouse_middle` / `mouse_back` / `mouse_forward`；写入时规范化，未知输入或空动作返回 `false` 且不改原值。绑定表挂在宿主上，场景切换 / 脚本重建后保留 |
+| `action_pressed(action)` / `action_down(action)` / `action_released(action)` | 按绑定表分派到键盘或鼠标的边沿 / 持续状态（`pressed` / `released` 只在本帧为 true） |
+| `input_capture() -> string` | 本帧刚按下的键 / 鼠标键规范名（鼠标优先，无输入返回空串），设置页录制新键位用 |
+| `set_world_paused(paused) -> bool` | 暂停 / 恢复场景世界：冻结物理 / 动画 / 行为图 / 相机输入 / 粒子 / 战斗结算，但**脚本继续逐帧运行**（暂停菜单要响应按键与点击）；切场景 / 场景或脚本热重载时宿主自动恢复；与全局暂停 `pause_simulation`（连脚本一起停）区分 |
+| `set_escape_exit(on) -> bool` | 设置 Esc 是否由引擎快捷键直接退出（默认 `true`）；脚本 `on_start` 调 `set_escape_exit(false)` 接管 Esc（返回 / 暂停菜单唤出），脚本重新载入时自动恢复默认 `true` |
+
+手柄布局决定「物理按键 → 逻辑按键」：`xbox` / `playstation` 为恒等（PS 的 ✕○□△ 与 A/B/X/Y 位置对应），
+`nintendo`（Switch）把逻辑 A/B 与 X/Y 对调读取（逻辑 A 读物理 East、逻辑 B 读物理 South），
+其余按键不变；设备侧写入 `pad.buttons` 前按布局重排，因此运行时快捷键（Start 暂停 / Back 重载）、
+脚本 `pad_down/pad_pressed` 与游戏场景脚本统一生效，且跨场景切换保留。
 
 鼠标按键名：`left`(`lmb`/`mouse1`) / `right`(`rmb`/`mouse2`) / `middle`(`mmb`/`mouse3`) / `back`(`mouse4`) / `forward`(`mouse5`)。
 
@@ -824,7 +858,7 @@ fn on_update(dt) {
 
 音频走独立 crate `r3e-audio`，**不碰场景图**：`core` 里没有任何声音对象，脚本用「自己起的 key」管理实例。
 默认是**平面声**；把某个 key 注册成 3D 声源后，它才会按「到听者的距离」衰减、按「相对速度」做多普勒。
-不做 HRTF / 左右声像 / 遮挡（听者朝向只记录、不参与增益），细节见 [§14](#14-音频播放非空间化--3d-空间化)。
+P6 已在设置页暴露空间音频开关与 HRTF 数据集选择（内置合成 / 演示数据集），并随 `_ref/audio_settings.json` 的 `spatial_enabled` / `hrtf` 字段持久化；P3/P4/P5 已补齐外部 HRTF 数据集卷积（自描述清单 + 每方向左右耳 WAV，方位/仰角双线性插值、实时卷积，缺失回退内置合成 HRIR）、合成 HRIR（分数 ITD + 头影 + 耳廓陷波 FIR + 仰角线索）、左右声像、距离空气吸收低通、混响区、多声道设备映射（5.1/7.1）、遮挡/衍射与多路径反射（物理射线探针：绕射通路部分遮挡、环形扇形 24 射线一次反射叠加混响，另有手动 API）；空间音频开启后，声源绑定与声学探针等与场景物体的交互统一走场景频道体系（C20：听者频道 = 主视角视野频道，异频道声源静音且不挡声 / 不反射，`"*"` 与地形全频道共享），细节见 [§14](#14-音频播放非空间化--3d-空间化)。
 
 **同名 key 的语义（写死在这里，避免踩坑）**：再次 `play` 同一个 key = **停掉旧实例、从头重播**，
 既不是拒绝，也不是叠加第二份。想要同一文件同时响两份，就起两个不同的 key（`hit_a` / `hit_b`）。
@@ -847,9 +881,14 @@ fn on_update(dt) {
 | `audio_available() -> bool` | 是否有真实设备（`false` = 静默降级中，可据此隐藏音量控件） |
 | `audio_backend() -> string` | `rodio` / `silent` |
 | `audio_last_error() -> string` / `audio_error_count() -> int` | 最近一次失败原因 / 累计失败次数 |
-| `audio_status() -> string` | 一行状态串（后端、设备、总音量、在播明细） |
+| `audio_status() -> string` | 一行状态串（后端、设备、总音量、开关、音效模式、总线音量、空间化、错误数） |
+| `audio_set_profile(name) -> bool` | 切换音效模式（DSP 预设）：`standard`（标准，原声直通）/ `stereo`（双声道，中侧展宽 + 单声道去相关展宽）/ `surround`（环绕声，左右交叉延迟）/ `hifi`（高保真，高频搁架提亮）/ `bass`（重低音，低频搁架增益）；参数表 `PresetParams` 集中管理，切换按控制块平滑过渡（不重置滤波 / 延迟线状态），输出经 lookahead 限幅；切换即时生效（在播的声音也立刻按新模式处理），未知名字返回 `false` 且模式不变 |
+| `audio_profile() -> string` | 当前音效模式规范名（默认 `standard`） |
+| `audio_play_bus(key, path, volume, looping, bus) -> bool` | 指定总线播放：`bus` 取 `bgm`（音乐 / 视频原声）/ `sfx`（游戏音效）/ `ui`（界面点击）/ `voice`（语音）；未知总线返回 `false`；有效音量 = 单条 × 总音量 × 总线音量 × 空间化增益 |
+| `audio_set_bus_volume(bus, volume) -> bool` / `audio_bus_volume(bus) -> f64` | 设置 / 读取某路总线音量（0..1）；改总线音量立即重算该总线在播实例；未知总线 `set` 返回 `false` 并记错误、`volume` 返回 `-1` |
+| `audio_save_config() -> bool` / `audio_load_config() -> bool` | 保存 / 读取音频配置 `_ref/audio_settings.json`（开关、总音量、音效模式、四路总线音量、空间化开关、HRTF、反射强度、探针开关）；启动 `Audio::open_default()` 时若文件存在会自动加载；写入失败记错误并返回 `false` |
 
-**3D 空间化（路线表第十项，24 个 API，纯叠加在平面声之上）**
+**3D 空间化（路线表第十项，31 个 API，纯叠加在平面声之上）**
 
 没调过 `audio_spatial_attach*` 的 key 音量与历史版本逐位一致；注册之后才乘距离增益、下发多普勒倍速。
 
@@ -867,6 +906,19 @@ fn on_update(dt) {
 | `audio_spatial_set_listener(x,y,z, fx,fy,fz)` / `audio_spatial_listener()` | 手动给 / 读听者位姿（引擎每帧用**活动相机**覆盖，脚本一般不用写） |
 | `audio_spatial_set_enabled(on)` / `audio_spatial_enabled()` | 空间化总开关；关闭后一切增益与倍速回 `1.0`（等价平面声） |
 | `audio_spatial_tick(dt)` | 手动推进一帧并返回声源数（引擎每帧自动调，留给无窗口测试） |
+| `audio_spatial_set_fx(key, absorption, reverb_send, reverb_radius, hrtf) -> bool` | P3 空间效果：`absorption`（0..1 距离空气吸收低通强度）、`reverb_send`（0..1 混响区湿声）、`reverb_radius`（米，以听者为中心的混响区半径）、`hrtf`（是否启用合成 HRIR 卷积双耳：分数 ITD + 头影 + 耳廓陷波 FIR + 仰角线索）；未注册 key 返回 `false`；参数自动清洗 |
+| `audio_spatial_set_occlusion(key, amount) -> bool` | P4 遮挡/衍射：`amount`（0..1）越大音量衰减越多（完全遮挡约剩 30%），同时压低低通截止吸收高频、低频仍绕射通过；未注册 key 返回 `false`；绑定场景节点的声源每帧由运行时几何声学探针自动写入（含绕射部分遮挡与多路径反射；射线按场景频道体系过滤） |
+| `audio_spatial_set_reflection(key, amount) -> bool` | P5/P7 多路径反射：`amount`（0..1）拆成独立早期反射 tap（0.7 比例，延迟 / 低通 / 声像单独可控）+ 混响湿声增量（0.2 比例）；未注册 key 返回 `false`；绑定节点的声源每帧由几何声学探针写入（绕直达方向环形扇形采样，含斜向下经地面 / 侧墙绕开遮挡物的反射路径；命中表面按场景 `acoustics` 材质衰减并加权反射低通；结果经时间平滑与 LOD / 每帧射线预算分帧） |
+| `audio_hrtf_load(path) -> bool` | P5 加载外部 HRTF 数据集（目录或 `hrtf.txt` 清单，格式见下）；失败保留原数据集并返回 `false` |
+| `audio_hrtf_info() -> String` | P5 当前 HRTF 来源摘要（如 `demo-hrtf（5×3 方向，32 taps，48000Hz）` 或 `内置合成 HRIR`） |
+| `audio_hrtf_clear() -> bool` | P6 清除外部 HRTF 数据集，回退内置合成 HRIR |
+| `audio_hrtf_choice() -> String` | P6 当前 HRTF 选择（`builtin` / `demo` / 自定义路径），与 `_ref/audio_settings.json` 的 `hrtf` 字段对应 |
+| `audio_spatial_debug(key) -> String` | P6 空间化声源调试摘要（如 `遮挡 0.58 / 反射 0.23 / 频道 开`），供 HUD / 日志显示实时几何声学结果与频道状态（`频道 关` = 异频道淡出静音）；未注册返回空串 |
+| `audio_spatial_set_listener_channel(channels) -> bool` | P7 听者频道覆盖：逗号分隔频道名（如 `"other"` / `"blue, red"`）；空串清除覆盖，回退主视角生效视野频道；切换时声源按 0.18s 淡入淡出，探针射线只与听者频道内（或 `"*"` 共享）表面交互 |
+| `audio_spatial_listener_channel() -> String` | P7 当前生效的听者频道串（覆盖优先，否则运行时每帧写入的视野频道；默认 `default`） |
+| `audio_spatial_set_reflection_gain(gain)` / `audio_spatial_reflection_gain() -> f64` | P7 全局反射强度倍率（0..1，乘到每条声源的反射能量上；设置页「反射强度」档位 100/80/60/40/20/0） |
+| `audio_spatial_set_probe_enabled(on)` / `audio_spatial_probe_enabled() -> bool` | P7 几何声学探针开关；关闭时运行时不发射探针射线，遮挡 / 反射归零 |
+| `audio_spatial_probe_stats() -> String` | P7 最近一帧探针统计摘要（声源数与 LOD 分布 / 本帧探针路数 / 实际射线数 / 耗时 ms；探针关闭时为 `探针关`），供 HUD 与调试可视化 |
 | `audio_spatial_status()` | 一行摘要：开关 / 听者坐标 / 声源数（上限）/ 倍速可用性 / 最近声源 |
 | `audio_supports_speed()` | 后端能否实时变速（静默降级时 `false`，此时多普勒只算不下发） |
 
@@ -1687,6 +1739,71 @@ cargo run -- --run-seconds 3   # 看控制台音频探针
   夹在 `1/4 ..= 4`；速度由位置差分 + 0.4 一阶平滑得来（脚本瞬移不会咔一下）；暂停 `dt = 0` 时速度不更新、倍速回 1。
 - **上限 32 条**，满员拒绝新注册并记错误，不挤掉已有声源。
 - **静默降级**：`audio_supports_speed() == false` 时多普勒只算不下发（探针里 `rate` 仍是真实值，可在无卡环境验证公式）。
+- **频道体系接线（C20）**：空间音频开启后，一切与场景物体的交互都走场景频道体系——听者当前频道默认 = 主视角生效视野频道
+  （`motion_host::render_view_mask`，默认 `default`，与渲染 `ViewFilter` 同源），脚本可用
+  `audio_spatial_set_listener_channel` 覆盖（逗号分隔，空串清除覆盖）；绑定节点的声源若 `Node.channels`
+  与听者频道无交集则按 0.18s 淡出静音（增益 0、渲染回中性、`audio_spatial_debug` 显示 `频道 关`）且不参与声学探针；
+  遮挡 / 绕射 / 反射射线逐命中按 `channels_visible` 过滤，异频道物体既不挡声也不反射，`"*"` 节点与地形
+  全频道共享（`acoustics::channel_filtered_cast`）；空间音频关闭（平面混音）时频道静音不生效。
+  演示场景新增 `audio_emitter_ghost`（`channels: ["other"]`）异频道声源，按 C 切换听者频道覆盖可实时听出切换。
+- **反射探针采样**：一次反射由 8 条正交扇形改为绕直达方向的环形扇形（3 档倾角 × 8 方位 = 24 条，含斜向下经
+  地面 / 侧墙绕开遮挡物的路径），单条权重 0.10；命中表面按场景 `acoustics` 材质（`absorption` / `reflection`）
+  衰减能量并按吸声系数加权反射低通（演示场景地面 `0.12/0.95`、柱子 `0.25/0.75`）；演示场景被柱子挡住直达路径的
+  后侧声源（`audio_emitter_back`）因此得到经地面绕开柱子的一次反射（约 `0.23`，HUD 显示
+  `遮挡 0.63 / 反射 0.23 / 频道 开`）。三路声源使用线性衰减 + 30m 上限。
+- **独立早期反射 tap + 时间平滑（P7）**：反射能量拆成独立早期反射 tap（0.7 比例：按路径延迟 `reflection_delay_ms`、
+  反射低通 `reflection_lowpass_hz`、反射声像单独处理）与混响湿声增量（0.2 比例）；探针结果经
+  `acoustics::smooth_acoustics` 指数平滑（τ = 0.12s，突变 > 0.65 时半程快变直通），避免穿门 / 瞬移拖尾或跳变。
+- **探针 LOD / 分帧预算（P7）**：按听者到声源距离选 `ProbeLod`（<12m 全量 37 射线 / <24m 中档 20 / 其余远档 8），
+  中 / 远档分别每 2 / 3 帧更新；运行时每帧射线预算 48 条并轮转绑定表，`audio_spatial_probe_stats()` 输出
+  声源 LOD 分布 / 本帧探针路数 / 实际射线数 / 耗时，供 HUD 与调试可视化（仓库暂无脚本侧调试线段 API，故以统计摘要代替）。
+- **设置页（P7）**：音效分类新增「反射强度」（100/80/60/40/20/0，写 `audio_spatial_set_reflection_gain` 并持久化
+  `reflection_gain`）与「声学探针」（on/off，写 `audio_spatial_set_probe_enabled` 并持久化 `probe_enabled`）；
+  关闭探针时运行时不发射探针射线、遮挡 / 反射归零，HUD 显示 `探针关`。场景 HUD 提示行同步显示
+  HRTF 来源、当前听者频道与探针统计。
+- **光学 ↔ 声学材质打通（P8）**：一份材质两个视图。光学参数仍是主数据，声学材质解析走
+  `Scene::acoustics_of` 单一入口：节点显式 `acoustics` > 材质表 `materials[].acoustics` 显式 >
+  材质表光学推导（`metallic / roughness`）> 节点内联光学推导 > 缺省 `(0.1, 1.0)`。推导公式
+  `A = 0.10 + 0.35·(r² − 0.36) − 0.05·metallic`、`R = 1 − 0.80·max(0, A − 0.10) + 0.05·metallic`，
+  锚点（缺省光学 `r=0.6, m=0` → `(0.10, 1.0)`）与旧场景一致；渲染侧 `SurfaceMaterial` / `SceneMaterialKey` /
+  `MaterialUniform` 零改动。脚本新增 `set_acoustics` / `clear_acoustics` / `acoustics_of` /
+  `set_material_acoustics` / `clear_material_acoustics` / `material_acoustics`（共 6 条）；
+  编辑器 `material.upsert` / `material.list` 暴露可选 `acoustics` 字段与 `source`（`explicit` / `derived`）。
+  演示场景 `assets/scene.json` 用材质表（`concrete` / `stone_pillar` 显式声学，`brushed_metal` /
+  `matte_wood` / `gloss_ceramic` 仅光学自动推导）；进入游戏场景默认弹出新手引导「声学材质推导表」，
+  表格从引擎实时读取材质表生成，`G` / 回车关闭、再按 `G` 重开，打开暂停菜单时自动收起。
+- **材质表两种声学方案（P9）**：材质表行新增可选 `acousticsMode`——`"auto"` = 光学参数自动推导
+  （即使写了 `acoustics` 也忽略）、`"defined"` = 按材质定义（使用显式 `acoustics`，缺失时宽容回退推导）；
+  缺省不写时保持 P8 兼容判定（有 `acoustics` 按材质定义，否则自动推导）。脚本新增
+  `set_material_acoustics_mode(name, mode)`，`material_acoustics()` 回读 `mode` / `modeLabel`；编辑器
+  `material.upsert` / `material.list` 同步暴露 `acousticsMode` 与按方案解析后的声学值。推导表弹窗新增
+  「方案」列（光学自动推导 / 材质定义），演示场景材质表显式混用两种方案。
+- **声学能量可视化（P9，开关）**：音频配置新增持久化 `energy_viz`（默认关），脚本新增
+  `audio_spatial_set_energy_viz(on)` / `audio_spatial_energy_viz()` / `audio_spatial_energy_stats()`
+  三条命令（命令总数 539）；设置页音效分类新增「能量可视化」行（第 12 行，共 25 项）。运行时
+  `crate::acoustic_viz` 在水平切面（17×17 网格，跟随听者高度）上按在播空间声源的距离模型叠加能量：
+  每个采样点对每个声源做频道过滤射线，命中墙体按表面声学材质透射系数衰减形成投影，未命中叠加反射增益；
+  热力颜色 蓝 → 青 → 绿 → 黄 → 红表示能量由弱到强，地面软光片 + 竖直拉伸光柱（高度 ∝ 强度）同时表达
+  强度与密度，走渲染器既有 additive sprite 通道（不新增管线），场计算按 2 帧节流。
+- **样例场景（P9，启动器可启动观察）**：`scenes/acoustic_energy_demo.r3e.json` + 同名伴生脚本
+  `scenes/acoustic_energy_demo.rhai`；启动器扫描 `scenes/` 目录（`[手写] acoustic_energy_demo.r3e`），
+  选中后点「启动引擎」会自动把场景与伴生脚本一起传给引擎（`companion_script_for`）。场景含 3 个移动声源
+  （橙 `emitter_a` / 青 `emitter_b` / 紫 `emitter_c`）、三面墙（混凝土 / 石柱 / 吸声板）、中央石柱，以及
+  新增的 3 个不同材质障碍物：`crate_metal`（brushed_metal，auto 推导 吸0% 反100%）、`panel_wood`
+  （matte_wood，auto 推导 吸26% 反87%）、`barrier_foam`（foam_panel，defined 固定 吸85% 反20%）；
+  材质表共 6 种，混用 `defined`（concrete / stone_pillar / acoustic_tile / foam_panel）与 `auto`
+  （brushed_metal / matte_wood）。**频道切换**：障碍物与声源均带 `default + 分区频道`（渲染保持可见），
+  `zone_a` = 北墙 + 金属箱 + 橙源，`zone_b` = 西墙 + 木箱 + 青源，`zone_c` = 吸声东墙 + 泡沫屏障 + 紫源，
+  地面 / 石柱 / 听者标记为共享 `"*"`；`0` 切 `default`（全部）、`1/2/3` 切 `zone_a/zone_b/zone_c`、
+  `C` 轮换频道——切换后只有对应频道的声源发声、只有对应频道的障碍物参与遮挡/反射射线，能量场分布随之变化
+  （实测四频道 `遮挡 226 / 19 / 32 / 25 点`，峰值与均值各不相同）。HUD 显示当前频道与能量场统计
+  （网格 / 亮点数 / 遮挡点数 / 峰值 / 均值 / 切面高度）；`E` 能量可视化、`V` 空间音频、`R` 探针、
+  `T` 材质教程弹窗（默认弹出，卡片式布局：顶栏 + 左栏 12 个物体→材质→方案→光学/声学数值 + 两种方案公式与
+  固定值 + 操作说明 + 右栏 6 种材质卡片，色条按材质配色，`T / Enter` 关闭）。能量场对开关的响应：
+  探针关时不再发射遮挡 / 反射射线（`遮挡 0 点`，退化为自由场距离衰减，均值上升）；空间音频关时进入平面混音
+  语义，能量场清空并提示暂停。无头验证：
+  `target/debug/r3e.exe scenes/acoustic_energy_demo.r3e.json scenes/acoustic_energy_demo.rhai --headless-frames 140`
+  输出 `频道=default · 网格 17×17 · 亮 247 点 · 遮挡 248 点 · 峰值 1.02 · 均值 0.133 · 切面 1.4m · 探针开`。
 
 **人工验证**：`cargo run -- assets/scene_spatial_audio.json scripts/spatial_audio_demo.rhai --run-seconds 8`。
 脚本每 0.5 秒打印两个声源的 `gain` / `rate` / 距离；飞近 `bell` 应听到它变响，`horn` 冲近时 `rate > 1`、掉头远离时 `rate < 1`。
@@ -1702,6 +1819,8 @@ API 见 [§4 材质：PBR 参数](#材质pbr-参数)。
 （FBX / glTF）自带的材质；写了就在资产材质之上覆盖这三个旋钮，base color 与贴图仍归资产层。
 因此 `set_material("cube", ...)` 只对内置图元"从零建材质"，对导入模型则是"改它的表层参数"。
 脚本 `material_of` 读 `None` 物件时给的是缺省快照（`0 / 0.6 / 无自发光`），不是资产里的真实数值。
+声学侧（P8/P9）与光学打通：材质表行可写可选 `acoustics` 与 `acousticsMode`（`auto` 光学自动推导 /
+`defined` 按材质定义），未写方案时缺省按是否提供 `acoustics` 兼容判定（见 §14 空间音频 P8/P9 条目）。
 
 **着色模型**：`crates/r3e-render/src/shader.wgsl` 与 `crates/r3e-core/src/material.rs` 逐项对应，
 CPU 侧是纯函数、不依赖 wgpu，所以能吃单测。
@@ -3787,5 +3906,255 @@ frame 0600 world=59d48dedf2b0677e state=cba5196255a3ddf2 nodes=60 depth=60
 - **不接脚本与资产**：回放只打 `Command`，不跑 Rhai、不装 FBX/AIR，`r3e-script` 的输入录放属 M1-S5 的 `r3e-cli replay`；
 - **没有 redo**：S4 卡片没要求，重做栈等协议层（`r3e-protocol`）定型再谈；
 - **`preview` 用真快照**：`Scene: Clone` 深拷贝只在事务边界发生；若将来 preview 被高频调用，要改成「每笔事务一次快照 + 复用」。
+
+---
+
+## 39. 场景流程装配器（r3e-opening / flow-editor）
+
+把「视频 / 图片 / 菜单 / 设置 / 引擎场景」抽象成流程节点，用一份 `*.flow.json` 串成流程图，
+再投影成引擎能直接跑的 Rhai 脚本与场景。开场链路是内置样例（`opening.flow.json`），
+多个游戏场景互切是第二个样例（`tour.flow.json`）；后续新增场景切换只需在 GUI 里加/连节点。
+
+```text
+assets/flows/<name>.flow.json（唯一真源，GUI 与 CLI 共用）
+   │
+   ├─ prepare ─▶ assets/flows/media/<stem>.video.json + _atlas.jpg + _audio.wav（仅 video 节点，ffmpeg）
+   ├─ build   ─▶ scripts/flow_<name>.rhai（通用流程解释器 + 注入的节点表与视频清单）
+   │             assets/flows/<name>.scene.json（流程层空场景，name = flow_<name>）
+   └─ run / verify ─▶ r3e 引擎；scene 节点 scene_switch 进游戏场景，back 回流程层并恢复到 back 节点
+
+开场样例：logo(video) → warning(image) → menu(menu) ─开始游戏→game / 设置→settings / 重播开场→logo
+           settings(settings) ─返回主菜单→menu；game(scene) ─返回主菜单→menu
+场景串联样例：menu ─▶ scene_main(scene assets/scene.json) ⇄ scene_anim(scene assets/scene_anim.json)
+```
+
+### 39.1 数据模型（assets/flows/<name>.flow.json）
+
+`Flow { name, title, subtitle, entry, nodes[] }`，节点是扁平结构 + `kind` 判别：
+
+| kind | 关键字段 | 出边 |
+| --- | --- | --- |
+| `video` | `source` / `cell_width` / `fade_in` / `fade_out` / `volume` | `next`（播完或跳过） |
+| `image` | `image` / `duration` / `fade_in` / `fade_out` | `next` |
+| `menu` | `background` / `hint` / `items[]`（`label` + `action: goto\|toggle_sound` + `target` / `alt_label`） | 每个 `goto` 项指向 `target` |
+| `scene` | `scene`（场景 JSON 路径）/ `title` / `hint` / `back_label` / `back` / `next_label` / `next` | `back`（可指任意节点）、`next`（只能指 `scene` 节点） |
+| `settings` | `background` / `title` / `hint` / `back_label` / `back` / `options[]`（`key` + `label` + `choices[]`） | `back` |
+
+- `settings` 选项键（`SETTING_KEYS`，共 22 项，设置页按三类页签展示）与允许取值：
+  **显示**：`resolution`（`1280x720` / `1600x900` / `1920x1080` / `2560x1440` / `960x540`）、
+  `tonemap`（`none` / `reinhard` / `aces`）、`bloom`、`fxaa`、`ssao`（`off` / `on`）、
+  `exposure`（`0.0` / `0.5` / `1.0` / `1.5`）；
+  **音效**：`sound`（`on` / `off`）、`volume`（`100` / `80` / `60` / `40` / `20`）、
+  `audio_profile`（`standard` / `stereo` / `surround` / `hifi` / `bass`）、
+  `bgm_volume` / `sfx_volume` / `ui_volume`（`100` / `80` / `60` / `40` / `20` / `0`）、
+  `audio_test`（单值 `play` 的动作行：按 `←→` / 回车都会重播当前模式的 10 秒人耳测试音
+  `assets/audio/ear_test/test_mix.wav`）、`spatial`（空间音频开关 `on` / `off`）、
+  `hrtf`（HRTF 数据集 `builtin` 内置合成 / `demo` 演示数据集，随 `_ref/audio_settings.json` 持久化）；
+  **控制**：`pad_layout`（`xbox` / `playstation` / `nintendo`）与 `bind.confirm` / `bind.back` /
+  `bind.up` / `bind.down` / `bind.left` / `bind.right`（键位绑定行 `choices` 为空，取值由运行时 `bind_set` 录入）；
+  每行按 `choices` 循环切换，`key` 不可重复且候选值必须落在允许集合内（绑定键不校验候选值；校验会逐项报错）；
+
+- 生成物路径按流程名派生：`scripts/flow_<name>.rhai`、`assets/flows/<name>.scene.json`、
+  视频媒体 `assets/flows/media/<stem>_{atlas.jpg,audio.wav}` 与 `<stem>.video.json`；
+- `scene` 节点的场景层名（`marker`）在 `build` 时读取场景 JSON 的 `name` 字段写入脚本，
+  运行期靠 `scene_json().contains(marker)` 认出当前层是哪个场景节点；
+- 视频事实（帧数 / 帧率 / 时长 / 网格）不在流程里手写，由 `prepare` 探测写进清单，`build` 只认清单；
+- 为什么视频走「图集 + 音轨」：引擎 UI 通道只吃静态图 + `uv` 子区间、没有视频解码器，
+  `prepare` 用 ffmpeg 把 mp4 解成 N×M 帧图集（行优先），脚本每帧只改一次 `ui_set_uv`，
+  整段视频只上传一张纹理；音轨抽成 44.1kHz 16-bit PCM WAV 交给 `audio_play_ex`。引擎内核零改动。
+
+### 39.2 命令行（r3e-opening）
+
+```powershell
+cargo run -p r3e-opening -- run                      # prepare(按需) → build → 启动引擎（默认 opening 流程）
+cargo run -p r3e-opening -- run -- --window-size 1280x720
+cargo run -p r3e-opening -- verify                   # 无窗口跑完整条流程前缀，核对逐节点标记
+cargo run -p r3e-opening -- check                    # 流程校验 / 素材 / 清单 / 生成物漂移
+cargo run -p r3e-opening -- timeline                 # 打印从入口到第一个交互节点的线性时间线
+cargo run -p r3e-opening -- run --flow assets\flows\tour.flow.json --exe target\debug\r3e.exe
+cargo run -p r3e-opening -- gui                      # 等价于直接运行 flow-editor
+```
+
+通用选项：`--flow PATH`（默认 `assets/flows/opening.flow.json`，相对路径先按项目根找）、
+`--root DIR`、`--ffmpeg PATH`、`--force`、`--exe PATH`、`--release`、`--cargo`；
+`run` 的 `--` 之后参数原样透传给引擎。ffmpeg 查找顺序：`--ffmpeg` → 环境变量 `FFMPEG` →
+`PATH` → Python `imageio-ffmpeg` 自带二进制（`pip install imageio-ffmpeg` 即可）。
+`build` 内容没变不写盘（幂等，不触发引擎热重载）。
+
+### 39.3 图形化装配器（flow-editor）
+
+`cargo run -p r3e-opening --bin flow-editor -- [流程.flow.json] [--root <项目根>]`
+（或 `cargo build -p r3e-opening --bins` 后直接跑 `target\debug\flow-editor.exe`）。
+
+- **顶部工具栏**：流程路径输入 + 打开 / 保存 / 生成并校验 / ▶ 启动引擎 / ■ 停止引擎 / release、
+  「● 未保存」与校验计数；
+- **左侧节点列表**：添加（五类节点：视频 / 图片 / 菜单 / 场景 / 设置，按当前选中节点自动接线）/
+  上移 / 下移 / 删除，点击选中；
+- **中间流程图**：节点框按类型着色、入口带 ▶，画出 `next`（灰蓝）、菜单 `goto`（橙）、
+  场景「返回」（绿）、「下一场景」（紫）箭头，点击框选中；设置节点画「返回」边；
+- **右侧属性检查器**：流程属性（名称 / 标题 / 副标题 / 入口）+ 选中节点全部字段
+  （菜单项可增删、动作切换 goto/toggle_sound、目标节点下拉；设置节点可增删选项、切换选项键、
+  编辑标签与候选值列表）+ 线性时间线 + 实时校验问题列表；
+- **底部状态栏**：最近一次操作结果（保存 / 生成并校验 / 引擎启停）与节点数；
+- 「生成并校验」= 保存 → 校验 → 按需 `prepare` → `build` → 重新校验；
+  「启动引擎」会先做这一步，再以当前流程的场景/脚本拉起 r3e。
+
+### 39.4 生成脚本（通用流程解释器）与交互边界
+
+生成的 `scripts/flow_<name>.rhai` 是固定模板 + 注入的 `const FLOW_SCENE / FLOW_SCENE_PATH` 与
+`fn flow_def()`（逐条赋值搭出 `order / nodes / videos` 表，避开 Rhai 单表达式复杂度上限）：
+
+- **播放型节点**（`update_timed`）：视频按 `fps` 逐帧切 `uv`（进入节点时播音轨）、图片淡入停留淡出；
+  播完或跳过（任意键 / 鼠标左键 / 手柄 A·Start）进 `next`；
+- **菜单节点**（`update_menu`）：任意数量菜单项；`goto` 目标是场景节点则 `scene_switch`，
+  否则原地切节点；`toggle_sound` 切主音量（`volume_of(settings_get("volume", "100"))` / 0）并把文案换成
+  `alt_label` / `label`（保留给旧流程 / tour 兼容，opening 的音效开关已移入设置页）；
+  `↑↓`（`action_pressed("up" / "down")`）切换选中项（默认第 0 项，选中项按悬停样式高亮），
+  `action_pressed("confirm")`（默认回车，可自定义）激活当前项，点击带 `CLICK_SFX` 反馈音；
+  离开菜单时清空选中记录，回到菜单重新从第 0 项开始；
+- **设置节点**（`update_settings` / `build_settings_ui` / `layout_settings` / `handle_setting_row` /
+  `apply_option` / `restore_settings`）：顶部三颗分类页签「显示 / 音效 / 控制」，点击页签或 `Tab`
+  切换（切分类选中行回到第一行，不可见的行 `ui_set_visible(false)` 隐藏且不参与命中测试）；
+  每行显示「标签 ◀ 当前值 ▶」，`↑↓` 选行、`←→` 或点左右箭头循环切换、点击行内箭头同效
+  （箭头按钮 rect/border 是 `center` 锚点，`ui_set_pos` 传相对屏幕中心的偏移，与箭头文字位置对齐，
+  否则点击区域会偏到屏幕外）、`action_pressed("back")` / `Esc` 或点「返回主菜单」回 `back` 节点；
+  每次切换即时 `apply_option`：`resolution` → `window_set_size`（窗口立刻改尺寸并重排画面）、
+  `tonemap` → `set_tonemap`、`bloom` → `set_bloom`、`fxaa` → `set_fxaa`、`ssao` → `set_ssao / set_ssao_enabled`、
+  `exposure` → `set_exposure`、`sound` → `audio_set_enabled`、`volume` → `audio_set_master_volume`、
+  `audio_profile` → `audio_set_profile`、`bgm_volume` / `sfx_volume` / `ui_volume` →
+  `audio_set_bus_volume("bgm"/"sfx"/"ui", ...)`、`audio_test` → 先 `audio_stop` 再 `audio_play_bus(..., "sfx")` 重播、
+  `pad_layout` → `pad_set_layout`；同时 `settings_set(key, value)` 写入会话表并打日志
+  `[flow] action=setting key=... value=...`；音效类设置（开关 / 主音量 / 音效模式 / 三路总线音量）改完调
+  `audio_save_config()` 落盘 `_ref/audio_settings.json`；音效类设置切完才放反馈音（关音效 / 调低音量即时体现），
+  点击 / 菜单反馈音走 `ui` 总线，视频原声走 `bgm` 总线，测试音与游戏音效走 `sfx` 总线。
+  控制类的键位行显示「按键：<中文键名>」（`key_label` 把 `mouse_left` / `enter` / `↑` 等规范化成可读文案），
+  按 `confirm`、点箭头或点行进入录制态（值列显示「按任意键…（Esc 取消）」），下一帧起 `input_capture()`
+  捕获任意键盘 / 鼠标键经 `assign_binding` 写入 `bind_set` 并同步 `settings_set("bind.<动作>")`；
+  若目标输入已被别的动作占用则两动作互换，避免一键触发两个动作；录制帧不处理其它导航（刚绑上的键
+  不会在同一帧再触发一次）；`Esc` 取消录制。`on_start` 在两种模式（流程层 / 游戏场景层）都会调
+  `restore_settings()`，把保存过的显示 / 音效 / 控制设置重新应用（后处理落到当前场景文档、音效开关 /
+  音量 / 音效模式 / 三路总线音量 / 手柄布局 / 键位绑定恢复，并打 `[flow] action=restore key=...`）；
+  首次启动时 `sync_audio_settings_from_engine` 会把引擎已加载的持久化音频配置回填到会话表（设置页回显
+  实际生效值）；窗口尺寸本就跨场景保留，重进设置页按会话表回显当前值；
+- **场景节点**（`update_scene` / `build_scene_overlay` / `layout_scene` / `set_pause_visible` /
+  `scene_back_action`）：`scene_json()` 不含 `FLOW_SCENE` 即进入场景模式；**不再显示常驻悬浮菜单**
+  （旧的上下压暗条 / 常驻标题 / 提示 / 按钮已取消），进入场景后默认不显示任何 UI，场景世界正常运行。
+  按 `Esc` / 手柄 `Start` / 返回动作键（默认退格）唤出**暂停菜单**：全屏压暗层 + 标题（`title`）+
+  提示（`hint`）+「返回」按钮（`back_label`）+ 可选「下一场景」按钮（`next_label` / `next`），
+  同时 `set_world_paused(true)` 暂停场景世界（物理 / 动画 / 行为图 / 相机输入 / 粒子 / 战斗结算冻结，
+  流程脚本继续 tick 以响应菜单操作）；再按一次唤出键关闭菜单并 `set_world_paused(false)` 继续游戏。
+  菜单展开时 `↑↓` / `←→` 切换选中按钮（高亮同悬停样式），`confirm` / 点击触发当前按钮：
+  点「返回」回到 `back` 节点（`back` 是场景节点且正好是栈里下一层 → `scene_back()`，否则
+  `scene_switch(back.scene)`；`back` 是展示节点且栈下方就是流程层 → `scene_back()`，流程层 `on_start`
+  用 `resume_target` 按 `scene_stack_names()` 里相邻层的 `marker` 找回该场景节点并落到 `back`，
+  栈下方是别的场景 → `scene_switch(flow.scene_path)` 推一层流程层，同样由 `resume_target` 恢复到
+  `back`，不重播开场）；点「下一场景」= `scene_switch(next.scene)`；切场景 / 热重载时宿主自动解除
+  场景世界暂停。流程脚本在 `on_start` 调 `set_escape_exit(false)` 接管 Esc，否则 Esc 仍会被引擎快捷键
+  直接退出。装配器（`flow-editor`）里场景节点的检查器标为「暂停菜单」分组（暂停菜单标题 / 提示 /
+  返回按钮 / 下一场景按钮），节点卡片摘要显示 `场景文件 · 暂停菜单`；
+- **Rhai 实测约束**：辅助函数看不到顶层 `let / const`（运行态只在 `on_start / on_update` 读写，
+  常量经参数传入或放进 `flow` 表）；`else-if` 链与深层嵌套会触发
+  「Expression exceeds maximum complexity」，分支一律并列 `if` + 提前 `return`，逻辑拆小函数；
+- **文字层级**：流程画面多为全屏不透明 UI，`on_start` 调 `set_ui_above_text(true)` 让文本后画；
+  居中 / 右对齐用 `text_width()` 自算 x（`text_set_align` 只对折行块内偏移）；
+- **颜色是线性空间**：暗色按钮写 0.02 量级；素材按 16:9 等比适配居中，布局按 720p 缩放；
+- **不传 `--font`**：仓库自带 `DroidSansFallbackFull.ttf` 缺拉丁字形（标题 "R3E" 会缺字），
+  交给引擎自动挑系统中文字体（Windows 下 msyh.ttc）。
+
+### 39.5 要不要做数据传输通道？
+
+**编辑期不需要新通道**：`*.flow.json` 是唯一真源，GUI 保存的是磁盘文件；`build` 产出脚本与场景
+文件，引擎已有的 400ms 文件监听（`app_scene.rs::watch_files`）会自动重载脚本 / 重建场景——
+数据通道就是「文件契约 + 现有热重载」，不新造 IPC。
+
+**运行期（若要 GUI 实时高亮当前节点、外部触发跳转/切换）也不另起协议**：复用现有
+`r3e-protocol` / `r3e-editor-host` 的 JSON-RPC 编辑器桥（已有 `scene.switch` / `script.reload`），
+在其上扩 `flow.status`（回报当前节点/场景层）与 `flow.goto`（按节点 id 跳转）即可，
+传输层（TCP / stdio）保持不变。
+
+**当前边界**：流程脚本在 `scene_switch` 进游戏场景后仍作为该层的脚本继续运行（负责叠加层与返回），
+所以场景自身的脚本逻辑要挂在游戏场景侧（或用 `scene_json()` 区分模式）；流程层栈在多次
+「下一场景 / 返回」后会增长（引擎 `scene_switch` 是压栈语义，`scene_back` 弹一层），功能不受影响。
+
+### 39.6 已验证证据
+
+- **音效人耳测试**：`assets/audio/ear_test/` 提供 6 份测试音（`test_mix.wav` 10 秒分段：重低音 45/60Hz →
+  高频 4k/8k/12k + 噪声 → 左 440 / 右 660 交替 → 单声道 220+1000Hz → 扫频；`test_bass.wav` 低频；
+  `test_high.wav` 高频；`test_stereo.wav` 左右分离；`test_mono.wav` 单声道；`test_voice.wav` 节奏脉冲）；
+  设置页「音效」分类的「试听音效」行按当前模式重播 `test_mix.wav`；
+  也可运行 `cargo run --bin r3e -- assets/scene.json scripts/audio_ear_test.rhai`，按 `A-E` 实时切换
+  标准 / 双声道 / 环绕声 / 高保真 / 重低音，`Q` 切换测试音，`空格` 播放 / 停止，`R` 重播，`Esc` 退出；
+  各模式参数已明显加大（双声道 width 2.2；环绕声 1.5ms 交叉延迟 + 0.55 串音；高保真 +9dB @3.5kHz；
+  重低音 +10dB @140Hz），限幅前留余量避免被压回原响度；
+- **P3/P4/P5 空间音频人耳测试**：`cargo run --bin r3e -- assets/scene.json scripts/spatial_ear_test.rhai`，
+  启动时自动加载 `assets/audio/hrtf/hrtf.txt` 演示数据集（HUD 显示 HRTF 来源）；
+  `W/A/S/D` 移动声源，`Q/E` 降低/抬高声源（仰角线索），`O` 开关遮挡（衰减 + 高频吸收低通），
+  `M` 开关多路径反射（叠加混响），`H` 开关双耳（外部 HRTF 卷积 / 合成 HRIR），
+  `L` 开关距离空气吸收低通，`R` 开关混响区，`空格` 重播，`Esc` 退出；
+  立体声设备听左右声像 / 仰角染色变化 / 拉远变闷 / 靠近混响 / 遮挡变闷 / 反射尾音，
+  5.1/7.1 输出设备上环绕声模式会把后置 / 侧置声道填满（`audio_status()` 与日志会显示输出声道数 / 布局）；
+  外部数据集清单格式（`assets/audio/hrtf/hrtf.txt`）：`name <名字>`、`rate <采样率>`、
+  `az <方位角列表>`、`el <仰角列表>`、每方向一行 `entry <az> <el> <左耳WAV> <右耳WAV>`
+  （单声道 WAV，支持 PCM16 / float32，最多 256 taps）；
+- `cargo test -p r3e-audio`：64 条单测（音效模式 DSP：标准立体声逐位透传 / 双声道拉大左右差 / 环绕声
+  交叉延迟 / 重低音低架抬升 / 高保真高频搁架提亮 / 单声道展开双声道并产生左右差 / 热输入经 lookahead
+  限幅峰值 ≤0.99 / 在播源实时切换；总线音量 / 配置 JSON 往返 / 损坏配置回退 / 保存加载往返；
+  P3：空气吸收低通随距离下降 / 混响区湿声 / 听者朝向声像 / 双耳右耳更响 / 低通衰减与混响尾音 /
+  中性直通 / 5.1 与 7.1 布局映射 / 标准模式叠加空间效果；
+  P4：遮挡低通与衰减 / 仰角改变耳廓 FIR 染色 / 门面遮挡与渲染参数；
+  P5：外部 HRTF 数据集加载 / 双线性插值与重采样 / 数据集卷积与合成 HRIR 差异 / 反射叠加混响 /
+  门面加载切换与错误保留；P6：HRTF 选择与空间化开关配置 JSON 往返 / 重启加载后保持 /
+  声部上限挤占与全循环拒绝 / 多声部混音余量随声部数升降 / 异频道声源静音与随频道恢复、平面混音不受影响）；
+  `cargo test -p r3e-runtime acoustics` 覆盖几何声学探针（开阔地 / 全墙遮挡 / 有限墙绕射 / 侧墙反射 /
+  演示场景被柱子遮挡的后侧声源经地面绕开柱子获得反射）与频道感知射线过滤（异频道节点跳过、`"*"` 共享、
+  声源自身跳过、地形等场景外节点共享、按累计距离命中下一个同频道表面）；
+  `cargo test -p r3e-script --test spatial_audio_api` 覆盖脚本侧音效模式、总线 / `audio_play_bus`、
+  `audio_spatial_set_fx`、`audio_spatial_set_occlusion`、`audio_spatial_set_reflection` 与 `audio_hrtf_*` 契约；
+- `cargo test -p r3e-opening`：19 条（流程校验负例（含设置项非法键 / 非法候选值 / 重复键 / 少于 2 项 /
+  `bind.ghost` 非法绑定键）/ 线性链与时间线 / Rhai 字面量与转义 / 静音视频 / 缺清单报错 / 场景名与 marker /
+  verify 标记与帧数余量 / 标记按序判定 / build 幂等与漂移 / ffmpeg 文本解析 / 图集网格 /
+  媒体路径与默认值 / 节点类型表只剩五类且 `"intro"` 反序列化报错 / 场景节点默认字段为暂停菜单配置
+  （标题「游戏暂停」、提示含 Esc）/ 设置节点 22 项默认选项与生成脚本含 `update_settings` / `apply_option` /
+  `restore_settings` / `option_cat` / `visible_options` / `assign_binding` / `update_scene` / `build_scene_overlay` /
+  `layout_scene` / `set_pause_visible` / `pause_key_pressed` / `set_escape_exit` / `set_world_paused` /
+  `flow_pause_dim` / `audio_set_profile` / `bind_get` / `action_pressed` / `input_capture` / `window_set_size` /
+  `pad_set_layout` / `settings_set`，且生成脚本不含旧悬浮条 `flow_scene_top` / `flow_scene_bottom`）；
+- `cargo test -p r3e-script --test flow_settings_ui`：7 条无窗口交互测试（真实 `ScriptHost` 载入生成脚本逐帧
+  `tick` 注入键盘）：主菜单无 `toggle_sound` 项；设置页 22 项（6 显示 + 9 音效 + 7 控制）、`Tab` 切分类重置选中行、
+  `←→` 改主音量 100→80、音效模式 standard→stereo→surround、三路总线音量 100→80、试听动作行重播、
+  空间音频开关与 HRTF 数据集选择写入会话并触发配置保存；控制类确认键录制按 `F` 绑定、
+  冲突与上移键互换再复原；退格返回主菜单后旧确认键回车失效、新确认键 `F` 触发「开始游戏」并请求切场景；
+  重新载入脚本（模拟场景切换重建）后绑定与设置仍保留；场景节点暂停菜单：默认隐藏且不排队命令，
+  `Esc` 唤出时请求 `WorldSetPaused { paused: true }`，再按 `Esc` 请求 `paused: false`，确认键触发返回主菜单
+  并关闭菜单；流程脚本接管 Esc（`escape_exit_enabled() == false`）；人耳测试脚本 `audio_ear_test.rhai`
+  载入并运行 `on_start/on_update`，`A-E` 切模式、`Q` 切测试音、空格 / `R` 不报错且状态更新；
+  `spatial_ear_test.rhai` 载入运行，`W/A/S/D` 移动声源、`Q/E` 调仰角、`O` 切遮挡、`M` 切反射、`H/L/R` 切换双耳 / 低通 / 混响状态；
+- `cargo test -p r3e-script --test bindings_api` 新增 `set_escape_exit` / `set_world_paused` 行为测试
+  （默认 Esc 退出、脚本接管、重载恢复默认、世界暂停命令进出队列）；
+- `cargo test -p r3e-script --test scripts_compile`：`scripts/` 下全部脚本（含 `audio_ear_test.rhai` /
+  `spatial_ear_test.rhai`）可编译载入；
+- `cargo run -p r3e-opening -- verify`：无窗口 584 帧跑完 opening 三节点（logo → warning → menu）按序命中、
+  无脚本报错；`verify --flow assets\flows\tour.flow.json` 命中 `[flow] enter menu kind=menu`；
+- `check`：opening（5 节点）/ tour（3 节点）两份流程的校验、素材、清单、生成物一致；
+- 窗口实跑 1280×720 截图核对：商标视频图集帧、健康游戏忠告、主菜单（三按钮：开始游戏 /
+  设置 / 重播开场 + 提示）、设置页（标题「设置」+ 显示 / 音效 / 控制三颗页签 + 每类最多 7 行 +
+  返回主菜单 + 提示）；场景节点默认无任何悬浮 UI，Esc / Start / 返回键唤出暂停菜单（压暗层 + 标题 +
+  提示 + 返回 / 下一场景按钮）并暂停场景世界，再按一次继续游戏（装配器检查器同步显示暂停菜单配置）；
+- 设置页鼠标点击实跑（系统鼠标真实点击，日志 `dbg mouse=... hit=...` 临时核对后移除）：
+  点第 1 行右箭头命中 `flow_optrf_0` → `resolution 1280x720 → 1600x900 → 1920x1080`（窗口实时改尺寸并重排），
+  点第 2 行左箭头命中 `flow_optlf_1` → `tonemap none → aces`（循环回绕）；行箭头沿用同一 `center` 锚点偏移
+  布局（新分类页签点击同样走 `btn_click`），键位行录制同样可点箭头 / 点行进入（`input_capture` 鼠标优先）；
+- 设置页交互实跑（真实窗口 + 键盘，日志见 `[flow] action=setting ...`）：`↓` 选「设置」→ 回车进入设置页 →
+  `→` 把分辨率 1280×720 切到 1600×900（窗口实时改尺寸、截图重排）→ 逐行改
+  `tonemap=aces` / `bloom=on` / `fxaa=on` / `ssao=on` / `exposure=1.0` / `pad_layout=nintendo` →
+  退格回菜单（选中重置为第 0 项）→ 回车进入游戏场景：`action=start target=game` →
+  `restore key=tonemap/bloom/fxaa/ssao/exposure` → `enter game kind=scene`，3D 场景截图为后处理生效后的画面；
+  退格返回主菜单（`enter menu kind=menu resumed=true`）再进设置页，显示类 6 行仍回显 `1600x900 / aces / on / on / on /
+  1.0`、控制类回显 `nintendo`；热重载脚本时 `on_start` 同样打出 `restore` 日志；
+- GUI（`flow-editor`）截图与交互核对：节点列表 5 节点、添加节点下拉无「片头」、彩色流程图（设置节点青色 + 指向主菜单的返回边）、
+  属性检查器选中设置节点显示背景 / 页面标题 / 提示 / 返回按钮 / 返回目标与 22 项选项（键下拉含音效、空间音频 / HRTF 与
+  `bind.*` 绑定键，绑定行只显示提示不编辑候选值；普通行标签、候选值逐条增删）；时间线含 `settings`；点击「生成并校验」状态栏显示
+  `生成完成：scripts/flow_opening.rhai（无变化）、assets/flows/opening.scene.json（无变化）；校验 0 项问题`；
+  切换选中节点后检查器随动刷新且无 egui ID 冲突告警。
 
 ---
