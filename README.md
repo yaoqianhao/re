@@ -4251,9 +4251,12 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
 - 水面渲染（`r3e-render/src/water.rs` + `water.wgsl`）：
   - **焦散**：新增加法混合的水平贴底面片管线（`vs_caustics` / `fs_caustics`），
     贴在水体底面 +1.5cm；三组相位干涉 + 时间流动生成焦散纹，受求解场高度梯度 /
-    波高调制、按水深衰减并在体积边缘淡出；只对 Box 水体生效，`caustics = 0` 片元丢弃。
-  - **水下体积光柱**：相机入水后的整屏叠加中叠加屏幕空间光柱（太阳方向相位 +
-    双频扰动 + 顶部权重）与焦散闪烁，由 `lightShafts` / `caustics` 控制。
+    波高调制、按水深衰减并在体积边缘淡出；Box 覆盖矩形投影、Sphere 覆盖圆形投影
+    （圆外片元丢弃），`caustics = 0` 片元丢弃。
+  - **水下体积光柱**：相机入水后的整屏叠加用 `inv_view_proj` 重建世界空间视线，
+    与相机所在水体（Box slab / Sphere 求交）做 16 步射线步进：逐点采样水面高度
+    （网格求解场优先、否则解析波）、按水深指数衰减、叠加前向散射相位与世界空间
+    光柱/焦散图案，由 `lightShafts` / `caustics` 控制；不再是屏幕空间近似。
   - **色散折射**：`dispersion > 0` 时对 `scene_snapshot` 做 R/G/B 三通道偏移采样；
     为 0 时保持单次采样（与 Phase 2/3 逐像素一致）。
   - **水位线湿边**：体积边界附近按 `shoreline` 压暗并混入水色，形成湿边过渡。
@@ -4263,9 +4266,10 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
   - `r3e-physics` 的 `FluidStepReport` 新增 `splashes: Vec<FluidSplash>`（最多 32 条/帧：
     所属体积下标、入水点、瞬时速度、排开体积、足迹半径），`Physics::fluid_step_report()`
     暴露最近一帧报告；`splash` 强度来自刚体相对水面下降速度 × 足迹面积。
-  - `r3e-runtime/src/fluid_spray.rs`：确定性 LCG 水花粒子系统（上限 512），按
-    `strength × spray` 生成，受重力弹道 + 求解场流速拖曳（贴近水面 0.75m 内仍受表层流影响），
-    落入池底或寿命到期回收；输出走既有 `ParticleSprite` alpha 通道，无新增渲染管线。
+  - `r3e-runtime/src/fluid_spray.rs`：确定性 LCG 水花粒子系统（上限 1024，满载时
+    确定性随机槽位 O(1) 覆盖），按 `strength × spray` 生成，受重力弹道 + 求解场流速拖曳
+    （贴近水面 0.75m 内仍受表层流影响），落入池底或寿命到期回收；输出同时使用既有
+    `ParticleSprite` alpha（水珠主体）与 additive（快速飞溅高光）两个通道，无新增渲染管线。
 - 验证样例（`scenes/fluid_grid_solver_demo.r3e.json` + `.rhai`）已开启全部 Phase 4 效果：
   - `3` 开关焦散、`4` 开关水下光柱、`5` 开关色散、`6` 开关水花粒子；
   - HUD 增加 VFX 参数行；池底几何下调到与水体底面齐平，使焦散贴底面片可见；

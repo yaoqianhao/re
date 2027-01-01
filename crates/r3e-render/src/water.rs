@@ -25,6 +25,8 @@ const GRID_SEGMENTS: u32 = 24;
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct WaterUniform {
     view_proj: [[f32; 4]; 4],
+    /// Phase 4：逆视图投影矩阵（世界空间体积光柱射线重建用）。
+    inv_view_proj: [[f32; 4]; 4],
     camera_pos: [f32; 4],
     resolution: [f32; 4],
     ambient: [f32; 4],
@@ -32,6 +34,12 @@ struct WaterUniform {
     sun_color: [f32; 4],
     underwater: [f32; 4],
     underwater_fog: [f32; 4],
+    /// 相机所在水体：`[可见槽位(-1 = 无), base_surface_y, bottom_y, shape]`。
+    underwater_geo_a: [f32; 4],
+    /// 相机所在水体中心 + 0。
+    underwater_geo_b: [f32; 4],
+    /// 相机所在水体半尺寸（Sphere 取半径）+ 0。
+    underwater_geo_c: [f32; 4],
     counts: [f32; 4],
     volume_a: [[f32; 4]; MAX_WATER_VOLUMES],
     volume_b: [[f32; 4]; MAX_WATER_VOLUMES],
@@ -382,7 +390,9 @@ impl WaterPass {
         let count = entries.len().min(MAX_WATER_VOLUMES);
         self.surface_instances = count as u32;
         let mut uniform = WaterUniform::zeroed();
-        uniform.view_proj = camera.view_projection().to_cols_array_2d();
+        let view_proj = camera.view_projection();
+        uniform.view_proj = view_proj.to_cols_array_2d();
+        uniform.inv_view_proj = view_proj.inverse().to_cols_array_2d();
         uniform.camera_pos = [
             camera.position.x,
             camera.position.y,
@@ -417,6 +427,31 @@ impl WaterPass {
                     sample.extinction,
                 ];
             }
+        }
+        // Phase 4：记录相机所在水体几何，供水下体积光柱做世界空间射线步进。
+        uniform.underwater_geo_a = [-1.0, 0.0, 0.0, 0.0];
+        for (i, (_, volume)) in entries.iter().take(count).enumerate() {
+            if volume.kind != FluidKind::Water || volume.is_neutral() {
+                continue;
+            }
+            if r3e_core::fluid_volume_factor(volume, camera.position.to_array()) <= 0.5 {
+                continue;
+            }
+            let (base_y, bottom_y) = match volume.shape {
+                FogVolumeShape::Sphere => {
+                    let r = volume.extents[0].abs();
+                    (volume.center[1], volume.center[1] - r)
+                }
+                _ => (
+                    volume.center[1] + volume.extents[1].abs(),
+                    volume.center[1] - volume.extents[1].abs(),
+                ),
+            };
+            uniform.underwater_geo_a = [i as f32, base_y, bottom_y, shape_code(volume.shape)];
+            uniform.underwater_geo_b = [volume.center[0], volume.center[1], volume.center[2], 0.0];
+            uniform.underwater_geo_c =
+                [volume.extents[0], volume.extents[1], volume.extents[2], 0.0];
+            break;
         }
         // Phase 3：为带网格求解场的可见水体分配纹理尺寸（取最大格数，按层上传）。
         let mut sim_dims = (1_u32, 1_u32);
@@ -697,8 +732,8 @@ mod tests {
 
     #[test]
     fn water_uniform_layout_is_16_byte_aligned() {
-        // mat4（64）+ 8 个 vec4（128）+ 6 组体积数组（768）+ 2 组求解场数组（256）
-        assert_eq!(std::mem::size_of::<WaterUniform>(), 64 + 128 + 768 + 256);
+        // 2 个 mat4（128）+ 11 个 vec4（176）+ 6 组体积数组（768）+ 2 组求解场数组（256）
+        assert_eq!(std::mem::size_of::<WaterUniform>(), 128 + 176 + 768 + 256);
         assert_eq!(std::mem::size_of::<WaterUniform>() % 16, 0);
     }
 

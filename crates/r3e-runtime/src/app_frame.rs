@@ -210,8 +210,9 @@ impl EngineApp {
             let scene = self.scene.borrow();
             let view = r3e_render::ViewFilter::for_scene(&scene, renderer.view_channels());
             let (mut sprites, mut additive_sprites) = self.particles.sprites_in_view(&scene, &view);
-            // Phase 4：入水水花粒子走既有 alpha sprite 通道（无新增渲染管线）。
+            // Phase 4：入水水花粒子同时使用既有 alpha（水珠）与 additive（飞溅高光）通道。
             sprites.extend(self.fluid_spray.sprites());
+            additive_sprites.extend(self.fluid_spray.additive_sprites());
             renderer.set_particle_sprites(sprites);
             // Phase 3：网格水体求解场交给渲染层（水面 pass 上传高度 / 流速纹理）。
             renderer.set_fluid_fields(self.fluid_fields.borrow().clone());

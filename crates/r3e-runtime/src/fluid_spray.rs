@@ -1,7 +1,8 @@
 //! 入水水花粒子（Phase 4）：由网格求解器的入水扰动事件驱动。
 //!
-//! 纯 CPU、确定性（固定种子 LCG），不新增渲染管线：输出走渲染器既有的
-//! `ParticleSprite` 通道。粒子受重力弹道 + 网格求解场流速拖曳，落入池底或寿命到期回收。
+//! 纯 CPU、确定性（固定种子 LCG），不新增渲染管线：输出同时使用渲染器既有的
+//! alpha（水珠主体）与 additive（快速飞溅高光）两个 `ParticleSprite` 通道。
+//! 粒子受重力弹道 + 网格求解场流速拖曳，落入池底或寿命到期回收。
 //! 数量与强度由 `FluidOptical::spray` 控制（0 = 关闭，旧场景零开销）。
 
 use glam::Vec3;
@@ -9,8 +10,8 @@ use r3e_core::{FluidField, FluidKind, Scene};
 use r3e_physics::FluidSplash;
 use r3e_render::ParticleSprite;
 
-/// 同时存在的最大水花粒子数（超出丢弃最旧）。
-pub const MAX_SPRAY_PARTICLES: usize = 512;
+/// 同时存在的最大水花粒子数（满载时按确定性随机槽位 O(1) 覆盖，不做线性搬移）。
+pub const MAX_SPRAY_PARTICLES: usize = 1024;
 /// 重力加速度（m/s²）。
 const SPRAY_GRAVITY: f32 = -9.81;
 /// 流场拖曳速率（1/s）。
@@ -100,9 +101,6 @@ impl FluidSpray {
             let count = ((splash.strength * 150.0 * spray).round() as usize).clamp(1, 24);
             let radius = splash.radius.max(0.1);
             for _ in 0..count {
-                if self.droplets.len() >= MAX_SPRAY_PARTICLES {
-                    self.droplets.remove(0);
-                }
                 let ang = self.next_f32() * std::f32::consts::TAU;
                 let spread = radius * (0.25 + self.next_f32() * 0.85);
                 let out = 0.8 + self.next_f32() * 2.4;
@@ -119,13 +117,20 @@ impl FluidSpray {
                 );
                 let life = 0.55 + self.next_f32() * 0.85;
                 let size = 0.045 + self.next_f32() * 0.075;
-                self.droplets.push(Droplet {
+                let droplet = Droplet {
                     pos,
                     vel,
                     age: 0.0,
                     life,
                     size,
-                });
+                };
+                if self.droplets.len() >= MAX_SPRAY_PARTICLES {
+                    // 满载：确定性随机覆盖一个槽位（O(1)），避免 remove(0) 的 O(n) 搬移。
+                    let idx = (self.next_u32() as usize) % self.droplets.len();
+                    self.droplets[idx] = droplet;
+                } else {
+                    self.droplets.push(droplet);
+                }
             }
         }
         // 2) 积分：流场拖曳 + 重力 + 空气阻力；落到底面 / 寿命到期回收。
@@ -145,6 +150,32 @@ impl FluidSpray {
             }
         }
         self.droplets.retain(|d| d.age < d.life);
+    }
+
+    /// 生成叠加通道的高光水花（快速飞溅的小水珠，仅存活前 45% 且速度较快）。
+    pub fn additive_sprites(&self) -> Vec<ParticleSprite> {
+        let mut out = Vec::new();
+        for d in &self.droplets {
+            let t = (d.age / d.life.max(1.0e-3)).clamp(0.0, 1.0);
+            let speed = d.vel.length();
+            if t > 0.45 || speed < 1.6 {
+                continue;
+            }
+            let alpha = (1.0 - t / 0.45).max(0.0);
+            let dir = if speed > 1.0e-4 {
+                d.vel / speed
+            } else {
+                Vec3::Y
+            };
+            let stretch_len = (speed * 0.075).clamp(0.02, 0.45);
+            out.push(ParticleSprite {
+                position: d.pos.to_array(),
+                size: d.size * 0.5,
+                color: [0.72, 0.9, 1.0, alpha * 0.55],
+                stretch: [dir.x, dir.y, dir.z, stretch_len],
+            });
+        }
+        out
     }
 
     /// 生成渲染用 sprite（沿速度方向轻微拉伸，alpha 随寿命衰减）。
@@ -244,6 +275,13 @@ mod tests {
         let sprites = spray.sprites();
         assert_eq!(sprites.len(), spray.len());
         assert!(sprites.iter().all(|s| s.position[1] > 1.9));
+        // 快速飞溅的新鲜水珠同时进入 additive 高光通道
+        let additive = spray.additive_sprites();
+        assert!(
+            !additive.is_empty(),
+            "fresh fast droplets should emit additive sprites"
+        );
+        assert!(additive.len() <= sprites.len());
         // 推进 0.25s：受重力先升后落，且全部存活
         for _ in 0..15 {
             spray.update(1.0 / 60.0, &scene, &[field(0.0)], &[]);
@@ -279,6 +317,22 @@ mod tests {
         for (x, y) in a.iter().zip(b.iter()) {
             assert_eq!(x.position, y.position);
             assert_eq!(x.size, y.size);
+        }
+        // additive 通道同样确定性
+        let run_add = || {
+            let mut spray = FluidSpray::new();
+            spray.update(1.0 / 60.0, &scene, &[field(3.0)], &[splash(0.08)]);
+            for _ in 0..5 {
+                spray.update(1.0 / 60.0, &scene, &[field(3.0)], &[]);
+            }
+            spray.additive_sprites()
+        };
+        let add_a = run_add();
+        let add_b = run_add();
+        assert_eq!(add_a.len(), add_b.len());
+        for (x, y) in add_a.iter().zip(add_b.iter()) {
+            assert_eq!(x.position, y.position);
+            assert_eq!(x.color, y.color);
         }
         // 相同种子下对比：有流场（+x 3 m/s）时粒子应整体比静水更向 +x 漂移
         let still = run(0.0);

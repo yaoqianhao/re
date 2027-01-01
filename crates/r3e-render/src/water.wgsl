@@ -7,13 +7,17 @@
 
 struct WaterUniform {
     view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>, // Phase 4：逆视图投影（世界空间体积光柱射线重建）
     camera_pos: vec4<f32>,      // xyz = 相机位置，w = 时间（秒）
     resolution: vec4<f32>,      // xy = 宽高像素，zw = 1/宽高
     ambient: vec4<f32>,         // rgb = 环境光
     sun_dir: vec4<f32>,         // xyz = 指向光源的方向，w = 强度
     sun_color: vec4<f32>,       // rgb = 平行光颜色
     underwater: vec4<f32>,      // rgb = 水体染色，w = 相机在水下的强度（0..1）
-    underwater_fog: vec4<f32>,  // x = 水下雾化强度（0..1）
+    underwater_fog: vec4<f32>,  // x = 雾化强度，y = light_shafts，z = caustics，w = extinction
+    underwater_geo_a: vec4<f32>, // x = 可见槽位（-1 = 无），y = 静水面 y，z = 底面 y，w = shape
+    underwater_geo_b: vec4<f32>, // xyz = 相机所在水体中心
+    underwater_geo_c: vec4<f32>, // xyz = 相机所在水体半尺寸（Sphere 取半径）
     counts: vec4<f32>,          // x = 体积数量
     volume_a: array<vec4<f32>, 8>, // xyz = center，w = kind（0 water / 1 wind）
     volume_b: array<vec4<f32>, 8>, // xyz = extents，w = shape（0 box / 1 sphere）
@@ -269,12 +273,15 @@ fn vs_caustics(
     let b = water.volume_b[idx];
     let center = a.xyz;
     let extents = b.xyz;
-    // 焦散贴在池底上方 1.5cm；Sphere 在片元里丢弃（顶点退化到中心）。
-    let y = center.y - extents.y + 0.015;
-    var xz = center.xz + corner * extents.xz;
-    if (b.w > 0.5) {
-        xz = center.xz;
+    // 焦散贴在底面（或球底）上方 1.5cm；Box 覆盖矩形，Sphere 覆盖圆形投影。
+    let sphere = b.w > 0.5;
+    var y = center.y - extents.y + 0.015;
+    var half = extents.xz;
+    if (sphere) {
+        y = center.y - extents.x + 0.015;
+        half = vec2<f32>(extents.x, extents.x);
     }
+    let xz = center.xz + corner * half;
     let world = vec3<f32>(xz.x, y, xz.y);
     var out: CausticsOut;
     out.clip = water.view_proj * vec4<f32>(world, 1.0);
@@ -288,9 +295,7 @@ fn vs_caustics(
 fn fs_caustics(in: CausticsOut) -> @location(0) vec4<f32> {
     let idx = min(in.volume, 7u);
     let b = water.volume_b[idx];
-    if (b.w > 0.5) {
-        discard;
-    }
+    let sphere = b.w > 0.5;
     let strength = water.volume_f[idx].x;
     if (strength <= 0.001) {
         discard;
@@ -326,9 +331,22 @@ fn fs_caustics(in: CausticsOut) -> @location(0) vec4<f32> {
     let inter = abs(a1 + a2 + a3) / 3.0;
     var caustic = pow(1.0 - inter, 7.0) * 2.4 + pow(max(0.0, 1.0 - inter * 1.5), 3.0) * 0.4;
     caustic *= 0.55 + 2.2 * wave_grad + 0.35 * smoothstep(-0.05, 0.12, eta);
-    let axis = max(abs(in.local.x), abs(in.local.y));
-    let fade = 1.0 - smoothstep(0.82, 1.0, axis);
-    let depth = max(b.y * 2.0, 0.1);
+    // 形状淡出：Box 按方形边界，Sphere 按圆形投影（圆外丢弃）。
+    var fade: f32;
+    if (sphere) {
+        let r = length(in.local);
+        if (r > 1.0) {
+            discard;
+        }
+        fade = 1.0 - smoothstep(0.80, 1.0, r);
+    } else {
+        let axis = max(abs(in.local.x), abs(in.local.y));
+        fade = 1.0 - smoothstep(0.82, 1.0, axis);
+    }
+    var depth = max(b.y * 2.0, 0.1);
+    if (sphere) {
+        depth = max(b.x * 2.0, 0.1);
+    }
     let atten = exp(-0.35 * depth) + 0.35;
     let sun = water.sun_color.rgb * max(water.sun_dir.w, 0.2) * (0.6 + 0.4 * water.ambient.rgb);
     let color = (sun * 1.6 + vec3<f32>(0.12, 0.3, 0.38)) * caustic * strength * fade * atten;
@@ -349,6 +367,59 @@ fn vs_overlay(@builtin(vertex_index) vi: u32) -> OverlayOut {
     return out;
 }
 
+// 世界空间光柱图案：沿太阳投影方向的多频条纹（受水面波高场扰动）。
+fn shaft_pattern(xz: vec2<f32>, t: f32, sun: vec3<f32>) -> f32 {
+    let p = xz * 1.15 + sun.xz * 1.9;
+    let s1 = sin(p.x * 2.3 + t * 0.42 + sin(p.y * 1.9 + t * 0.31) * 1.35);
+    let s2 = sin(p.y * 2.9 - t * 0.36 + sin(p.x * 2.1 - t * 0.27) * 1.2);
+    let s3 = sin((p.x + p.y) * 1.7 + t * 0.3 + sin(p.x - p.y * 0.7) * 0.9);
+    let v = 0.5 + 0.5 * (s1 * s2 * 0.72 + s3 * 0.28);
+    return pow(max(v, 0.0), 4.5) * 2.6;
+}
+
+// 世界空间焦散纹（与池底焦散同源，用于水下体积内的散射闪烁）。
+fn world_caustic(xz: vec2<f32>, t: f32) -> f32 {
+    let p = xz * 2.1;
+    let a1 = sin(p.x * 1.1 + t + sin(p.y * 0.9 + t * 0.6) * 1.4);
+    let a2 = sin(p.y * 1.3 - t * 1.2 + sin(p.x * 1.2 - t * 0.5) * 1.4);
+    let a3 = sin((p.x + p.y) * 0.8 + t * 0.7 + sin((p.x - p.y) * 1.1 + t * 0.4) * 1.2);
+    let inter = abs(a1 + a2 + a3) / 3.0;
+    return pow(1.0 - inter, 6.0) * 2.0;
+}
+
+// 射线与相机所在水体求交，返回 (t_enter, t_exit)；未命中时 t_exit <= t_enter。
+fn intersect_water_volume(ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {
+    if (water.underwater_geo_a.x < 0.0) {
+        return vec2<f32>(0.0, -1.0);
+    }
+    let center = water.underwater_geo_b.xyz;
+    let ext = water.underwater_geo_c.xyz;
+    if (water.underwater_geo_a.w > 0.5) {
+        let oc = ro - center;
+        let b = dot(oc, rd);
+        let c = dot(oc, oc) - ext.x * ext.x;
+        let h = b * b - c;
+        if (h < 0.0) {
+            return vec2<f32>(0.0, -1.0);
+        }
+        let s = sqrt(h);
+        return vec2<f32>(-b - s, -b + s);
+    }
+    let denom = select(
+        rd,
+        select(vec3<f32>(-1.0e-6), vec3<f32>(1.0e-6), rd >= vec3<f32>(0.0)),
+        abs(rd) < vec3<f32>(1.0e-6),
+    );
+    let inv_rd = 1.0 / denom;
+    let ta = (center - ext - ro) * inv_rd;
+    let tb = (center + ext - ro) * inv_rd;
+    let tmin = min(ta, tb);
+    let tmax = max(ta, tb);
+    let enter = max(max(tmin.x, tmin.y), tmin.z);
+    let exit = min(min(tmax.x, tmax.y), tmax.z);
+    return vec2<f32>(enter, exit);
+}
+
 @fragment
 fn fs_overlay(in: OverlayOut) -> @location(0) vec4<f32> {
     let strength = water.underwater.w;
@@ -365,24 +436,53 @@ fn fs_overlay(in: OverlayOut) -> @location(0) vec4<f32> {
     let vignette = smoothstep(0.35, 1.15, length(centered));
     // 中心略亮、边缘压暗，模拟水下光衰减。
     var body = tint * (0.75 + 0.45 * (1.0 - vignette));
-    // Phase 4：水下体积光柱 + 焦散闪烁（按屏幕空间近似，叠加到水下底色）。
-    if (shaft_amt > 0.001) {
-        let aspect = water.resolution.x / max(water.resolution.y, 1.0);
-        let q = vec2<f32>(uv.x * aspect, uv.y);
-        let sun = normalize(water.sun_dir.xyz + vec3<f32>(0.0, 1.0e-4, 0.0));
-        let phase = q.x * 3.2 + q.y * 1.4 + time * 0.35 + sun.x * 1.7 + sun.z * 0.9;
-        let s1 = sin(phase * 6.0 + sin(q.y * 9.0 + time * 0.6) * 1.6);
-        let s2 = sin(phase * 13.0 - time * 0.5 + sin(q.x * 7.0 + time * 0.3) * 1.2);
-        let beams = pow(max(0.0, 0.5 + 0.5 * s1 * s2), 4.0);
-        let top = smoothstep(0.1, 0.95, 1.0 - uv.y);
-        let shaft = beams * top * shaft_amt;
-        let shaft_col = water.sun_color.rgb * max(water.sun_dir.w, 0.2) * vec3<f32>(0.55, 0.85, 0.95);
-        body += shaft_col * shaft * 1.4;
-        if (caustic_amt > 0.001) {
-            let c1 = sin(q.x * 14.0 + time * 1.3 + sin(q.y * 11.0 - time * 0.7) * 1.5);
-            let c2 = sin(q.y * 17.0 - time * 1.1 + sin(q.x * 9.0 + time * 0.5) * 1.4);
-            let caustic = pow(max(0.0, 0.5 + 0.5 * c1 * c2), 3.0) * caustic_amt * 0.35;
-            body += shaft_col * caustic * (1.0 - vignette);
+    // Phase 4：世界空间体积光柱（沿视线在相机所在水体内射线步进，
+    // 按水深指数衰减 + 前向散射相位 + 世界空间光柱/焦散图案）。
+    if (shaft_amt > 0.001 && water.underwater_geo_a.x >= 0.0) {
+        let slot = min(u32(water.underwater_geo_a.x), 7u);
+        let base_y = water.underwater_geo_a.y;
+        let bottom_y = water.underwater_geo_a.z;
+        let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        let far_h = water.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
+        let far_p = far_h.xyz / max(far_h.w, 1.0e-5);
+        let ro = water.camera_pos.xyz;
+        let rd = normalize(far_p - ro);
+        let hit = intersect_water_volume(ro, rd);
+        let t_enter = max(hit.x, 0.0);
+        let t_exit = min(hit.y, t_enter + 18.0);
+        if (t_exit > t_enter + 1.0e-3) {
+            let steps = 16;
+            let dt = (t_exit - t_enter) / f32(steps);
+            let sun = normalize(water.sun_dir.xyz + vec3<f32>(0.0, 1.0e-4, 0.0));
+            let sun_int = max(water.sun_dir.w, 0.2);
+            let extinction = max(water.underwater_fog.w, 0.01);
+            let cos_t = dot(rd, sun);
+            let phase = 0.4 + 0.6 * pow(max(cos_t, 0.0), 3.0) + 0.12 * pow(max(-cos_t, 0.0), 2.0);
+            let shaft_col = water.sun_color.rgb * sun_int * vec3<f32>(0.55, 0.85, 0.95);
+            var accum = vec3<f32>(0.0);
+            for (var s = 0; s < steps; s = s + 1) {
+                let t = t_enter + (f32(s) + 0.5) * dt;
+                let p = ro + rd * t;
+                // 水面高度：网格求解场优先，否则解析波。
+                var surf_y = base_y;
+                if (sim_enabled(slot)) {
+                    surf_y = base_y + sim_sample(slot, p.xz).x;
+                } else {
+                    let c = water.volume_c[slot];
+                    let d = water.volume_d[slot];
+                    surf_y = base_y + wave_height_at(p.xz, c.xz, time, d.x, c.w);
+                }
+                if (p.y > surf_y || p.y < bottom_y) {
+                    continue;
+                }
+                let depth = max(surf_y - p.y, 0.0);
+                let att = exp(-extinction * depth * 0.75);
+                let beam = shaft_pattern(p.xz + sun.xz * depth * 0.35, time, sun);
+                let caustic = world_caustic(p.xz + sun.xz * depth * 0.2, time * 0.9);
+                let lit = beam + caustic * caustic_amt * 0.45;
+                accum += shaft_col * (lit * att * phase) * dt;
+            }
+            body += accum * shaft_amt * 0.55;
         }
     }
     let alpha = clamp(strength * (0.16 + 0.42 * fog + 0.18 * vignette), 0.0, 0.88);
