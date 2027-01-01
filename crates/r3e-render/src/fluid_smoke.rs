@@ -18,7 +18,7 @@ const PARAM_SLOTS: usize = 40;
 /// uniform dynamic offset 对齐（wgpu 要求 256）。
 const PARAM_STRIDE: u64 = 256;
 
-/// 与 `fluid_smoke.wgsl::FluidParams` 逐字段一致，10×vec4 = 160 字节（槽按 256 对齐）。
+/// 与 `fluid_smoke.wgsl::FluidParams` 逐字段一致，11×vec4 = 176 字节（槽按 256 对齐）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct FluidParams {
@@ -32,9 +32,10 @@ struct FluidParams {
     ping: [u32; 4],
     solve: [f32; 4],
     solve2: [f32; 4],
+    couple: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<FluidParams>() == 160);
+const _: () = assert!(std::mem::size_of::<FluidParams>() == 176);
 
 /// 本帧 compute 统计。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -46,6 +47,10 @@ pub struct FluidSmokeStats {
     pub dispatches: u32,
     /// 是否走了粒子源分支。
     pub particle_source: bool,
+    /// Phase 5：本帧是否绑定了外部风场耦合。
+    pub wind_coupled: bool,
+    /// Phase 5：本帧是否绑定了粒子密度耦合。
+    pub particle_coupled: bool,
 }
 
 /// 分区布局（以 vec4 为单位，每格一个 vec4）。
@@ -87,6 +92,10 @@ pub struct FluidSmokePass {
     field: wgpu::Buffer,
     params: wgpu::Buffer,
     froxel_placeholder: wgpu::Buffer,
+    /// Phase 5：耦合场缓冲（每格 vec4，xyz=外部介质流速，w=粒子密度）。
+    coupling: wgpu::Buffer,
+    /// 无耦合时的合法占位绑定（WGSL 不会读）。
+    coupling_placeholder: wgpu::Buffer,
     bind_group_layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
     pipelines: Pipelines,
@@ -94,6 +103,8 @@ pub struct FluidSmokePass {
     /// 当前速度/密度所在区（0=A, 1=B）；帧间持久，保证连续对流。
     vel_bank: u32,
     den_bank: u32,
+    /// Phase 5：本帧待消费的耦合场（渲染器 `set_fluid_coupling` 写入，`encode` 取走）。
+    pending_coupling: Option<r3e_core::FluidCouplingField>,
 }
 
 struct Pipelines {
@@ -141,6 +152,13 @@ impl FluidSmokePass {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let coupling = create_coupling_buffer(device, dim);
+        let coupling_placeholder = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("r3e-fluid-coupling-placeholder"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("r3e-fluid-bgl"),
@@ -170,6 +188,16 @@ impl FluidSmokePass {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
@@ -211,6 +239,7 @@ impl FluidSmokePass {
             &params,
             &field,
             &froxel_placeholder,
+            &coupling_placeholder,
         );
 
         Self {
@@ -219,13 +248,26 @@ impl FluidSmokePass {
             field,
             params,
             froxel_placeholder,
+            coupling,
+            coupling_placeholder,
             bind_group_layout,
             bind_group,
             pipelines,
             stats: FluidSmokeStats::default(),
             vel_bank: 0,
             den_bank: 0,
+            pending_coupling: None,
         }
+    }
+
+    /// Phase 5：写入待消费的耦合场（下一帧 `encode` 取走并上传；`None` 清空）。
+    pub fn set_pending_coupling(&mut self, coupling: Option<r3e_core::FluidCouplingField>) {
+        self.pending_coupling = coupling;
+    }
+
+    /// 取走待消费的耦合场（每帧消费一次，避免跨帧残留）。
+    pub fn take_pending_coupling(&mut self) -> Option<r3e_core::FluidCouplingField> {
+        self.pending_coupling.take()
     }
 
     /// 密度 storage buffer（整个 field buffer，volfog 以 `array<vec4<f32>>` 采样）。
@@ -254,10 +296,14 @@ impl FluidSmokePass {
         self.dim = dim;
         self.layout = Layout::new(dim);
         self.field = create_field(device, self.layout.total);
+        self.coupling = create_coupling_buffer(device, dim);
     }
 
     /// 提交本帧求解。关闭 / 非法配置时不发任何 GPU 命令。
     /// `froxel_grid` 是 B7f 的密度格（粒子源模式读取）。
+    /// Phase 5：`coupling` 是 CPU 构建的耦合场（外部风 / 粒子密度），网格不匹配或为 `None`
+    /// 时忽略（`couple.w = 0`，旧场景逐位一致）。
+    #[allow(clippy::too_many_arguments)]
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
@@ -266,6 +312,7 @@ impl FluidSmokePass {
         settings: &FluidSmokeSettings,
         froxel_grid: &wgpu::Buffer,
         froxel_dim: u32,
+        coupling: Option<&r3e_core::FluidCouplingField>,
     ) {
         if settings.is_neutral() {
             self.stats = FluidSmokeStats::default();
@@ -277,6 +324,19 @@ impl FluidSmokePass {
             return;
         }
         self.ensure_dim(device, s.resolution);
+        // Phase 5：耦合场必须与烟雾网格几何一致；不一致视为无耦合。
+        let coupled = s.has_coupling()
+            && coupling.is_some_and(|c| c.matches_settings(&s) && !c.cells.is_empty());
+        if coupled {
+            if let Some(c) = coupling {
+                queue.write_buffer(&self.coupling, 0, bytemuck::cast_slice(&c.cells));
+            }
+        }
+        let coupling_ref = if coupled {
+            &self.coupling
+        } else {
+            &self.coupling_placeholder
+        };
         // 粒子源时重绑真实 froxel buffer；程序源绑占位避免未使用绑定非法。
         let froxel_ref = if s.source_mode == r3e_core::FluidSourceMode::Particles {
             froxel_grid
@@ -289,6 +349,7 @@ impl FluidSmokePass {
             &self.params,
             &self.field,
             froxel_ref,
+            coupling_ref,
         );
 
         let layout = self.layout;
@@ -336,6 +397,12 @@ impl FluidSmokePass {
                     ping: [vc, 1 - vc, dc, 1 - dc],
                     solve: [dt_cells[0], dt_cells[1], dt_cells[2], pre_src as f32],
                     solve2: [pre_dst as f32, 0.0, 0.0, 0.0],
+                    couple: [
+                        s.wind_coupling,
+                        s.particle_coupling,
+                        0.0,
+                        if coupled { 1.0 } else { 0.0 },
+                    ],
                 };
                 queue.write_buffer(
                     &self.params,
@@ -448,6 +515,8 @@ impl FluidSmokePass {
             cells: layout.cells,
             dispatches,
             particle_source: s.source_mode == r3e_core::FluidSourceMode::Particles,
+            wind_coupled: coupled && s.wind_coupling > 0.0,
+            particle_coupled: coupled && s.particle_coupling > 0.0,
         };
     }
 }
@@ -461,12 +530,23 @@ fn create_field(device: &wgpu::Device, total_vecs: u32) -> wgpu::Buffer {
     })
 }
 
+fn create_coupling_buffer(device: &wgpu::Device, dim: u32) -> wgpu::Buffer {
+    let cells = (dim as u64).max(1).pow(3);
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("r3e-fluid-coupling"),
+        size: cells * std::mem::size_of::<[f32; 4]>() as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 fn make_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     params: &wgpu::Buffer,
     field: &wgpu::Buffer,
     froxel: &wgpu::Buffer,
+    coupling: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("r3e-fluid-bg"),
@@ -488,6 +568,10 @@ fn make_bind_group(
                 binding: 2,
                 resource: froxel.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: coupling.as_entire_binding(),
+            },
         ],
     })
 }
@@ -498,7 +582,7 @@ mod tests {
 
     #[test]
     fn b13_fluid_params_layout_matches_wgsl() {
-        assert_eq!(std::mem::size_of::<FluidParams>(), 160);
+        assert_eq!(std::mem::size_of::<FluidParams>(), 176);
         assert_eq!(std::mem::size_of::<FluidParams>() % 16, 0);
     }
 
@@ -532,6 +616,9 @@ mod tests {
             "fn advect_density",
             "var<storage, read_write> field",
             "var<storage, read> froxel",
+            "var<storage, read> coupling",
+            "params.couple.w > 0.5",
+            "v = v + (ext.xyz - v) * k",
             "(sum - div) / 6.0",
             "params.forces.y * cross(n, w)",
         ] {

@@ -78,6 +78,7 @@ fn scene_like_settings(source_mode: FluidSourceMode) -> FluidSmokeSettings {
         density_scale: 0.35,
         bounds_min: [-4.0, 0.0, -4.0],
         bounds_max: [4.0, 8.0, 4.0],
+        ..FluidSmokeSettings::default()
     }
 }
 
@@ -104,6 +105,7 @@ fn programmatic_source_accumulates_density() {
             &scene_like_settings(FluidSourceMode::Programmatic),
             &placeholder,
             dim,
+            None,
         );
         queue.submit(Some(enc.finish()));
     }
@@ -176,7 +178,7 @@ fn particle_source_consumes_froxel_grid() {
     let mut pass = FluidSmokePass::new(&device);
     for _ in 0..60 {
         let mut enc = device.create_command_encoder(&Default::default());
-        pass.encode(&device, &queue, &mut enc, &settings, &froxel, dim);
+        pass.encode(&device, &queue, &mut enc, &settings, &froxel, dim, None);
         queue.submit(Some(enc.finish()));
     }
 
@@ -206,7 +208,75 @@ fn fluid_disabled_submits_nothing() {
         &FluidSmokeSettings::default(),
         &placeholder,
         8,
+        None,
     );
     assert!(!pass.stats().enabled);
     assert_eq!(pass.stats().dispatches, 0);
+}
+
+#[test]
+fn coupling_field_drives_wind_and_particle_density() {
+    let Some((device, queue)) = headless_device() else {
+        return;
+    };
+    let dim = 24u32;
+    let placeholder = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("froxel-placeholder"),
+        size: 4,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    let mut settings = scene_like_settings(FluidSourceMode::Programmatic);
+    settings.emitter_strength = 0.0;
+    settings.buoyancy = 0.0;
+    settings.vorticity = 0.0;
+    settings.density_scale = 1.0;
+    settings.wind_coupling = 4.0;
+    settings.particle_coupling = 2.0;
+    // 耦合场：全格 +X 风 4 m/s，原点附近格带粒子密度。
+    let mut field =
+        r3e_core::FluidCouplingField::new(dim, settings.bounds_min, settings.bounds_max);
+    for c in &mut field.cells {
+        c[0] = 4.0;
+    }
+    // 盒中心格（世界约 (0,4,0)）注入粒子密度 10.0（风会迅速把它带走，需足够源强）。
+    let mid = r3e_core::fluid_cell_index([12, 12, 12], dim) as usize;
+    field.cells[mid][3] = 10.0;
+
+    let mut pass = FluidSmokePass::new(&device);
+    for _ in 0..90 {
+        let mut enc = device.create_command_encoder(&Default::default());
+        pass.encode(
+            &device,
+            &queue,
+            &mut enc,
+            &settings,
+            &placeholder,
+            dim,
+            Some(&field),
+        );
+        queue.submit(Some(enc.finish()));
+    }
+    assert!(pass.stats().enabled);
+    assert!(pass.stats().wind_coupled);
+    assert!(pass.stats().particle_coupled);
+    let dens = read_density(&device, &queue, &pass);
+    let max = dens.iter().copied().fold(0.0f32, f32::max);
+    assert!(max > 0.05, "粒子密度耦合应注入烟雾, max={max}");
+
+    // 网格不匹配时耦合被忽略，统计标记为未耦合。
+    let mut wrong = field.clone();
+    wrong.dim = 8;
+    let mut enc = device.create_command_encoder(&Default::default());
+    pass.encode(
+        &device,
+        &queue,
+        &mut enc,
+        &settings,
+        &placeholder,
+        dim,
+        Some(&wrong),
+    );
+    assert!(!pass.stats().wind_coupled);
+    assert!(!pass.stats().particle_coupled);
 }

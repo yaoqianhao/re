@@ -4280,3 +4280,48 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
   （开关 / 弹道回收 / 流场拖曳确定性 / 容量上限）、`r3e-script` 的 `tests/fluid_api.rs`
   （新字段读写与越界收敛）、`r3e-doc` 的 `tests/state_hash.rs`（新字段逐一改哈希）；
   `assets/scene.schema.json` 已重新生成。
+
+## 环境介质（Phase 5：流体粒子与烟雾耦合）
+
+- 核心配置（`r3e-core/src/fluid_smoke.rs`）：`volumetric_fog.fluid`（B13 NS 烟雾）新增 5 个
+  耦合字段，缺省全为 0（旧场景零迁移、逐位一致）：
+  - `wind_coupling`（0..=8，1/s）：烟雾速度向外部介质速度场（解析风 / 水体积 + 网格水面流）
+    松弛的速率，`k = clamp(wind_coupling · dt, 0, 1)`，`v' = v + (v_ext - v) · k`；
+  - `particle_coupling`（0..=8）：流体示踪粒子密度注入烟雾的倍率，`d' = d + max(d_ext,0) · particle_coupling · dt`；
+  - `particle_emit_rate`（0..=128 个/秒）、`particle_life`（0.2..=8 s）、`particle_size`（0.02..=0.8）：
+    示踪粒子发射器（复用 `emitter_center` / `emitter_radius`）。
+  - 纯函数 `fluid_couple_step` 为权威公式，WGSL `fluid_smoke.wgsl::inject` 逐字搬运。
+- 耦合场（`r3e-core/src/fluid_coupling.rs`）：
+  - `FluidCouplingField`：与烟雾网格同分辨率同序的 `dim³ × vec4`（xyz = 合并流场流速，
+    w = 粒子密度）；`matches_settings` 校验几何一致才允许绑定；
+  - `sample_combined_velocity`：解析体积按 `sample_fluid` 权重衰减 + 网格水体表层流
+    （水面下到池底权重 0.25→1.0）加权累加；
+  - `build_fluid_coupling_field`：逐格心采样流场 + 粒子三线性 splat；`stats()` 输出
+    格数 / 有风格 / 最大与平均风速 / 粒子密度。
+- 渲染（`r3e-render/src/fluid_smoke.rs` + `fluid_smoke.wgsl`）：
+  - `FluidParams` 扩到 11×vec4 = 176 字节（`couple = [wind_coupling, particle_coupling, 0, has_field]`）；
+  - 新增 binding 3 只读存储缓冲绑定耦合场；`inject` 内 `couple.w > 0.5` 时执行风耦合松弛 +
+    粒子密度注入，否则整段跳过；
+  - 网格不匹配 / `None` / 耦合关闭时绑占位缓冲（`couple.w = 0`）；`FluidSmokeStats` 增加
+    `wind_coupled` / `particle_coupled` 标记；渲染器新增 `Renderer::set_fluid_coupling`。
+- 运行时（`r3e-runtime/src/fluid_particles.rs` + `app_frame.rs`）：
+  - 确定性 LCG 示踪粒子（上限 1024，固定种子；`particle_emit_rate` 累积发射、单帧上限 12），
+    受合并流场拖曳 + 轻微上浮，寿命到期回收；输出 alpha `ParticleSprite`（随寿命淡入淡出膨胀）；
+  - 每帧构建耦合场交给渲染层，并把 `FluidCouplingStats` 写入与脚本共享的 `Rc` 槽；
+  - 烟雾关闭 / 两通道均 0 时不构建耦合场（零开销）。
+- 脚本（`r3e-script/src/api/fluid.rs`）：新增 `fluid_smoke_info()`（烟雾配置 + 耦合场统计）与
+  `fluid_set_smoke(#{ ... })`（部分更新、越界收敛、非法类型整条拒绝）；命令总数 550 → 552
+  （唯一 500 → 502，注册 522 → 524），`assets/scene.schema.json` 与 `docs/capabilities.json` 已重生成。
+- 状态哈希（`r3e-doc/src/state_hash_fields.rs`）：新增体积雾 / 烟雾段覆盖（程序噪声雾 +
+  froxel + 光束 + B13 烟雾含 Phase 5 耦合字段），`None` / 中性体积雾零混入，旧场景金标不漂。
+- 验证样例（`scenes/fluid_smoke_coupling_demo.r3e.json` + `.rhai`）：
+  - 风洞（`wind_tunnel` 3.6 m/s +X）+ 发射器 + 24³ NS 烟雾，`wind_coupling = 1.6`、
+    `particle_coupling = 2.4`、`particle_emit_rate = 40/s`、`density_scale = 2.4`；
+  - `1` 开关风洞、`2` 开关风耦合、`3` 开关粒子耦合、`4` 开关烟雾显示、`5` 开关示踪发射、`R` 重置；
+  - HUD 实时显示烟雾配置、耦合场统计与发射器采样流速，每 60 帧打印 `[smoke_demo]` 日志。
+- 测试：`r3e-core` 的 `fluid_coupling::tests` 与 `fluid_smoke::tests`（耦合公式 / 合并流场 /
+  splat / 统计 / 字段收敛）、`r3e-render` 的 `fluid_smoke` 单测与 `tests/fluid_smoke_pass.rs`
+  （风 + 粒子密度注入探针 / 网格不匹配忽略）、`r3e-runtime` 的 `fluid_particles::tests`
+  （关闭零开销 / 风拖曳 / 耦合场构建 / 确定性 / 容量上限）、`r3e-script` 的 `tests/fluid_api.rs`
+  （`fluid_smoke_info` / `fluid_set_smoke` / 样例场景解析）、`r3e-doc` 的 `tests/state_hash.rs`
+  （体积雾 / 烟雾全字段逐一改哈希）。

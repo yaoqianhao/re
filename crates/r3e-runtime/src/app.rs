@@ -316,6 +316,8 @@ pub struct EngineApp {
     pick_bounds: Rc<RefCell<MeshAabbCache>>,
     /// 网格水体求解场快照（Phase 3）：物理推进后填充，脚本与渲染共用同一份。
     fluid_fields: Rc<RefCell<Vec<r3e_core::FluidField>>>,
+    /// Phase 5：耦合场统计（与脚本宿主共享同一份 Rc，脚本 `fluid_smoke_info` 只读）。
+    fluid_coupling_stats: Rc<RefCell<r3e_core::FluidCouplingStats>>,
 
     last_frame: Instant,
     last_watch: Instant,
@@ -417,6 +419,10 @@ pub struct EngineApp {
     acoustic_viz_frame: u64,
     /// Phase 4：入水水花粒子（受网格求解场流场驱动）。
     fluid_spray: crate::fluid_spray::FluidSpray,
+    /// Phase 5：流体示踪粒子（受合并流场拖曳，并给烟雾注入密度）。
+    fluid_particles: crate::fluid_particles::FluidParticles,
+    /// Phase 5：本帧构建的耦合场（更新阶段产出，渲染阶段交给 renderer）。
+    pending_fluid_coupling: Option<r3e_core::FluidCouplingField>,
 }
 
 /// 单条声源的探针平滑状态（运行时私有）。

@@ -197,6 +197,8 @@ impl EngineApp {
         let pick_bounds = scripts.pick_bounds_handle();
         // 网格水体求解场快照（Phase 3）：物理推进后填充，脚本 / 渲染读同一个 `Rc`。
         let fluid_fields = scripts.fluid_fields_handle();
+        // Phase 5：耦合场统计（脚本 `fluid_smoke_info` 只读）。
+        let fluid_coupling_stats = scripts.fluid_coupling_handle();
 
         {
             // 起始场景就是第 0 层：这样 `scene_back()` 在"还没切过"时有确定的语义
@@ -329,7 +331,10 @@ impl EngineApp {
             scene_stack,
             pick_bounds,
             fluid_fields,
+            fluid_coupling_stats,
             fluid_spray: crate::fluid_spray::FluidSpray::new(),
+            fluid_particles: crate::fluid_particles::FluidParticles::new(),
+            pending_fluid_coupling: None,
             last_frame: now,
             last_watch: now,
             time: 0.0,

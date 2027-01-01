@@ -33,12 +33,16 @@ struct FluidParams {
     solve: vec4<f32>,
     // x = 目标压力区(0=A,1=B), yzw 保留
     solve2: vec4<f32>,
+    // Phase 5：x = 风耦合强度(1/s), y = 粒子密度耦合倍率, z 保留, w = 是否有耦合场(0/1)
+    couple: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: FluidParams;
 @group(0) @binding(1) var<storage, read_write> field: array<vec4<f32>>;
 // B13 粒子源：froxel 3D 计数格（array<u32>），仅 source_mode=1 时读。
 @group(0) @binding(2) var<storage, read> froxel: array<u32>;
+// Phase 5 耦合场：每格 vec4(xyz = 外部介质流速, w = 粒子密度)，与烟雾格同分辨率同序。
+@group(0) @binding(3) var<storage, read> coupling: array<vec4<f32>>;
 
 fn cell_index(cell: vec3<u32>) -> u32 {
     let d = u32(params.bounds_min_dim.w);
@@ -169,6 +173,15 @@ fn inject(@builtin(global_invocation_id) gid: vec3<u32>) {
             dens = dens + params.source.x * falloff * params.bounds_max_dt.w;
             v = v + vec3<f32>(0.0, params.forces.x * falloff * params.bounds_max_dt.w, 0.0);
         }
+    }
+    // Phase 5：风耦合（速度向外部介质速度松弛）+ 粒子密度注入。
+    // 与 core::fluid_couple_step 同源；couple.w=0 时整段跳过（旧场景零行为变化）。
+    if params.couple.w > 0.5 {
+        let ext = coupling[i];
+        let dt = params.bounds_max_dt.w;
+        let k = clamp(params.couple.x * dt, 0.0, 1.0);
+        v = v + (ext.xyz - v) * k;
+        dens = dens + max(ext.w, 0.0) * params.couple.y * dt;
     }
     field[vel_dst() + i] = vec4<f32>(v, 0.0);
     field[den_dst() + i] = vec4<f32>(dens, 0.0, 0.0, 0.0);

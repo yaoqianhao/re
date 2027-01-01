@@ -145,16 +145,16 @@ fn 统计与测绘口径一致() {
     // P6：`audio_hrtf_clear` / `audio_hrtf_choice` / `audio_spatial_debug` 三条 → 唯一名 472、注册次数 494。
     assert_eq!(
         counts.len(),
-        500,
-        "唯一命令数应为 500（H4 444 + SETTINGS 五条 + SETTINGS-2 八条 + SETTINGS-3 两条 + SETTINGS-4 五条 + P3 一条 + P4 一条 + P5 三条 + P6 三条 + P7 七条 + P8 六条 + P9 四条 + Phase1 四条 + Phase2 六条 + Phase3 一条）"
+        502,
+        "唯一命令数应为 502（H4 444 + SETTINGS 五条 + SETTINGS-2 八条 + SETTINGS-3 两条 + SETTINGS-4 五条 + P3 一条 + P4 一条 + P5 三条 + P6 三条 + P7 七条 + P8 六条 + P9 四条 + Phase1 四条 + Phase2 六条 + Phase3 一条 + Phase5 两条）"
     );
     assert_eq!(
-        total, 522,
-        "注册次数应为 522（H4 466 + SETTINGS 五条 + SETTINGS-2 八条 + SETTINGS-3 两条 + SETTINGS-4 五条 + P3 一条 + P4 一条 + P5 三条 + P6 三条 + P7 七条 + P8 六条 + P9 四条 + Phase1 四条 + Phase2 六条 + Phase3 一条）"
+        total, 524,
+        "注册次数应为 524（H4 466 + SETTINGS 五条 + SETTINGS-2 八条 + SETTINGS-3 两条 + SETTINGS-4 五条 + P3 一条 + P4 一条 + P5 三条 + P6 三条 + P7 七条 + P8 六条 + P9 四条 + Phase1 四条 + Phase2 六条 + Phase3 一条 + Phase5 两条）"
     );
     assert_eq!(
         cmd_spec::script_names().count(),
-        500,
+        502,
         "命令表脚本条目数应与注册唯一名一致"
     );
 }

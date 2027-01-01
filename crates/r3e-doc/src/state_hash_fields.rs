@@ -20,6 +20,75 @@ const LIGHT_CHANNEL_SEGMENT_TAG: u64 = 0x6c68_636e;
 const LOCAL_LIGHT_CHANNEL_SEGMENT_TAG: u64 = 0x6c6c_636e;
 /// 环境介质体积段的域标签（仅 `fluids` 非空时混入）。
 const FLUID_SEGMENT_TAG: u64 = 0x666c_7569;
+/// 体积雾 / 烟雾段的域标签（仅 `volumetric_fog` 非中性时混入）。
+const VOLUMETRIC_FOG_SEGMENT_TAG: u64 = 0x7666_6f67;
+
+/// 体积雾 / 烟雾段（Phase 5 补覆盖）：程序噪声雾 + froxel + 光束散射 + B13 NS 烟雾
+/// （含 Phase 5 风 / 粒子耦合字段）。`None` 或中性（全关）一个位都不混，旧场景金标不漂。
+pub(super) fn mix_volumetric_fog_segment(
+    h: &mut u64,
+    fog: Option<&r3e_core::VolumetricFogSettings>,
+) {
+    let Some(f) = fog else {
+        return;
+    };
+    if f.is_neutral() && f.beam.is_neutral() {
+        return;
+    }
+    mix_u64(h, VOLUMETRIC_FOG_SEGMENT_TAG);
+    mix_f32(h, f.density);
+    mix_f32s(h, &f.scatter_color);
+    mix_f32(h, f.noise_scale);
+    mix_f32(h, f.time_scale);
+    mix_f32(h, f.absorption);
+    mix_f32(h, f.height_top);
+    mix_f32(h, f.height_falloff);
+    mix_f32(h, f.max_distance);
+    mix_u64(h, f.steps as u64);
+    // B7f froxel 粒子密度场
+    let x = &f.froxel;
+    mix_u64(h, x.enabled as u64);
+    mix_u64(h, x.resolution as u64);
+    mix_f32s(h, &x.bounds_min);
+    mix_f32s(h, &x.bounds_max);
+    mix_f32(h, x.strength);
+    // B11 光束散射
+    let b = &f.beam;
+    mix_u64(h, b.enabled as u64);
+    mix_f32s(h, &b.direction);
+    mix_f32s(h, &b.light_color);
+    mix_f32(h, b.intensity);
+    mix_f32(h, b.anisotropy);
+    mix_u64(h, b.shadow_steps as u64);
+    mix_f32(h, b.shadow_length);
+    // B13 3D NS 烟雾 + Phase 5 耦合字段
+    let s = &f.fluid;
+    mix_u64(h, s.enabled as u64);
+    mix_u64(
+        h,
+        match s.source_mode {
+            r3e_core::FluidSourceMode::Programmatic => 0,
+            r3e_core::FluidSourceMode::Particles => 1,
+        },
+    );
+    mix_u64(h, s.resolution as u64);
+    mix_f32s(h, &s.bounds_min);
+    mix_f32s(h, &s.bounds_max);
+    mix_f32(h, s.dt);
+    mix_f32(h, s.buoyancy);
+    mix_f32(h, s.vorticity);
+    mix_f32(h, s.dissipation);
+    mix_u64(h, s.pressure_iterations as u64);
+    mix_f32s(h, &s.emitter_center);
+    mix_f32(h, s.emitter_radius);
+    mix_f32(h, s.emitter_strength);
+    mix_f32(h, s.density_scale);
+    mix_f32(h, s.wind_coupling);
+    mix_f32(h, s.particle_coupling);
+    mix_f32(h, s.particle_emit_rate);
+    mix_f32(h, s.particle_life);
+    mix_f32(h, s.particle_size);
+}
 
 /// 环境介质体积段（Phase 1 受力参数 + Phase 2 频道/光学/声学）：仅非空时混入，
 /// 空表一个位都不混，旧场景金标不漂。改任一字段都必须改变 `StateHash`。

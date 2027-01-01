@@ -108,6 +108,8 @@ pub struct ScriptContext {
     pub pick_bounds: Rc<RefCell<MeshAabbCache>>,
     /// 网格水体求解场快照（Phase 3）：`app` 每帧物理推进后填充，脚本只读。
     pub fluid_fields: Rc<RefCell<Vec<r3e_core::FluidField>>>,
+    /// 流体粒子 ↔ 烟雾耦合场统计（Phase 5）：`app` 每帧构建耦合场后填充，脚本只读。
+    pub fluid_coupling: Rc<RefCell<r3e_core::FluidCouplingStats>>,
     /// 用户设置会话表（`settings_set` / `settings_get`）：跨场景切换与脚本重建保留。
     pub settings: Rc<RefCell<std::collections::BTreeMap<String, String>>>,
     /// 动作键位绑定表（`bind_get` / `bind_set` / `action_*`）：动作名 → 规范输入名。

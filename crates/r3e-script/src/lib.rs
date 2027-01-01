@@ -69,6 +69,8 @@ pub struct ScriptHost {
     pick_bounds: Rc<RefCell<MeshAabbCache>>,
     /// 网格水体求解场快照（Phase 3）：`app` 每帧物理推进后填充、脚本只读。
     fluid_fields: Rc<RefCell<Vec<r3e_core::FluidField>>>,
+    /// 流体粒子 ↔ 烟雾耦合场统计（Phase 5）：`app` 每帧构建耦合场后填充、脚本只读。
+    fluid_coupling: Rc<RefCell<r3e_core::FluidCouplingStats>>,
     /// 窗口尺寸请求槽（`window_set_size`）：宿主每帧取走执行。
     window_req: Rc<RefCell<Option<(u32, u32)>>>,
     /// Esc 是否仍由引擎直接退出（脚本 `set_escape_exit(false)` 可接管 Esc）。
@@ -229,6 +231,11 @@ impl ScriptHost {
     /// 脚本 `fluid_sample_velocity` / `fluid_sim_info` 读同一份。
     pub fn fluid_fields_handle(&self) -> Rc<RefCell<Vec<r3e_core::FluidField>>> {
         self.fluid_fields.clone()
+    }
+
+    /// 耦合场统计共享句柄（Phase 5）：app 每帧写入，脚本 `fluid_smoke_info` 只读。
+    pub fn fluid_coupling_handle(&self) -> Rc<RefCell<r3e_core::FluidCouplingStats>> {
+        self.fluid_coupling.clone()
     }
 
     /// 取走脚本申请的场景命令（每帧一次；没有则返回 `None`）。

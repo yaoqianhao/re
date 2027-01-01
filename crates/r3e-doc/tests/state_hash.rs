@@ -570,3 +570,132 @@ fn fluid_volume_fields_change_hash() {
     empty.fluids.clear();
     assert_eq!(scene_hash(&Scene::new()), scene_hash(&empty));
 }
+
+/// Phase 5 覆盖守卫：体积雾 / B13 烟雾段的每个字段（含风 / 粒子耦合）都必须进内容哈希；
+/// 缺省 / 中性体积雾零混入（旧场景金标不漂）。
+#[test]
+fn volumetric_fog_smoke_fields_change_hash() {
+    fn base_scene() -> Scene {
+        let mut scene = Scene::new();
+        scene.volumetric_fog = Some(r3e_core::VolumetricFogSettings {
+            density: 0.4,
+            scatter_color: [0.5, 0.6, 0.8],
+            noise_scale: 0.35,
+            time_scale: 0.08,
+            absorption: 1.0,
+            height_top: 3.0,
+            height_falloff: 2.0,
+            max_distance: 30.0,
+            steps: 24,
+            froxel: r3e_core::FroxelSettings {
+                enabled: true,
+                resolution: 32,
+                bounds_min: [-4.0, -1.0, -4.0],
+                bounds_max: [4.0, 5.0, 4.0],
+                strength: 1.0,
+            },
+            beam: r3e_core::BeamScatteringSettings {
+                enabled: true,
+                direction: [0.4, 0.8, 0.3],
+                light_color: [1.0, 0.7, 0.3],
+                intensity: 1.0,
+                anisotropy: 0.4,
+                shadow_steps: 6,
+                shadow_length: 6.0,
+            },
+            fluid: r3e_core::FluidSmokeSettings {
+                enabled: true,
+                resolution: 16,
+                buoyancy: 4.0,
+                wind_coupling: 2.0,
+                particle_coupling: 1.5,
+                particle_emit_rate: 24.0,
+                particle_life: 2.4,
+                particle_size: 0.14,
+                ..r3e_core::FluidSmokeSettings::default()
+            },
+        });
+        scene
+    }
+    fn fog(s: &mut Scene) -> &mut r3e_core::VolumetricFogSettings {
+        s.volumetric_fog.as_mut().unwrap()
+    }
+    macro_rules! case {
+        ($label:expr, |$s:ident| $body:expr) => {
+            (
+                $label,
+                Box::new(|$s: &mut Scene| $body) as Box<dyn Fn(&mut Scene)>,
+            )
+        };
+    }
+    let base = scene_hash(&base_scene());
+    let cases: Vec<Mutation> = vec![
+        case!("density", |s| fog(s).density += 0.1),
+        case!("scatter_color", |s| fog(s).scatter_color[0] += 0.1),
+        case!("noise_scale", |s| fog(s).noise_scale += 0.1),
+        case!("time_scale", |s| fog(s).time_scale += 0.1),
+        case!("absorption", |s| fog(s).absorption += 0.1),
+        case!("height_top", |s| fog(s).height_top += 1.0),
+        case!("height_falloff", |s| fog(s).height_falloff += 1.0),
+        case!("max_distance", |s| fog(s).max_distance += 1.0),
+        case!("steps", |s| fog(s).steps = 12),
+        case!("froxel.enabled", |s| fog(s).froxel.enabled = false),
+        case!("froxel.resolution", |s| fog(s).froxel.resolution = 16),
+        case!("froxel.bounds_min", |s| fog(s).froxel.bounds_min[0] -= 1.0),
+        case!("froxel.bounds_max", |s| fog(s).froxel.bounds_max[1] += 1.0),
+        case!("froxel.strength", |s| fog(s).froxel.strength += 0.5),
+        case!("beam.enabled", |s| fog(s).beam.enabled = false),
+        case!("beam.direction", |s| fog(s).beam.direction[1] += 0.1),
+        case!("beam.light_color", |s| fog(s).beam.light_color[0] += 0.1),
+        case!("beam.intensity", |s| fog(s).beam.intensity += 0.5),
+        case!("beam.anisotropy", |s| fog(s).beam.anisotropy += 0.1),
+        case!("beam.shadow_steps", |s| fog(s).beam.shadow_steps = 3),
+        case!("beam.shadow_length", |s| fog(s).beam.shadow_length += 1.0),
+        case!("fluid.enabled", |s| fog(s).fluid.enabled = false),
+        case!("fluid.source_mode", |s| fog(s).fluid.source_mode =
+            r3e_core::FluidSourceMode::Particles),
+        case!("fluid.resolution", |s| fog(s).fluid.resolution = 24),
+        case!("fluid.bounds_min", |s| fog(s).fluid.bounds_min[0] -= 1.0),
+        case!("fluid.bounds_max", |s| fog(s).fluid.bounds_max[1] += 1.0),
+        case!("fluid.dt", |s| fog(s).fluid.dt += 0.005),
+        case!("fluid.buoyancy", |s| fog(s).fluid.buoyancy += 1.0),
+        case!("fluid.vorticity", |s| fog(s).fluid.vorticity += 1.0),
+        case!("fluid.dissipation", |s| fog(s).fluid.dissipation -= 0.01),
+        case!("fluid.pressure_iterations", |s| fog(s)
+            .fluid
+            .pressure_iterations =
+            8),
+        case!("fluid.emitter_center", |s| fog(s).fluid.emitter_center
+            [1] += 1.0),
+        case!("fluid.emitter_radius", |s| fog(s).fluid.emitter_radius +=
+            0.5),
+        case!("fluid.emitter_strength", |s| fog(s)
+            .fluid
+            .emitter_strength += 1.0),
+        case!("fluid.density_scale", |s| fog(s).fluid.density_scale += 0.5),
+        case!("fluid.wind_coupling", |s| fog(s).fluid.wind_coupling += 0.5),
+        case!("fluid.particle_coupling", |s| fog(s)
+            .fluid
+            .particle_coupling += 0.5),
+        case!("fluid.particle_emit_rate", |s| fog(s)
+            .fluid
+            .particle_emit_rate +=
+            1.0),
+        case!("fluid.particle_life", |s| fog(s).fluid.particle_life += 0.5),
+        case!("fluid.particle_size", |s| fog(s).fluid.particle_size +=
+            0.05),
+    ];
+    for (label, mutate) in cases {
+        let mut s = base_scene();
+        mutate(&mut s);
+        assert_ne!(
+            base,
+            scene_hash(&s),
+            "体积雾 / 烟雾字段 `{label}` 改动后哈希应变化"
+        );
+    }
+    // 中性体积雾零混入：与 None 同哈希。
+    let mut neutral = Scene::new();
+    neutral.volumetric_fog = Some(r3e_core::VolumetricFogSettings::default());
+    assert_eq!(scene_hash(&Scene::new()), scene_hash(&neutral));
+}

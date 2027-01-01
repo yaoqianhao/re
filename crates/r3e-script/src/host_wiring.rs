@@ -173,6 +173,7 @@ impl ScriptHost {
         // 包围盒表同样在这里建好：绑定闭包捕获的是这个 `Rc`，之后换表不会生效。
         let pick_bounds = Rc::new(RefCell::new(MeshAabbCache::new()));
         let fluid_fields = Rc::new(RefCell::new(Vec::new()));
+        let fluid_coupling = Rc::new(RefCell::new(r3e_core::FluidCouplingStats::default()));
         let settings = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
         let bindings = Rc::new(RefCell::new(api::default_bindings()));
         let window_req: Rc<RefCell<Option<(u32, u32)>>> = Rc::new(RefCell::new(None));
@@ -195,6 +196,7 @@ impl ScriptHost {
             scene_cmd: scene_cmd.clone(),
             pick_bounds: pick_bounds.clone(),
             fluid_fields: fluid_fields.clone(),
+            fluid_coupling: fluid_coupling.clone(),
             settings: settings.clone(),
             bindings: bindings.clone(),
             window_req: window_req.clone(),
@@ -224,6 +226,7 @@ impl ScriptHost {
             scene_cmd,
             pick_bounds,
             fluid_fields,
+            fluid_coupling,
             window_req,
             escape_exit,
             action_motion,

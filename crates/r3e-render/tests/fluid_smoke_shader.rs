@@ -25,6 +25,8 @@ fn wgsl_has_all_pipeline_entry_points() {
         "fn advect_density",
         "var<storage, read_write> field",
         "var<storage, read> froxel",
+        "var<storage, read> coupling",
+        "params.couple.w > 0.5",
         "sample_scalar(den_src(), back)",
         "sample_velocity(src, back)",
         "(sum - div) / 6.0",

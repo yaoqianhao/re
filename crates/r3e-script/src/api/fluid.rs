@@ -66,6 +66,56 @@ fn simulation_map(s: &r3e_core::FluidSimulation) -> Map {
     out
 }
 
+/// Phase 5：烟雾配置 + 耦合字段映射（`fluid_smoke_info` / 演示 HUD 用）。
+fn smoke_map(s: &r3e_core::FluidSmokeSettings) -> Map {
+    let s = s.sanitized();
+    let mut out = Map::new();
+    out.insert("enabled".into(), Dynamic::from(s.enabled));
+    out.insert(
+        "sourceMode".into(),
+        Dynamic::from(match s.source_mode {
+            r3e_core::FluidSourceMode::Programmatic => "programmatic",
+            r3e_core::FluidSourceMode::Particles => "particles",
+        }),
+    );
+    out.insert("resolution".into(), Dynamic::from(s.resolution as i64));
+    out.insert("boundsMin".into(), Dynamic::from(vec3_array(s.bounds_min)));
+    out.insert("boundsMax".into(), Dynamic::from(vec3_array(s.bounds_max)));
+    out.insert("dt".into(), Dynamic::from(s.dt as f64));
+    out.insert("buoyancy".into(), Dynamic::from(s.buoyancy as f64));
+    out.insert("vorticity".into(), Dynamic::from(s.vorticity as f64));
+    out.insert("dissipation".into(), Dynamic::from(s.dissipation as f64));
+    out.insert(
+        "pressureIterations".into(),
+        Dynamic::from(s.pressure_iterations as i64),
+    );
+    out.insert(
+        "emitterCenter".into(),
+        Dynamic::from(vec3_array(s.emitter_center)),
+    );
+    out.insert(
+        "emitterRadius".into(),
+        Dynamic::from(s.emitter_radius as f64),
+    );
+    out.insert(
+        "emitterStrength".into(),
+        Dynamic::from(s.emitter_strength as f64),
+    );
+    out.insert("densityScale".into(), Dynamic::from(s.density_scale as f64));
+    out.insert("windCoupling".into(), Dynamic::from(s.wind_coupling as f64));
+    out.insert(
+        "particleCoupling".into(),
+        Dynamic::from(s.particle_coupling as f64),
+    );
+    out.insert(
+        "particleEmitRate".into(),
+        Dynamic::from(s.particle_emit_rate as f64),
+    );
+    out.insert("particleLife".into(), Dynamic::from(s.particle_life as f64));
+    out.insert("particleSize".into(), Dynamic::from(s.particle_size as f64));
+    out
+}
+
 fn dyn_f32(d: &Dynamic) -> Option<f32> {
     if let Ok(v) = d.as_float() {
         return v.is_finite().then_some(v as f32);
@@ -542,4 +592,163 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
             })
         },
     );
+
+    // ---- Phase 5：流体粒子 ↔ 烟雾耦合 ----
+    let c = ctx.clone();
+    engine.register_fn("fluid_smoke_info", move || -> Map {
+        let doc = c.doc.borrow();
+        let fog = doc.volumetric_fog;
+        let smoke = fog.map(|f| f.fluid).unwrap_or_default();
+        let mut out = Map::new();
+        out.insert("present".into(), Dynamic::from(fog.is_some()));
+        out.insert("active".into(), Dynamic::from(!smoke.is_neutral()));
+        out.extend(smoke_map(&smoke));
+        // 运行时耦合场统计（app 每帧构建后写入共享槽；无耦合时为 0）。
+        let st = *c.fluid_coupling.borrow();
+        out.insert("couplingDim".into(), Dynamic::from(st.dim as i64));
+        out.insert("couplingCells".into(), Dynamic::from(st.cells as i64));
+        out.insert(
+            "activeWindCells".into(),
+            Dynamic::from(st.active_wind_cells as i64),
+        );
+        out.insert(
+            "maxWindSpeed".into(),
+            Dynamic::from(st.max_wind_speed as f64),
+        );
+        out.insert(
+            "meanWindSpeed".into(),
+            Dynamic::from(st.mean_wind_speed as f64),
+        );
+        out.insert(
+            "particleDensity".into(),
+            Dynamic::from(st.particle_density as f64),
+        );
+        out
+    });
+
+    let c = ctx.clone();
+    engine.register_fn("fluid_set_smoke", move |fields: Map| -> bool {
+        let enabled = match fields.get("enabled") {
+            None => None,
+            Some(d) => match d.as_bool() {
+                Ok(v) => Some(v),
+                Err(_) => return false,
+            },
+        };
+        let source_mode = match fields.get("sourceMode") {
+            None => None,
+            Some(d) => match d.clone().into_string() {
+                Ok(name) => {
+                    let trimmed = name.trim().to_ascii_lowercase();
+                    if trimmed == "programmatic" {
+                        Some(r3e_core::FluidSourceMode::Programmatic)
+                    } else if trimmed == "particles" {
+                        Some(r3e_core::FluidSourceMode::Particles)
+                    } else {
+                        return false;
+                    }
+                }
+                Err(_) => return false,
+            },
+        };
+        let bounds_min = match opt_vec3(&fields, "boundsMin") {
+            Ok(v) => v,
+            Err(()) => return false,
+        };
+        let bounds_max = match opt_vec3(&fields, "boundsMax") {
+            Ok(v) => v,
+            Err(()) => return false,
+        };
+        let emitter_center = match opt_vec3(&fields, "emitterCenter") {
+            Ok(v) => v,
+            Err(()) => return false,
+        };
+        let mut scalars = [None; 14];
+        for (slot, key) in scalars.iter_mut().zip([
+            "resolution",
+            "dt",
+            "buoyancy",
+            "vorticity",
+            "dissipation",
+            "pressureIterations",
+            "emitterRadius",
+            "emitterStrength",
+            "densityScale",
+            "windCoupling",
+            "particleCoupling",
+            "particleEmitRate",
+            "particleLife",
+            "particleSize",
+        ]) {
+            *slot = match opt_float(&fields, key) {
+                Ok(v) => v,
+                Err(()) => return false,
+            };
+        }
+        c.write(|scene| {
+            let fog = scene
+                .volumetric_fog
+                .get_or_insert_with(r3e_core::VolumetricFogSettings::default);
+            let s = &mut fog.fluid;
+            if let Some(v) = enabled {
+                s.enabled = v;
+            }
+            if let Some(v) = source_mode {
+                s.source_mode = v;
+            }
+            if let Some(v) = bounds_min {
+                s.bounds_min = v;
+            }
+            if let Some(v) = bounds_max {
+                s.bounds_max = v;
+            }
+            if let Some(v) = emitter_center {
+                s.emitter_center = v;
+            }
+            if let Some(x) = scalars[0] {
+                s.resolution = x.round().max(1.0) as u32;
+            }
+            if let Some(x) = scalars[1] {
+                s.dt = x;
+            }
+            if let Some(x) = scalars[2] {
+                s.buoyancy = x;
+            }
+            if let Some(x) = scalars[3] {
+                s.vorticity = x;
+            }
+            if let Some(x) = scalars[4] {
+                s.dissipation = x;
+            }
+            if let Some(x) = scalars[5] {
+                s.pressure_iterations = x.round().max(1.0) as u32;
+            }
+            if let Some(x) = scalars[6] {
+                s.emitter_radius = x;
+            }
+            if let Some(x) = scalars[7] {
+                s.emitter_strength = x;
+            }
+            if let Some(x) = scalars[8] {
+                s.density_scale = x;
+            }
+            if let Some(x) = scalars[9] {
+                s.wind_coupling = x;
+            }
+            if let Some(x) = scalars[10] {
+                s.particle_coupling = x;
+            }
+            if let Some(x) = scalars[11] {
+                s.particle_emit_rate = x;
+            }
+            if let Some(x) = scalars[12] {
+                s.particle_life = x;
+            }
+            if let Some(x) = scalars[13] {
+                s.particle_size = x;
+            }
+            *s = s.sanitized();
+            true
+        })
+    });
 }

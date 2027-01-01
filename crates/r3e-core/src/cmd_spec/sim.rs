@@ -363,6 +363,27 @@ pub(super) static ALL: &[CommandSpec] = &[
         cost: Cost::Cheap,
         since: "Phase3",
     },
+    // ---- Phase 5：流体粒子 ↔ 烟雾耦合 ----
+    CommandSpec {
+        name: "fluid_smoke_info",
+        rpc: None,
+        domain: Domain::Physics,
+        params: &[],
+        returns: "Map",
+        reversible: true,
+        cost: Cost::Cheap,
+        since: "Phase5",
+    },
+    CommandSpec {
+        name: "fluid_set_smoke",
+        rpc: None,
+        domain: Domain::Physics,
+        params: &["Map"],
+        returns: "bool",
+        reversible: false,
+        cost: Cost::Cheap,
+        since: "Phase5",
+    },
     // ---- D-1b：关节门面三条（纯脚本，无 RPC）----
     CommandSpec {
         name: "create_joint",

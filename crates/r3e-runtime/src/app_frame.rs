@@ -151,6 +151,14 @@ impl EngineApp {
                     {
                         let scene_ref = self.scene.borrow();
                         self.fluid_spray.update(dt, &scene_ref, &fields, &splashes);
+                        // Phase 5：流体示踪粒子受合并流场拖曳（风 / 水 + 网格水面流）。
+                        self.fluid_particles.update(dt, &scene_ref, &fields);
+                        // Phase 5：构建耦合场（流场速度 + 粒子密度）并写共享统计槽；
+                        // 放在更新阶段保证 headless / 脚本同帧可读，渲染阶段直接消费。
+                        let coupling = self.fluid_particles.coupling_field(&scene_ref, &fields);
+                        *self.fluid_coupling_stats.borrow_mut() =
+                            coupling.as_ref().map(|c| c.stats()).unwrap_or_default();
+                        self.pending_fluid_coupling = coupling;
                     }
                     *self.fluid_fields.borrow_mut() = fields;
                 }
@@ -213,9 +221,13 @@ impl EngineApp {
             // Phase 4：入水水花粒子同时使用既有 alpha（水珠）与 additive（飞溅高光）通道。
             sprites.extend(self.fluid_spray.sprites());
             additive_sprites.extend(self.fluid_spray.additive_sprites());
+            // Phase 5：流体示踪粒子（受流场拖曳，同时给烟雾注入密度）。
+            sprites.extend(self.fluid_particles.sprites());
             renderer.set_particle_sprites(sprites);
             // Phase 3：网格水体求解场交给渲染层（水面 pass 上传高度 / 流速纹理）。
             renderer.set_fluid_fields(self.fluid_fields.borrow().clone());
+            // Phase 5：本帧耦合场交给烟雾 compute（更新阶段已构建并统计）。
+            renderer.set_fluid_coupling(self.pending_fluid_coupling.take());
             if self.audio.borrow().energy_viz_enabled() {
                 additive_sprites.extend_from_slice(&self.acoustic_viz_sprites);
             }

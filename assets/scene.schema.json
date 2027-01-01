@@ -1177,6 +1177,30 @@
           "description": "是否启用 NS 求解。缺省 false。",
           "type": "boolean"
         },
+        "particle_coupling": {
+          "default": 0.0,
+          "description": "Phase 5：流体示踪粒子密度注入烟雾的倍率，收敛到 `[0,8]`。0 = 不注入。",
+          "format": "float",
+          "type": "number"
+        },
+        "particle_emit_rate": {
+          "default": 0.0,
+          "description": "Phase 5：流体示踪粒子发射速率（个/秒），收敛到 `[0,128]`。0 = 不发射。",
+          "format": "float",
+          "type": "number"
+        },
+        "particle_life": {
+          "default": 2.4000000953674316,
+          "description": "Phase 5：示踪粒子寿命（秒），收敛到 `[0.2,8]`。",
+          "format": "float",
+          "type": "number"
+        },
+        "particle_size": {
+          "default": 0.14000000059604645,
+          "description": "Phase 5：示踪粒子渲染尺寸（世界单位），收敛到 `[0.02,0.8]`。",
+          "format": "float",
+          "type": "number"
+        },
         "pressure_iterations": {
           "default": 12,
           "description": "Jacobi 压力迭代数，收敛到 `[1,24]`。",
@@ -1199,6 +1223,12 @@
         "vorticity": {
           "default": 2.0,
           "description": "涡旋约束强度：补回半拉格朗日耗掉的小尺度翻涌，收敛到 `[0,10]`。",
+          "format": "float",
+          "type": "number"
+        },
+        "wind_coupling": {
+          "default": 0.0,
+          "description": "Phase 5：烟雾速度向外部介质速度场（风 / 网格水面流）松弛的速率（1/s），\n收敛到 `[0,8]`。0 = 不耦合（旧场景零迁移）。",
           "format": "float",
           "type": "number"
         }
@@ -4044,10 +4074,15 @@
             "emitter_radius": 0.6499999761581421,
             "emitter_strength": 6.0,
             "enabled": false,
+            "particle_coupling": 0.0,
+            "particle_emit_rate": 0.0,
+            "particle_life": 2.4000000953674316,
+            "particle_size": 0.14000000059604645,
             "pressure_iterations": 12,
             "resolution": 24,
             "source_mode": "programmatic",
-            "vorticity": 2.0
+            "vorticity": 2.0,
+            "wind_coupling": 0.0
           },
           "description": "B13 3D Navier–Stokes 流体烟雾密度场（缺省关闭）。"
         },

@@ -1,0 +1,269 @@
+{
+  "name": "r3e-fluid-smoke-coupling-demo",
+  "background": [
+    0.024,
+    0.03,
+    0.048,
+    1.0
+  ],
+  "camera": {
+    "position": [
+      5.5,
+      4.2,
+      12.5
+    ],
+    "target": [
+      1.5,
+      3.0,
+      0.0
+    ],
+    "fov": 50.0
+  },
+  "light": {
+    "direction": [
+      -0.4,
+      -0.85,
+      -0.35
+    ],
+    "color": [
+      0.86,
+      0.9,
+      1.0
+    ],
+    "intensity": 1.1,
+    "ambient": [
+      0.16,
+      0.18,
+      0.24
+    ],
+    "shadow": {
+      "enabled": true,
+      "size": 2048
+    }
+  },
+  "physics": {
+    "enabled": true,
+    "backend": "rapier",
+    "gravity": [
+      0.0,
+      -9.81,
+      0.0
+    ],
+    "ground": 0.0
+  },
+  "fluids": [
+    {
+      "name": "wind_tunnel",
+      "channels": [
+        "default"
+      ],
+      "kind": "wind",
+      "shape": "box",
+      "center": [
+        3.0,
+        4.0,
+        0.0
+      ],
+      "extents": [
+        9.5,
+        3.6,
+        3.5
+      ],
+      "feather": 0.2,
+      "velocity": [
+        3.6,
+        0.0,
+        0.0
+      ],
+      "density": 0.0,
+      "drag": 0.8,
+      "buoyancy": 0.0,
+      "viscosity": 0.0
+    }
+  ],
+  "volumetric_fog": {
+    "density": 0.0,
+    "scatter_color": [
+      0.74,
+      0.8,
+      0.9
+    ],
+    "noise_scale": 0.35,
+    "time_scale": 0.08,
+    "absorption": 1.0,
+    "height_top": 8.0,
+    "height_falloff": 6.0,
+    "max_distance": 40.0,
+    "steps": 24,
+    "fluid": {
+      "enabled": true,
+      "source_mode": "programmatic",
+      "resolution": 24,
+      "bounds_min": [
+        -6.5,
+        0.0,
+        -4.0
+      ],
+      "bounds_max": [
+        12.5,
+        8.0,
+        4.0
+      ],
+      "dt": 0.016,
+      "buoyancy": 1.2,
+      "vorticity": 2.5,
+      "dissipation": 0.996,
+      "pressure_iterations": 12,
+      "emitter_center": [
+        -3.2,
+        2.2,
+        0.0
+      ],
+      "emitter_radius": 0.65,
+      "emitter_strength": 7.5,
+      "density_scale": 2.4,
+      "wind_coupling": 1.6,
+      "particle_coupling": 2.4,
+      "particle_emit_rate": 40.0,
+      "particle_life": 3.4,
+      "particle_size": 0.12
+    }
+  },
+  "objects": [
+    {
+      "name": "ground",
+      "mesh": "cube",
+      "position": [
+        0.0,
+        -0.25,
+        0.0
+      ],
+      "scale": [
+        34.0,
+        0.5,
+        20.0
+      ],
+      "color": [
+        0.16,
+        0.18,
+        0.22,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "emitter_stack",
+      "mesh": "cube",
+      "position": [
+        -3.2,
+        0.9,
+        0.0
+      ],
+      "scale": [
+        0.7,
+        1.8,
+        0.7
+      ],
+      "color": [
+        0.95,
+        0.5,
+        0.3,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "marker_a",
+      "mesh": "cube",
+      "position": [
+        0.5,
+        0.4,
+        0.0
+      ],
+      "scale": [
+        0.3,
+        0.8,
+        0.3
+      ],
+      "color": [
+        0.3,
+        0.62,
+        0.92,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "marker_b",
+      "mesh": "cube",
+      "position": [
+        4.5,
+        0.4,
+        0.0
+      ],
+      "scale": [
+        0.3,
+        0.8,
+        0.3
+      ],
+      "color": [
+        0.34,
+        0.78,
+        0.86,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    },
+    {
+      "name": "marker_c",
+      "mesh": "cube",
+      "position": [
+        8.5,
+        0.4,
+        0.0
+      ],
+      "scale": [
+        0.3,
+        0.8,
+        0.3
+      ],
+      "color": [
+        0.5,
+        0.86,
+        0.7,
+        1.0
+      ],
+      "physics": {
+        "body": "static",
+        "collider": "box"
+      },
+      "channels": [
+        "*"
+      ]
+    }
+  ]
+}

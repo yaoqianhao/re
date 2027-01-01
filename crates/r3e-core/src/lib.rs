@@ -51,6 +51,7 @@ pub mod uv_anim;
 pub mod visibility_anim;
 
 pub use planar::{oblique_projection, reflection_matrix, reflection_normal, Vec4Plane};
+pub mod fluid_coupling;
 pub mod fluid_field;
 pub mod fluid_sim;
 pub mod fluid_smoke;
@@ -133,13 +134,16 @@ pub use envmap::{
     MAX_EQUIRECT_PIXELS, MAX_PLANAR_REFLECTIONS, MAX_SCENE_PROBES, MAX_SPECULAR_MIPS,
     PREFILTER_SAMPLES,
 };
+pub use fluid_coupling::{
+    build_fluid_coupling_field, sample_combined_velocity, FluidCouplingField, FluidCouplingStats,
+};
 pub use fluid_field::{FluidField, FluidFieldStats};
 pub use fluid_sim::{FluidSimMode, FluidSimulation};
 pub use fluid_smoke::{
-    fluid_backtrace, fluid_cell_index, fluid_curl, fluid_divergence, fluid_grid_coord,
-    fluid_pressure_jacobi, fluid_sample_scalar, fluid_subtract_gradient, fluid_vorticity_force,
-    FluidSmokeSettings, FluidSourceMode, DEFAULT_FLUID_RESOLUTION, MAX_FLUID_PRESSURE_ITERATIONS,
-    MAX_FLUID_RESOLUTION, MIN_FLUID_RESOLUTION,
+    fluid_backtrace, fluid_cell_index, fluid_couple_step, fluid_curl, fluid_divergence,
+    fluid_grid_coord, fluid_pressure_jacobi, fluid_sample_scalar, fluid_subtract_gradient,
+    fluid_vorticity_force, FluidSmokeSettings, FluidSourceMode, DEFAULT_FLUID_RESOLUTION,
+    MAX_FLUID_PRESSURE_ITERATIONS, MAX_FLUID_RESOLUTION, MIN_FLUID_RESOLUTION,
 };
 pub use fluid_volume::{
     fluid_volume_factor, fluid_volume_visible, sample_fluid, sample_fluid_acoustic,

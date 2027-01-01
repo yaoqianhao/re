@@ -413,6 +413,11 @@ impl Renderer {
         self.fluid_fields = fields;
     }
 
+    /// Phase 5：写入本帧流体粒子 ↔ 烟雾耦合场（`None` = 无耦合，零绑定开销）。
+    pub fn set_fluid_coupling(&mut self, coupling: Option<r3e_core::FluidCouplingField>) {
+        self.fluid_smoke.set_pending_coupling(coupling);
+    }
+
     pub fn set_particle_additive_sprites(&mut self, sprites: Vec<crate::particle::ParticleSprite>) {
         self.particle_additive_sprites = sprites;
     }

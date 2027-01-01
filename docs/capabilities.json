@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 550,
+    "commands": 552,
     "rpc": 97,
-    "script_only": 453,
+    "script_only": 455,
     "domains": 19,
     "invariants": 48
   },
@@ -2295,6 +2295,18 @@
       "since": "Phase2"
     },
     {
+      "name": "fluid_set_smoke",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "Map"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Phase5"
+    },
+    {
       "name": "fluid_set_velocity",
       "domain": "physics",
       "rpc": null,
@@ -2320,6 +2332,16 @@
       "reversible": true,
       "cost": "cheap",
       "since": "Phase3"
+    },
+    {
+      "name": "fluid_smoke_info",
+      "domain": "physics",
+      "rpc": null,
+      "params": [],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "Phase5"
     },
     {
       "name": "fluid_volume_info",

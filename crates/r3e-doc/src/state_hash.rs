@@ -745,6 +745,7 @@ pub fn scene_hash(scene: &Scene) -> StateHash {
         }
     }
     state_hash_fields::mix_fluids_segment(&mut h, &scene.fluids);
+    state_hash_fields::mix_volumetric_fog_segment(&mut h, scene.volumetric_fog.as_ref());
 
     // 节点：按插入序，顺序稳定。
     for n in scene.iter() {

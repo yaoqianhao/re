@@ -226,6 +226,7 @@ impl Renderer {
             .volumetric_fog
             .map(|settings| settings.fluid)
             .unwrap_or_default();
+        let coupling = self.fluid_smoke.take_pending_coupling();
         self.fluid_smoke.encode(
             &self.device,
             &self.queue,
@@ -233,6 +234,7 @@ impl Renderer {
             &fluid_settings,
             self.froxel.density_buffer(),
             froxel_settings.resolution,
+            coupling.as_ref(),
         );
 
         // 扩展三十五：把本帧暂存环里的块拷贝录进编码器 —— 之前 `prepare_*` 阶段

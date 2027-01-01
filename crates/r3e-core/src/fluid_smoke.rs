@@ -79,6 +79,22 @@ pub struct FluidSmokeSettings {
     /// 解出密度叠进 volfog 的倍率，收敛到 `[0,16]`。0 = 只模拟不显示。
     #[serde(default = "default_fluid_density_scale")]
     pub density_scale: f32,
+    /// Phase 5：烟雾速度向外部介质速度场（风 / 网格水面流）松弛的速率（1/s），
+    /// 收敛到 `[0,8]`。0 = 不耦合（旧场景零迁移）。
+    #[serde(default)]
+    pub wind_coupling: f32,
+    /// Phase 5：流体示踪粒子密度注入烟雾的倍率，收敛到 `[0,8]`。0 = 不注入。
+    #[serde(default)]
+    pub particle_coupling: f32,
+    /// Phase 5：流体示踪粒子发射速率（个/秒），收敛到 `[0,128]`。0 = 不发射。
+    #[serde(default)]
+    pub particle_emit_rate: f32,
+    /// Phase 5：示踪粒子寿命（秒），收敛到 `[0.2,8]`。
+    #[serde(default = "default_particle_life")]
+    pub particle_life: f32,
+    /// Phase 5：示踪粒子渲染尺寸（世界单位），收敛到 `[0.02,0.8]`。
+    #[serde(default = "default_particle_size")]
+    pub particle_size: f32,
 }
 
 fn default_fluid_resolution() -> u32 {
@@ -117,6 +133,12 @@ fn default_fluid_emitter_strength() -> f32 {
 fn default_fluid_density_scale() -> f32 {
     1.0
 }
+fn default_particle_life() -> f32 {
+    2.4
+}
+fn default_particle_size() -> f32 {
+    0.14
+}
 
 impl Default for FluidSmokeSettings {
     fn default() -> Self {
@@ -135,6 +157,11 @@ impl Default for FluidSmokeSettings {
             emitter_radius: default_fluid_emitter_radius(),
             emitter_strength: default_fluid_emitter_strength(),
             density_scale: default_fluid_density_scale(),
+            wind_coupling: 0.0,
+            particle_coupling: 0.0,
+            particle_emit_rate: 0.0,
+            particle_life: default_particle_life(),
+            particle_size: default_particle_size(),
         }
     }
 }
@@ -190,6 +217,11 @@ impl FluidSmokeSettings {
                 32.0,
             ),
             density_scale: unit(self.density_scale, default_fluid_density_scale(), 0.0, 16.0),
+            wind_coupling: unit(self.wind_coupling, 0.0, 0.0, 8.0),
+            particle_coupling: unit(self.particle_coupling, 0.0, 0.0, 8.0),
+            particle_emit_rate: unit(self.particle_emit_rate, 0.0, 0.0, 128.0),
+            particle_life: unit(self.particle_life, default_particle_life(), 0.2, 8.0),
+            particle_size: unit(self.particle_size, default_particle_size(), 0.02, 0.8),
         }
     }
 
@@ -197,6 +229,38 @@ impl FluidSmokeSettings {
     pub fn is_neutral(&self) -> bool {
         !self.enabled || self.density_scale <= 0.0
     }
+
+    /// Phase 5：是否有任一耦合通道开启（风场 / 粒子密度）。
+    pub fn has_coupling(&self) -> bool {
+        self.wind_coupling > 0.0 || self.particle_coupling > 0.0
+    }
+}
+
+/// Phase 5：单步耦合公式（纯函数权威实现，WGSL `inject` 逐字搬运）。
+///
+/// - 风耦合：烟雾速度向外部介质速度松弛，`k = clamp(wind_coupling · dt, 0, 1)`，
+///   `v' = v + (v_ext - v) · k`；
+/// - 粒子耦合：外部粒子密度按 `particle_coupling · dt` 累加进烟雾密度，
+///   `d' = d + max(d_ext, 0) · particle_coupling · dt`。
+///
+/// 两个耦合强度均为 0 时恒等（旧场景逐位一致）。
+pub fn fluid_couple_step(
+    vel: [f32; 3],
+    dens: f32,
+    external_vel: [f32; 3],
+    external_density: f32,
+    wind_coupling: f32,
+    particle_coupling: f32,
+    dt: f32,
+) -> ([f32; 3], f32) {
+    let k = (wind_coupling * dt).clamp(0.0, 1.0);
+    let out_vel = [
+        vel[0] + (external_vel[0] - vel[0]) * k,
+        vel[1] + (external_vel[1] - vel[1]) * k,
+        vel[2] + (external_vel[2] - vel[2]) * k,
+    ];
+    let out_dens = dens + external_density.max(0.0) * particle_coupling.max(0.0) * dt.max(0.0);
+    (out_vel, out_dens)
 }
 
 /// 线性化 3D 格索引：x 最快，随后 y、z。与 WGSL `fluid_cell_index` 同源。
@@ -565,5 +629,51 @@ mod tests {
         );
         let f = fluid_vorticity_force(&curl, dim, [2, 2, 2], 2.0);
         assert!(f.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn phase5_coupling_defaults_off_and_sanitize() {
+        let d = FluidSmokeSettings::default();
+        assert_eq!(d.wind_coupling, 0.0);
+        assert_eq!(d.particle_coupling, 0.0);
+        assert_eq!(d.particle_emit_rate, 0.0);
+        assert!(!d.has_coupling());
+        assert_eq!(d.sanitized(), d);
+        let bad = FluidSmokeSettings {
+            wind_coupling: f32::NAN,
+            particle_coupling: 99.0,
+            particle_emit_rate: -4.0,
+            particle_life: 0.0,
+            particle_size: 9.0,
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(bad.wind_coupling, 0.0);
+        assert_eq!(bad.particle_coupling, 8.0);
+        assert_eq!(bad.particle_emit_rate, 0.0);
+        assert_eq!(bad.particle_life, 0.2);
+        assert_eq!(bad.particle_size, 0.8);
+        assert!(bad.has_coupling());
+    }
+
+    #[test]
+    fn phase5_couple_step_relaxes_velocity_and_injects_density() {
+        // 两个强度为 0：恒等。
+        let (v0, d0) =
+            fluid_couple_step([1.0, 2.0, 3.0], 0.4, [9.0, 0.0, 0.0], 2.0, 0.0, 0.0, 0.016);
+        assert_eq!(v0, [1.0, 2.0, 3.0]);
+        assert_eq!(d0, 0.4);
+        // 风耦合：k = clamp(2.0 * 0.1, 0, 1) = 0.2 → v = v + (ext - v) * 0.2。
+        let (v1, _) = fluid_couple_step([0.0, 0.0, 0.0], 0.0, [5.0, 0.0, -2.0], 0.0, 2.0, 0.0, 0.1);
+        assert!((v1[0] - 1.0).abs() < 1e-5);
+        assert!((v1[2] + 0.4).abs() < 1e-5);
+        // k 夹到 1：一步完全贴到外部速度。
+        let (v2, _) = fluid_couple_step([0.0, 0.0, 0.0], 0.0, [5.0, 0.0, 0.0], 0.0, 8.0, 0.0, 1.0);
+        assert_eq!(v2, [5.0, 0.0, 0.0]);
+        // 粒子耦合：d += max(ext,0) * coupling * dt；负外部密度不注入。
+        let (_, d1) = fluid_couple_step([0.0; 3], 0.1, [0.0; 3], 3.0, 0.0, 2.0, 0.05);
+        assert!((d1 - 0.4).abs() < 1e-5);
+        let (_, d2) = fluid_couple_step([0.0; 3], 0.1, [0.0; 3], -3.0, 0.0, 2.0, 0.05);
+        assert!((d2 - 0.1).abs() < 1e-5);
     }
 }

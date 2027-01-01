@@ -45,8 +45,8 @@ fn prefab_specs() -> Vec<&'static CommandSpec> {
 fn commands_are_494_and_prefab_has_six_entries() {
     assert_eq!(
         cmd_spec::all().count(),
-        550,
-        "commands 应为 550（535 + P9 材质方案一条 + 声学能量可视化三条 + Phase1 介质体积四条 + Phase2 介质光声/频道六条 + Phase3 网格求解查询一条）；\
+        552,
+        "commands 应为 552（535 + P9 材质方案一条 + 声学能量可视化三条 + Phase1 介质体积四条 + Phase2 介质光声/频道六条 + Phase3 网格求解查询一条 + Phase5 粒子烟雾耦合两条）；\
          改本数等于改门禁口径，须同步 xtask 的 EXPECTED_COMMANDS 与 \
          docs/未完成/M2_PLAN.md 的计数"
     );

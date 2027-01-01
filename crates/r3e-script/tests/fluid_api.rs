@@ -326,3 +326,83 @@ fn grid_solver_demo_scene_parses_with_grid_water() {
     assert!(water.optical.shoreline > 0.0);
     assert!(scene.iter().any(|n| n.physics.is_some()));
 }
+
+#[test]
+fn fluid_phase5_smoke_info_and_set_smoke_coupling() {
+    let mut host = fixture();
+    // 缺省场景没有 volumetric_fog：present=false，烟雾与耦合参数回落缺省。
+    assert!(eval_bool(
+        &mut host,
+        r#"let s = fluid_smoke_info(); !s.present && !s.active && !s.enabled && s.resolution == 24 && s.windCoupling == 0.0 && s.particleCoupling == 0.0 && s.particleEmitRate == 0.0 && s.couplingCells == 0"#
+    ));
+    // 写入部分字段：自动创建 volumetric_fog，其余保持缺省。
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_smoke(#{ enabled: true, resolution: 16, buoyancy: 2.5, windCoupling: 2.0, particleCoupling: 1.5, particleEmitRate: 30.0, emitterCenter: [0.0, 1.0, 0.0], emitterRadius: 0.8 })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let s = fluid_smoke_info(); s.present && s.active && s.enabled && s.resolution == 16 && s.buoyancy > 2.4 && s.buoyancy < 2.6 && s.windCoupling > 1.99 && s.particleCoupling > 1.49 && s.particleEmitRate > 29.9 && s.emitterCenter[1] > 0.99 && s.emitterRadius > 0.79 && s.sourceMode == "programmatic""#
+    ));
+    // 越界收敛：resolution 夹到 40、耦合夹到 8、负发射率夹到 0。
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_smoke(#{ resolution: 999, windCoupling: 99.0, particleEmitRate: -5.0 })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let s = fluid_smoke_info(); s.resolution == 40 && s.windCoupling == 8.0 && s.particleEmitRate == 0.0"#
+    ));
+    // sourceMode 合法 / 非法；非法类型整条拒绝且不破坏已写入字段。
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_smoke(#{ sourceMode: "particles" }) && fluid_smoke_info().sourceMode == "particles""#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"!fluid_set_smoke(#{ sourceMode: "nope" }) && !fluid_set_smoke(#{ enabled: "yes" }) && !fluid_set_smoke(#{ windCoupling: "bad" }) && !fluid_set_smoke(#{ emitterCenter: [1.0, 2.0] })"#
+    ));
+    assert!(eval_bool(
+        &mut host,
+        r#"let s = fluid_smoke_info(); s.enabled && s.resolution == 40 && s.sourceMode == "particles""#
+    ));
+    // 关闭烟雾：active=false（配置仍保留，可再次开启）。
+    assert!(eval_bool(
+        &mut host,
+        r#"fluid_set_smoke(#{ enabled: false }) && !fluid_smoke_info().active && !fluid_smoke_info().enabled"#
+    ));
+    // 运行时耦合统计共享槽：脚本直接读到 app 写入的值。
+    *host.fluid_coupling_handle().borrow_mut() = r3e_core::FluidCouplingStats {
+        dim: 16,
+        cells: 4096,
+        active_wind_cells: 1000,
+        max_wind_speed: 5.0,
+        mean_wind_speed: 2.5,
+        particle_density: 12.0,
+    };
+    assert!(eval_bool(
+        &mut host,
+        r#"let s = fluid_smoke_info(); s.couplingDim == 16 && s.couplingCells == 4096 && s.activeWindCells == 1000 && s.maxWindSpeed > 4.99 && s.meanWindSpeed > 2.49 && s.particleDensity > 11.99"#
+    ));
+}
+
+#[test]
+fn smoke_coupling_demo_scene_parses_with_phase5_fields() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scenes/fluid_smoke_coupling_demo.r3e.json");
+    let src = std::fs::read_to_string(&path).expect("读取 Phase 5 样例场景");
+    let scene = r3e_doc::parse_scene(&src).expect("Phase 5 样例场景应可解析");
+    let fog = scene.volumetric_fog.expect("样例应包含 volumetric_fog");
+    assert!(fog.fluid.enabled);
+    assert!(fog.fluid.wind_coupling > 0.0);
+    assert!(fog.fluid.particle_coupling > 0.0);
+    assert!(fog.fluid.particle_emit_rate > 0.0);
+    assert!(fog.fluid.particle_life > 0.0 && fog.fluid.particle_size > 0.0);
+    assert!(scene
+        .fluids
+        .iter()
+        .any(|f| f.kind == r3e_core::FluidKind::Wind && f.velocity[0] > 0.0));
+    // 往返保持 Phase 5 字段（不漏字段、不回落缺省）。
+    let again = r3e_doc::parse_scene(&scene.to_json_string().unwrap()).unwrap();
+    assert_eq!(again.volumetric_fog.unwrap().fluid, fog.fluid);
+}
