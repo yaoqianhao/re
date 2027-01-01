@@ -407,6 +407,8 @@ impl EngineApp {
                 .borrow_mut()
                 .set_listener_channel_effective(effective_names);
             let probe_on = self.audio.borrow().probe_enabled();
+            // Phase 2：按听者生效频道筛选风/水介质体积（C20：channels ∩ active ≠ ∅）。
+            let medium_volumes = crate::medium::visible_volumes(&scene, active_mask, &registry);
             // 物理查询只按碰撞门类放行（Solid / Channel 阻挡，Sensor / None 忽略），
             // 频道可见性由 `channel_filtered_cast` 按场景节点当前 channels 逐命中判定。
             let filter = r3e_physics::port::QueryFilter {
@@ -440,6 +442,10 @@ impl EngineApp {
                     continue;
                 }
                 let dist = (pos - listener_pos).length();
+                // 介质声学：即使探针关闭，水下 / 风 / 雾体积仍会闷化与衰减声音。
+                let medium =
+                    crate::medium::acoustic_between(&medium_volumes, listener_pos, pos, dist);
+                audio.set_spatial_medium(key, medium.absorption, medium.lowpass_hz);
                 let lod = crate::acoustics::probe_lod_for(dist);
                 match lod {
                     crate::acoustics::ProbeLod::Full => full += 1,
@@ -498,13 +504,24 @@ impl EngineApp {
                         last_probe_frame: Some(frame),
                     },
                 );
+                let medium_gain = (1.0 - 0.5 * medium.absorption).clamp(0.0, 1.0);
                 audio.set_spatial_occlusion(key, smoothed.occlusion);
-                audio.set_spatial_reflection(key, smoothed.reflection);
-                let delay = r3e_audio::spatial_fx::reflection_delay_ms(dist);
-                let lowpass = (smoothed.reflection > 1e-3
+                audio.set_spatial_reflection(key, smoothed.reflection * medium_gain);
+                let delay = if medium.speed_of_sound > 1.0 {
+                    (dist * 0.5 / medium.speed_of_sound * 1000.0).clamp(4.0, 80.0)
+                } else {
+                    r3e_audio::spatial_fx::reflection_delay_ms(dist)
+                };
+                let base_lp = (smoothed.reflection > 1e-3
                     && smoothed.reflection_lowpass_hz
                         < crate::acoustics::NEUTRAL_REFLECTION_LOWPASS_HZ - 1.0)
                     .then_some(smoothed.reflection_lowpass_hz);
+                let lowpass = match (base_lp, medium.lowpass_hz < 19_500.0) {
+                    (Some(a), true) => Some(a.min(medium.lowpass_hz)),
+                    (Some(a), false) => Some(a),
+                    (None, true) => Some(medium.lowpass_hz),
+                    (None, false) => None,
+                };
                 audio.set_spatial_reflection_geometry(key, Some(delay), lowpass);
             }
             self.acoustic_cursor = (start + 1) % n;
@@ -605,7 +622,9 @@ impl EngineApp {
             ..Default::default()
         };
         let listener = scene.camera.position;
-        let field = crate::acoustic_viz::build_energy_field(
+        // Phase 2：能量场按当前生效频道叠加介质透射（水体变暗并标记水下采样点）。
+        let medium_volumes = crate::medium::visible_volumes(&scene, active_mask, &registry);
+        let field = crate::acoustic_viz::build_energy_field_with_medium(
             &sources,
             listener,
             |origin, dir, max_t, skip| {
@@ -626,6 +645,7 @@ impl EngineApp {
                 );
                 cast(origin, dir, max_t)
             },
+            |pos| crate::medium::energy_transmission(&medium_volumes, pos),
         );
         self.acoustic_viz_sprites = field.sprites;
         self.acoustic_viz_frame = self.frame_index;
@@ -636,8 +656,13 @@ impl EngineApp {
         };
         let mean_energy = field.stats.total_energy
             / (crate::acoustic_viz::GRID_N * crate::acoustic_viz::GRID_N) as f32;
+        let water_tag = if field.stats.water_cells > 0 {
+            format!(" · 水下 {} 点", field.stats.water_cells)
+        } else {
+            String::new()
+        };
         let stats = format!(
-            "网格 {}×{} · 亮 {} 点 · 遮挡 {} 点 · 峰值 {:.2} · 均值 {:.3} · 切面 {:.1}m · {}",
+            "网格 {}×{} · 亮 {} 点 · 遮挡 {} 点 · 峰值 {:.2} · 均值 {:.3} · 切面 {:.1}m · {}{}",
             crate::acoustic_viz::GRID_N,
             crate::acoustic_viz::GRID_N,
             field.stats.lit,
@@ -645,7 +670,8 @@ impl EngineApp {
             field.stats.peak_energy,
             mean_energy,
             field.stats.slice_y,
-            probe_tag
+            probe_tag,
+            water_tag
         );
         self.audio.borrow_mut().set_energy_viz_stats(stats);
     }

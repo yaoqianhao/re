@@ -44,6 +44,8 @@ pub struct EnergyFieldStats {
     pub shadowed: usize,
     /// 全网格能量总和（均值 = total / GRID_N²），用于观察开关前后整体变化。
     pub total_energy: f32,
+    /// 落在水体介质内的采样点数（Phase 2）。
+    pub water_cells: usize,
     pub peak_energy: f32,
     pub peak_pos: [f32; 3],
     pub half_extent: f32,
@@ -96,9 +98,23 @@ fn falloff_settings(src: &VizSource) -> SpatialSettings {
 }
 
 /// 计算能量场：`cast(origin, dir, max_t, skip)` 返回最近命中（含材质声学）。
-pub fn build_energy_field<F>(sources: &[VizSource], listener: Vec3, mut cast: F) -> EnergyField
+pub fn build_energy_field<F>(sources: &[VizSource], listener: Vec3, cast: F) -> EnergyField
 where
     F: FnMut(Vec3, Vec3, f32, Option<NodeId>) -> Option<SurfaceHit>,
+{
+    build_energy_field_with_medium(sources, listener, cast, |_| (1.0, false))
+}
+
+/// Phase 2：带介质衰减的能量场；`medium(pos)` 返回 `(透射系数 0..=1, 是否水体)`。
+pub fn build_energy_field_with_medium<F, M>(
+    sources: &[VizSource],
+    listener: Vec3,
+    mut cast: F,
+    mut medium: M,
+) -> EnergyField
+where
+    F: FnMut(Vec3, Vec3, f32, Option<NodeId>) -> Option<SurfaceHit>,
+    M: FnMut(Vec3) -> (f32, bool),
 {
     let mut field = EnergyField::default();
     let active: Vec<&VizSource> = sources.iter().filter(|s| s.energy > 1e-4).collect();
@@ -161,6 +177,11 @@ where
                     direct
                 };
                 total += contrib;
+            }
+            let (medium_trans, in_water) = medium(pos);
+            total *= medium_trans;
+            if in_water {
+                stats.water_cells += 1;
             }
             total_energy += total;
             if cell_shadowed {
