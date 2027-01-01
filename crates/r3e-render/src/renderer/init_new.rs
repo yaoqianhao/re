@@ -37,7 +37,6 @@ impl Renderer {
 
         let (camera_bind_group, camera_lut_buffer, camera_lut_bind_group) =
             super::state::camera_bindings(&device, &camera_layout, &camera_buffer);
-
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("r3e-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../shader.wgsl").into()),
@@ -732,6 +731,7 @@ impl Renderer {
             trail_ribbon_pass: None,
             trail_ribbon_vertices: Vec::new(),
             trail_ribbon_indices: Vec::new(),
+            water_pass: None,
             splat_pass: None,
             splat_stats: crate::splat::SplatStats::default(),
             view_channels: r3e_core::ChannelMask::DEFAULT,

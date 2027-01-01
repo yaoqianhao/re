@@ -83,6 +83,8 @@ impl Renderer {
         // C21：按当前视图频道过滤 draw / 阴影 / 灯光（每视图一份 ViewFilter）。
         let filter = crate::view::ViewFilter::for_scene(scene, self.view_channels);
         let light = filter.effective_directional_light(&scene.light);
+        // 水模拟视觉层（Phase 2）：按视图频道判断是否有可见水体（没有时整段零开销）。
+        let has_water = crate::water::has_visible_water(scene, &filter);
         // 多视图：逐视图渲染期间取该视图相机/宽高比；单视图等于 scene.camera。
         let view_camera = self.active_camera(scene);
         let plan = self.prepare_instances(scene, &filter, &light);
@@ -372,7 +374,8 @@ impl Renderer {
             );
 
         let has_transmission = scene.materials.iter().any(|m| m.extras.transmission > 0.0)
-            || self.mesh_cache.has_asset_transmission();
+            || self.mesh_cache.has_asset_transmission()
+            || has_water;
         if !has_transmission {
             // 异常路径才记：为假时透射材质采样白色兜底纹理，看起来像实心玻璃。
             // 读数能区分「材质没挂上」（网格数对不上）与「pass 编排没走」。
@@ -617,6 +620,8 @@ impl Renderer {
                     },
                 );
             }
+            // 水模拟视觉层：透明通道开始前写好水面 uniform 与绑定组（采样 scene_snapshot）。
+            self.prepare_water(scene, &filter, &view_camera, &light);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("r3e-transparent-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -679,6 +684,9 @@ impl Renderer {
                 blend_draws += again_draws;
                 blend_instances += again_instances;
             }
+            if let Some(water) = &self.water_pass {
+                water.draw_surface(&mut pass);
+            }
             if let Some(particles) = &self.particle_pass {
                 particles.draw(&mut pass);
             }
@@ -687,6 +695,9 @@ impl Renderer {
             }
             if let Some(particles) = &self.gpu_particle_pass {
                 particles.draw(&mut pass);
+            }
+            if let Some(water) = &self.water_pass {
+                water.draw_overlay(&mut pass);
             }
 
             let draw_calls =

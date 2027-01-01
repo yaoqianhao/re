@@ -34,6 +34,7 @@ pub(crate) mod ui_texture;
 pub mod upload_staging;
 pub mod view;
 pub mod volfog;
+pub(crate) mod water;
 
 pub use envprobe::{
     encode_faces, f16_to_f32, f32_to_f16, mip_lod, EnvProbeFaceUpload, EnvProbeSource,

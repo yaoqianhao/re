@@ -27,6 +27,8 @@ pub struct Renderer {
     pub(crate) trail_ribbon_pass: Option<crate::trail_ribbon::TrailRibbonPass>,
     pub(crate) trail_ribbon_vertices: Vec<crate::trail_ribbon::RibbonVertex>,
     pub(crate) trail_ribbon_indices: Vec<u32>,
+    /// 水模拟视觉层（Phase 2）：水面网格 + 水下整屏叠加，懒创建（无可见水体时为 None）。
+    pub(crate) water_pass: Option<crate::water::WaterPass>,
     /// B8-b：`KHR_gaussian_splatting` 的 splat pass。
     ///
     /// **懒创建**：只有场景里真有 splat 时才建管线与缓冲，没有 splat 的场景
