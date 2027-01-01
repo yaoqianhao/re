@@ -63,6 +63,7 @@ fn simulation_map(s: &r3e_core::FluidSimulation) -> Map {
     out.insert("resolution".into(), Dynamic::from(s.resolution as i64));
     out.insert("damping".into(), Dynamic::from(s.damping as f64));
     out.insert("gravity".into(), Dynamic::from(s.gravity as f64));
+    out.insert("windStress".into(), Dynamic::from(s.wind_stress as f64));
     out
 }
 
@@ -363,6 +364,7 @@ pub(super) fn register(engine: &mut Engine, ctx: &ScriptContext) {
         out.insert("resolution".into(), Dynamic::from(sim.resolution as i64));
         out.insert("damping".into(), Dynamic::from(sim.damping as f64));
         out.insert("gravity".into(), Dynamic::from(sim.gravity as f64));
+        out.insert("windStress".into(), Dynamic::from(sim.wind_stress as f64));
         out.insert(
             "gridCapable".into(),
             Dynamic::from(volume.uses_grid_solver()),

@@ -49,6 +49,10 @@ pub struct FluidSimulation {
     /// 浅水波动重力加速度（0..=50，默认 9.81 m/s²）。
     #[serde(default = "default_gravity")]
     pub gravity: f32,
+    /// 风应力系数（0..=8，默认 0 = 不耦合）：网格水体表层流速向风洞体积速度松弛的速率（1/s）。
+    /// 大于 0 时，求解器逐格在自由水面处采样 `kind = wind` 体积，把水面流速吹向下风方向。
+    #[serde(default)]
+    pub wind_stress: f32,
 }
 
 fn default_resolution() -> u32 {
@@ -68,6 +72,7 @@ impl Default for FluidSimulation {
             resolution: default_resolution(),
             damping: default_damping(),
             gravity: default_gravity(),
+            wind_stress: 0.0,
         }
     }
 }
@@ -88,6 +93,11 @@ impl FluidSimulation {
                 self.gravity.clamp(0.0, 50.0)
             } else {
                 d.gravity
+            },
+            wind_stress: if self.wind_stress.is_finite() {
+                self.wind_stress.clamp(0.0, 8.0)
+            } else {
+                0.0
             },
         }
     }
@@ -110,6 +120,7 @@ mod tests {
         assert_eq!(s.resolution, 32);
         assert!((s.damping - 0.04).abs() < 1e-6);
         assert!((s.gravity - 9.81).abs() < 1e-5);
+        assert_eq!(s.wind_stress, 0.0);
     }
 
     #[test]
@@ -119,22 +130,26 @@ mod tests {
             resolution: 999,
             damping: f32::NAN,
             gravity: -5.0,
+            wind_stress: 99.0,
         }
         .sanitized();
         assert_eq!(s.mode, FluidSimMode::Grid);
         assert_eq!(s.resolution, 128);
         assert!((s.damping - 0.04).abs() < 1e-6);
         assert_eq!(s.gravity, 0.0);
+        assert_eq!(s.wind_stress, 8.0);
         let low = FluidSimulation {
             mode: FluidSimMode::Analytic,
             resolution: 1,
             damping: 4.0,
             gravity: f32::INFINITY,
+            wind_stress: f32::NAN,
         }
         .sanitized();
         assert_eq!(low.resolution, 8);
         assert_eq!(low.damping, 0.5);
         assert!((low.gravity - 9.81).abs() < 1e-5);
+        assert_eq!(low.wind_stress, 0.0);
     }
 
     #[test]
@@ -144,6 +159,7 @@ mod tests {
             resolution: 48,
             damping: 0.1,
             gravity: 9.0,
+            wind_stress: 2.0,
         };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"mode\":\"grid\""), "{json}");

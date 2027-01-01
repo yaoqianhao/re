@@ -1084,6 +1084,12 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "windStress": {
+          "default": 0.0,
+          "description": "风应力系数（0..=8，默认 0 = 不耦合）：网格水体表层流速向风洞体积速度松弛的速率（1/s）。\n大于 0 时，求解器逐格在自由水面处采样 `kind = wind` 体积，把水面流速吹向下风方向。",
+          "format": "float",
+          "type": "number"
         }
       },
       "type": "object"
@@ -1366,7 +1372,8 @@
             "damping": 0.03999999910593033,
             "gravity": 9.8100004196167,
             "mode": "analytic",
-            "resolution": 32
+            "resolution": 32,
+            "windStress": 0.0
           },
           "description": "模拟配置（Phase 3）：解析波 / CPU 网格求解。"
         },

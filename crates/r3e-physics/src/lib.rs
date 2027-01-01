@@ -57,6 +57,10 @@ pub mod fluid;
 mod fluid_api;
 /// CPU 网格水体求解器（Phase 3）：浅水方程 + 刚体双向耦合。
 pub mod fluid_solver;
+/// 浅水方程推进（Phase 3）：通量式离散 + CFL 子步 + 风应力松弛。
+mod fluid_step;
+/// 风吹水面（Phase 5+）：风洞体积 → 网格水体风应力。
+mod fluid_wind;
 pub use fluid_solver::{FluidSolver, FluidSplash, FluidStepReport};
 /// 地形高度场：物理侧的**独立碰撞通道**（M2 · C04 / D13），不进 `ColliderShape`。
 pub mod heightfield;

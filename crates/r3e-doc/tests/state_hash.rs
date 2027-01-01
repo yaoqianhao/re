@@ -559,6 +559,10 @@ fn fluid_volume_fields_change_hash() {
             "simulation.gravity",
             Box::new(|s: &mut Scene| s.fluids[0].simulation.gravity += 1.0),
         ),
+        (
+            "simulation.wind_stress",
+            Box::new(|s: &mut Scene| s.fluids[0].simulation.wind_stress += 0.5),
+        ),
     ];
     for (label, mutate) in cases {
         let mut s = base_scene();

@@ -406,3 +406,34 @@ fn smoke_coupling_demo_scene_parses_with_phase5_fields() {
     let again = r3e_doc::parse_scene(&scene.to_json_string().unwrap()).unwrap();
     assert_eq!(again.volumetric_fog.unwrap().fluid, fog.fluid);
 }
+
+#[test]
+fn wind_over_water_demo_scene_parses_wind_stress_and_tracers() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scenes/wind_over_water_demo.r3e.json");
+    let src = std::fs::read_to_string(&path).expect("读取风吹水面样例场景");
+    let scene = r3e_doc::parse_scene(&src).expect("风吹水面样例场景应可解析");
+    assert_eq!(scene.fluids.len(), 2);
+    let wind = &scene.fluids[0];
+    assert_eq!(wind.kind, r3e_core::FluidKind::Wind);
+    assert!(wind.velocity[0] > 0.0 && wind.shape == r3e_core::FogVolumeShape::Box);
+    let pool = &scene.fluids[1];
+    assert_eq!(pool.kind, r3e_core::FluidKind::Water);
+    assert!(pool.uses_grid_solver());
+    assert!(pool.simulation.wind_stress > 0.0);
+    assert!(pool.optical.wave_height > 0.0 && pool.optical.foam > 0.0);
+    let fog = scene.volumetric_fog.expect("样例应包含示踪粒子 / 薄雾配置");
+    assert!(fog.fluid.enabled);
+    assert!(fog.fluid.particle_emit_rate > 0.0);
+    // 示踪粒子同时喂出随风薄雾（非中性体积雾才不会被场景归一化丢弃）。
+    assert!(fog.fluid.density_scale > 0.0);
+    assert!(fog.fluid.wind_coupling > 0.0);
+    assert!(fog.fluid.particle_coupling > 0.0);
+    assert!(fog.fluid.emitter_strength == 0.0);
+    // 往返保持 windStress。
+    let again = r3e_doc::parse_scene(&scene.to_json_string().unwrap()).unwrap();
+    assert_eq!(
+        again.fluids[1].simulation.wind_stress,
+        pool.simulation.wind_stress
+    );
+}

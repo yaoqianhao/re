@@ -159,6 +159,7 @@ pub(super) fn mix_fluids_segment(h: &mut u64, fluids: &[FluidVolume]) {
         mix_u64(h, sim.resolution as u64);
         mix_f32(h, sim.damping);
         mix_f32(h, sim.gravity);
+        mix_f32(h, sim.wind_stress);
     }
 }
 

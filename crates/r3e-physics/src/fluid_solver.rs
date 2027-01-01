@@ -1,4 +1,4 @@
-//! CPU 网格水体求解器（Phase 3）：确定性浅水方程 + 刚体双向耦合。
+﻿//! CPU 网格水体求解器（Phase 3）：确定性浅水方程 + 刚体双向耦合。
 //!
 //! 只处理 `kind = water`、`shape = box` 且 `simulation.mode = grid` 的体积：
 //! 1. **入水扰动**：动态刚体相对水面的下降速度按足迹面积排开水，以环形高斯注入 η；
@@ -12,21 +12,19 @@
 //! 求解器仍会推进水面（脚本 / 渲染可用）。
 
 use glam::Vec3;
-use r3e_core::{FluidField, FluidVolume, Scene};
+use r3e_core::{FluidField, FluidKind, FluidVolume, Scene};
 
 use crate::fluid::body_volume;
+use crate::fluid_step::advance;
+use crate::fluid_wind::wind_forcing_field;
 use crate::{BodyDesc, BodyHandle, BodyKind, PhysicsBackend};
 
 /// 每帧最多切分的 CFL 子步数。
 pub const SOLVER_SUBSTEPS_MAX: usize = 16;
-/// 浅水最小有效水深（米），避免干床除零 / 负深度。
-const MIN_DEPTH: f32 = 0.02;
 /// 入水扰动增益（0..1 的折算系数，控制水花幅度）。
 const SPLASH_GAIN: f32 = 0.9;
 /// 刚体足迹附近流体速度向刚体速度松弛的速率（1/s）。
 const BODY_FLOW_COUPLING: f32 = 8.0;
-/// 数值粘性（m²/s），抑制同位网格棋盘振荡。
-const NUMERIC_VISCOSITY: f32 = 0.04;
 
 /// 单次入水扰动事件（Phase 4：供水花粒子系统消费）。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -153,6 +151,13 @@ impl FluidSolver {
             return report;
         }
         let bodies = collect_bodies(backend, scene);
+        // Phase 5+：风吹水面——风洞体积（kind = wind）作为水面风应力来源，逐格在自由水面采样。
+        let wind_volumes: Vec<FluidVolume> = scene
+            .fluids
+            .iter()
+            .filter(|v| v.kind == FluidKind::Wind)
+            .cloned()
+            .collect();
         let mut pending: Vec<(BodyHandle, Vec3, Vec3)> = Vec::new();
         for (index, volume) in scene.fluids.iter().enumerate() {
             if !volume.uses_grid_solver() {
@@ -183,7 +188,8 @@ impl FluidSolver {
                     }
                 }
             }
-            advance(&mut solved.field, volume, dt);
+            let wind = wind_forcing_field(&solved.field, volume, &wind_volumes);
+            advance(&mut solved.field, volume, dt, wind.as_deref());
             report.max_abs_eta = report.max_abs_eta.max(solved.field.stats().max_abs_eta);
             for body in &bodies {
                 if let Some((force, torque)) = grid_body_force(&solved.field, volume, body, gravity)
@@ -351,139 +357,6 @@ fn splat_body(field: &mut FluidField, body: &BodySample, dt: f32) -> Option<Flui
     })
 }
 
-/// 邻格拉普拉斯（边界按零梯度外推）。
-fn laplacian(grid: &[f32], ix: i32, iz: i32, cols: i32, rows: i32) -> f32 {
-    let at = |x: i32, z: i32| grid[(z.clamp(0, rows - 1) * cols + x.clamp(0, cols - 1)) as usize];
-    let c = at(ix, iz);
-    at(ix - 1, iz) + at(ix + 1, iz) + at(ix, iz - 1) + at(ix, iz + 1) - 4.0 * c
-}
-
-/// 浅水方程推进（通量式离散 + CFL 子步）。
-fn advance(field: &mut FluidField, volume: &FluidVolume, dt: f32) {
-    let sim = volume.simulation.sanitized();
-    let cols = field.cols as i32;
-    let rows = field.rows as i32;
-    if cols < 2 || rows < 2 {
-        return;
-    }
-    let dx = field.cell_size[0];
-    let dz = field.cell_size[1];
-    let depth_base = (field.base_surface_y - field.bottom_y).max(0.05);
-    let g = sim.gravity.max(0.01);
-    let wave_speed = (g * depth_base).sqrt().max(1.0e-3);
-    let min_cell = dx.min(dz);
-    let dt_max = (0.4 * min_cell / wave_speed).max(1.0e-5);
-    let sub = ((dt / dt_max).ceil() as usize).clamp(1, SOLVER_SUBSTEPS_MAX);
-    let h = dt / sub as f32;
-    let n = (cols * rows) as usize;
-    let mut eta_next = vec![0.0_f32; n];
-    let mut vx_next = vec![0.0_f32; n];
-    let mut vz_next = vec![0.0_f32; n];
-    let damp = (1.0 - sim.damping * h).clamp(0.0, 1.0);
-    let diff_k = (NUMERIC_VISCOSITY * h / (min_cell * min_cell)).clamp(0.0, 0.25);
-    for _ in 0..sub {
-        // 1) 速度：压力梯度 -g∇η，阻尼，数值粘性；壁面法向速度置零。
-        for iz in 0..rows {
-            for ix in 0..cols {
-                let i = (iz * cols + ix) as usize;
-                let eta_at = |x: i32, z: i32| {
-                    field.eta[(z.clamp(0, rows - 1) * cols + x.clamp(0, cols - 1)) as usize]
-                };
-                let d_eta_dx = if ix == 0 {
-                    (eta_at(1, iz) - eta_at(0, iz)) / dx
-                } else if ix == cols - 1 {
-                    (eta_at(cols - 1, iz) - eta_at(cols - 2, iz)) / dx
-                } else {
-                    (eta_at(ix + 1, iz) - eta_at(ix - 1, iz)) / (2.0 * dx)
-                };
-                let d_eta_dz = if iz == 0 {
-                    (eta_at(ix, 1) - eta_at(ix, 0)) / dz
-                } else if iz == rows - 1 {
-                    (eta_at(ix, rows - 1) - eta_at(ix, rows - 2)) / dz
-                } else {
-                    (eta_at(ix, iz + 1) - eta_at(ix, iz - 1)) / (2.0 * dz)
-                };
-                let mut u = (field.vx[i] - h * g * d_eta_dx) * damp;
-                let mut w = (field.vz[i] - h * g * d_eta_dz) * damp;
-                if ix == 0 || ix == cols - 1 {
-                    u = 0.0;
-                }
-                if iz == 0 || iz == rows - 1 {
-                    w = 0.0;
-                }
-                vx_next[i] = u;
-                vz_next[i] = w;
-            }
-        }
-        for iz in 0..rows {
-            for ix in 0..cols {
-                let i = (iz * cols + ix) as usize;
-                let mut u = vx_next[i] + diff_k * laplacian(&vx_next, ix, iz, cols, rows);
-                let mut w = vz_next[i] + diff_k * laplacian(&vz_next, ix, iz, cols, rows);
-                if ix == 0 || ix == cols - 1 {
-                    u = 0.0;
-                }
-                if iz == 0 || iz == rows - 1 {
-                    w = 0.0;
-                }
-                field.vx[i] = u;
-                field.vz[i] = w;
-            }
-        }
-        // 2) 连续性：∂η/∂t = -∇·(h v)，面通量在壁面为 0（体积守恒）。
-        for iz in 0..rows {
-            for ix in 0..cols {
-                let i = (iz * cols + ix) as usize;
-                let depth = |j: usize| (depth_base + field.eta[j]).max(MIN_DEPTH);
-                let flux_left = if ix == 0 {
-                    0.0
-                } else {
-                    let j = i - 1;
-                    0.5 * (depth(j) * field.vx[j] + depth(i) * field.vx[i])
-                };
-                let flux_right = if ix == cols - 1 {
-                    0.0
-                } else {
-                    let j = i + 1;
-                    0.5 * (depth(i) * field.vx[i] + depth(j) * field.vx[j])
-                };
-                let flux_back = if iz == 0 {
-                    0.0
-                } else {
-                    let j = i - cols as usize;
-                    0.5 * (depth(j) * field.vz[j] + depth(i) * field.vz[i])
-                };
-                let flux_front = if iz == rows - 1 {
-                    0.0
-                } else {
-                    let j = i + cols as usize;
-                    0.5 * (depth(i) * field.vz[i] + depth(j) * field.vz[j])
-                };
-                let div = (flux_right - flux_left) / dx + (flux_front - flux_back) / dz;
-                eta_next[i] = field.eta[i] - h * div;
-            }
-        }
-        // 3) 提交 η 与表面垂直速度 vy = dη/dt。
-        let mut bad = false;
-        for i in 0..n {
-            let e = eta_next[i];
-            if !e.is_finite() {
-                bad = true;
-                break;
-            }
-            field.vy[i] = ((e - field.eta[i]) / h).clamp(-20.0, 20.0);
-            field.eta[i] = e;
-        }
-        if bad {
-            field.eta.fill(0.0);
-            field.vx.fill(0.0);
-            field.vz.fill(0.0);
-            field.vy.fill(0.0);
-            return;
-        }
-    }
-}
-
 /// 网格流体对刚体的合力与浮心力矩（足迹四角采样）。
 fn grid_body_force(
     field: &FluidField,
@@ -561,6 +434,7 @@ mod tests {
                 resolution: 24,
                 damping: 0.05,
                 gravity: 9.81,
+                wind_stress: 0.0,
             },
             ..FluidVolume::default()
         }

@@ -4319,6 +4319,18 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
     `particle_coupling = 1.6`、`particle_emit_rate = 36/s`、`density_scale = 1.5`；
   - `1` 开关风洞、`2` 开关风耦合、`3` 开关粒子耦合、`4` 开关烟雾显示、`5` 开关示踪发射、`R` 重置；
   - HUD 实时显示烟雾配置、耦合场统计与发射器采样流速，每 60 帧打印 `[smoke_demo]` 日志。
+- 风吹水面样例（`scenes/wind_over_water_demo.r3e.json` + `.rhai`）：
+  - `FluidSimulation` 新增 `wind_stress`（`windStress`，0..=8，默认 0 = 旧场景零迁移）：网格水体
+    逐格在瞬时自由水面采样 `kind = wind` 体积，表层流速按 `k = clamp(wind_stress·h·weight, 0, 1)`
+    向风洞速度松弛；CFL 子步同时计入风目标流速防止强风下壁面通量发散；`fluid_sim_info` /
+    `fluid_volume_info` 暴露 `windStress`；
+  - 场景：风洞（5.5 m/s +X）覆盖 40×40 网格水池（`windStress = 0.06`、Phase 4 光学全开），
+    三个浮标同时受风洞阻力与风生水流拖曳并随波起伏，示踪粒子 + 薄雾（`wind_coupling = 1.2`、
+    `particle_coupling = 0.9`、`density_scale = 0.7`、`emitter_strength = 0`）标出风向；
+  - 按键：`1` 风洞开关、`2` 示踪粒子/薄雾开关、`3` 风力档位（5.5 ↔ 2.5 m/s）、`R` 重置浮标；
+    HUD 显示风洞参数、网格统计（`maxAbsEta` / `maxSpeed` / `meanEta`）、上/下风侧表层流采样与浮标位置；
+  - 物理单测 `wind_stress_drives_surface_flow_and_downwind_setup` 验证关闭零流动、开启后 +X 表层流
+    与下风侧壅水且数值稳定；脚本测试校验样例场景解析与 `windStress` 往返。
 - 修复（实测反馈驱动）：B13 半拉格朗日回溯的格心坐标多加 0.5，导致密度 / 速度每步被系统性抹向
   -X（风耦合速度不足以抵消时烟永远吹不动，表现为开关风耦合无差别）；`fluid_smoke.wgsl` 的
   `advect_velocity` / `advect_density` 与 `r3e-core::fluid_backtrace` 统一改为整数格心坐标，
