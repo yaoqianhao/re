@@ -4158,3 +4158,23 @@ cargo run -p r3e-opening -- gui                      # 等价于直接运行 flo
   切换选中节点后检查器随动刷新且无 egui ID 冲突告警。
 
 ---
+
+## 环境介质（Phase 1：风 / 水体积）
+
+- 场景顶层新增 `fluids[]`（Box / Sphere 体积 + 羽化，与 `fog_volumes` 同构）：
+  `kind`（`wind` / `water`）、`center`、`extents`、`feather`、`velocity`、`density`、
+  `drag`、`buoyancy`、`viscosity`。空数组 / 旧场景零迁移。
+- `r3e-physics` 在每帧 `Physics::step` 的 `backend.step` 前对动态刚体施加介质合力：
+  - 阻力 `F_drag = drag * area * |v_rel| * v_rel`（`v_rel = v_fluid - v_body`）
+  - 浮力 `F_buoy = -gravity * density * buoyancy * volume`
+  - 粘性 `F_visc = -viscosity * area * v_body`
+  - 其中 `area = volume^(2/3)`，体积由碰撞体形状与半尺寸估算；冲量 = `F * dt`。
+- 脚本新增 4 条命令（总数 539 → 543）：`fluid_count`、`fluid_sample_velocity(x,y,z)`、
+  `fluid_volume_info(index)`、`fluid_set_velocity(index,x,y,z)`。
+- 样例场景：`scenes/fluid_wind_water_demo.r3e.json` + 伴生脚本
+  `scenes/fluid_wind_water_demo.rhai`，可在启动器场景列表直接启动：
+  - 橙色风洞：两个动态箱被阻力沿 +X 推走，离开后自动复位；
+  - 蓝色水池：轻箱受浮力上浮、重箱下沉，`2` 开暗流后轻箱被水流推动；
+  - `1` 开关风洞、`2` 开关水池暗流、`R` 重置箱子；HUD 实时显示介质参数、采样流速与箱子坐标。
+- 测试：`r3e-physics` 的 `fluid::tests`（体积/受力/浮力上浮）、`r3e-core` 的
+  `fluid_volume::tests`、`r3e-script` 的 `tests/fluid_api.rs`；`assets/scene.schema.json` 已重新生成。

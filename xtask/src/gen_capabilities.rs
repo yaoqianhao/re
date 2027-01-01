@@ -109,7 +109,7 @@ use r3e_protocol::{PROTOCOL_VERSION, RPC_METHODS};
 /// 归 `Domain::Audio`，纯脚本无 RPC，`script_only` 419 → 422）。
 /// P6：519 → 522（`audio_hrtf_clear` / `audio_hrtf_choice` / `audio_spatial_debug`
 /// 归 `Domain::Audio`，纯脚本无 RPC，`script_only` 422 → 425）。
-const EXPECTED_COMMANDS: usize = 539;
+const EXPECTED_COMMANDS: usize = 543;
 
 /// 能力域声明序（与 [`Domain`] 枚举序一致，也是清单 `domains` 数组的顺序）。
 const DOMAIN_ORDER: &[&str] = &[

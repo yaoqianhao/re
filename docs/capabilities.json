@@ -4,9 +4,9 @@
   "engine": "r3e",
   "protocol_version": 1,
   "counts": {
-    "commands": 539,
+    "commands": 543,
     "rpc": 97,
-    "script_only": 442,
+    "script_only": 446,
     "domains": 19,
     "invariants": 48
   },
@@ -2188,6 +2188,57 @@
       "reversible": false,
       "cost": "cheap",
       "since": "M0-backfill"
+    },
+    {
+      "name": "fluid_count",
+      "domain": "physics",
+      "rpc": null,
+      "params": [],
+      "returns": "i64",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "Phase1"
+    },
+    {
+      "name": "fluid_sample_velocity",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "Phase1"
+    },
+    {
+      "name": "fluid_set_velocity",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "i64",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "bool",
+      "reversible": false,
+      "cost": "cheap",
+      "since": "Phase1"
+    },
+    {
+      "name": "fluid_volume_info",
+      "domain": "physics",
+      "rpc": null,
+      "params": [
+        "i64"
+      ],
+      "returns": "Map",
+      "reversible": true,
+      "cost": "cheap",
+      "since": "Phase1"
     },
     {
       "name": "fov",
